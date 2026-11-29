@@ -50,9 +50,12 @@ def map_delta(old: str, at: int, dl: int, ins: str, para: int) -> int:
     return p_at
 
 
-def merge3(base: str, mine: str, theirs: str) -> tuple[str, list[int]]:
+def merge3(base: str, mine: str, theirs: str, held: set[int] | None = None, seen: set[str] | None = None) -> tuple[str, list[int]]:
     """문단 세 갈래 합치기 — (합친 글, 겹친 자리(합친 글의 문단 번호) 목록). 겹치면 mine.
-    두 쪽이 같은 자리에 문단을 새로 넣기만 했으면 겹침이 아니다(theirs 다음에 mine). 두 쪽이 같은 글로 고쳤으면 한 번만."""
+    두 쪽이 같은 자리에 문단을 새로 넣기만 했으면 겹침이 아니다(theirs 다음에 mine). 두 쪽이 같은 글로 고쳤으면 한 번만.
+    held: 지금 글(theirs)에서 남이 문단 임대로 쥔 문단 번호, seen: 보낸 쪽이 본 판 뒤로 칸에 나왔던 문단 글. 겹친 덩이가 남이 쥔 문단에 닿고
+    보낸 쪽의 그 덩이 문단이 모두 예전에 나왔던 글이면(받아 둔 옛 글) theirs 를 남기고 겹침으로 치지 않는다. 새로 친 글이면 예전처럼 나중 것 + 충돌 사본. 11-29 시연③: B 가 보낸 글에 든 A 문단(받아 둔 옛 글)이
+    A 가 막 친 글을 덮어 「특히 성인 학습자 … 다음 …」 처럼 글자가 뭉텅이로 사라졌다."""
     B, M, T = paras(base), paras(mine), paras(theirs)
     hs = [(i1, i2, j1, j2, "m") for i1, i2, j1, j2 in _hunks(B, M)] + [(i1, i2, j1, j2, "t") for i1, i2, j1, j2 in _hunks(B, T)]
     hs.sort(key=lambda h: (h[0], h[1], h[4]))
@@ -85,12 +88,18 @@ def merge3(base: str, mine: str, theirs: str) -> tuple[str, list[int]]:
     res: list[str] = []
     clash: list[int] = []
     pos = 0
+    t_off = 0                                           # 무리 앞까지 theirs 문단 번호 - base 문단 번호
     for g in groups:
         lo, hi = min(x[0] for x in g), max(x[1] for x in g)
         res += B[pos:lo]
         whos = {x[4] for x in g}
         m, t = side(g, "m", M, lo, hi), side(g, "t", T, lo, hi)
-        if whos == {"m"}:
+        t0 = lo + t_off
+        t_off += len(t) - (hi - lo)
+        if (held and seen is not None and whos == {"m", "t"} and m != t and lo != hi
+                and any(t0 <= k < t0 + max(1, len(t)) for k in held) and all(x in seen for x in m)):
+            res += t
+        elif whos == {"m"}:
             res += m
         elif whos == {"t"}:
             res += t

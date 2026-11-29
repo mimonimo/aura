@@ -217,3 +217,29 @@ def test_new_paragraph_typed_on_stale_base_is_not_duplicated(tmp_path, monkeypat
     paras = final.split("\n")
     assert sum(1 for p in paras if "불참자" in p) == 1                    # 새 문단은 하나
     assert paras[-1] == typed and paras[0] == "가) 첫째 항목 고침"           # 다 친 글, 남의 고침도 남는다
+
+
+def test_stale_copy_of_other_held_paragraph_does_not_overwrite(tmp_path, monkeypatch):
+    # 11-29 시연③: B 가 보낸 글에 든 A 문단(받아 둔 옛 글)이 A 가 막 친 글을 덮어 A 의 글자가 뭉텅이로 사라지고 충돌 사본이 쌓였다
+    app, kim, park, fid = _doc(tmp_path, monkeypatch)
+    db = app.state.db
+    _seed(app, fid)
+    assert kim.post(f"/hwp/{fid}/lease", json={"field": F, "client": "k1", "para": 1, "action": "acquire"}).json()["ok"]
+    assert park.post(f"/hwp/{fid}/lease", json={"field": F, "client": "p1", "para": 3, "action": "acquire"}).json()["ok"]
+    k1 = _edit(BASE, 1, "나) 둘째 항목 특히")
+    assert kim.post(f"/hwp/{fid}/ops", json={"client": "k1", "ops": [_delta_op(1, 1, BASE, k1)]}).json()["results"][0]["ok"]
+    p1 = _edit(BASE, 3, "라) 넷째 항목 분기별")
+    assert park.post(f"/hwp/{fid}/ops", json={"client": "p1", "ops": [_delta_op(1, 1, BASE, p1)]}).json()["results"][0]["merged"]
+    cur = ce.state(db, fid)[F]
+    k3 = _edit(cur["text"], 1, "나) 둘째 항목 특히 성인 학습자 지원")
+    assert kim.post(f"/hwp/{fid}/ops", json={"client": "k1", "ops": [_delta_op(2, cur["version"], cur["text"], k3)]}).json()["results"][0]["ok"]
+    # 박다온 화면은 김가람의 첫 고침(「특히」)까지만 받은 채 제 문단을 더 친다 — 판은 여전히 1 로 보낸다
+    p2 = _edit(_edit(BASE, 1, "나) 둘째 항목 특히"), 3, "라) 넷째 항목 분기별 참여")
+    r = park.post(f"/hwp/{fid}/ops", json={"client": "p1", "ops": [{"seq": 2, "field": F, "base": 1, "text": p2}]}).json()["results"][0]
+    assert r["ok"]
+    t = ce.state(db, fid)[F]["text"].split("\n")
+    assert t[1] == "나) 둘째 항목 특히 성인 학습자 지원" and t[3] == "라) 넷째 항목 분기별 참여"
+    assert ce.conflicts(db, fid) == []
+    assert wp.merge3("a\nb", "a\nB1", "a\nB2", {1}, {"a", "b", "B1", "B2"}) == ("a\nB2", [])     # 받아 둔 옛 글 — 쥔 사람 글
+    assert wp.merge3("a\nb", "a\nX", "a\nB2", {1}, {"a", "b", "B2"}) == ("a\nX", [1])            # 새로 친 글 — 예전처럼 나중 것
+    assert wp.merge3("a\nb", "a\nB1", "a\nB2") == ("a\nB1", [1])

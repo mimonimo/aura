@@ -719,6 +719,25 @@ def _text_at(conn, fid: int, field: str, version: int, base0: str | None) -> str
     return None
 
 
+def _paras_seen(conn, fid: int, field: str, since: int, upto: int, base0: str | None) -> set[str]:
+    """판 since~upto 사이 그 칸 글에 나왔던 문단들 — 보낸 글의 남 문단이 받아 둔 옛 글인지 가린다(merge3 held). 판 80개까지만."""
+    since = max(since, upto - 80)
+    out: set[str] = set((base0 or "").split("\n")) if since <= 0 else set()
+    cur = None
+    for v, text, delta in conn.execute("SELECT version, text, delta FROM webhwp_field_edits WHERE fid = ? AND field = ? AND version <= ? ORDER BY id",
+                                       (int(fid), field, int(upto))).fetchall():
+        if delta:
+            if cur is None:
+                continue
+            d = json.loads(delta)
+            cur = cur[:d["at"]] + d["ins"] + cur[d["at"] + d["del"]:]
+        else:
+            cur = text
+        if int(v) >= since and cur is not None:
+            out.update(cur.split("\n"))
+    return out
+
+
 def apply_ops(db, fid: int, user: str, client: str, ops: list[dict], *, base: Path | None = None, force: bool = False,
               trusted: bool = False) -> list[dict]:
     """칸 변경 묶음을 차례로 반영한다. 돌려주는 것은 op 마다 {seq, field, ok, version, [conflict, reason, text, by]}.
@@ -818,7 +837,12 @@ def apply_ops(db, fid: int, user: str, client: str, ops: list[dict], *, base: Pa
                 # 문단이 하나뿐인 칸(이름·날짜 같은 한 줄 칸)은 나눌 문단이 없다 — 예전처럼 판 어긋남 충돌 사본(보낸 쪽 글을 따로 둔다)
                 if mine_t is not None and "\n" in (bt + mine_t + (cur_text or "")):
                     from zzaimy.app import webhwp_paras as wp
-                    text, clash = wp.merge3(mbase, mine_t, cur_text or "")
+                    # 남이 쥔 문단(지금 글 기준 번호)은 그 사람 글로 — 보낸 쪽의 그 문단은 받아 둔 옛 글이다
+                    held = {int(r[0]) for r in conn.execute(
+                        "SELECT para FROM webhwp_para_locks WHERE fid = ? AND field = ? AND lease_until > ? AND NOT (user_id = ? AND client = ?)",
+                        (int(fid), field, now, user, client)).fetchall()}
+                    seen = _paras_seen(conn, fid, field, b, cur_v, st[5]) if held else None
+                    text, clash = wp.merge3(mbase, mine_t, cur_text or "", held, seen)
                     merged_mine = mine_t
                     merged = {"clash": clash}
                     reason, is_delta = "", False
