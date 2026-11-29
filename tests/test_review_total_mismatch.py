@@ -59,6 +59,18 @@ def test_ledger_label_rules_from_round40():
     assert kept2[0]["연계 기관"] == "지역 기관 2곳"
 
 
+def test_label_clash_needs_all_words_of_other_item():
+    # 47차 B 짧게: 활동 이름의 「지역」 만으로 다른 항목 「지역 기관 연계」 라 보고 지출액을 비웠다
+    from zzaimy.app import fact_ledger as fl
+    items = ["날짜", "과제", "활동", "참석자", "지역 기관 연계", "세목", "집행액"]
+    doc = ("지출일자 | 추진 과제 | 세목 | 내용 | 지출액(원)\n"
+           "2026.11.10 | 지역 연계 강좌 | 운영비 | 지역 역사 탐방 강좌 | 2750000\n"
+           "2026.11.10 | 지역 연계 강좌 | 홍보비 | 지역 역사 탐방 강좌 | 850000\n")
+    q = "2026.11.10 | 지역 연계 강좌 | 홍보비 | 지역 역사 탐방 강좌 | 850000"
+    kept, _ = fl.validate([{"날짜": "2026.11.10", "세목": "홍보비", "집행액": "850000", "quote": q}], items, doc)
+    assert kept[0]["집행액"] == "850000" and not kept[0].get("unverified")
+
+
 
 def test_unbacked_fixes_reads_only_document_part():
     from zzaimy.app.doc_agent import unbacked_fixes

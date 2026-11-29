@@ -154,16 +154,18 @@ def _item_words(item: str) -> list[str]:
 def _label_clash(item: str, value: str, body: str, items: list[str], window: int = 12) -> bool:
     """값 바로 앞(window 글자)에 요청한 다른 항목의 이름이 있고 이 항목의 이름은 없는가 — 문서가 그 값을 다른 항목으로 적었다.
     40차 B 한번에: 「참석자는 27명」 을 「수료자=27명」 으로 뽑아 수료자 실적이 171→198 로 부풀었다(한 낱말 항목은 _label_near 가 보지 않는다).
-    값이 나온 자리 하나라도 이 항목 이름이 있거나 다른 항목 이름이 없으면 맞부딪침이 아니다."""
+    값이 나온 자리 하나라도 이 항목 이름이 있거나 다른 항목 이름이 없으면 맞부딪침이 아니다.
+    여러 낱말 항목은 낱말이 모두 있어야 그 항목 이름이다 — 47차 B 짧게(11-29): 지출 표 「지역 역사 탐방 강좌 | 850000」 의 「지역」 을
+    다른 항목 「지역 기관 연계」 로 보아 홍보비 850,000 이 비워져 세목 합이 9,800→8,950 으로 모자랐다."""
     own = [w[:2] for w in _item_words(item)]
-    others = {w[:2] for it in items if it != item for w in _item_words(it)} - set(own)
+    others = [ws for it in items if it != item for ws in [tuple(w[:2] for w in _item_words(it))] if ws and not set(ws) & set(own)]
     v = _norm(value)
     if not own or not others or not re.search(r"\d", v or ""):
         return False
     i, n, seen = body.find(v), 0, False
     while i >= 0 and n < 20:
         before = body[max(0, i - window):i]
-        if any(w in before for w in own) or not any(w in before for w in others):
+        if any(w in before for w in own) or not any(all(w in before for w in ws) for ws in others):
             return False
         seen = True
         i, n = body.find(v, i + 1), n + 1
