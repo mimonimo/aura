@@ -105,16 +105,19 @@
     });
     draw();
   })();
-  // 녹화용 자동 진행(?play=1&say=문장|문장, 11-30) — 「양식 만들기」(빈 문서일 때) → 「이어 쓰기」 → 세 칸이 AURA 다음 빈 절을 화면 가운데쯤 보게 맞춘 뒤
+  // 녹화용 자동 진행(11-30) — 「양식 만들기」(빈 문서일 때) → 「이어 쓰기」 → 세 칸이 AURA 다음 빈 절을 화면 가운데쯤 보게 맞춘 뒤
   // 첫 칸(김가람)이 그 절에 한 글자씩 친다(기안기 InsertText — 키 입력과 같은 길로 공동 편집이 받아 다른 두 칸에 나타남). 사람이 누르지 않고 끝까지 가서
-  // 브라우저 자동 조작 표시 없이 화면 녹화만 하면 된다. 주소에 play 가 없으면 아무것도 하지 않는다
+  // 브라우저 자동 조작 표시 없이 화면 녹화만 하면 된다. 켜는 길은 같은 사이트 스크립트가 남긴 한 번 쓰는 표(localStorage 「aura-demo-play」, 10분)뿐 —
+  // 주소 인자로 켜면 남이 보낸 링크 하나로 관리자 이름의 AURA 쓰기가 돌 수 있었다(보안 점검). 표는 읽자마자 지운다
   (function () {
-    var q = new URLSearchParams(location.search);
-    if (!q.get('play')) return;
+    var arm = null;
+    try { arm = JSON.parse(localStorage.getItem('aura-demo-play') || 'null'); localStorage.removeItem('aura-demo-play'); } catch (e) { arm = null; }
+    if (!arm || !(Date.now() - (+arm.at || 0) < 600000)) return;
     var f = document.querySelector('[data-aura-form]');
     if (!f) return;
     var id = f.querySelector('[name=id]').value;
-    var say = (q.get('say') || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+    var say = (Array.isArray(arm.say) ? arm.say : []).map(function (x) { return String(x).trim(); }).filter(Boolean).slice(0, 12);
+    var q = {get: function (k) { return k === 'lead' ? arm.lead : null; }};
     function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
     function state() { return fetch('/dev/coedit-demo/state?id=' + encodeURIComponent(id), {credentials: 'same-origin'}).then(function (r) { return r.json(); }); }
     function ctrls() { return Array.prototype.map.call(document.querySelectorAll('iframe[data-demo]'), function (x) { try { return x.contentWindow.auraCtrl || null; } catch (e) { return null; } }); }
