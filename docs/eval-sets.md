@@ -55,6 +55,7 @@ report.md 는 정답 절마다 결과 절을 제목 열쇠(번호·기호 뗀 �
 | 표끼리 합 어긋남을 끝에야 봄 | 46 | 분기 표를 쓰는 걸음엔 몰랐고 끝 다시 읽기 후보는 넘어감 | set_cells 결과에 머리가 같은 다른 표와의 합 어긋남(거르기 인자 포함)을 붙임 | test_report_round46: table_total_issue_names_written_table |
 | 쓰지 않은 값을 채웠다고 보고 | 46 | 「합계 51,600천원을 채웠다」 고 마쳤지만 작업본엔 없음 | finish 글의 쉼표·소수점 수가 작업본에 없으면 한 번 돌려보냄(천원·만원 환산 허용) | test_report_round46: finish_figure_not_in_doc_is_named |
 | 다른 항목 이름의 한 낱말로 값을 비움 | 47·48 | 48차 B 기본은 「운영일 | 2026년 11월 10일」 의 「운영」 을 「운영 횟수」 로 보아 날짜를 모두 비움(분기 참석자 0). 47차는 지출 표 「지역 역사 탐방 강좌 | 850000」 의 「지역」 을 다른 항목 「지역 기관 연계」 로 보아 홍보비 850,000 을 비움 → 9,800→8,950 | 여러 낱말 항목은 낱말이 모두 값 앞에 있어야 그 항목 이름으로 봄(_label_clash) | test_review_total_mismatch: label_clash_needs_all_words_of_other_item, label_clash_keeps_date_after_unit_label_sharing_one_word |
+| 손셈 비율이 막히자 확인 필요로 남김 | 48 | 후속 요청에서 「집행률 42.3%」(50,750÷120,000)를 손으로 셈해 관문에 막히고 「확인 필요」 로 끝냄 | 막힌 비율이 같은 줄 근거 수 ÷ 근거 총액과 같으면 aggregate_facts base 인자를 관찰에 보임 | test_report_round46: ratio_hint_names_aggregate_base_for_hand_computed_rate |
 
 아직 막지 못한 것:
 - 공동 편집 중 새 문단이 칸으로 감싸지며 커서가 튀는 문제(11-26 시연 ②) — 편집기 화면 시험(tests/coedit_view_browser.mjs)으로 재현부터.

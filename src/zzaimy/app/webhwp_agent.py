@@ -38,6 +38,65 @@ SUM_HINT = ("합계·건수·비율은 aggregate_facts 결과로 나온 값이 �
             "(묶을 항목을 아직 모으지 않았으면 collect_facts 로 그 항목을 모은 뒤 aggregate_facts).")
 
 
+def ratio_hint(text: str, bad: list[str], evidence: list[str]) -> str:
+    """막힌 비율(42.3% 등)이 같은 줄의 근거 수 ÷ 근거에 있는 총액으로 셈한 값과 같으면, 손셈 대신 부를 aggregate_facts 인자를 알려 준다.
+    48차 B 짧게(11-30): 「사업비는 총 50,750천원을 집행하여 집행률은 42.3%임」 이 막히자 집행률을 「확인 필요」 로 남겼다 — 비율은 aggregate_facts
+    base 로 내면 근거가 되는데 그 길을 몰랐다. 단위(천원·원·만원)가 달라도 맞춰 본다. 통과시키지는 않는다(셈은 도구가 한다)."""
+    from decimal import Decimal, InvalidOperation
+    from zzaimy.verify.numbers import canonical_values
+    pool: list[Decimal] = []
+    for e in evidence or []:
+        for v in canonical_values(e or ""):
+            try:
+                d = Decimal(v)
+            except InvalidOperation:
+                continue
+            if d >= 100:
+                pool.append(d)
+    pool = sorted(set(pool))[:4000]
+    if not pool:
+        return ""
+    out = []
+    for b in dict.fromkeys(bad or []):
+        try:
+            v = Decimal(str(b).replace(",", "").rstrip("%"))
+        except InvalidOperation:
+            continue
+        if not (0 < v <= 100) or "." not in str(b):
+            continue
+        nd = len(str(b).split(".")[1].rstrip("%"))
+        for ln in (text or "").splitlines():
+            if b not in ln:
+                continue
+            nums = []
+            for x in re.findall(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", ln):
+                if x.replace(",", "") == str(b).replace(",", ""):
+                    continue
+                try:
+                    nums.append(Decimal(x.replace(",", "")))
+                except InvalidOperation:
+                    pass
+            hit = None
+            for a in nums:
+                if a <= 0:
+                    continue
+                for c in pool:
+                    for sc in (Decimal(1), Decimal(1000), Decimal(10000), Decimal("0.001")):
+                        if c > a * sc and round(a * sc / c * 100, nd) == v:
+                            hit = (a, c)
+                            break
+                    if hit:
+                        break
+                if hit:
+                    break
+            if hit:
+                a, c = hit
+                out.append(f"「{b}」 는 {a:,} 을 근거의 {c:,} 로 나눈 비율과 같다(손셈) — aggregate_facts 에 그 합계 항목(sum)과 base: {int(c)} 를 주면 "
+                           f"「합계 대비 {int(c):,}: …%」 가 근거로 남는다. 그 값으로 다시 쓴다")
+                break
+    return " / ".join(out[:2])
+
+
 def split_row_value(v: str, heads) -> list[str] | None:
     """행 라벨 칸에 「/」 로 이은 값(「300 / 209 / 69.7」)이 그 행의 나머지 열 수와 맞으면 열마다 나눈 값, 아니면 None.
     「1/2」 같은 분수·날짜(2026/04/07)는 나누지 않는다 — 앞뒤에 띄어쓰기가 있는 「 / 」 만 가른다.
@@ -229,9 +288,11 @@ def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
             lines = [ln.strip()[:70] for ln in (text or "").splitlines() if any(b in ln for b in bad[:8])][:3]
             from zzaimy.verify.numbers import scale_slips
             slips = scale_slips(list(dict.fromkeys(bad[:8])), [e for e in evidence if e])
+            rh = ratio_hint(text, list(dict.fromkeys(bad[:8])), [e for e in evidence if e])
             return ("근거에 없는 수치: " + ", ".join(dict.fromkeys(bad[:8]))
                     + (" (든 줄: " + " / ".join(lines) + ")" if lines else "")
                     + (" [단위 셈 확인: " + "; ".join(slips[:3]) + "]" if slips else "")
+                    + (" [비율: " + rh + "]" if rh else "")
                     + " — 찾은 근거·담당자가 알려 준 값에 있는 수치만 쓴다(같은 숫자라도 근거에서 단위·대상이 다르면 근거가 아니다 — "
                       "날짜나 다른 항목의 숫자로 인원·횟수·대상 값을 만들지 않는다). 그 줄만 고쳐 다시 쓴다: 모르는 값은 「확인 필요」 로 바꾸고, "
                       "일정은 담당자가 준 시작·끝만 날짜로 쓰고 그 사이는 단계 이름(준비·운영·평가 등)으로 나눈다. 같은 본문을 그대로 다시 내지 않는다. "

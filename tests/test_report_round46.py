@@ -41,3 +41,12 @@ def test_missing_past_line_even_when_section_has_other_text():
     assert out and "집행률" in out[0], out
     sec2 = {"Ⅴ. 사업비 집행 현황": ["총 51,600천원을 집행하여 집행률은 총 사업비 120,000천원 대비 43.0%임."]}
     assert d.missing_past_lines(sec2, past) == []
+
+
+def test_ratio_hint_names_aggregate_base_for_hand_computed_rate():
+    # 48차 B 짧게: 「집행률은 42.3%」 가 막히자 「확인 필요」 로 남김 — 손셈 비율이면 aggregate_facts base 인자를 알려 준다
+    from zzaimy.app.webhwp_agent import ratio_hint
+    ev = ["총 사업비는 1억 2천만 원이다.", "세목 | 집행액 \n 운영비 | 22,700,000"]
+    h = ratio_hint("사업비는 총 50,750천원을 집행하여 집행률은 42.3%임.", ["42.3"], ev)
+    assert "base: 120000000" in h and "aggregate_facts" in h
+    assert ratio_hint("참석자는 41명이다. 만족도 4.5점", ["4.5"], ev) == ""
