@@ -894,6 +894,23 @@ def aggregate(db, session_id: int, group_by: list[str], sums: list[str], count: 
             if k_ in seen_src:
                 dup[s_].add(id(r))
             seen_src.add(k_)
+        # 같은 문서가 한 실적을 두 문장에 적었다(「상담 44건을 진행하였다」·「달성치에 44건으로 반영한다」) — 한 기록의 값이 모두 같은 문서
+        # 다른 기록에 그대로 들어 있으면(부분집합) 같은 실적이다. 표 행 근거(「|」)는 같은 값의 다른 행일 수 있어 보지 않는다.
+        # 50차 B 짧게(11-30): 학습 상담 44건이 두 기록으로 나뉘어 153건(정답 109)
+        def _filled(r):
+            return {k: _norm(v) for k, v in r.items() if not str(k).startswith("_") and k not in ("quote", "unverified") and str(v or "").strip()}
+        for r in recs:
+            src_ = (r.get("_src") or {}).get(s_) if isinstance(r.get("_src"), dict) else None
+            if id(r) in dup[s_] or not src_ or "|" in src_ or not str(r.get(s_) or "").strip():
+                continue
+            fr = _filled(r)
+            for o in recs:
+                if o is r or id(o) in dup[s_] or o.get("_doc") != r.get("_doc"):
+                    continue
+                fo = _filled(o)
+                if len(fo) > len(fr) and all(fo.get(k) == v for k, v in fr.items()):
+                    dup[s_].add(id(r))
+                    break
 
     def nv(r, s_):
         if id(r) in dup[s_]:

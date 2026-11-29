@@ -284,6 +284,30 @@ def test_same_value_dedup_when_document_has_no_line_breaks():
     assert "참여 인원 38명" in obs
 
 
+def test_subset_record_from_same_document_counts_once():
+    # 50차 B 짧게: 「상담 44건을 진행하였다」·「달성치에 44건으로 반영한다」 두 문장이 두 기록 — 학습 상담 109→153
+    t = ("2026년 5월 12일에 「학습 설계 상담 주간」을(를) 진행하였다.\n기간 중 학습 상담 44건을 진행하였다.\n"
+         "이 결과는 핵심지표 「학습 상담」 달성치에 44건으로 반영한다.")
+    docs = [{"id": 1, "filename": "상담주간.docx", "masked_text": t}]
+    ans = {"상담주간": [{"활동": "학습 설계 상담 주간", "핵심지표": "학습 상담", "달성치": "44건", "quote": "기간 중 학습 상담 44건을 진행하였다."},
+                    {"핵심지표": "학습 상담", "달성치": "44건", "quote": "이 결과는 핵심지표 「학습 상담」 달성치에 44건으로 반영한다."}]}
+    db = FakeDB(docs)
+    fl.collect(db, 14, docs, ["활동", "핵심지표", "달성치"], FakeClient(ans), title_of=_title, parallel=1)
+    obs, _ = fl.aggregate(db, 14, ["핵심지표"], ["달성치"])
+    assert "달성치 44건" in obs and "88" not in obs
+
+
+def test_table_rows_with_same_value_still_add():
+    t = "세목 | 내용 | 지출액(원)\n운영비 | 여름 특강 | 2750000\n운영비 | 역사 탐방 | 2750000"
+    docs = [{"id": 1, "filename": "지출.xlsx", "masked_text": t}]
+    ans = {"지출": [{"세목": "운영비", "내용": "여름 특강", "지출액(원)": "2750000", "quote": "운영비 | 여름 특강 | 2750000"},
+                  {"세목": "운영비", "지출액(원)": "2750000", "quote": "운영비 | 역사 탐방 | 2750000"}]}
+    db = FakeDB(docs)
+    fl.collect(db, 15, docs, ["세목", "내용", "지출액(원)"], FakeClient(ans), title_of=_title, parallel=1)
+    obs, _ = fl.aggregate(db, 15, ["세목"], ["지출액(원)"])
+    assert "5,500,000" in obs
+
+
 def test_long_table_times_out_then_splits_with_header():
     """11-22 8차: 36행 집행 내역을 여러 항목으로 뽑다 시간 초과 → 문서 전체 「읽지 못함」. 긴 조각은 반으로 나눠(머리줄 함께) 다시 뽑는다."""
     rows = [f"2026-{3 + i // 4:02d}-1{i % 4} | 비목{i % 3} | 행사{i} | {1000000 + i * 10000}" for i in range(40)]
