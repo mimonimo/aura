@@ -127,9 +127,13 @@
       f.requestSubmit(); await wait(5000);
       for (var i = 0; i < 400; i++) { var s = await state(); if (!s.busy) return s; await wait(1500); }
     }
-    async function type(c, text) {
+    function editDocs(w) { return Array.prototype.map.call(w.document.querySelectorAll('iframe'), function (x) { try { return x.contentDocument; } catch (e) { return null; } }).filter(Boolean); }
+    async function type(w, text) {
+      var c = w.auraCtrl, docs = editDocs(w);
       for (var ch of text) {
         var a = c.CreateAction('InsertText'), set = a.CreateSet(); set.SetItem('Text', ch); a.Execute(set);
+        // 키를 뗀 것·글자 확정과 같은 신호 — 공동 편집이 「내가 고쳤다」 를 알아 바로 보낸다(없으면 입력이 끝나고 한참 뒤에야 다른 칸에 갔다, 11-30 녹화)
+        docs.forEach(function (d) { d.dispatchEvent(new KeyboardEvent('keyup', {key: 'a', bubbles: true})); d.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: ch})); });
         await wait(ch === ' ' ? 150 : 90 + Math.random() * 90);
         if (ch === '.') await wait(700);
       }
@@ -142,9 +146,20 @@
       var cs = ctrls(), list = secs(cs[0]);
       var target = list.filter(function (x) { return !String(cs[0].GetFieldText(x) || '').trim(); })[0] || list[list.length - 1];
       var next = list[list.indexOf(target) + 1];
-      cs.forEach(function (c) { if (next) c.MoveToField(next, true, false, false); c.MoveToField(target, true, true, false); });   // 다음 절 끝으로 갔다가 돌아와 쓸 절이 가운데쯤
+      // 세 칸 모두 쓸 절로 옮긴 뒤, 첫 칸 커서 자리로 잰 같은 스크롤을 세 칸에 — 쓰는 줄이 화면 위쪽 1/3 쯤(아래 끝에서 치면 다른 칸에서 잘 안 보였다)
+      cs.forEach(function (c) { c.MoveToField(target, true, true, false); });
+      await wait(800);
+      var wins = Array.prototype.map.call(document.querySelectorAll('iframe[data-demo]'), function (x) { return x.contentWindow; });
+      var views = wins.map(function (w) { var d = editDocs(w).filter(function (x) { return x.getElementById('hcwoViewScroll'); })[0]; return d ? d.getElementById('hcwoViewScroll') : null; });
+      try {
+        var r = wins[0].auraHwp.caretRect();
+        if (r && views[0]) {
+          var top = Math.max(0, Math.round(views[0].scrollTop + (r.y - (r.top + (r.bottom - r.top) * 0.4)) - views[0].clientHeight * 0.18));
+          views.forEach(function (v) { if (v) v.scrollTop = top; });
+        }
+      } catch (e) {}
       await wait(2500);
-      if (say.length) await type(cs[0], say.join(' '));
+      if (say.length) await type(wins[0], say.join(' '));
     })();
   })();
   // 「새 빈 문서」 — 쓴 글이 지워지므로 한 번 더 묻는다(그 자리에서, 4초 안에 다시 누르면)
