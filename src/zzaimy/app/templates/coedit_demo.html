@@ -146,20 +146,36 @@
       var cs = ctrls(), list = secs(cs[0]);
       var target = list.filter(function (x) { return !String(cs[0].GetFieldText(x) || '').trim(); })[0] || list[list.length - 1];
       var next = list[list.indexOf(target) + 1];
-      // 세 칸 모두 쓸 절로 옮긴 뒤, 첫 칸 커서 자리로 잰 같은 스크롤을 세 칸에 — 쓰는 줄이 화면 위쪽 1/3 쯤(아래 끝에서 치면 다른 칸에서 잘 안 보였다)
-      cs.forEach(function (c) { c.MoveToField(target, true, true, false); });
-      await wait(800);
       var wins = Array.prototype.map.call(document.querySelectorAll('iframe[data-demo]'), function (x) { return x.contentWindow; });
       var views = wins.map(function (w) { var d = editDocs(w).filter(function (x) { return x.getElementById('hcwoViewScroll'); })[0]; return d ? d.getElementById('hcwoViewScroll') : null; });
-      try {
-        var r = wins[0].auraHwp.caretRect();
-        if (r && views[0]) {
-          var top = Math.max(0, Math.round(views[0].scrollTop + (r.y - (r.top + (r.bottom - r.top) * 0.4)) - views[0].clientHeight * 0.18));
-          views.forEach(function (v) { if (v) v.scrollTop = top; });
-        }
-      } catch (e) {}
-      await wait(2500);
+      // 세 칸 모두 쓸 자리로 옮긴 뒤, 칠 칸의 커서 자리로 잰 같은 스크롤을 세 칸에 — 쓰는 줄이 화면 위쪽 1/3 쯤(아래 끝에서 치면 다른 칸에서 잘 안 보였다)
+      async function place(field, atStart, k) {
+        wins.forEach(function (w) { w.auraCtrl.MoveToField(field, true, !!atStart, false); });
+        await wait(800);
+        try {
+          var r = wins[k].auraHwp.caretRect();
+          if (r && views[k]) {
+            var top = Math.max(0, Math.round(views[k].scrollTop + (r.y - (r.top + (r.bottom - r.top) * 0.4)) - views[k].clientHeight * 0.18));
+            views.forEach(function (v) { if (v) v.scrollTop = top; });
+          }
+        } catch (e) {}
+        await wait(2000);
+      }
+      function empty() { return list.filter(function (x) { return !String(cs[0].GetFieldText(x) || '').trim(); })[0]; }
+      await place(target, true, 0);
       if (say.length) await type(wins[0], say.join(' '));
+      // 다른 사람도 이어서(11-30 「다른사람걸로도 몇줄 더」) — 다음 빈 절, 없으면 마지막 절 끝에 잇는다
+      var more = Array.isArray(arm.more) ? arm.more.slice(0, 4) : [];
+      for (var m of more) {
+        var k = Math.max(0, Math.min(wins.length - 1, +m.pane || 0));
+        var lines = (Array.isArray(m.say) ? m.say : []).map(function (x) { return String(x).trim(); }).filter(Boolean).slice(0, 12);
+        if (!lines.length) continue;
+        await wait(1500);
+        var f2 = empty(), start = !!f2;
+        if (!f2) f2 = list[list.length - 1];
+        await place(f2, start, k);
+        await type(wins[k], (start ? '' : ' ') + lines.join(' '));
+      }
     })();
   })();
   // 「새 빈 문서」 — 쓴 글이 지워지므로 한 번 더 묻는다(그 자리에서, 4초 안에 다시 누르면)
