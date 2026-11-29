@@ -53,7 +53,7 @@
   }
   (async () => {
     await wait(+arm.lead || 2500);
-    for (let i = 0; i < 400 && await busy(); i++) await wait(3000);   // 앞 요청이 아직 돌면(화면이 새로 열린 경우) 마칠 때까지
+    for (let i = 0; i < 600 && await busy(); i++) { if (arm.i) openPanel(); await wait(2000); }   // 앞 요청이 아직 돌면(화면이 새로 열린 경우) 마칠 때까지 — 그동안도 문서 패널을 열어 AURA 가 쓰는 것을 보인다
     let i = +arm.i || 0;
     if (arm.pendingScroll) { openPanel(); await wait(2000); await glide(arm.pendingScroll); }
     else if (arm.i) openPanel();
