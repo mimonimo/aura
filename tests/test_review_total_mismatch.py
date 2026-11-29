@@ -71,6 +71,17 @@ def test_label_clash_needs_all_words_of_other_item():
     assert kept[0]["집행액"] == "850000" and not kept[0].get("unverified")
 
 
+def test_label_clash_keeps_date_after_unit_label_sharing_one_word():
+    # 48차 B 기본: 「운영일 | 2026년 11월 10일」 의 「운영」 을 다른 항목 「운영 횟수」 로 보아 날짜가 모두 비워져 분기별 참석자가 0
+    from zzaimy.app import fact_ledger as fl
+    items = ["사업 기간", "과제명", "활동명", "운영 횟수", "참석자", "날짜"]
+    doc = ("추진 과제 | 지역 연계 강좌\n운영일 | 2026년 11월 10일\n주관 | 가상 평생교육원\n"
+           "2026년 11월 10일에 「지역 역사 탐방 강좌」을(를) 진행하였다.\n참석자는 41명이었고, 사후 설문에서 다수가 계속 참여 의사를 밝혔다.")
+    kept, _ = fl.validate([{"날짜": "2026년 11월 10일", "활동명": "지역 역사 탐방 강좌", "참석자": "41명",
+                            "quote": "참석자는 41명이었고"}], items, doc)
+    assert kept[0]["날짜"] == "2026년 11월 10일" and not kept[0].get("unverified")
+
+
 
 def test_unbacked_fixes_reads_only_document_part():
     from zzaimy.app.doc_agent import unbacked_fixes
