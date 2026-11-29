@@ -116,8 +116,8 @@ def merge3(base: str, mine: str, theirs: str, held: set[int] | None = None, seen
                     res.append(tk)
                 elif tk == bk:
                     res.append(mk)
-                elif held and seen is not None and (t0 + k) in held and mk in seen:
-                    res.append(tk)                      # 남이 쥔 문단의 받아 둔 옛 글
+                elif seen is not None and mk in seen:
+                    res.append(tk)                      # 받아 둔 옛 글(예전 판에 나왔던 문단) — 쥔 사람 기록이 늦어도 지금 글을 남긴다
                 else:
                     clash.append(len(res))
                     res.append(mk)

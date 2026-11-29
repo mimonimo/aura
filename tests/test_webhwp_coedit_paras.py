@@ -255,3 +255,10 @@ def test_merge3_adjacent_paragraphs_in_one_hunk_merge_per_paragraph():
     # 쥔 사람 정보가 없어도 한쪽만 고친 문단은 그쪽 글 — 겹침은 정말 둘 다 고친 문단만
     out2, clash2 = wp.merge3(base, "가) 처음\n나) 둘째 B\n다) 셋째", "가) 처음 A\n나) 둘째\n다) 셋째")
     assert out2 == "가) 처음 A\n나) 둘째 B\n다) 셋째" and clash2 == []
+
+
+def test_merge3_stale_copy_without_lease_keeps_current():
+    # 임대 기록이 늦어 held 가 비어도, 보낸 문단이 예전 판에 나왔던 글이면 받아 둔 옛 글 — 지금 글(theirs)을 남기고 겹침 아님(11-29 네 번째 녹화 충돌 알림 5건)
+    base = "가) 처음\n나) 둘째"
+    out, clash = wp.merge3(base, "가) 처음 특히\n나) 둘째 분기", "가) 처음 특히 성인\n나) 둘째", set(), {"가) 처음", "가) 처음 특히", "나) 둘째"})
+    assert out == "가) 처음 특히 성인\n나) 둘째 분기" and clash == []

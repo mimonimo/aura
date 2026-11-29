@@ -841,7 +841,7 @@ def apply_ops(db, fid: int, user: str, client: str, ops: list[dict], *, base: Pa
                     held = {int(r[0]) for r in conn.execute(
                         "SELECT para FROM webhwp_para_locks WHERE fid = ? AND field = ? AND lease_until > ? AND NOT (user_id = ? AND client = ?)",
                         (int(fid), field, now, user, client)).fetchall()}
-                    seen = _paras_seen(conn, fid, field, b, cur_v, st[5]) if held else None
+                    seen = _paras_seen(conn, fid, field, b, cur_v, st[5])
                     text, clash = wp.merge3(mbase, mine_t, cur_text or "", held, seen)
                     merged_mine = mine_t
                     merged = {"clash": clash}

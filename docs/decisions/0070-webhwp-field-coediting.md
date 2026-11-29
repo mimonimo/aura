@@ -547,4 +547,7 @@ stale_copy_of_other_held_paragraph_does_not_overwrite.
 맞추기(SequenceMatcher)가 두 문단을 한 덩이로 묶었고, 덩이 안에 새 글(나))이 있어 「옛 글」 판정이 빠졌다. 이제 문단 수가 그대로인 덩이(넣기·지우기
 없음)는 문단마다 따로 합친다 — 한쪽만 고친 문단은 그쪽 글, 남이 쥔 문단의 받아 둔 옛 글은 쥔 사람 글, 정말 둘 다 고친 문단만 겹침. 화면 쪽
 merge3(webhwp-collab.js)도 같은 규칙. 시험: merge3_adjacent_paragraphs_in_one_hunk_merge_per_paragraph.
+네 번째 녹화는 두 사람 글이 모두 남았지만 겹침 알림(충돌 사본)이 5건 떴다. 문단 임대 기록이 첫 고침보다 늦게 잡히면 held 가 비어 옛 사본 판정이
+빠졌다. 이제 문단마다 합칠 때 보낸 쪽 문단이 본 판 뒤로 칸에 나왔던 글이면 임대와 상관없이 받아 둔 옛 글로 보고 지금 글을 남긴다.
+(한 사람이 일부러 예전 글로 되돌린 문단을 남이 그 사이 고쳤으면 남의 글이 남는다 — 글을 잃는 쪽보다 낫다.) 시험: merge3_stale_copy_without_lease_keeps_current.
 
