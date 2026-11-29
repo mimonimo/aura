@@ -1255,7 +1255,8 @@ def _hk(s: str) -> str:
 
 def _mnum(s) -> int | None:
     m = month_of(s)
-    return int(m[-2:].rstrip("월")) if m else None
+    # 「2026-10」·「10월」 — 끝 두 글자로 읽으면 「10월」 이 「0월」 이 되어 10~12월 행이 장부의 달과 맞지 않았다(11-30)
+    return int(re.search(r"(\d{1,2})월?$", m).group(1)) if m else None
 
 
 def for_table(db, session_id: int, labels: list[str], heads: list[str], label_head: str = "", dry: bool = False) -> str:
@@ -1401,6 +1402,60 @@ def misplaced(db, session_id: int, rows: list[list[str]], said: str = "") -> lis
             if not any(ok(ps) for ps in by_val[v]):
                 src = " / ".join(by_val[v][0]) or "합계"
                 out.append(f"「{row[0][:20]}」 행의 「{c}」 는 집계의 「{src}」 묶음 값이다")
+    return out
+
+
+def partial_rows(db, session_id: int, rows: list[list[str]], heads: list[str]) -> list[str]:
+    """달 행(「10월」)의 수 칸이 그 달 기록 하나의 값일 뿐이고, 같은 달 같은 항목의 기록이 더 있어 달 합이 더 크면 짚는다.
+    값이 근거에 그대로 있어 수치 관문도 「다른 묶음 값」(misplaced)도 잡지 못한다 — 51차 A 짧게(11-30): 월별 표 10월에 매칭 데이 52명만
+    적어 경진대회 33명·박람회 2명이 빠졌다(정답 87). 고칠지는 27B — 달로 묶는 부르기와 그 달 합을 보인다."""
+    recs = records(db, session_id)
+    if not recs or not rows or not heads:
+        return []
+    items = load(db, session_id).get("items") or []
+    dates = [it for it in items if sum(1 for r in recs if month_of(r.get(it))) >= 2]
+    if not dates:
+        return []
+    dt = max(dates, key=lambda it: sum(1 for r in recs if month_of(r.get(it))))
+    col_item = {}
+    for j, h in enumerate(heads):
+        hk_ = _hk(h)
+        if not hk_ or j == 0:
+            continue
+        for it in items:
+            ik = _hk(it)
+            if it != dt and ik and (hk_ == ik or (hk_.startswith(ik) and len(hk_) - len(ik) <= 3) or (ik.startswith(hk_) and len(ik) - len(hk_) <= 3)) \
+                    and sum(1 for r in recs if number(r.get(it)) is not None) >= 2:
+                col_item[j] = it
+                break
+    out = []
+    for row in rows:
+        if not row:
+            continue
+        mk = _mnum(row[0])
+        if not mk or not re.fullmatch(r"\s*(?:20\d\d\s*년\s*)?\d{1,2}\s*월\s*", str(row[0])):
+            continue
+        for j, it in col_item.items():
+            c = str(row[j] if j < len(row) else "").strip()
+            v = number(c) if re.fullmatch(r"[\d,]+\s*[가-힣]{0,2}", c) else None
+            if v is None:
+                continue
+            got, seen = [], set()
+            for r in recs:
+                n_ = number(r.get(it))
+                if n_ is None or _mnum(r.get(dt)) != mk:
+                    continue
+                k_ = (r.get("_doc"), n_)
+                if k_ in seen:
+                    continue
+                seen.add(k_)
+                got.append((n_, str(r.get("_doc") or "")[:20]))
+            tot = sum((n for n, _ in got), Decimal(0))
+            if len({d for _, d in got}) >= 2 and v in {n for n, _ in got} and tot > v:
+                out.append(f"「{row[0].strip()}」 행 「{heads[j]}」 {c} 은 그 달 기록 하나의 값이다 — 같은 달 기록은 "
+                           + ", ".join(f"《{d}》 {n:,}" for n, d in got[:5]) + f" (합 {tot:,})")
+    if out:
+        out.append(f"달 합이 맞으면 aggregate_facts {{group_by: [{dt}:월], sum: [{', '.join(dict.fromkeys(col_item.values()))}]}} 로 묶어 그 값을 넣는다")
     return out
 
 

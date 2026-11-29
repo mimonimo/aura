@@ -961,3 +961,18 @@ def test_validate_blanks_value_with_other_unit_kind():
     assert fl._unit_clash("집행액(천원)", "2,100,000원") is False
     assert fl._unit_clash("참석자(명)", "64") is False
     assert fl._unit_clash("참석자(명)", "3건") is True
+
+
+def test_partial_month_row_points_to_month_sum():
+    # 51차 A 짧게: 월별 표 10월에 매칭 데이 52명만 — 경진대회 33·박람회 2 가 빠짐(정답 87)
+    docs = [{"id": 1, "filename": "매칭데이.docx", "masked_text": "2026. 10. 14. 매칭 데이를 운영하였다. 참여 인원은 학생 52명이다."},
+            {"id": 2, "filename": "경진대회.docx", "masked_text": "2026. 10. 28. 경진대회를 운영하였다. 참여 인원은 학생 33명이다."},
+            {"id": 3, "filename": "공유회.docx", "masked_text": "2026. 12. 3. 공유회를 운영하였다. 참여 인원은 70명이다."}]
+    ans = {"매칭데이": [{"날짜": "2026. 10. 14.", "참여 인원": "52명", "quote": "참여 인원은 학생 52명이다."}],
+           "경진대회": [{"날짜": "2026. 10. 28.", "참여 인원": "33명", "quote": "참여 인원은 학생 33명이다."}],
+           "공유회": [{"날짜": "2026. 12. 3.", "참여 인원": "70명", "quote": "참여 인원은 70명이다."}]}
+    db = FakeDB(docs)
+    fl.collect(db, 16, docs, ["날짜", "참여 인원"], FakeClient(ans), title_of=_title, parallel=1)
+    out = fl.partial_rows(db, 16, [["10월", "매칭 데이", "52"], ["12월", "공유회", "70"]], ["월", "주요 활동", "참여 인원(명)"])
+    assert len(out) == 2 and "10월" in out[0] and "85" in out[0] and "날짜:월" in out[-1]
+    assert fl.partial_rows(db, 16, [["10월", "", "85"]], ["월", "주요 활동", "참여 인원(명)"]) == []

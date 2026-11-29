@@ -128,13 +128,16 @@
       for (var i = 0; i < 400; i++) { var s = await state(); if (!s.busy) return s; await wait(1500); }
     }
     function editDocs(w) { return Array.prototype.map.call(w.document.querySelectorAll('iframe'), function (x) { try { return x.contentDocument; } catch (e) { return null; } }).filter(Boolean); }
+    var pinOn = null;
     async function type(w, text) {
-      var c = w.auraCtrl, docs = editDocs(w);
+      var c = w.auraCtrl, docs = editDocs(w), n = 0;
       for (var ch of text) {
         var a = c.CreateAction('InsertText'), set = a.CreateSet(); set.SetItem('Text', ch); a.Execute(set);
         // 키를 뗀 것·글자 확정과 같은 신호 — 공동 편집이 「내가 고쳤다」 를 알아 바로 보낸다(없으면 입력이 끝나고 한참 뒤에야 다른 칸에 갔다, 11-30 녹화)
         docs.forEach(function (d) { d.dispatchEvent(new KeyboardEvent('keyup', {key: 'a', bubbles: true})); d.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: ch})); });
+        if (pinOn) pinOn(++n % 6 === 0);
         await wait(ch === ' ' ? 150 : 90 + Math.random() * 90);
+        if (pinOn) pinOn(false);
         if (ch === '.') await wait(700);
       }
     }
@@ -149,20 +152,39 @@
       var wins = Array.prototype.map.call(document.querySelectorAll('iframe[data-demo]'), function (x) { return x.contentWindow; });
       var views = wins.map(function (w) { var d = editDocs(w).filter(function (x) { return x.getElementById('hcwoViewScroll'); })[0]; return d ? d.getElementById('hcwoViewScroll') : null; });
       // 세 칸 모두 쓸 자리로 옮긴 뒤, 칠 칸의 커서 자리로 잰 같은 스크롤을 세 칸에 — 쓰는 줄이 화면 위쪽 1/3 쯤(아래 끝에서 치면 다른 칸에서 잘 안 보였다)
-      async function place(field, atStart, k) {
-        wins.forEach(function (w) { w.auraCtrl.MoveToField(field, true, !!atStart, false); });
-        await wait(800);
+      // 칠 칸의 커서가 화면 세로 가운데(0.45)에 오도록 세 칸 같은 스크롤 — 커서 그림이 늦게 옮겨져 한 번 잰 값이 틀릴 수 있어 두 번 잰다.
+      // 치는 동안에도 pin 이 그 자리를 지킨다: 기안기 자동 스크롤·다른 칸 반영으로 화면이 위아래로 오가던 것(11-30 시연3 김가람 1:30~)
+      var pinTop = null;
+      views.forEach(function (v) { if (v) v.addEventListener('scroll', function () { if (pinTop != null && Math.abs(v.scrollTop - pinTop) > 2) v.scrollTop = pinTop; }); });
+      function aim(k) {
         try {
-          var r = wins[k].auraHwp.caretRect();
-          if (r && views[k]) {
-            var top = Math.max(0, Math.round(views[k].scrollTop + (r.y - (r.top + (r.bottom - r.top) * 0.4)) - views[k].clientHeight * 0.18));
-            views.forEach(function (v) { if (v) v.scrollTop = top; });
-          }
-        } catch (e) {}
-        await wait(2000);
+          var r = wins[k].auraHwp.caretRect(), v = views[k];
+          if (!r || !v) return null;
+          return Math.max(0, Math.round(v.scrollTop + (r.y - (r.top + (r.bottom - r.top) * 0.45))));
+        } catch (e) { return null; }
+      }
+      function pin(k, follow) {
+        if (follow) {                                     // 줄이 늘어 커서가 가운데에서 많이 벗어났을 때만 천천히 따라간다
+          var t = aim(k);
+          if (t != null && pinTop != null && Math.abs(t - pinTop) > 60) pinTop += (t > pinTop ? 1 : -1) * Math.min(40, Math.abs(t - pinTop) - 40);
+        }
+        if (pinTop == null) return;
+        views.forEach(function (v) { if (v && Math.abs(v.scrollTop - pinTop) > 2) v.scrollTop = pinTop; });
+      }
+      async function place(field, atStart, k) {
+        pinTop = null;
+        wins.forEach(function (w) { w.auraCtrl.MoveToField(field, true, !!atStart, false); });
+        await wait(1200);
+        for (var i = 0; i < 3; i++) {
+          var t = aim(k);
+          if (t != null) { pinTop = t; pin(k, false); }
+          await wait(700);
+        }
+        await wait(1200);
       }
       function empty() { return list.filter(function (x) { return !String(cs[0].GetFieldText(x) || '').trim(); })[0]; }
       await place(target, true, 0);
+      pinOn = function (f) { pin(0, f); };
       if (say.length) await type(wins[0], say.join(' '));
       // 다른 사람도 이어서(11-30 「다른사람걸로도 몇줄 더」) — 다음 빈 절, 없으면 마지막 절 끝에 잇는다
       var more = Array.isArray(arm.more) ? arm.more.slice(0, 4) : [];
@@ -174,6 +196,7 @@
         var f2 = empty(), start = !!f2;
         if (!f2) f2 = list[list.length - 1];
         await place(f2, start, k);
+        pinOn = (function (kk) { return function (f) { pin(kk, f); }; })(k);
         await type(wins[k], (start ? '' : ' ') + lines.join(' '));
       }
     })();

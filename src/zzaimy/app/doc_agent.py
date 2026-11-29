@@ -463,6 +463,20 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                                     extra_body=getattr(client, "_extra", {}))
 
 
+def steady_draft(on_draft: Callable[[str], None]) -> Callable[[str], None]:
+    """쓰는 중인 답을 화면에 한 번만 흘린다 — 이미 보인 답은 다음 걸음이 시작돼도 지우지 않고, 새 걸음의 답이 그만큼 써진 뒤에야 바꾼다.
+    11-30 시연2: 끝맺음이 점검에 걸려 다시 쓸 때마다 걸음 시작의 빈 글로 답이 지워지고 처음부터 다시 흘러, 같은 답이 세 번 나왔다."""
+    shown = {"n": 0}
+
+    def put(text: str) -> None:
+        t = text or ""
+        if shown["n"] and len(t) < shown["n"]:
+            return
+        shown["n"] = max(shown["n"], len(t))
+        on_draft(t)
+    return put
+
+
 def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on_step: Callable[[str], None] | None = None,
         max_steps: int = MAX_STEPS, max_writes: int = MAX_WRITES, on_json: Callable[[dict], None] | None = None,
         system: str | None = None, on_act: Callable[[str, dict, str], None] | None = None,
@@ -475,6 +489,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     차례로 줄이고, 최근 KEEP_STEPS 걸음과 기록은 빼지 않는다 — 모델이 이미 한 걸음을 못 보고 되풀이하지 않게.
     system 을 주면 그 지시로 돈다({tools}·{max_writes} 자리는 같다) — 플랫폼 업무 도우미(platform_helper)가 같은 걸음 구조를 쓴다.
     on_act(도구, 인자, start|done|fail) 은 화면 표시용(작성 카드) — 실패해도 걸음에는 영향이 없다."""
+    if on_draft is not None:
+        on_draft = steady_draft(on_draft)
     reg = {t.name: t for t in tools}
     system = (system or SYSTEM).format(max_writes=max_writes, tools="\n".join(f"- {t.name}: {t.desc}" for t in tools))
     from zzaimy.app import effort, llm_budget

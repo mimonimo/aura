@@ -4212,10 +4212,10 @@ class EditTools:
                         "「" + " | ".join(f"{(head[j] if j < len(head) else '')[:10]}={c[:16]}" for j, c in enumerate(r)) + "」" for r in bad_rows
                     ) + " — 값이 맞는 열에 들어가는지 본다(빈 열을 건너뛰려면 그 열의 지금 값을 함께 넣는다)."
         if not why:
-            self._placed = (rows, new_vals)                 # 넣은 뒤 「다른 묶음 값」 경고를 붙이려고(막지 않는다 — 판단은 27B)
+            self._placed = (rows, new_vals, head)           # 넣은 뒤 「다른 묶음 값」 경고를 붙이려고(막지 않는다 — 판단은 27B)
         return why
 
-    def _misplaced(self, rows: list[list[str]], new_vals: list[str]) -> str | None:
+    def _misplaced(self, rows: list[list[str]], new_vals: list[str], head: list[str] | None = None) -> str | None:
         """이번에 넣는 수가 다른 묶음의 집계 값이면(분야 합계를 월 행에) 막는다 — fact_ledger.misplaced. 어느 값을 쓸지는 27B."""
         try:
             sid = getattr(self.hw, "sid", None)
@@ -4229,9 +4229,17 @@ class EditTools:
             except Exception:
                 pass
             hits = _fl.misplaced(self.hw.db, int(sid), [[r[0]] + [c if c in nv else "" for c in r[1:]] for r in rows if r], said)
+            part_ = ""
+            try:
+                hd_ = [str(c) for c in (head or [])]
+                ph_ = _fl.partial_rows(self.hw.db, int(sid), [[r[0]] + [c if c in nv else "" for c in r[1:]] for r in rows if r], hd_) if hd_ else []
+                if ph_:
+                    part_ = " [달 합 확인] " + "; ".join(ph_[:-1][:5]) + " — " + ph_[-1] + "."
+            except Exception:
+                part_ = ""
             if not hits:
-                return None
-            return (" [확인] 넣은 값 가운데 다른 묶음의 집계 값과 같은 수가 있다: " + "; ".join(dict.fromkeys(hits[:5]))
+                return part_ or None
+            return part_ + (" [확인] 넣은 값 가운데 다른 묶음의 집계 값과 같은 수가 있다: " + "; ".join(dict.fromkeys(hits[:5]))
                     + " — 우연히 같은 수일 수도 있다. 이 행(첫 칸 이름)의 값이 맞는지 근거와 대 보고, 틀렸으면 맞는 묶음으로 aggregate_facts 를 불러 고친다.")
         except Exception:
             return None

@@ -31,7 +31,9 @@
   }
   function openPanel() {                          // 이미 열려 있으면 그대로(단추가 여닫기라 두 번 누르면 닫힌다)
     if (panelView()) return;
-    const open = document.getElementById('chatDocumentOpen'); if (open) open.click();
+    const open = document.getElementById('chatDocumentOpen');
+    // 패널이 열려 있으면 단추가 숨는다 — 편집기가 아직 뜨는 중(panelView 없음)에 또 누르면 닫히므로 보일 때만
+    if (open && !open.hidden && open.getAttribute('aria-expanded') !== 'true') open.click();
   }
   async function glide(sec) {                       // 작업본을 맨 위에서 아래로 고르게
     let v = null;
@@ -54,6 +56,7 @@
     for (let i = 0; i < 400 && await busy(); i++) await wait(3000);   // 앞 요청이 아직 돌면(화면이 새로 열린 경우) 마칠 때까지
     let i = +arm.i || 0;
     if (arm.pendingScroll) { openPanel(); await wait(2000); await glide(arm.pendingScroll); }
+    else if (arm.i) openPanel();
     for (; i < arm.steps.length; i++) {
       const st = arm.steps[i] || {};
       if (!st.text) continue;
@@ -61,12 +64,13 @@
       localStorage.setItem(KEY, JSON.stringify(Object.assign({}, arm, {at: Date.now(), i: i + 1, pendingScroll: +st.scroll || 0, lead: 1500})));
       await typeIn(String(st.text)); await wait(700);
       form.requestSubmit();
-      await wait(5000);
-      for (let k = 0; k < 600 && await busy(); k++) await wait(2000);
+      await wait(3000);
+      // 쓰는 동안 문서 패널을 열어 둔다 — 작업본이 생기는 대로 열고, 패널(공동 편집)이 AURA 가 쓰는 칸을 저절로 따라간다.
+      // 11-30 시연2 지적: 다 끝난 뒤 문서를 훑지 말고 「입력 → 문서가 만들어지는」 흐름이 보여야 한다
+      for (let k = 0; k < 900 && await busy(); k++) { if (!panelView()) openPanel(); await wait(2000); }
       localStorage.removeItem(KEY);
-      await wait(2500);
-      openPanel();
-      await wait(2500);
+      if (!panelView()) openPanel();
+      await wait(3000);
       if (+st.scroll) await glide(+st.scroll);
       await wait(1500);
     }

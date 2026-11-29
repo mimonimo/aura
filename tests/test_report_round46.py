@@ -61,3 +61,13 @@ def test_unit_column_move_suggests_column_with_same_unit():
     assert mv["args"] == {"table": 3, "op": "set_cells", "start": [2, 2], "values": [["", "24명"]]}
     assert unit_column_move({**pos, "c": 2, "row": ["교육과정 개발", "", "24명", ""]}, "24명") is None
     assert unit_column_move(pos, "4") is None
+
+
+def test_steady_draft_does_not_clear_or_restream_shown_answer():
+    # 시연2: 끝맺음이 점검에 걸려 다시 쓸 때마다 답이 지워지고 처음부터 다시 흘렀다
+    from zzaimy.app.doc_agent import steady_draft
+    seen = []
+    put = steady_draft(seen.append)
+    put(""); put("작업본을 만들"); put("작업본을 만들었습니다.")
+    put(""); put("작업본을"); put("작업본을 만들었습니다. 다음")
+    assert seen == ["", "작업본을 만들", "작업본을 만들었습니다.", "작업본을 만들었습니다. 다음"]
