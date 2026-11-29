@@ -135,9 +135,8 @@
         var a = c.CreateAction('InsertText'), set = a.CreateSet(); set.SetItem('Text', ch); a.Execute(set);
         // 키를 뗀 것·글자 확정과 같은 신호 — 공동 편집이 「내가 고쳤다」 를 알아 바로 보낸다(없으면 입력이 끝나고 한참 뒤에야 다른 칸에 갔다, 11-30 녹화)
         docs.forEach(function (d) { d.dispatchEvent(new KeyboardEvent('keyup', {key: 'a', bubbles: true})); d.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: ch})); });
-        if (pinOn) pinOn(++n % 6 === 0);
+        if (pinOn && ++n % 6 === 0) pinOn(true);
         await wait(ch === ' ' ? 150 : 90 + Math.random() * 90);
-        if (pinOn) pinOn(false);
         if (ch === '.') await wait(700);
       }
     }
@@ -145,7 +144,10 @@
       await ready(); await wait(+(q.get('lead') || 2500));
       var s = await state();
       if (!s.loaded) { await aura(); await wait(2500); }
-      await aura(); await wait(3000);
+      await aura();
+      // AURA 가 마지막으로 쓴 뒤 aura_ttl(20초) 동안 세 칸이 「AURA 따라가기」 를 저절로 켜 AURA 의 마지막 칸으로 화면을 끈다 —
+      // 그사이 김가람이 치면 화면이 위아래로 오갔다(11-30 시연3). 표시가 꺼진 뒤 친다(녹화에서 이 기다림은 잘라 낸다)
+      await wait(23000);
       var cs = ctrls(), list = secs(cs[0]);
       var target = list.filter(function (x) { return !String(cs[0].GetFieldText(x) || '').trim(); })[0] || list[list.length - 1];
       var next = list[list.indexOf(target) + 1];
@@ -155,7 +157,6 @@
       // 칠 칸의 커서가 화면 세로 가운데(0.45)에 오도록 세 칸 같은 스크롤 — 커서 그림이 늦게 옮겨져 한 번 잰 값이 틀릴 수 있어 두 번 잰다.
       // 치는 동안에도 pin 이 그 자리를 지킨다: 기안기 자동 스크롤·다른 칸 반영으로 화면이 위아래로 오가던 것(11-30 시연3 김가람 1:30~)
       var pinTop = null;
-      views.forEach(function (v) { if (v) v.addEventListener('scroll', function () { if (pinTop != null && Math.abs(v.scrollTop - pinTop) > 2) v.scrollTop = pinTop; }); });
       function aim(k) {
         try {
           var r = wins[k].auraHwp.caretRect(), v = views[k];
