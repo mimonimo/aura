@@ -38,6 +38,30 @@ SUM_HINT = ("합계·건수·비율은 aggregate_facts 결과로 나온 값이 �
             "(묶을 항목을 아직 모으지 않았으면 collect_facts 로 그 항목을 모은 뒤 aggregate_facts).")
 
 
+def unit_column_move(pos: dict | None, value: str) -> dict | None:
+    """칸 필드에 넣은 값의 셈 단위(「24명」 의 명)가 들어간 열 머리에 없고, 같은 행의 빈 칸 열 머리 괄호에 그 단위가 있으면(「참여 인원(명)」)
+    그 열로 옮기는 set_cells 인자 — 코드가 옮기지 않는다(어느 열이 맞는지는 27B 가 본다). 49차 A 짧게(11-30): 분야별 표의 칸 필드가
+    「활동 수」 열에 있어 참여 인원 24명·183명이 활동 수 열에 들어가고 참여 인원 열은 비었다(넣은 자리는 보였으나 고치지 않았다)."""
+    if not pos or not pos.get("heads"):
+        return None
+    m = re.fullmatch(r"\s*[\d,.]+\s*(명|건|곳|회|개|원|천원|%)\s*", value or "")
+    if not m:
+        return None
+    u, heads, row, c = m.group(1), pos["heads"], pos["row"], pos["c"]
+    unit_of = lambda h: (re.search(r"[(（]\s*([^()（）]+?)\s*[)）]\s*$", h or "") or [None, ""])[1]
+    if unit_of(heads[c]) == u or u in (heads[c] or ""):
+        return None
+    to = [j for j in range(len(heads)) if j != c and unit_of(heads[j]) == u and not (row[j] or "").strip()]
+    if len(to) != 1:
+        return None
+    j = to[0]
+    lo, hi = min(c, j), max(c, j)
+    vals = [row[x] if x not in (c, j) else "" for x in range(lo, hi + 1)]
+    vals[j - lo] = value.strip()
+    return {"from": heads[c], "to": heads[j],
+            "args": {"table": pos["no"], "op": "set_cells", "start": [pos["r"] + 1, lo + 1], "values": [vals]}}
+
+
 def ratio_hint(text: str, bad: list[str], evidence: list[str]) -> str:
     """막힌 비율(42.3% 등)이 같은 줄의 근거 수 ÷ 근거에 있는 총액으로 셈한 값과 같으면, 손셈 대신 부를 aggregate_facts 인자를 알려 준다.
     48차 B 짧게(11-30): 「사업비는 총 50,750천원을 집행하여 집행률은 42.3%임」 이 막히자 집행률을 「확인 필요」 로 남겼다 — 비율은 aggregate_facts
@@ -1872,6 +1896,15 @@ class HwpTools:
                 where_txt += (" · [단위 셈 확인] " + ", ".join(f"{k.split(':', 1)[-1]} {vals_in[k]}" for k in slips_)
                               + f" 은(는) 근거의 원 단위 금액 그대로인데 열 머리가 {mu_.group(1) if mu_ else '천원'} 단위다 — 고치려면: hwp_fill "
                               + json.dumps({"values": {k.split(':', 1)[-1]: v for k, v in slips_.items()}}, ensure_ascii=False))
+            moves_ = []
+            for k in done[:12]:
+                if k.startswith("칸:"):
+                    mv_ = unit_column_move(_eo4.field_cell_pos(raw_w, k), str(vals_in.get(k, "")))
+                    if mv_:
+                        moves_.append(f"{k.split(':', 1)[-1]} 「{vals_in[k]}」 은 「{mv_['from']}」 열에 들어갔는데 단위가 같은 열은 「{mv_['to']}」 다 — "
+                                      f"옮기려면: hwp_table_edit {json.dumps(mv_['args'], ensure_ascii=False)}")
+            if moves_:
+                where_txt += " · [열 단위 확인] " + " / ".join(moves_[:6])
         except Exception:
             pass
         return (f"채웠다: {', '.join(done) or '없음'}" + where_txt + echo_txt + kept_txt + lab_txt + miss_txt

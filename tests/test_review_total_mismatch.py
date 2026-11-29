@@ -192,3 +192,19 @@ def test_work_form_blank_keeps_past_number_cells(monkeypatch):
     wc.work_form(d0, "hwpx", blank=True, report=rep)
     assert rep.get("blanked") == 1
     assert any(v.startswith("137") for v in rep.get("past_cells", {}).values())
+
+
+def test_label_clash_ignores_previous_table_cell():
+    # 49차 B 기본: 앞 칸 「학습 설계 상담 주간」 의 「상담」 을 앞서 모은 항목 「상담 건수」 로 보아 지출액을 비웠다
+    from zzaimy.app import fact_ledger as fl
+    items = ["세목", "지출액(원)", "추진 과제", "내용", "활동", "날짜", "상담 건수"]
+    doc = ("지출일자 | 추진 과제 | 세목 | 내용 | 지출액(원)\n"
+           "2026.05.12 | 성인 학습자 지원 | 운영비 | 학습 설계 상담 주간 | 2100000\n")
+    q = "2026.05.12 | 성인 학습자 지원 | 운영비 | 학습 설계 상담 주간 | 2100000"
+    kept, _ = fl.validate([{"세목": "운영비", "지출액(원)": "2100000", "내용": "학습 설계 상담 주간", "quote": q}], items, doc)
+    assert kept[0]["지출액(원)"] == "2100000" and not kept[0].get("unverified")
+
+
+def test_label_clash_still_catches_prose_label():
+    from zzaimy.app import fact_ledger as fl
+    assert fl._label_clash("수료자", "27명", fl._norm("이번 행사 참석자는 27명이었다."), ["수료자", "참석자"])

@@ -50,3 +50,14 @@ def test_ratio_hint_names_aggregate_base_for_hand_computed_rate():
     h = ratio_hint("사업비는 총 50,750천원을 집행하여 집행률은 42.3%임.", ["42.3"], ev)
     assert "base: 120000000" in h and "aggregate_facts" in h
     assert ratio_hint("참석자는 41명이다. 만족도 4.5점", ["4.5"], ev) == ""
+
+
+def test_unit_column_move_suggests_column_with_same_unit():
+    # 49차 A 짧게: 「24명」 이 「활동 수」 열에 들어가고 「참여 인원(명)」 열은 비었다
+    from zzaimy.app.webhwp_agent import unit_column_move
+    pos = {"no": 3, "r": 1, "c": 1, "heads": ["분야", "활동 수", "참여 인원(명)", "대표 성과"], "row": ["교육과정 개발", "24명", "", ""]}
+    mv = unit_column_move(pos, "24명")
+    assert mv["to"] == "참여 인원(명)"
+    assert mv["args"] == {"table": 3, "op": "set_cells", "start": [2, 2], "values": [["", "24명"]]}
+    assert unit_column_move({**pos, "c": 2, "row": ["교육과정 개발", "", "24명", ""]}, "24명") is None
+    assert unit_column_move(pos, "4") is None

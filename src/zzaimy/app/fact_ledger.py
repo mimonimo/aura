@@ -164,12 +164,22 @@ def _label_clash(item: str, value: str, body: str, items: list[str], window: int
         return False
     i, n, seen = body.find(v), 0, False
     while i >= 0 and n < 20:
-        before = body[max(0, i - window):i]
+        before = _cell_before(body, i, window)
         if any(w in before for w in own) or not any(all(w in before for w in ws) for ws in others):
             return False
         seen = True
         i, n = body.find(v, i + 1), n + 1
     return seen
+
+
+def _cell_before(body: str, i: int, window: int) -> str:
+    """값(body 의 i 자리) 바로 앞 window 글자 — 표 칸(「… | 값」)이면 그 칸 안 글만. 앞 칸은 다른 열의 자료일 수 있어 이름으로 보지 않는다
+    (맞부딪침은 지우는 쪽이라 모르면 남긴다). 49차 B 기본(11-30): 지출 표 「학습 설계 상담 주간 | 2100000」 의 「상담」 을 앞서 모은 항목
+    「상담 건수」 로 보아 운영비 2,100,000·홍보비 3,300,000 이 비워져 세목 합이 22,700→20,600·9,800→6,500 으로 모자랐다."""
+    lo = max(0, i - window)
+    cut = body.rfind("|", lo, i)
+    return body[cut + 1:i] if cut >= 0 else body[lo:i]
+
 
 def _line_with(value: str, doc_text: str) -> str:
     """값(띄어쓰기 무시)이 든 문서 줄·문장 하나(200자 안) — 없으면 빈 글."""
