@@ -31,3 +31,13 @@ def test_finish_figure_not_in_doc_is_named():
     assert len(out) == 1 and "51,600" in out[0], out
     assert unbacked_figures("강사료 11,400천원을 넣었습니다.", rv) == []
     assert unbacked_figures("총 사업비 120,000천원은 확인 필요로 두었습니다. 표를 채웠습니다.", rv) == []
+
+
+def test_missing_past_line_even_when_section_has_other_text():
+    """46·47차 B 한번에: 예산 절에 구성비 설명 글이 있어 집행률 줄 빠짐을 못 짚었다."""
+    past = [["Ⅴ. 사업비 집행 현황", "사업비는 총 67,150천원을 집행하여 집행률은 70.7%이다."]]
+    sec = {"Ⅴ. 사업비 집행 현황": ["운영비가 44.0%로 가장 큰 비중을 차지함.", "집행률을 높이기 위해 분기별 집행 계획을 세움."]}
+    out = d.missing_past_lines(sec, past)
+    assert out and "집행률" in out[0], out
+    sec2 = {"Ⅴ. 사업비 집행 현황": ["총 51,600천원을 집행하여 집행률은 총 사업비 120,000천원 대비 43.0%임."]}
+    assert d.missing_past_lines(sec2, past) == []

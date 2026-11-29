@@ -378,10 +378,12 @@ def missing_past_lines(sec_paras: dict[str, list[str]], past, doc_text: str = ""
         except (TypeError, IndexError):
             continue
         hk = _hk(head) if head else ""
-        if not hk or hk not in blocks or blocks[hk]:
+        # 46·47차 B 한번에: 그 절에 구성비 설명 글이 있어 「제목 아래 글이 비었을 때만」 조건에 걸려 집행률 줄 빠짐을 못 짚었다 —
+        # 제목이 올해 문서에 있으면 글 유무와 상관없이, 이름 뒤 40자 안에 수가 없을 때만 알린다(지난 판 40개로 대 봄: 걸린 판은 모두 그 값이 없었다)
+        if not hk or hk not in blocks:
             continue
         labs = _num_labels(line)
-        gone = [w for w in labs if not re.search(re.escape(w) + r"[^\d]{0,12}\d", now)]
+        gone = [w for w in labs if not re.search(re.escape(w) + r".{0,40}?\d", now)]
         if labs and gone:
             out.append(f"「{head or '머리'}」 아래 지난 문서에 있던 줄의 {'·'.join('「' + w + '」' for w in gone[:3])} 값이 올해 문서에 없다: "
                        f"「{re.sub(r'[0-9][0-9,.]*', '○', line)[:80]}」 — 올해도 필요한 값이면 올해 값(aggregate_facts 결과·담당자 값)으로 "
