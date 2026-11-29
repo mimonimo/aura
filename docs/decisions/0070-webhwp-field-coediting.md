@@ -543,3 +543,8 @@ B 화면은 A 문단을 받아 그려 둔 채 옛 판 바탕으로 보내므로,
 규칙이라 B 의 옛 사본이 A 가 막 친 글을 덮었다. 이제 겹친 덩이가 남이 문단 임대로 쥔 문단에 닿고, 보낸 쪽의 그 문단 글이 본 판 뒤로 칸에 나왔던
 글(받아 둔 옛 글)이면 쥔 사람 글을 남기고 겹침으로 치지 않는다. 새로 친 글이면 예전처럼 나중 것 + 충돌 사본. 시험: test_webhwp_coedit_paras
 stale_copy_of_other_held_paragraph_does_not_overwrite.
+두 번째 녹화에서도 A 글이 사라졌다. 판 기록을 따라가 보니 B 가 보낸 글의 가) (A 문단의 옛 사본)와 나) (B 의 새 글)가 이웃해 있어
+맞추기(SequenceMatcher)가 두 문단을 한 덩이로 묶었고, 덩이 안에 새 글(나))이 있어 「옛 글」 판정이 빠졌다. 이제 문단 수가 그대로인 덩이(넣기·지우기
+없음)는 문단마다 따로 합친다 — 한쪽만 고친 문단은 그쪽 글, 남이 쥔 문단의 받아 둔 옛 글은 쥔 사람 글, 정말 둘 다 고친 문단만 겹침. 화면 쪽
+merge3(webhwp-collab.js)도 같은 규칙. 시험: merge3_adjacent_paragraphs_in_one_hunk_merge_per_paragraph.
+

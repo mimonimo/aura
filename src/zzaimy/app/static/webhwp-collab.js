@@ -92,6 +92,15 @@
       else if (!hasM) res = res.concat(t);
       else if (m.join('\n') === t.join('\n')) res = res.concat(m);
       else if (g.lo === g.hi) res = res.concat(t, m);
+      else if (m.length === t.length && m.length === g.hi - g.lo) {
+        // 문단 수가 그대로인 덩이는 문단마다 — 이웃 문단을 각자 고친 것을 통째 겹침으로 보지 않는다(서버 webhwp_paras.merge3 와 같은 규칙, 11-29)
+        for (var k = 0; k < m.length; k++) {
+          var bk = B[g.lo + k];
+          if (m[k] === bk || m[k] === t[k]) res.push(t[k]);
+          else if (t[k] === bk) res.push(m[k]);
+          else { clash.push(res.length); res.push(m[k]); }
+        }
+      }
       else { clash.push(res.length); res = res.concat(m); }
       pos = g.hi;
     });

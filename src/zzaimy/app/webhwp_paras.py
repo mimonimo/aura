@@ -107,6 +107,20 @@ def merge3(base: str, mine: str, theirs: str, held: set[int] | None = None, seen
             res += m
         elif lo == hi:                                  # 같은 자리에 둘 다 새 문단 — 둘 다 남긴다
             res += t + m
+        elif len(m) == len(t) == hi - lo:
+            # 문단 수가 그대로인 덩이(넣기·지우기 없음)는 문단마다 따로 합친다 — 이웃한 두 문단을 각자 고치면 맞추기가 한 덩이로 묶어,
+            # 남 문단의 옛 사본 + 내 새 문단이 통째로 「겹침」 이 되어 쥔 사람의 새 글을 덮었다(11-29 시연③ 두 번째 녹화)
+            for k in range(hi - lo):
+                bk, mk, tk = B[lo + k], m[k], t[k]
+                if mk == bk or mk == tk:
+                    res.append(tk)
+                elif tk == bk:
+                    res.append(mk)
+                elif held and seen is not None and (t0 + k) in held and mk in seen:
+                    res.append(tk)                      # 남이 쥔 문단의 받아 둔 옛 글
+                else:
+                    clash.append(len(res))
+                    res.append(mk)
         else:
             clash.append(len(res))
             res += m

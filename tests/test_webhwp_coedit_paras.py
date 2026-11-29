@@ -243,3 +243,15 @@ def test_stale_copy_of_other_held_paragraph_does_not_overwrite(tmp_path, monkeyp
     assert wp.merge3("a\nb", "a\nB1", "a\nB2", {1}, {"a", "b", "B1", "B2"}) == ("a\nB2", [])     # 받아 둔 옛 글 — 쥔 사람 글
     assert wp.merge3("a\nb", "a\nX", "a\nB2", {1}, {"a", "b", "B2"}) == ("a\nX", [1])            # 새로 친 글 — 예전처럼 나중 것
     assert wp.merge3("a\nb", "a\nB1", "a\nB2") == ("a\nB1", [1])
+
+
+def test_merge3_adjacent_paragraphs_in_one_hunk_merge_per_paragraph():
+    # 보낸 글: 0 문단은 남(쥔 사람)의 옛 사본, 1 문단은 내 새 글 — 맞추기가 0~1 을 한 덩이로 묶어도 문단마다 합친다
+    base = "가) 처음\n나) 둘째\n다) 셋째"
+    mine = "가) 처음 특히\n나) 둘째 분기별\n다) 셋째"            # 가) 는 받아 둔 옛 글
+    theirs = "가) 처음 특히 성인 학습자\n나) 둘째\n다) 셋째"     # 가) 를 쥔 사람이 더 쳤다
+    out, clash = wp.merge3(base, mine, theirs, {0}, {"가) 처음", "가) 처음 특히", "나) 둘째", "다) 셋째"})
+    assert out == "가) 처음 특히 성인 학습자\n나) 둘째 분기별\n다) 셋째" and clash == []
+    # 쥔 사람 정보가 없어도 한쪽만 고친 문단은 그쪽 글 — 겹침은 정말 둘 다 고친 문단만
+    out2, clash2 = wp.merge3(base, "가) 처음\n나) 둘째 B\n다) 셋째", "가) 처음 A\n나) 둘째\n다) 셋째")
+    assert out2 == "가) 처음 A\n나) 둘째 B\n다) 셋째" and clash2 == []
