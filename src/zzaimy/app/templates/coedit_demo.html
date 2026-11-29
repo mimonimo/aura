@@ -105,6 +105,45 @@
     });
     draw();
   })();
+  // 녹화용 자동 진행(?play=1&say=문장|문장, 11-30) — 「양식 만들기」(빈 문서일 때) → 「이어 쓰기」 → 세 칸이 AURA 다음 빈 절을 화면 가운데쯤 보게 맞춘 뒤
+  // 첫 칸(김가람)이 그 절에 한 글자씩 친다(기안기 InsertText — 키 입력과 같은 길로 공동 편집이 받아 다른 두 칸에 나타남). 사람이 누르지 않고 끝까지 가서
+  // 브라우저 자동 조작 표시 없이 화면 녹화만 하면 된다. 주소에 play 가 없으면 아무것도 하지 않는다
+  (function () {
+    var q = new URLSearchParams(location.search);
+    if (!q.get('play')) return;
+    var f = document.querySelector('[data-aura-form]');
+    if (!f) return;
+    var id = f.querySelector('[name=id]').value;
+    var say = (q.get('say') || '').split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function state() { return fetch('/dev/coedit-demo/state?id=' + encodeURIComponent(id), {credentials: 'same-origin'}).then(function (r) { return r.json(); }); }
+    function ctrls() { return Array.prototype.map.call(document.querySelectorAll('iframe[data-demo]'), function (x) { try { return x.contentWindow.auraCtrl || null; } catch (e) { return null; } }); }
+    function secs(c) { return String(c.GetFieldList(0, 0) || '').split(String.fromCharCode(2)).filter(function (x) { return /^절:/.test(x); }); }
+    async function ready() { for (var i = 0; i < 180; i++) { var c = ctrls(); if (c.length && c.every(function (x) { return x && x.Run; })) return; await wait(1000); } }
+    async function aura() {
+      f.requestSubmit(); await wait(5000);
+      for (var i = 0; i < 400; i++) { var s = await state(); if (!s.busy) return s; await wait(1500); }
+    }
+    async function type(c, text) {
+      for (var ch of text) {
+        var a = c.CreateAction('InsertText'), set = a.CreateSet(); set.SetItem('Text', ch); a.Execute(set);
+        await wait(ch === ' ' ? 150 : 90 + Math.random() * 90);
+        if (ch === '.') await wait(700);
+      }
+    }
+    (async function () {
+      await ready(); await wait(+(q.get('lead') || 2500));
+      var s = await state();
+      if (!s.loaded) { await aura(); await wait(2500); }
+      await aura(); await wait(3000);
+      var cs = ctrls(), list = secs(cs[0]);
+      var target = list.filter(function (x) { return !String(cs[0].GetFieldText(x) || '').trim(); })[0] || list[list.length - 1];
+      var next = list[list.indexOf(target) + 1];
+      cs.forEach(function (c) { if (next) c.MoveToField(next, true, false, false); c.MoveToField(target, true, true, false); });   // 다음 절 끝으로 갔다가 돌아와 쓸 절이 가운데쯤
+      await wait(2500);
+      if (say.length) await type(cs[0], say.join(' '));
+    })();
+  })();
   // 「새 빈 문서」 — 쓴 글이 지워지므로 한 번 더 묻는다(그 자리에서, 4초 안에 다시 누르면)
   (function () {
     var f = document.querySelector('[data-reset-form]');
