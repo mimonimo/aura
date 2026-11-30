@@ -152,3 +152,32 @@ def test_search_project_puts_the_document_the_query_names_first(monkeypatch):
     assert mats.search_project("메모 Ⅰ 2.3. 특성화 목표 단계별 추진 로드맵")[0]["doc_id"] == 3
     assert [h["doc_id"] for h in mats.search_project("표지 신청서")] == [5]          # 자료·메모 동점 — 고르지 않는다
     assert [h["doc_id"] for h in mats.search_project("평가 기준")] == [5]
+
+
+def test_form_kind_material_named_by_title_and_figure_text_inlined(monkeypatch):
+    # 이름의 「신청서」로 양식 갈래가 된 자료 엑셀도 제목으로 짚으면 찾고, 메모의 [그림 image_001.png] 자리에는
+    # 따로 올린 그 그림의 글을 붙인다(12-01 특성화 15차: 표지·신청서, 사업계획 요약본)
+    from zzaimy.app import grant_search
+
+    docs = {1: ("자료_표지 표지·신청서.xlsx", "form"), 2: ("메모_표지 사업계획 요약본.docx", "plan"), 3: ("image_001.png", None),
+            4: ("공고문.hwpx", "notice")}
+    chunks = {1: "표1 권역 | 대구·경북", 2: "[그림 image\\_001.png]\n대학 주요 현황", 3: "사업추진목표 채용직결형 인재 1,200명", 4: "공고 본문"}
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return [{"id": k, "filename": v[0], "status": "reviewed", "kind": v[1]} for k, v in docs.items()]
+
+        def get_document(self, did):
+            return {"id": did, "filename": docs[did][0], "status": "reviewed", "kind": docs[did][1]}
+
+        def list_doc_chunks(self, did):
+            return [{"id": did * 10, "kind": "text", "content": chunks[did]}]
+
+    monkeypatch.setattr(grant_search, "search", lambda *a, **k: {"hits": [], "steps": []})
+    nouns = lambda t: frozenset(w for w in t.replace("_", " ").replace("·", " ").replace(".", " ").split() if len(w) >= 2)
+    mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], nouns, [])
+    assert 1 not in {int(d["id"]) for d in mats.past_docs()}
+    assert mats.search_project("표지 신청서 자료")[0]["doc_id"] == 1
+    memo = mats.search_project("메모 표지 사업계획 요약본")[0]
+    assert memo["doc_id"] == 2 and "채용직결형 인재 1,200명" in memo["text"]
+    assert mats.with_figures("글만 있다") == "글만 있다"

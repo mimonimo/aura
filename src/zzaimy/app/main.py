@@ -3274,6 +3274,8 @@ def create_app(
                     pos = {cid: k for k, cid in enumerate(ids)}
                     start = min((pos[c] for c in fd["chunks"] if c in pos), default=0)
             text, end, nxt = doc_agent.read_window(texts, start, line)
+            if fd["src"] == "project":                          # 그림 자리([그림 image_001.png])에 따로 올린 그 그림의 글을 붙인다
+                text = mats().with_figures(text)
             head = f"《{fd['title']}》 (문서 {did}) — 조각 {start + 1}~{end + 1} / 전체 {len(texts)}" + (f", {line + 1}째 줄부터" if line else "")
             tail = (f"뒤에 더 있음 · 다음 위치: read_found {{document: {did}, from: {nxt[0] + 1}" + (f", line: {nxt[1] + 1}" if nxt[1] else "") + "}"
                     if nxt else "문서 끝")

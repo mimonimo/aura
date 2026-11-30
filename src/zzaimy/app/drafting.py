@@ -199,7 +199,9 @@ class Materials:
                 more = set()
         return self._form_base | more
 
-    def past_docs(self) -> list[dict]:
+    def past_docs(self, forms: bool = False) -> list[dict]:
+        """근거로 쓸 프로젝트 문서 — 양식 원본은 빼고, 갈래가 양식(form)인 문서도 뺀다. forms=True 면 갈래가 양식인 문서도 넣는다
+        (담당자가 제목으로 짚은 자료 — 「자료_표지 표지·신청서」 엑셀이 이름의 「신청서」로 양식 갈래가 되어 근거에서 빠졌다, 12-01 15차)."""
         if not self.project:
             return []
         docs = self.db.list_documents(self.project["sector"], project_id=int(self.project["id"]))
@@ -208,7 +210,7 @@ class Materials:
         docs = resolve_linked(self.db, docs)
         return [d for d in docs if d.get("status") == "reviewed" and int(d["id"]) not in self.form_source_ids
                 and (self.visible is None or self.visible(d))
-                and d.get("kind") != "form"]
+                and (forms or d.get("kind") != "form")]
 
     # ---- 도구 — Writer 가 정한 검색어로 찾는다(context_plan). 열람 범위(scope)는 그대로 ----
     def _hit(self, h: dict, note: str = "") -> dict:
@@ -235,7 +237,7 @@ class Materials:
         # 색인만 보던 때는 공고·기본계획을 올린 프로젝트에서도 「찾지 못함」이 나와 에이전트가 「공고가 없다」고 되물었다(11-09)
         # 검색어가 올린 문서의 제목을 짚으면(「메모_표지 표지·신청서」 메모) 그 문서 조각을 앞에 — 본문 색인은 제목을 보지 않아
         # 짧은 자료 표·메모가 다른 문서 조각에 밀려 「찾지 못함」으로 되풀이 찾다 멈췄다(12-01 특성화 15차, 20 요청 중 5번)
-        named = self._title_hits(query, ids, max(1, k // 2))
+        named = self._title_hits(query, {int(d["id"]) for d in self.past_docs(forms=True)}, max(1, k // 2))
         seen = {h["chunk_id"] for h in named}
         out = (named + [h for h in self._search_docs(query, ids, k) if h["chunk_id"] not in seen])[:k]
         self._sink(out, "프로젝트 문서")
@@ -276,9 +278,40 @@ class Materials:
             text = grant_search._text(c)
             if len(re.sub(r"\s+", "", text)) < 4:
                 continue
-            out.append(self._hit({**c, "content": text, "doc_id": d, "chunk_id": c.get("id"), "filename": fname}))
+            out.append(self._hit({**c, "content": self.with_figures(text), "doc_id": d, "chunk_id": c.get("id"), "filename": fname}))
             if len(out) >= k:
                 break
+        return out
+
+    _FIG = re.compile(r"\[그림\s+([^\]\n]{1,80}?)\]")
+
+    def with_figures(self, text: str, limit: int = 1200) -> str:
+        """글 속 [그림 image_001.png] 자리 뒤에 그 그림 파일(이 프로젝트에 따로 올려 글을 읽은 문서)의 글을 붙인다 —
+        메모 내용이 그림에만 있으면 자리 표시만 읽혀 「메모 항목을 확보하지 못함」으로 멈췄다(12-01 15차 사업계획 요약본)."""
+        refs = self._FIG.findall(text or "")
+        if not refs:
+            return text
+        from zzaimy.app import grant_search, storage
+        if not hasattr(self, "_fig_docs"):
+            self._fig_docs = {}
+            for d in self.past_docs(forms=True):
+                for name in (storage.title_of(d.get("filename") or ""), str(d.get("uploaded_as") or "")):
+                    key = storage.match_key(re.sub(r"\.(png|jpe?g|gif|bmp|tiff?|webp)$", "", storage.title_of(name), flags=re.I))
+                    if key:
+                        self._fig_docs.setdefault(key, int(d["id"]))
+        out, used = text, 0
+        for ref in dict.fromkeys(refs):
+            key = storage.match_key(re.sub(r"\.(png|jpe?g|gif|bmp|tiff?|webp)$", "", ref.replace("\\", "").strip(), flags=re.I))
+            did = self._fig_docs.get(key)
+            if did is None or used >= limit:
+                continue
+            body = "\n".join(grant_search._text(c) for c in self._chunks_of(did) if c.get("kind") in grant_search.TEXT_KINDS).strip()
+            if not body:
+                continue
+            body = body[:limit - used]
+            used += len(body)
+            mark = next(m for m in self._FIG.finditer(out) if m.group(1) == ref)
+            out = out[:mark.end()] + f"\n(그림 {ref.replace(chr(92), '')} 의 글)\n{body}\n" + out[mark.end():]
         return out
 
     def search_criteria(self, query: str, k: int = 3) -> list[dict]:
