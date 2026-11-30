@@ -141,7 +141,8 @@ def _targets(sources: list[dict]) -> list[tuple[str, str, int]]:
     return sorted(((k, h, d) for k, (h, d) in seen.items()), key=lambda kv: -len(kv[0]))
 
 
-_ART_AFTER = r"(》?[\s,]*)(제\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*제\s*\d+\s*항)?)"
+# 조 뒤 항(「제6항」·「⑥」)과 호(「제3호」)까지 한 링크로 — 원문 패널이 그 항·호만 칠한다(11-30 시연①: 제6항까지만 걸려 ⑥항 일곱 호가 다 칠해졌다)
+_ART_AFTER = r"(》?[\s,]*)(제\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*제\s*\d+\s*항|\s*[\u2460-\u2473])?(?:\s*제\s*\d+\s*호)?)"
 
 
 def linkify(html: str, sources: list[dict]) -> str:
