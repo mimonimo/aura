@@ -122,3 +122,33 @@ def test_search_project_falls_back_to_the_project_documents_own_chunks(monkeypat
     mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], nouns, [])
     out = mats.search_project("평가 항목")
     assert out and out[0]["doc_id"] == 7 and "평가 항목" in out[0]["text"]
+
+
+def test_search_project_puts_the_document_the_query_names_first(monkeypatch):
+    # 「메모_표지 표지·신청서」처럼 올린 문서 제목을 짚은 검색은 그 문서 조각을 먼저 — 본문 색인이 짧은 자료 표를 놓쳐
+    # 찾기만 되풀이하다 멈췄다(12-01 특성화 15차). 번호가 다른 같은 꼴 문서(2.3 과 2.3.2)·동점은 고르지 않는다
+    from zzaimy.app import grant_search
+
+    docs = {1: "자료_표지 표지·신청서.xlsx", 2: "메모_표지 표지·신청서.docx", 3: "메모_Ⅰ 2.3. 특성화 목표 달성을 위한 단계별 추진 로드맵.docx",
+            4: "메모_Ⅲ 2.3.2. 성과 공유·확산 계획.docx", 5: "공고문.hwpx"}
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return [{"id": k, "filename": v, "status": "reviewed", "kind": "material"} for k, v in docs.items()]
+
+        def get_document(self, did):
+            return {"id": did, "filename": docs[did], "status": "reviewed"}
+
+        def list_doc_chunks(self, did):
+            return [{"id": did * 10, "kind": "text", "content": f"문서{did} 첫 조각"}]
+
+    other = {"doc_id": 5, "chunk_id": 50, "id": 50, "filename": "공고문.hwpx",
+             "content": "공고 본문은 신청 자격과 제출 서류, 평가 기준을 차례로 적는다. " * 3}
+    monkeypatch.setattr(grant_search, "search", lambda *a, **k: {"hits": [other], "steps": []})
+    nouns = lambda t: frozenset(w for w in t.replace("_", " ").replace("·", " ").replace(".", " ").split() if len(w) >= 2)
+    mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], nouns, [])
+    assert [h["doc_id"] for h in mats.search_project("표지 신청서 자료")] == [1, 5]
+    assert mats.search_project("메모 표지 신청서")[0]["doc_id"] == 2
+    assert mats.search_project("메모 Ⅰ 2.3. 특성화 목표 단계별 추진 로드맵")[0]["doc_id"] == 3
+    assert [h["doc_id"] for h in mats.search_project("표지 신청서")] == [5]          # 자료·메모 동점 — 고르지 않는다
+    assert [h["doc_id"] for h in mats.search_project("평가 기준")] == [5]

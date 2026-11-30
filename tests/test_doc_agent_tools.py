@@ -671,6 +671,30 @@ def test_read_document_without_image_pages_continues_not_final(agent_app, tmp_pa
     assert not any("판독 모델이 꺼져" in m or "판독할 그림 쪽이 없" in m for m in msgs)
 
 
+def test_read_document_lets_read_found_continue_that_document(agent_app, tmp_path, monkeypatch):
+    """이름으로 짚어 앞부분을 본 프로젝트 문서는 search 결과에 없었어도 read_found 로 이어 읽는다 — 막으면 같은 판독만 되풀이하다
+    멈췄다(12-01 특성화 15차 표지·신청서)."""
+    app, client = agent_app
+    db = app.state.db
+    pid = db.create_project("grant", "특성화 계획서", owner="zzaimy")
+    did = db.add_document(filename="자료_표지 표지·신청서.xlsx", stored_path=str(tmp_path / "x.xlsx"), doc_type="grant",
+                          sector="grant", project_id=pid)
+    db.update_document(did, status="reviewed")
+    db.append_doc_chunks(did, [{"content": "표1 권역 | 대구·경북 | 특성화분야", "bbox": "text"},
+                               {"content": "표2 사업추진목표 | 채용직결형 인재 양성", "bbox": "text"}])
+    monkeypatch.setattr(FakeProcessor, "read_image_pages",
+                        lambda self, db_, doc_id, **k: {"read": 0, "pages": [], "reason": "판독할 그림 쪽이 없습니다"}, raising=False)
+    sid = db.create_chat_session("문서 대화", project_id=pid, owner="zzaimy")
+    _use_agent(monkeypatch, [_step("read_document", document="자료_표지 표지·신청서"),
+                             _step("read_found", document=str(did), **{"from": 2}),
+                             _step("finish", message="표2를 읽었습니다.")])
+    client.post("/chat/send", data={"question": "자료_표지 표지·신청서 엑셀 표2를 읽어 줘", "session_id": str(sid)},
+                follow_redirects=False)
+    obs = [s_["observation"] for s_ in _episodes(tmp_path)[-1]["steps"][:2]]
+    assert f"read_found {{document: {did}" in obs[0]
+    assert "결과에 없" not in obs[1] and "채용직결형" in obs[1]
+
+
 def test_review_flags_words_mixed_into_unit_column():
     from zzaimy.app.doc_review import mixed_unit_cells
     rows = [["월", "주요 활동", "참여 인원(명)"], ["3월", "워크숍", "학생 24"], ["5월", "출장", "담당 교원 2"], ["6월", "세미나", "61"]]

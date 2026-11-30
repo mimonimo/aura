@@ -233,8 +233,52 @@ class Materials:
             return []
         # 사업 문서 색인에 없는 프로젝트 문서(공고·기본계획 같은 기준 문서)도 있다 — 색인에서 못 찾으면 그 문서 조각에서 찾는다(_search_docs).
         # 색인만 보던 때는 공고·기본계획을 올린 프로젝트에서도 「찾지 못함」이 나와 에이전트가 「공고가 없다」고 되물었다(11-09)
-        out = self._search_docs(query, ids, k)
+        # 검색어가 올린 문서의 제목을 짚으면(「메모_표지 표지·신청서」 메모) 그 문서 조각을 앞에 — 본문 색인은 제목을 보지 않아
+        # 짧은 자료 표·메모가 다른 문서 조각에 밀려 「찾지 못함」으로 되풀이 찾다 멈췄다(12-01 특성화 15차, 20 요청 중 5번)
+        named = self._title_hits(query, ids, max(1, k // 2))
+        seen = {h["chunk_id"] for h in named}
+        out = (named + [h for h in self._search_docs(query, ids, k) if h["chunk_id"] not in seen])[:k]
         self._sink(out, "프로젝트 문서")
+        return out
+
+    def _title_hits(self, query: str, ids: set[int], k: int) -> list[dict]:
+        """제목이 검색어와 가장 잘 맞는 프로젝트 문서의 앞 조각들 — 제목 낱말 절반 넘게·두 개 이상이 검색어에 있고,
+        검색어와 제목 둘 다 절 번호(2.3 같은)가 있으면 번호가 겹치는 문서만. 가장 잘 맞는 문서 하나(동점이면 본문 검색에 맡긴다)."""
+        from zzaimy.app import grant_search, storage
+        qkey = storage.match_key(query)
+        if len(qkey) < 4:
+            return []
+        qnums = set(re.findall(r"\d+(?:\.\d+)+", query))
+        best: list[tuple[float, int, int]] = []
+        for d in ids:
+            title = storage.title_of((self.db.get_document(d) or {}).get("filename") or "")
+            twords = {w for w in (self.extract_nouns(title) or ()) if len(w) >= 2}
+            if len(twords) < 2:
+                continue
+            tnums = set(re.findall(r"\d+(?:\.\d+)+", title))
+            if qnums and tnums and not (qnums & tnums):
+                continue
+            hit = sum(1 for w in twords if storage.match_key(w) in qkey)
+            if hit < 2 or hit * 2 <= len(twords):
+                continue
+            best.append((hit / len(twords), hit, d))
+        if not best:
+            return []
+        best.sort(reverse=True)
+        if len(best) > 1 and best[1][:2] == best[0][:2]:
+            return []
+        d = best[0][2]
+        fname = (self.db.get_document(d) or {}).get("filename") or ""
+        out = []
+        for c in self._chunks_of(d):
+            if c.get("kind") not in grant_search.TEXT_KINDS:
+                continue
+            text = grant_search._text(c)
+            if len(re.sub(r"\s+", "", text)) < 4:
+                continue
+            out.append(self._hit({**c, "content": text, "doc_id": d, "chunk_id": c.get("id"), "filename": fname}))
+            if len(out) >= k:
+                break
         return out
 
     def search_criteria(self, query: str, k: int = 3) -> list[dict]:

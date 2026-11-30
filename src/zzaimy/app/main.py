@@ -3516,6 +3516,12 @@ def create_app(
             # 「올린 공고와 기본계획을 근거로」 같은 요청에서 제목을 그대로 적지 않았다고 막으면 근거를 못 읽고 찾기만 되풀이했다(11-09).
             # 작업본을 여는 t_open 은 쓰기로 이어져 그대로 짚은 문서만
             ok, text, outline = _read_named_document_result(session_id, doc)
+            if outline and _viewer_sees(session_id, doc):
+                # 이름으로 짚어 앞부분을 본 프로젝트 문서는 read_found 로 이어 읽게 — 검색 결과에 안 나왔다고 막으면 앞부분만 보고
+                # 같은 판독을 되풀이하다 멈췄다(12-01 특성화 15차 표지·신청서). 고르는 후보가 이 프로젝트에 올린 문서뿐이다
+                did_ = int(doc["id"])
+                found_docs.setdefault(did_, {"title": storage.title_of(doc.get("filename") or ""), "chunks": [], "src": "project"})
+                text += f" 이어 읽기: read_found {{document: {did_}, from: 1}}"
             if not ok:
                 # 판독하지 못했다는 안내는 요청을 끝내는 답이 아니다 — 관찰로 돌려주고 다음 걸음(읽기·양식 열기·알리기)을 고르게 한다(11-10 대화 172)
                 raise doc_agent.Retry(text, outline)
