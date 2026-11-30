@@ -284,7 +284,7 @@
  panel.querySelector('[data-unlink]').onclick=()=>{const d=dialog('문서 연결 해제');d.querySelector('[role=status]').textContent='원본 문서와 대화는 유지됩니다. 이 대화에서 문서 연결을 해제할까요?';d.querySelector('[data-submit]').textContent='연결 해제';d.querySelector('form').onsubmit=async e=>{e.preventDefault();d.querySelector('[data-submit]').disabled=true;try{await api('/api/chat-documents/'+sid,{method:'DELETE'});visibility(false);panel.remove();panel=null;linked=null;currentDoc=null;opener.hidden=false;opener.removeAttribute('aria-controls');d.close();}catch(error){d.querySelector('[role=status]').textContent=error.message;d.querySelector('[data-submit]').disabled=false;}};};if(prevPanel&&prevPanel.isConnected)prevPanel.replaceWith(panel);else main.prepend(panel);visibility(true);watchLoad(panel);initEditorSwitch();}
  // 처음 열 때 깜빡임 — 옛 패널(문서 목록)을 먼저 지우고 새 패널을 만들어 패널 자리가 잠깐 사라졌다가, 편집기가 뜨기 전 빈 흰 칸이 보였다(11-30 시연2).
  // 새 패널을 다 만든 뒤 옛 패널과 맞바꾸고(위), 편집기 화면이 다 올 때까지 「문서 여는 중」 을 덮어 둔다
- function watchLoad(p){const f=p.querySelector('iframe'),l=p.querySelector('[data-loading]');if(!f||!l)return;const h=p.querySelector('header');l.style.top=(h?h.offsetHeight:56)+'px';let t=0;const done=()=>{clearInterval(t);l.remove();};f.addEventListener('load',()=>{if(f.getAttribute('src'))setTimeout(done,400);});t=setInterval(()=>{if(!p.isConnected||f.hidden||p.hidden)done();},500);setTimeout(done,30000);}
+ function watchLoad(p){const f=p.querySelector('iframe'),l=p.querySelector('[data-loading]');if(!f||!l)return;const h=p.querySelector('header');l.style.top=(h&&!h.hidden?h.offsetHeight:0)+'px';let t=0;const done=()=>{clearInterval(t);l.remove();};f.addEventListener('load',()=>{if(f.getAttribute('src'))setTimeout(done,400);});t=setInterval(()=>{if(!p.isConnected||f.hidden||p.hidden)done();},500);setTimeout(done,30000);}
  // 문서 창 편집기 고르기 — 구글 문서(작업본) 또는 한글 기안기(작업본을 원본 서식 hwpx 에 채운 한글 완성본, 부서 한글 문서함).
  // 고른 것은 계정 설정(editor)으로 남아 다음에도 그쪽으로 열고, 에이전트의 「한글로 내보내기」 도 그 자리로 간다
  async function initEditorSwitch(){
@@ -682,17 +682,18 @@
  function showHwp(file){
    hwpFile=file;
    if(panel&&panel.classList.contains('chat-doc-hwp-panel')&&panel.dataset.fid===String(file.id)){visibility(true);return;}
-   if(panel)clearPanel();
+   const prevPanel=panel;   // 옛 패널(문서 목록)은 새 패널을 다 만든 뒤 맞바꾼다 — 먼저 지우면 패널 자리가 잠깐 비어 깜빡였다(11-30)
+   if(prevPanel){main.classList.remove('chat-doc-full');docCursorOff();finishClose();cancelFormatTransition?.();fitObserver?.disconnect();fitObserver=null;panel=null;}
    panel=document.createElement('section');panel.className='chat-doc-editor chat-doc-hwp-panel';panel.dataset.fid=String(file.id);
    panel.setAttribute('aria-label','한글 기안기 작업본');
    // 제목·저장 상태·새 창·내려받기는 기안기 화면 머리줄(embed)에 있다 — 바깥 머리줄은 목록으로 돌아가기·닫기만(제목이 두 번 서지 않게)
    // 목록·닫기는 기안기 화면 머리줄 안에(postMessage) — 바깥 머리줄 없이 한 줄
-   panel.innerHTML='<header class="hwp-panel-head" hidden><button type="button" data-list></button><a hidden></a><button type="button" data-hide></button></header><iframe title="한글 기안기"></iframe>';
+   panel.innerHTML='<header class="hwp-panel-head" hidden><button type="button" data-list></button><a hidden></a><button type="button" data-hide></button></header><div class="chat-doc-loading" data-loading><span class="chat-progress-dot"></span>문서 여는 중</div><iframe title="한글 기안기"></iframe>';
    panel.querySelector('[data-list]').onclick=showFiles;
    panel.querySelector('a').href=file.url;
    panel.querySelector('iframe').src=file.url+'&embed=1';
    panel.querySelector('[data-hide]').onclick=()=>{visibility(false);opener.focus();};
-   main.prepend(panel);visibility(true);
+   if(prevPanel&&prevPanel.isConnected)prevPanel.replaceWith(panel);else main.prepend(panel);visibility(true);watchLoad(panel);
  }
  // 전체 보기 — 문서 칸을 대화 칸 자리까지 넓힌다(다시 누르거나 Esc 로 나란히 보기). 한글 기안기·구글 문서 같이 쓴다
  function toggleFull(on){
