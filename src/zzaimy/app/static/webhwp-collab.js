@@ -1336,9 +1336,17 @@
     if (eng.setPassive) eng.setPassive(function () { return !!following; });   // 따라가는 화면은 보기만 — 남의 글 넣은 뒤 내 커서를 되돌리지 않는다
     function personOf(u) { var l = eng.people(); for (var i = 0; i < l.length; i++) if (l[i].user === u) return l[i]; return null; }
     function followName(u) { return u === 'AURA' ? auraLabel() : eng.nameOf(u); }
+    var auraStick = {f: '', at: 0};
     function followField() {
       if (!following) return '';
-      if (following === 'AURA') return auraState.field && eng.hasField(auraState.field) ? auraState.field : '';
+      if (following === 'AURA') {
+        // AURA 가 두 절을 함께 쓰면(서브 에이전트 동시 작성) 「쓰는 칸」 이 0.2~1초마다 바뀌어 화면이 두 자리를 오가며 깜빡였다(11-30 시연2).
+        // 한 칸을 따라가기 시작하면 8초는 그 칸에 머물고, 그 뒤에야 지금 쓰는 칸으로 옮긴다
+        var nf = auraState.field && eng.hasField(auraState.field) ? auraState.field : '';
+        if (auraStick.f && auraStick.f !== nf && eng.hasField(auraStick.f) && Date.now() - auraStick.at < 8000) return auraStick.f;
+        if (nf && nf !== auraStick.f) auraStick = {f: nf, at: Date.now()};
+        return nf;
+      }
       var p = personOf(following), f = heldBy(following) || (p && p.field) || '';
       return f && eng.hasField(f) ? f : '';
     }
