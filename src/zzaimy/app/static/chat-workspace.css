@@ -158,7 +158,7 @@ body #chatForm { max-width:1040px; }
 #chatScroll > :last-child { margin-bottom:24px; }
 /* 줄 선택 — 줄 앞 네모 체크(선택), 채움·미룸은 오른쪽 상태 칸. 둘을 다른 자리·다른 꼴로 둬서 헷갈리지 않게 */
 .chat-step-sec { color: var(--faint, #8a96a8); font-variant-numeric: tabular-nums; font-size: 12px; }
-.chat-partial { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-partial { overflow-wrap: anywhere; }   /* 쓰는 중인 답도 최종 답과 같은 문단·목록 태그로 그린다(줄바꿈 글자에 기대지 않음, 11-30) */
 
 /* 작성 카드 — 에이전트가 문서에 쓰는 동안(지금 쓰는 절·이번 요청에서 쓴 절) */
 .chat-writing { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; padding: 10px 12px; border: 1px solid #d5e1ef; border-radius: 10px; background: #f6f9fd; color: var(--navy); }

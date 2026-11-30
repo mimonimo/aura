@@ -20,3 +20,15 @@ def test_chat_scroll_unit():
 def test_chat_scripts_parse(name):
     r = subprocess.run([NODE, "--check", str(ROOT / "src/zzaimy/app/static" / name)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.skipif(NODE is None, reason="node 없음")
+def test_streaming_answer_uses_same_blocks_as_final():
+    """쓰는 중인 답도 최종 답처럼 문단·목록 태그로 — 줄바꿈 글자에 기대면 답 칸에서 목록이 한 문단에 붙었다(11-30)."""
+    js = ("const s=require('fs').readFileSync(process.argv[1],'utf8');"
+          "eval(s.slice(s.indexOf('  function lightMarkdown'),s.indexOf('  // 코드 블록 복사 단추')));"
+          "process.stdout.write(lightMarkdown('기준이 다릅니다.\\n\\n- **HiVE**: 3만 원\\n- **RISE(앵커'))")
+    r = subprocess.run([NODE, "-e", js, str(ROOT / "src/zzaimy/app/static/chat-workspace.js")], capture_output=True, text=True, timeout=30)
+    out = r.stdout
+    assert out.count("<li") == 2 and "<ul" in out and "<p " in out
+    assert "<b>HiVE</b>" in out and "**" not in out

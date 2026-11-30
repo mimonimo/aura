@@ -79,24 +79,58 @@
     const answers = scroller.querySelectorAll('.turn.assistant:not(.chat-progress)');
     return answers[answers.length - 1] || null;
   }
-  // 쓰는 중인 답의 가벼운 그리기 — 글은 먼저 이스케이프하고 굵게·목록·제목 기호만 바꾼다(최종 답은 서버가 그린다)
-  // 쓰는 중인 답 — 최종 답(서버 md_view)과 같은 꼴로: 코드 블록은 고정폭·들여쓰기 그대로(닫히지 않은 블록도), 줄 안 `코드`(11-28)
+  // 쓰는 중인 답 — 최종 답(서버 md_view)과 같은 꼴로 그린다: 문단은 <p>, 글머리 항목은 <ul><li>, 제목·표·코드 블록도 같은 모양.
+  // 11-30 시연①: 「•」 글자로 흉내 낸 줄을 줄바꿈으로만 나눴는데 답 칸의 white-space:normal 에 줄바꿈이 사라져 목록이 한 문단에 붙고,
+  // 닫히지 않은 「**」 가 그대로 보였다가 답이 끝나면 모양이 바뀌었다
   function lightMarkdown(text) {
-    const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const out = []; let code = null, lang = '';
-    for (const line of esc.split('\n')) {
-      if (/^\s*```/.test(line)) {
-        if (code === null) { code = []; lang = line.trim().slice(3).trim().split(' ')[0] || '코드'; }
-        else { out.push('<div class="md-codeblock"><div class="md-codehead"><span>' + lang + '</span></div><pre><code>' + code.join('\n') + '</code></pre></div>'); code = null; }
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rich = s => {
+      let t = esc(s).replace(/`([^`]+)`/g, '<code class="md-code">$1</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      return t.replace(/\*\*/g, '');                    // 아직 닫히지 않은 굵게 기호는 감춘다(닫히면 위에서 굵게가 된다)
+    };
+    const codeBlock = (lang, body) => '<div class="md-codeblock"><div class="md-codehead"><span>' + esc(lang) + '</span></div><pre><code>' + esc(body.join('\n')) + '</code></pre></div>';
+    const ITEM = /^\s*(?:[-•]|\*(?!\*))\s+/, NUM = /^\s*(?:\d{1,2}|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)[.)]\s+/;
+    const lines = text.split('\n'), out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const ln = lines[i];
+      if (/^\s*```/.test(ln)) {
+        const lang = ln.trim().slice(3).trim().split(' ')[0] || '코드', body = [];
+        i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
+        i++; out.push(codeBlock(lang, body)); continue;
+      }
+      if (ln.startsWith('|') && ln.trim().endsWith('|')) {
+        const rows = [];
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          const r = lines[i++].trim();
+          if (/^[|\-: ]+$/.test(r)) continue;
+          rows.push(r.replace(/^\||\|$/g, '').split('|').map(c => c.trim()));
+        }
+        if (rows.length) out.push('<div class="table-scroll"><table class="extract"><tr>' + rows[0].map(c => '<th>' + rich(c) + '</th>').join('') + '</tr>'
+          + rows.slice(1).map(r => '<tr>' + r.map(c => '<td>' + rich(c) + '</td>').join('') + '</tr>').join('') + '</table></div>');
         continue;
       }
-      if (code !== null) { code.push(line); continue; }
-      let l = line.replace(/`([^`]+)`/g, '<code class="md-code">$1</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-      if (/^\s*[*-]\s+/.test(l)) l = l.replace(/^(\s*)[*-]\s+/, '$1• ');
-      if (/^#{1,4}\s+/.test(l)) l = '<b>' + l.replace(/^#{1,4}\s+/, '') + '</b>';
-      out.push(l);
+      if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { out.push('<hr>'); i++; continue; }
+      let m;
+      if ((m = /^#{4,6}\s+(.*)$/.exec(ln))) out.push('<h5 style="margin:14px 0 6px; font-size:14px;">' + rich(m[1]) + '</h5>');
+      else if (ln.startsWith('# ')) out.push('<h3 style="margin:18px 0 8px;">' + rich(ln.slice(2)) + '</h3>');
+      else if (ln.startsWith('## ')) out.push('<h4 class="extract-h">' + rich(ln.slice(3)) + '</h4>');
+      else if (ln.startsWith('### ')) out.push('<h5 style="margin:12px 0 4px; font-size:13.5px;">' + rich(ln.slice(4)) + '</h5>');
+      else if (ITEM.test(ln)) {
+        const items = [];
+        while (i < lines.length && ITEM.test(lines[i])) {
+          const cur = lines[i], depth = Math.floor((cur.length - cur.trimStart().length) / 2), body = [cur.replace(ITEM, '')];
+          i++;
+          while (i < lines.length && lines[i].trim() && !ITEM.test(lines[i]) && !NUM.test(lines[i]) && !/^[#|]/.test(lines[i])) body.push(lines[i++].trim());
+          items.push('<li style="margin-left:' + depth * 16 + 'px;">' + rich(body.join(' ')) + '</li>');
+        }
+        out.push('<ul style="margin:4px 0 10px; padding-left:20px; font-size:13.5px; line-height:1.7;">' + items.join('') + '</ul>');
+        continue;
+      }
+      else if (ln.trim()) out.push('<p style="margin:4px 0; font-size:13.5px; line-height:1.75;">' + rich(ln) + '</p>');
+      i++;
     }
-    if (code !== null) out.push('<div class="md-codeblock"><div class="md-codehead"><span>' + lang + '</span></div><pre><code>' + code.join('\n') + '</code></pre></div>');
     return out.join('\n');
   }
   // 코드 블록 복사 단추
