@@ -804,7 +804,8 @@
         var rest = text.slice(am.index + am[0].length);
         var nx = /\n\s*(?:제\s*\d+\s*(?:조|장|절|관)|부\s*칙)/.exec(rest);
         var end = am.index + am[0].length + (nx ? nx.index : rest.length);
-        return { at: am.index, end: Math.min(text.length, end, am.index + 1500) };
+        var spot = { at: am.index, end: Math.min(text.length, end, am.index + 1500) };
+        return narrowClause(text, spot, bare.slice(art[0].length)) || spot;
       }
     }
     for (var n of [40, 16]) {
@@ -815,6 +816,29 @@
       if (m) return { at: m.index, end: Math.min(text.length, m.index + Math.max(m[0].length, 160)) };
     }
     return null;
+  }
+  // 링크가 항까지 짚으면(「제18조 제6항」) 조 전체 말고 그 항만 — ⑥ 머리부터 다음 항 머리 앞까지(11-30 시연①: 조 전체가 노랗게 칠해졌다). 호까지 오면 그 호만
+  function narrowClause(text, spot, more) {
+    var cm = /^(?:제?(\d+)항|([①-⑳]))?(?:제?(\d+)호)?/.exec(more || "");
+    var hang = cm && (cm[1] ? +cm[1] : cm[2] ? cm[2].charCodeAt(0) - 0x245F : 0);
+    var ho = cm && cm[3] ? +cm[3] : 0;
+    if (!hang && !ho) return null;
+    var body = text.slice(spot.at, spot.end), a = 0, b = body.length;
+    if (hang) {
+      var i = body.indexOf(String.fromCharCode(0x245F + hang));
+      if (i < 0) return null;
+      var nxt = body.slice(i + 1).search(/[①-⑳]/);
+      a = i; b = nxt < 0 ? body.length : i + 1 + nxt;
+    }
+    if (ho) {
+      var part = body.slice(a, b), hm = new RegExp("(^|\\n)\\s*" + ho + "\\s*[.)]").exec(part);
+      if (hm) {
+        var s0 = hm.index + hm[1].length, after = part.slice(s0 + 1);
+        var hn = new RegExp("\\n\\s*" + (ho + 1) + "\\s*[.)]").exec(after);
+        b = a + s0 + 1 + (hn ? hn.index : after.length); a = a + s0;
+      }
+    }
+    return { at: spot.at + a, end: spot.at + b };
   }
   function paintPeek(text, hint) {
     peekBody.textContent = "";
