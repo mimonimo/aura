@@ -31,6 +31,10 @@
   }
   function openPanel() {                          // 이미 열려 있으면 그대로(단추가 여닫기라 두 번 누르면 닫힌다)
     if (panelView()) return;
+    // 패널이 열려 있으면(작업본 전 문서 목록·편집기가 뜨는 중) 누르지 않는다 — 열기 단추는 여닫기라 2초마다 눌러 패널이 깜빡였다(11-30 시연2)
+    const pane = document.getElementById('chatDocumentPanel');
+    if (pane && !pane.hidden) return;
+    if (document.querySelector('.chat-doc-open')) return;
     const open = document.getElementById('chatDocumentOpen');
     // 패널이 열려 있으면 단추가 숨는다 — 편집기가 아직 뜨는 중(panelView 없음)에 또 누르면 닫히므로 보일 때만
     if (open && !open.hidden && open.getAttribute('aria-expanded') !== 'true') open.click();
