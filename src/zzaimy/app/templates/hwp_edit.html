@@ -403,6 +403,8 @@
     // 쪽 폭 794px·배율 범위 같은 고정값으로 셈하지 않는다, 10-26)
     fitWidth(); return;
     {% endif %}
+    // 대화 문서 패널(embed) — 넓은 편집 화면에서 기억한 배율(50% 등)을 좁은 패널에 그대로 쓰면 글이 안 보였다(11-30 시연2). 패널은 늘 폭 맞춤
+    if (document.body.classList.contains('embed')) { fitWidth(); return; }
     if (want) setZoom(want);
     else if (curZoom() > 1.1) setZoom(100);
     if (zoomWatch) return; zoomWatch = true;                // 다시 불러올 때는 배율만 — 지켜보기는 한 번
