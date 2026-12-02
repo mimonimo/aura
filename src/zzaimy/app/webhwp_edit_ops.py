@@ -1414,7 +1414,7 @@ def section_insert(data: bytes, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"절 「{heading}」{josa(heading, '을')} 덧붙였다(필드 {name}).{toc}"
 
 
-TABLE_OPS = ("add_rows", "delete_rows", "add_cols", "delete_cols", "set_cells", "merge", "split", "widths", "head",
+TABLE_OPS = ("add_rows", "delete_rows", "add_cols", "delete_cols", "set_cells", "set_paragraph", "merge", "split", "widths", "head",
              "align", "shade", "valign", "delete_table")
 
 
@@ -1844,6 +1844,41 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         c = _idx(a.get("col"), "col")
         tb.delete_cols(c, count)
         msg = f"{c + 1}열부터 {count}열을 지웠다"
+    elif op == "set_paragraph":
+        # 칸 안 문단 하나만 바꾸기 — 긴 글 칸의 한 문단을 고치려다 칸 전체를 다시 써 다른 문단이 빠지던 것(12-03)
+        cell = a.get("cell")
+        if not (isinstance(cell, (list, tuple)) and len(cell) == 2):
+            raise EditError("cell 은 [행, 열](1부터)이다.")
+        r_, c_ = _idx(cell[0], "행"), _idx(cell[1], "열")
+        tb._check_rc(r_, c_)
+        cv = tb.covering(r_, c_)
+        sub = re.search(r"(<hp:subList\b[^>]*>)(.*)(</hp:subList>)", cv["xml"], re.S)
+        if not sub:
+            raise EditError("그 칸에 문단 자리가 없다.")
+        ps = [m for m in re.finditer(r"<hp:p\b.*?</hp:p>", sub.group(2), re.S)]
+        filled = [m for m in ps if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", m.group(0), flags=re.S))]
+        try:
+            k = int(a.get("para"))
+        except (TypeError, ValueError):
+            raise EditError("para 는 문단 번호(1부터, hwp_table_view cell 의 [번호])다.")
+        if not 1 <= k <= len(filled):
+            raise EditError(f"그 칸의 문단은 {len(filled)}개다 — para 는 1~{len(filled)}.")
+        text = str(a.get("text") or "").strip()
+        if not text:
+            raise EditError("text 가 비었다(문단을 지우려면 text 에 빈 글 대신 hwp_replace 로).")
+        m = filled[k - 1]
+        p_ = m.group(0)
+        po = re.match(r"<hp:p\b[^>]*>", p_).group(0)
+        cp_ = (re.search(r'<hp:run\b[^>]*\bcharPrIDRef="(\d+)"', p_) or [0, "0"])[1]
+        ctrls = "".join(re.findall(r"<hp:ctrl>.*?</hp:ctrl>", p_, re.S))   # 문단에 걸린 필드 여닫이는 지킨다
+        begin = "".join(re.findall(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>", ctrls, re.S))
+        end = "".join(re.findall(r"<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", ctrls))
+        newp = f'{po}<hp:run charPrIDRef="{cp_}">{begin}<hp:t>{escape(text)}</hp:t>{end}</hp:run></hp:p>'
+        body = sub.group(2)
+        body = body[:m.start()] + newp + body[m.end():]
+        cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
+        _replace_table(doc, t, _unmask(t, tb.to_xml()))
+        return doc.pack(), f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단을 바꿨다({len(_text(p_))}자 → {len(text)}자). 다른 문단은 그대로."
     elif op == "set_cells":
         values = a.get("values")
         if not isinstance(values, list) or not values:
@@ -1890,6 +1925,13 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         plan = _cell_plan(tb, r0, c0, values)
         moved = _check_labels(tb, plan, bool(a.get("overwrite")))   # 서식 라벨을 덮는 값은 오른쪽 값 칸으로 옮긴다
         if not a.get("overwrite"):
+            # 긴 글 칸을 크게 줄여 덮으려 하면 멈춘다 — 「느낀 점을 늘려 줘」 에 칸 전체를 다시 쓰다 1001자가 444자가 됐다(12-03 시나리오 A)
+            for (r, c), v in plan.items():
+                old_ = _cell_text(tb, r, c)
+                if v is not None and len(old_) > 500 and len(str(v)) < 0.6 * len(old_) and not a.get("shrink"):
+                    raise EditError(f"{r + 1}행 {c + 1}열 칸 글({len(old_)}자)을 {len(str(v))}자로 줄여 덮으려 한다 — 다른 문단이 빠졌는지 본다. "
+                                    "한 문단만 고치려면 set_paragraph {table, cell: [행, 열], para: 문단 번호, text} 로 그 문단만 바꾼다"
+                                    "(hwp_table_view cell 로 문단 번호를 본다). 담당자가 줄이라고 한 것이면 shrink: true.")
             # 짧은 값(학번·성명·날짜)이 든 칸을 긴 글로 덮으려 하면 멈춘다 — 「마지막 문단을 줄여 줘」 의 줄인 글이 학번 칸에 들어갔다(12-03 시나리오 C)
             for (r, c), v in plan.items():
                 old_ = _cell_text(tb, r, c)
@@ -2003,7 +2045,7 @@ def table_view(data: bytes, a: dict) -> str:
         paras = [x for x in (_text(p_) for p_ in re.findall(r"<hp:p\b.*?</hp:p>", body, re.S)) if x]
         return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸 — 문단 {len(paras)}개\n"
                 + "\n".join(f"[{k}] {p_}" for k, p_ in enumerate(paras, 1))[:6000]
-                + "\n(한 문단만 바꾸려면 hwp_replace {find: 그 문단 글, replace: 새 글}, 칸 전체를 바꾸려면 set_cells 로 고친 칸 글 전체)")
+                + "\n(한 문단만 바꾸려면 hwp_table_edit {table, op: set_paragraph, cell: [행, 열], para: 문단 번호, text: 새 문단} — 다른 문단은 그대로)")
     lines = [f"표{t['no']} — {tb.nr}행×{tb.nc}열" + (f", 필드: {', '.join(t['fields'][:8])}" if t["fields"] else "")]
     # 긴 표는 from(1부터 행 번호)부터 60행 — 늘 1행부터 보여 표 끝을 볼 수 없었다(11-12 특성화 재현 3차, 155행 표)
     try:
@@ -4135,7 +4177,7 @@ TOOLS: list[dict] = [
      "args": {"table": "any", "from": "int", "cell": "list"}},
     {"name": "hwp_table_edit", "writes": True, "label": "표 고치기",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
-             "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_cells {start: [행, 열], values: [[…]]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
+             "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
              "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]} · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
              "widths {widths: [비율…]} · head {rows: 머리줄 행 수, fill} · align {align: 가운데|왼쪽|오른쪽|양쪽, cells|row|col} · "
              "valign {valign: 위|가운데|아래, cells|row|col} · shade {fill: 색(#RRGGBB·회색·연파랑·노랑·없음), cells|row|col} · "
@@ -4270,6 +4312,8 @@ class EditTools:
             return ("근거에 없는 수치: " + ", ".join(left) + got[1]) if left else None
         if gate is None or name not in ("hwp_table_insert", "hwp_table_edit"):
             return None
+        if name == "hwp_table_edit" and str(a.get("op") or "") == "set_paragraph":
+            return gate(str(a.get("text") or "")) if re.search(r"\d", str(a.get("text") or "")) else None   # 칸 안 문단도 본문과 같은 수치 관문
         vals = a.get("values") if isinstance(a.get("values"), list) else []
         rows = [[str(x if x is not None else "") for x in (r if isinstance(r, list) else [r])] for r in vals]
         if not rows:

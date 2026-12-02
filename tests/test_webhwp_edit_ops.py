@@ -418,3 +418,18 @@ def test_picture_remove_from_grid_by_caption_and_number():
     assert "<hp:pic " not in _sec(d3) and "오리엔테이션" not in _sec(d3)          # 빈 격자 표는 표째 빠진다
     with pytest.raises(eo.EditError):
         eo.picture_remove(d3, {"which": 1})
+
+
+def test_set_paragraph_changes_one_paragraph_and_shrink_is_guarded():
+    # 「느낀 점을 늘려 줘」 에 칸 전체를 다시 쓰다 1001자가 444자가 됐다(12-03 시나리오 A) — 문단 하나만 바꾸는 길과 줄여 덮기 막기
+    long_ = "\n".join([f"{k}번째 문단 " + "가나다라마바사 " * 12 for k in range(1, 6)])
+    d, _ = eo.table_insert(_doc(), {"values": [["본문"], [long_]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 5, "text": "5번째 문단을 늘린 글 " + "하하하 " * 40})
+    _ok(d2)
+    v = eo.table_view(d2, {"table": t["no"], "cell": [2, 1]})
+    assert "문단 5개" in v and "[1] 1번째 문단" in v and "5번째 문단을 늘린 글" in v and "다른 문단은 그대로" in msg
+    with pytest.raises(eo.EditError, match="줄여 덮"):
+        eo.table_edit(d2, {"table": t["no"], "op": "set_cells", "start": [2, 1], "values": [["짧게 다시 쓴 글 " * 5]]})
+    d3, _ = eo.table_edit(d2, {"table": t["no"], "op": "set_cells", "start": [2, 1], "values": [["짧게 다시 쓴 글 " * 5]], "shrink": True})
+    _ok(d3)
