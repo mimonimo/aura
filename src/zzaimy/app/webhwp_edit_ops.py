@@ -4958,6 +4958,10 @@ class EditTools:
         name = str(a.get("action") or "")
         params = a.get("params") if isinstance(a.get("params"), dict) else ({} if a.get("params") in (None, "") else a.get("params"))
         at = a.get("at")
+        if name == "InsertText" and not (isinstance(at, dict) and (at.get("field") or at.get("select"))):
+            # 자리를 짚지 않은 글 넣기는 열린 화면의 커서 자리에 들어간다 — 어디인지 몰라 느낀 점 문단 대신 엉뚱한 곳에 들어갔다(12-03 시나리오 A)
+            return ("넣지 않았다 — 자리(at.field)를 짚지 않은 글 넣기는 화면 커서 자리에 들어가 어디에 들어갈지 모른다. "
+                    "표 칸의 문단은 hwp_table_edit set_paragraph(hwp_table_view cell 로 문단 번호를 본다), 절 본문은 hwp_write·hwp_revise 로 쓴다.")
         gate = getattr(self.hw, "numbers_gate", None)
         if gate is not None and isinstance(params, dict):          # 글 넣기·바꾸기(InsertText·AllReplace)의 글도 수치 관문으로(hwp_live 와 같이)
             txt_ = " ".join(str(v) for k, v in params.items() if str(k).lower() in ("text", "replacestring", "replace") and v is not None)

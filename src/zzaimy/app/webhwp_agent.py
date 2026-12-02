@@ -800,7 +800,8 @@ class HwpTools:
                     + " — 요청이 그중 하나를 고치자는 것이면 hwp_switch {doc} 로 이어서 고친다(새로 만들지 않는다)."] if have else [])
             return pre + ["편집기: 웹 한글 기안기 — 이 대화의 한글 작업본: 없음. 담당자가 문서를 쓰자고 하면 hwp_forms 로 양식을 고르고 hwp_start 로 만든다"
                     "(프로젝트·대화에 사업이 준 한글 양식이나 작년 계획서·보고서가 있으면 그것을 살려 쓴다. 후보가 여럿이라 정하기 어렵거나 담당자가 정할 일이면 ask_user 로 묻는다). "
-                    "맞춤 양식이 없으면 공통 양식으로 바로 가지 말고 담당자에게 한 번 묻는다(양식을 올릴지, 만들어 진행할지) — 담당자가 양식을 만들라고 했으면 묻지 않고 hwp_form_create 로 설계해 만든다."]
+                    "맞춤 양식이 없으면 목적에 맞는 공통 양식으로 바로 시작하고, 맞는 것이 없으면 hwp_form_create 로 설계해 만든다 — 양식을 고르라고 묻지 않고 끝맺음에 어떤 양식으로 썼는지 알린다"
+                    "(12-03: 「캠프 메모로 결과보고서 써 줘」 에 양식을 거듭 되물었다)."]
         f = webhwp.get(self.db, fid)
         fl = self._fields()
         empty = [x["name"] for x in fl if not x["text"]]
@@ -815,6 +816,27 @@ class HwpTools:
         late = self.late_form_line(fid)
         if late:
             lines.append(late)
+        try:                                                  # 긴 글이 든 칸의 자리 — 「느낀 점을 늘려 줘」 에 본문이 든 칸을 못 찾아 학번 칸을 열었다(12-03 시나리오 A)
+            from zzaimy.app import webhwp_edit_ops as _eo_s
+            raw_s = Path(f["path"]).read_bytes()
+            doc_s = _eo_s._Doc(raw_s)
+            spots = []
+            for t_s in _eo_s.list_tables(doc_s)[:12]:
+                tb_s = _eo_s._Table(_eo_s._table_xml(doc_s, t_s))
+                for r_s in range(tb_s.nr):
+                    for c_s in range(tb_s.nc):
+                        cv_s = tb_s.covering(r_s, c_s)
+                        if cv_s is None or cv_s["r"] != r_s or cv_s["c"] != c_s:
+                            continue
+                        body_s = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv_s["xml"], flags=re.S)
+                        n_s = sum(len(_eo_s._text(x)) for x in re.findall(r"<hp:p\b.*?</hp:p>", body_s, re.S))
+                        if n_s >= 300:
+                            np_s = len([1 for x in re.findall(r"<hp:p\b.*?</hp:p>", body_s, re.S) if _eo_s._text(x)])
+                            spots.append(f"표{t_s['no']} {r_s + 1}행 {c_s + 1}열(문단 {np_s}개·{n_s}자)")
+            if spots:
+                lines.append("긴 글이 든 칸: " + ", ".join(spots[:6]) + " — 문단을 고칠 때는 hwp_table_view {table, cell: [행, 열]} 로 보고 set_paragraph 로.")
+        except Exception:
+            pass
         mis_ = self.number_mismatch_line()
         if mis_:
             lines.append(mis_)
