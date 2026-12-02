@@ -288,3 +288,22 @@ def test_general_mode_with_attached_work_goes_to_document_path(staff, monkeypatc
     kim.post("/chat/send", data={"session_id": sid, "question": "띄어쓰기 맞춰서 수정 작업 해 줘", "web": "model"})
     assert _wait(lambda: len(db.list_chats(sid)) > n + 1 and db.list_chats(sid)[-1]["role"] == "assistant")
     assert calls == ["안녕"] and r.seen and (r.seen[-1]["scope"] or {}).get("own_only")
+
+
+def test_general_mode_document_request_mark_goes_to_document_path(staff, monkeypatch):
+    """「일반」 에서 문서를 쓰거나 고쳐 달라는 요청이면 모델이 첫 줄에 [인터넷 확인: 문서 작업] 을 달고 문서 길로 넘긴다 — 근거는 이 대화 것만(12-02)."""
+    app, r, login = staff
+    monkeypatch.setattr(web_search, "answer_from_model",
+                        lambda q, **kw: {"answer": "", "offer_web": False, "route": "doc"})
+    kim = login("kim", "kim-pass")
+    sid = int(kim.post("/chat/send", data={"question": "결과보고서 써 줘", "web": "model"}, follow_redirects=False)
+              .headers["location"].rsplit("/", 1)[1])
+    db = app.state.db
+    assert _wait(lambda: db.list_chats(sid)[-1]["role"] == "assistant")
+    assert r.seen and (r.seen[-1]["scope"] or {}).get("own_only")
+
+
+def test_document_work_mark_is_read_first_or_last():
+    assert web_search._split_route("[인터넷 확인: 문서 작업]") == ("", "doc")
+    assert web_search._split_route("[인터넷 확인: 문서 작업]\n보고서를 쓰겠습니다") == ("보고서를 쓰겠습니다", "doc")
+    assert web_search._split_route("답.\n[인터넷 확인: 문서 작업]") == ("답.", "doc")

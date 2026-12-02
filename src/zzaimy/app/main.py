@@ -2006,13 +2006,18 @@ def create_app(
                 _t_m = time.time()
                 _hist = _general_history()
                 res_m = web_search.answer_from_model(q, history=_hist, on_partial=lambda t: _chat_partial(session_id, t))
-                if res_m.get("route") == "rag" and not is_student:
+                if res_m.get("route") in ("rag", "doc") and not is_student:
+                    # 「doc」: 문서를 쓰거나 고쳐 달라는 요청이라고 모델이 표시했다 — 일반 답 길은 문서 도구가 없으니 문서 작업 에이전트로(12-02)
                     # 모델이 「교내 문서에서 찾아야 한다」(「RAG 에서 찾아 줘」·교내 규정·학과·사업 문서)고 표시했다 — 「RAG 를 쓸 수 없다」고
                     # 사과하고 끝내지 않고 아래 문서 검색 길로 그대로 이어 간다(11-28)
                     _prog = _chat_progress.get(session_id)
                     if _prog is not None:
                         _prog.pop("partial", None)
-                    _chat_step(session_id, "교내 문서에서 찾는 중")
+                    if res_m.get("route") == "doc":         # 일반을 고른 뜻 — 이 대화에 올린 첨부·작업본으로만 쓴다(문서함·규정 검색 안 함)
+                        own_only = True
+                        _chat_step(session_id, "문서 작업으로 넘기는 중")
+                    else:
+                        _chat_step(session_id, "교내 문서에서 찾는 중")
                     web = ""
                 elif res_m.get("offer_web"):
                     # 모델이 「학습한 지식으로는 확실하지 않다(최신·수치·모르는 사실)」고 표시했다 — 되묻지 않고 바로 인터넷에서 찾아 답한다(11-28).
@@ -3074,6 +3079,7 @@ def create_app(
         search_run = {"n": 0}                                  # 쓰기 없이 이어진 찾기 수 — 찾기만 되풀이하다 걸음 한도를 다 쓰지 않게(11-08 시연: 18분 찾기만, 절 0)
         found: list[dict] = []                                  # 같은 근거를 조각으로 — 질문 답에 첫 근거로 넘긴다
         found_docs: dict[int, dict] = {}                        # 이번 요청의 search 결과에 나온 문서 — read_found 가 읽을 수 있는 것만
+        own_told: dict[str, bool] = {}                          # 「일반」 으로 보낸 요청에서 문서함·규정 찾기를 한 번 알렸나
         searched_src: set[str] = set()                          # 이번 요청에서 찾아본 곳(project·criteria·library·rules)
         ask_gate: list[bool] = []                               # 묻기 전 지난 자료 찾기 안내 — 한 요청에 한 번
 
@@ -3137,9 +3143,11 @@ def create_app(
                 raise doc_agent.Retry(f"쓰기 없이 찾기를 {SEARCH_RUN_MAX}번 넘게 했다 — 찾기는 충분하다. 지금까지 찾은 근거로 할 일을 한다: "
                                       "절을 채우는 요청이면 빈 절을 delegate_section(절마다 맡은 쪽이 다시 찾는다)이나 hwp_write 로 쓰고, "
                                       "자료에 없는 수치는 「확인 필요」 로 둔 뒤 끝에 묻는다. 질문이면 answer_question.")
-            if (scope or {}).get("own_only") and src in ("library", "rules"):
-                raise doc_agent.Retry("담당자가 「일반」 으로 보냈다 — 이 대화에 올린 첨부·작업본만 근거로 쓰고 문서함·규정은 찾지 않는다. "
-                                      "작업본을 고치는 요청이면 바로 쓰기 도구로 고치고, 질문이면 첨부·작업본 글로 answer_question.")
+            if (scope or {}).get("own_only") and src in ("library", "rules") and not own_told.get(src):
+                # 막지 않고 한 번 알린다 — 「일반」 은 대개 이 대화 첨부로 쓰라는 뜻이지만, 요청이 문서함·규정을 짚었으면 다시 찾으면 된다(12-02)
+                own_told[src] = True
+                raise doc_agent.Retry("담당자가 「일반」 으로 보냈다 — 대개 이 대화에 올린 첨부·작업본을 근거로 쓰라는 뜻이다. 요청이 문서함·규정·지난 자료를 "
+                                      "따로 짚지 않았으면 첨부·작업본(source=project, 요청 글)으로 하고, 짚었으면 같은 검색을 다시 하면 찾는다.")
             searched_src.add(src)
             targets = asks_in(query)
             if targets and all(_asks.norm_kind(x.get("kind")) == _asks.DECISION for x in targets):
@@ -3163,6 +3171,18 @@ def create_app(
                     # 이 대화에서 만든·연 한글 작업본 본문도 이 프로젝트의 근거다 — 「이 사업계획서를 바탕으로 공문」 처럼 방금 쓴 문서가 근거인
                     # 요청에서 작업본을 읽을 길이 없어 공고만 되풀이해 읽다 멈췄다(11-09 운영 대화 161). 작업본 글을 앞에 둔다
                     hits = _work_hits(query) + hits
+                    # 앞 요청에서 이 대화에 올린 첨부도 근거 — 프로젝트 없는 대화에서는 첨부를 찾을 길이 없었다(12-02: 파일을 올리고 다음 요청에서 「양식에 맞춰 써 줘」)
+                    att_ids = {int(f_["doc_id"]) for f_ in db.list_files(kind="attachment", session_id=session_id) if f_.get("doc_id")}
+                    att_ids = {d_ for d_ in att_ids if (db.get_document(d_) or {}).get("status") == "reviewed"
+                               and _viewer_sees(session_id, db.get_document(d_))}
+                    seen_c = {h_.get("chunk_id") for h_ in hits}
+                    if att_ids:
+                        more_ = []
+                        for h_ in mats()._title_hits(query, att_ids, 2) + mats()._search_docs(query, att_ids, 4):
+                            if h_.get("chunk_id") not in seen_c:
+                                seen_c.add(h_.get("chunk_id"))
+                                more_.append(h_)
+                        hits += more_[:4]
             def _missed() -> None:
                 for x in targets:
                     if _asks.norm_kind(x.get("kind")) != _asks.DECISION:
