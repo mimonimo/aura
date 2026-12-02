@@ -547,6 +547,11 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                 h_, cells_ = mixed_
                 issues.append(f"「{label}」 표{tno} 의 「{h_[:16]}」 열은 수만 적는 열인데 글이 섞인 칸이 있다(「{cells_[0]}」 등 {len(cells_)}칸) — "
                               "수만 남기고, 「학생」「교원」 같은 구분이 필요하면 내용 열이나 본문에 적는다.")
+            blank_ = [i + 1 for i, r in enumerate(rows) if i > 0 and r and not any(c.strip() for c in r)]
+            if blank_ and len(rows) - 1 > len(blank_):
+                # 다 빈 행 — 넣을 값(예: 3일차 일정)이 빠졌거나 남은 견본 행이다(12-03 시나리오 D: 추진 경과 표 3일차가 빠지고 빈 행이 남음)
+                issues.append(f"「{label}」 표{tno} 에 다 빈 행이 {len(blank_)}개다({', '.join(str(x) for x in blank_[:4])}행) — 근거에 넣을 값이 남았으면 그 행에 채우고, "
+                              "없으면 hwp_table_edit delete_rows 로 지운다.")
             nl_ = nameless_rows(rows)
             if nl_:
                 issues.append(f"「{label}」 표{tno} 에 행 이름(첫 칸)이 빈 행이 {len(nl_)}개다(「{nl_[0]}」 등) — 무엇의 값인지 알 수 없다. "

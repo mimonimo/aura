@@ -118,3 +118,17 @@ def test_reflow_from_a_split_row_style_restores_outer_lines():
     b = fl._Borders(hdr2)
     assert n == 1 and b.none_side(re.search(r'borderFillIDRef="(\d+)"', rows[-1]).group(1)) == (True, False)
     assert b.none_side(re.search(r'borderFillIDRef="(\d+)"', rows[1]).group(1)) == (False, True)
+
+
+def test_heading_and_empty_field_paragraph_keep_with_table():
+    # 「3. 참여 현황」 제목만 쪽 끝에 남고 표가 다음 쪽으로 — 제목과 표 사이 빈 절 필드 문단의 「다음 문단과 함께」 가 꺼져 사슬이 끊겼다(12-03 시나리오 D)
+    hdr = HDR + ('<hh:paraProperties itemCnt="1"><hh:paraPr id="1"><hh:align horizontal="JUSTIFY"/>'
+                 '<hh:breakSetting keepWithNext="0" keepLines="0"/></hh:paraPr></hh:paraProperties>')
+    xml = ("<sec>" + _p("3. 참여 현황") + '<hp:p id="0" paraPrIDRef="1"><hp:run charPrIDRef="1"><hp:t/></hp:run></hp:p>'
+           + '<hp:p id="0" paraPrIDRef="1"><hp:run charPrIDRef="1">' + _table([HEAD]) + "</hp:run></hp:p>" + _p("본문 문장이 길게 이어진다") + "</sec>")
+    out, hdr2, n = fl.keep_headings(xml, hdr)
+    assert n == 2
+    ids = re.findall(r'<hp:p id="0" paraPrIDRef="(\d+)"', out)
+    keep = {m.group(1) for m in re.finditer(r'<hh:paraPr id="(\d+)".*?</hh:paraPr>', hdr2, re.S) if 'keepWithNext="1"' in m.group(0)}
+    assert ids[0] in keep and ids[1] in keep and ids[-1] == "1"
+    assert fl.keep_headings(out, hdr2)[2] == 0

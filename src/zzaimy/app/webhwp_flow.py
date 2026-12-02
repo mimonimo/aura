@@ -369,3 +369,51 @@ def unflow_xml(xml: str, header: str) -> tuple[str, int]:
             xml = xml[:a] + new + xml[b:]
             n += k
     return xml, n
+
+
+_HEADING = re.compile(r"^\s*(?:[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\.|\d{1,2}(?:\.\d{1,2})*\.?|[가-하]\.|\(\d{1,2}\)|[□■])\s*\S")
+
+
+def keep_headings(xml: str, header: str) -> tuple[str, str, int]:
+    """번호 제목 문단(「3. 참여 현황」, 40자 이하) 바로 뒤에 표가 오면 제목에 「다음 문단과 함께」 를 켠다 — 제목만 쪽 끝에 남고 표가
+    다음 쪽으로 넘어갔다(12-03 시나리오 D). 본문 맨 위 단계 문단만(표 칸 안 문단은 건드리지 않는다). (새 xml, 새 header, 켠 수)."""
+    from zzaimy.app import webhwp_style as ws
+    hdr = ws._Header(header)
+    tops = list(re.finditer(r"<hp:p\b[^>]*>.*?</hp:p>", xml, re.S))
+    n = 0
+    out = xml
+    for i in range(len(tops) - 1, -1, -1):
+        p = tops[i].group(0)
+        if "<hp:tbl" in p or "<hp:pic" in p:
+            continue
+        head = out[:tops[i].start()]
+        if len(re.findall(r"<hp:tc\b", head)) != head.count("</hp:tc>"):
+            continue                                        # 표 칸 안
+        txt = re.sub(r"<[^>]+>", "", re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p, flags=re.S)).strip()
+        if not txt or len(txt) > 40 or not _HEADING.match(txt):
+            continue
+        def _plain(q: str) -> str:
+            return re.sub(r"<[^>]+>", "", re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", q, flags=re.S)).strip()
+        between, tbl_at = [], None
+        for j in range(i + 1, len(tops)):
+            q = tops[j].group(0)
+            if "<hp:tbl" in q:
+                tbl_at = j
+                break
+            if _plain(q):
+                break
+            between.append(j)                               # 제목과 표 사이의 빈 문단(빈 절 필드 자리) — 이것도 다음과 함께여야 사슬이 이어진다
+        if tbl_at is None:
+            continue
+        for j in [*reversed(between), i]:                   # 뒤에서부터 바꿔 앞 자리가 밀리지 않게
+            q = tops[j].group(0)
+            m = re.match(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', q)
+            if not m:
+                continue
+            pp = hdr.para_style(m.group(1), keep_next=True)
+            if pp == m.group(1):
+                continue
+            newq = q.replace(m.group(0), m.group(0)[:-len(m.group(1)) - 1] + pp + '"', 1)
+            out = out[:tops[j].start()] + newq + out[tops[j].end():]
+            n += 1
+    return out, hdr.xml, n

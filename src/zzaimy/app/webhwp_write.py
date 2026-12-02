@@ -421,6 +421,9 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
             x3, hdr2, k2 = webhwp_flow.flow_xml(x2, hdr_new)
             if k2:
                 x2, hdr_new, k = x3, hdr2, k + k2
+            x4, hdr3, k3 = webhwp_flow.keep_headings(x2, hdr_new)     # 표 앞 번호 제목은 표와 같은 쪽에
+            if k3:
+                x2, hdr_new, k = x4, hdr3, k + k3
         if k:
             new[name], n = x2, n + k
     if hdr_new is not None and new and hdr_new != hdr:
@@ -1291,6 +1294,17 @@ def _guide_box(frag: str) -> str | None:
     return txt if wf._GUIDE.search(txt) else None
 
 
+def _table_mostly_filled(frag: str, share: float = 0.8) -> bool:
+    """표 조각의 칸 가운데 글이 든 칸이 share 넘게 — 칸 필드로 채운 표가 다 찼는지(안내 상자를 뗄지)."""
+    if "<hp:tbl" not in frag:
+        return False
+    cells = re.findall(r"<hp:tc\b.*?</hp:tc>", frag, re.S)
+    if len(cells) < 2:
+        return False
+    full = sum(1 for c in cells if wf._text(_PARAMS.sub("", c)).strip())
+    return full >= share * len(cells)
+
+
 def drop_guides(data: bytes, names) -> tuple[bytes, dict[str, str]]:
     """다 쓴 절의 작성방법 안내 상자를 뗀다 — (새 바이트, {절 필드: 뗀 안내 글}). 절 필드 문단 바로 앞(빈 문단은 건너뛰고, 제목·글이
     나오면 멈춤)의 안내 상자만. 필드가 표 칸 안에 있으면(배치 표) 건드리지 않는다. 아직 안 쓴 절의 안내는 남는다(사람·에이전트가 본다).
@@ -1300,7 +1314,7 @@ def drop_guides(data: bytes, names) -> tuple[bytes, dict[str, str]]:
         return data, {}
     zin, secs = _open(data)
     new: dict[str, str] = {}
-    got: dict[str, str] = {}
+    got: dict[str, str] = {}   # 이번 요청에 쓴 절이 하나라도 있을 때 — 채운 칸 표의 상자도 함께 본다
     for n, xml in secs.items():
         changed = False
         for name in names:
@@ -1360,7 +1374,9 @@ def drop_guides(data: bytes, names) -> tuple[bytes, dict[str, str]]:
                     inside = _fields_in(xml[b:later[0] if later else len(xml)])
                     if not any(x.startswith("절:") for x in inside):
                         continue
-                if inside and all(x in filled for x in inside):
+                nxt_ = next((xml[c:d] for c, d in paras if c >= b and ("<hp:tbl" in xml[c:d] or wf._text(xml[c:d]).strip())), "")
+                if inside and (all(x in filled for x in inside) or (not inside[0].startswith("절:") and _table_mostly_filled(nxt_))):
+                    # 칸 필드 묶음은 절 이름 목록에 없다 — 바로 뒤 표 칸이 실제로 거의 다 찼으면 뗀다(12-03 시나리오 D: 절 필드 없는 「1. 프로그램 개요」 의 상자가 남음)
                     drop = (a, b, g, inside[0])
                     break
             if not drop:
