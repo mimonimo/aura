@@ -3109,6 +3109,15 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA") -> str:
             # 행을 늘리거나 긴 글을 채운 표가 쪽 아래로 넘치지 않게 — 다음 쪽으로 이어지는 표로(webhwp_write.split_tables, 11-15)
             from zzaimy.app import webhwp_write as _ww
             new, _flowed = _ww.split_tables(new)
+            try:                                      # 쪽 넘김용으로 나눈 긴 글 칸이 있으면 — 들여쓰기·간격이 저절로 든다고 알린다
+                from zzaimy.app import webhwp_flow as _fl
+                _z = zipfile.ZipFile(io.BytesIO(new))
+                _h = _z.read("Contents/header.xml").decode("utf-8")
+                if any(_fl.unflow_xml(_z.read(n_).decode("utf-8"), _h)[1] for n_ in _z.namelist() if _SEC.search(n_)):
+                    summary = (summary or "") + (" [긴 글 칸: 쪽 경계에서 이어지게 나눠 두었고 산문 문단은 첫 줄 들여쓰기·문단 간격이 저절로 들어간다 — "
+                                                 "공백으로 들여 쓰거나 글자 모양으로 따로 맞추지 않는다. 도구에는 한 칸으로 보인다]")
+            except Exception:
+                pass
             try:                                      # 항목 단계 글자(절 제목 > 1) > 가) > (1)) — AURA 양식만(app/level_ladder)
                 from zzaimy.app import level_ladder as _ll
                 new = _ll.apply(new)
