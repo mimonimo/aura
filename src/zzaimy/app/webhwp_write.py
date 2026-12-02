@@ -397,6 +397,7 @@ def _split_tables_xml(xml: str, aligns: dict[str, str] | None = None) -> tuple[s
 def split_tables(data: bytes) -> tuple[bytes, int]:
     """글을 써 넣는 표가 쪽 경계에서 칸 안 글까지 나뉘게 한다. 바꿀 것이 없으면 같은 바이트. (새 바이트, 바꾼 표 수)."""
     zin, secs = _open(data)
+    hdr = None
     try:
         hdr = zin.read("Contents/header.xml").decode("utf-8")
         aligns = {m.group(1): m.group(2) for m in re.finditer(
@@ -404,10 +405,19 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
     except KeyError:
         aligns = {}
     new, n = {}, 0
+    from zzaimy.app import webhwp_flow
+    hdr_new = hdr
     for name, xml in secs.items():
         x2, k = _split_tables_xml(xml, aligns)
+        if hdr_new is not None:
+            # 긴 글 칸을 문단마다 행으로 — 기안기는 한 쪽에 들어가는 행을 쪼개지 않아 1쪽 칸이 비고 2쪽에만 글이 들어갔다(12-02)
+            x3, hdr2, k2 = webhwp_flow.flow_xml(x2, hdr_new)
+            if k2:
+                x2, hdr_new, k = x3, hdr2, k + k2
         if k:
             new[name], n = x2, n + k
+    if hdr_new is not None and new and hdr_new != hdr:
+        new["Contents/header.xml"] = hdr_new
     return (_pack(zin, new) if new else data), n
 
 

@@ -1,0 +1,220 @@
+"""표 칸 하나에 든 긴 글을 쪽 경계에서 이어지게 — 문단마다 행으로 나누고 행 사이 가로줄을 감춘다(12-02).
+
+웹 한글 기안기는 한 쪽에 다 들어가는 행을 쪽 경계에서 쪼개지 않고 통째로 다음 쪽으로 옮긴다(쪽 나눔 「나눔」·칸 최소 높이·
+세로 정렬·누름틀을 바꿔도 같았다 — 시험 계정 재현, 12-02). 「보고서」 칸 하나에 본문을 다 넣은 양식(학생 프로그램 보고서)에서
+1쪽 칸이 비고 본문이 2쪽에만 들어갔다. 행은 쪽 경계에서 나뉘므로, 표 전체 폭 칸 하나뿐인 행에 여러 문단의 긴 글이 들면
+문단마다 행을 만들고 이어지는 행끼리 맞닿은 가로줄을 없애 한 칸처럼 보이게 한다.
+
+다시 고쳐 쓸 때 겹치지 않게: 이어진 행(위 행의 아래줄·이 행의 윗줄이 없는 전체 폭 한 칸 행)은 머리 행에 딸린 것으로 본다.
+머리 행에 긴 글이 다시 들어오면(에이전트가 본문을 통째로 다시 씀) 이어진 행 글이 모두 머리 글 안에 있을 때만 그 행들을 걷어 내고
+새로 나누고, 머리에 없는 글이 있으면 머리 글 뒤에 이어 붙여 잃지 않는다.
+"""
+from __future__ import annotations
+
+import re
+
+from zzaimy.app import webhwp_fields as wf
+
+FLOW_CHARS = 700        # 이만큼 넘는 글(여러 문단)이 든 전체 폭 칸 — 쪽의 반쯤. 짧은 칸은 그대로 둔다
+_TR = re.compile(r"<hp:tr\b[^>]*>.*?</hp:tr>", re.S)
+_TC = re.compile(r"<hp:tc\b.*?</hp:tc>", re.S)
+_P = re.compile(r"<hp:p\b[^>]*>.*?</hp:p>", re.S)
+_T = re.compile(r"<hp:t\b[^>]*>([^<]*)</hp:t>")
+
+
+def _text(s: str) -> str:
+    return "".join(_T.findall(s))
+
+
+def _key(s: str) -> str:
+    return re.sub(r"\s+", "", s)
+
+
+def _bigrams(s: str) -> set[str]:
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def _echoed(t: str, heads: list[str]) -> bool:
+    """이어진 행의 글이 머리 칸 글 어느 문단과 거의 같은가 — 띄어쓰기·낱말 몇 개를 고쳐 다시 쓴 같은 문단이면 겹친 것으로 본다."""
+    if any(t in h for h in heads):
+        return True
+    a = _bigrams(t)
+    return bool(a) and any(len(a & (b := _bigrams(h))) / max(1, len(a | b)) >= 0.5 for h in heads if h)
+
+
+class _Borders:
+    """header.xml 의 테두리 모양 — 원본 모양에서 윗줄·아랫줄만 없앤 모양을 만들어 id 를 돌려준다(같은 것은 한 번만)."""
+
+    def __init__(self, header: str):
+        self.header = header
+        self.made: dict[tuple[str, bool, bool], str] = {}
+
+    def _get(self, bid: str) -> str | None:
+        m = re.search(rf'<hh:borderFill\b[^>]*\bid="{re.escape(bid)}".*?</hh:borderFill>', self.header, re.S)
+        return m.group(0) if m else None
+
+    def none_side(self, bid: str) -> tuple[bool, bool]:
+        """(윗줄 없음, 아랫줄 없음)."""
+        b = self._get(bid) or ""
+        top = re.search(r'<hh:topBorder\b[^>]*type="(\w+)"', b)
+        bot = re.search(r'<hh:bottomBorder\b[^>]*type="(\w+)"', b)
+        return (bool(top) and top.group(1) == "NONE", bool(bot) and bot.group(1) == "NONE")
+
+    def without(self, bid: str, top: bool, bottom: bool) -> str:
+        if not (top or bottom):
+            return bid
+        k = (bid, top, bottom)
+        if k in self.made:
+            return self.made[k]
+        b = self._get(bid)
+        if not b:
+            return bid
+        ids = [int(x) for x in re.findall(r'<hh:borderFill\b[^>]*\bid="(\d+)"', self.header)]
+        nid = str(max(ids) + 1)
+        nb = re.sub(r'(<hh:borderFill\b[^>]*\bid=")\d+', rf"\g<1>{nid}", b, count=1)
+        if top:
+            nb = re.sub(r'<hh:topBorder\b[^>]*/>', '<hh:topBorder type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
+        if bottom:
+            nb = re.sub(r'<hh:bottomBorder\b[^>]*/>', '<hh:bottomBorder type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
+        self.header = self.header.replace("</hh:borderFills>", nb + "</hh:borderFills>", 1)
+        self.header = re.sub(r'(<hh:borderFills\b[^>]*\bitemCnt=")(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1), self.header, count=1)
+        self.made[k] = nid
+        return nid
+
+
+def _row_cell(tr: str, cols: int) -> str | None:
+    """전체 폭 칸 하나뿐인 행이면 그 칸 — 안쪽 표·그림이 든 칸은 빼고."""
+    tcs = _TC.findall(tr)
+    if len(tcs) != 1:
+        return None
+    tc = tcs[0]
+    sp = re.search(r'<hp:cellSpan\b[^>]*colSpan="(\d+)"[^>]*rowSpan="(\d+)"', tc)
+    if not sp or int(sp.group(1)) != cols or sp.group(2) != "1":
+        return None
+    if "<hp:tbl" in tc or "<hp:pic" in tc or "<hp:container" in tc:
+        return None
+    # 절·칸·입력 필드가 든 칸은 그 필드가 글 전체를 담아야 한다(절 쓰기·칸 동기화가 필드 글을 통째로 읽고 쓴다) — 문단 필드만 든 칸만 나눈다
+    if any(not wf.is_para(n) for n in re.findall(r'<hp:fieldBegin\b[^>]*\bname="([^"]*)"', tc)):
+        return None
+    return tc
+
+
+def _bid(tc: str) -> str:
+    m = re.search(r'<hp:tc\b[^>]*\bborderFillIDRef="(\d+)"', tc)
+    return m.group(1) if m else ""
+
+
+def _with_bid(tc: str, bid: str) -> str:
+    return re.sub(r'(<hp:tc\b[^>]*\bborderFillIDRef=")\d+', rf"\g<1>{bid}", tc, count=1)
+
+
+def _unwrap_field(paras: list[str]) -> list[str]:
+    """칸 글을 감싼 누름틀(첫 문단에서 열려 끝 문단에서 닫힘)을 첫 문단 안에서 닫게 — 행으로 나누면 필드가 행을 건너 깨진다."""
+    if len(paras) < 2:
+        return paras
+    first, last = paras[0], paras[-1]
+    ends = re.findall(r'<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>', last)
+    opens = re.findall(r'<hp:fieldBegin\b[^>]*\bid="(\d+)"', first)
+    out = list(paras)
+    for fe in ends:
+        bid = re.search(r'beginIDRef="(\d+)"', fe)
+        if bid and bid.group(1) in opens and fe not in first:
+            out[-1] = out[-1].replace(fe, "", 1)
+            out[0] = re.sub(r"(</hp:run>)(?!.*</hp:run>)", fe + r"\1", out[0], count=1, flags=re.S)
+    return out
+
+
+def _flow_table(tbl: str, borders: _Borders) -> tuple[str, int]:
+    m = re.match(r"<hp:tbl\b[^>]*>", tbl)
+    if not m:
+        return tbl, 0
+    head = m.group(0)
+    if 'pageBreak="NONE"' in head:
+        return tbl, 0
+    cols = int((re.search(r'colCnt="(\d+)"', head) or [0, 0])[1])
+    inner = tbl[m.end():]
+    if re.search(r"<hp:tbl\b", inner):                    # 안쪽 표가 있는 표는 행 셈이 어긋나기 쉬워 건드리지 않는다
+        return tbl, 0
+    rows = _TR.findall(inner)
+    if not rows or cols < 1:
+        return tbl, 0
+    # 위 행에서 내려와 나눌 행을 덮는 행 합침이 있으면 건드리지 않는다
+    spans = [(int(a), int(b)) for a, b in re.findall(r'<hp:cellAddr\b[^>]*rowAddr="(\d+)"/>.*?<hp:cellSpan\b[^>]*rowSpan="(\d+)"', inner, re.S)]
+    out_rows: list[str] = []
+    changed = 0
+    i = 0
+    while i < len(rows):
+        tr = rows[i]
+        tc = _row_cell(tr, cols)
+        if tc is None:
+            out_rows.append(tr)
+            i += 1
+            continue
+        # 이 행에 딸린 이어진 행
+        j = i + 1
+        cont: list[str] = []
+        while j < len(rows):
+            c2 = _row_cell(rows[j], cols)
+            prev = _row_cell(rows[j - 1], cols)
+            if c2 is None or prev is None or not (borders.none_side(_bid(prev))[1] and borders.none_side(_bid(c2))[0]):
+                break
+            cont.append(c2)
+            j += 1
+        body_txt = _text(tc)
+        paras = _P.findall(re.search(r"<hp:subList\b[^>]*>(.*)</hp:subList>", tc, re.S).group(1)) if "<hp:subList" in tc else []
+        long_ = len(body_txt) > FLOW_CHARS and len([p for p in paras if _text(p).strip()]) >= 2
+        if not long_:
+            out_rows.append(tr)
+            out_rows += rows[i + 1:j]
+            i = j
+            continue
+        r0 = int(re.search(r'rowAddr="(\d+)"', tc).group(1))
+        if any(a < r0 <= a + b - 1 for a, b in spans if b > 1):
+            out_rows.append(tr)
+            i += 1
+            continue
+        heads = [_key(_text(p)) for p in paras]
+        extra = [p for c in cont for p in _P.findall(c) if _key(_text(p)) and not _echoed(_key(_text(p)), heads)]
+        paras = _unwrap_field(paras) + extra                # 머리에 없는 이어진 행 글은 잃지 않게 뒤에 붙인다
+        paras = [p for k, p in enumerate(paras) if k == 0 or _text(p).strip() or "<hp:ctrl" in p]
+        base = _bid(tc)
+        s0 = tc.find("<hp:subList")
+        s1 = tc.find(">", s0) + 1
+        e0 = tc.rfind("</hp:subList>")
+        new = []
+        for k, p in enumerate(paras):
+            cell = tc[:s1] + p + tc[e0:]
+            cell = re.sub(r'(<hp:cellSz\b[^>]*height=")\d+', r"\g<1>1000", cell, count=1)
+            cell = _with_bid(cell, borders.without(base, k > 0, k < len(paras) - 1))
+            new.append(cell)
+        tr_open = re.match(r"<hp:tr\b[^>]*>", tr).group(0)
+        out_rows += [tr_open + c + "</hp:tr>" for c in new]
+        changed += 1
+        i = j
+    if not changed:
+        return tbl, 0
+    # 행 번호를 다시 매긴다(위에서부터, 행마다 그 행 칸의 rowAddr 를 행 차례로)
+    fixed = []
+    for n, tr in enumerate(out_rows):
+        fixed.append(re.sub(r'(<hp:cellAddr\b[^>]*rowAddr=")\d+', rf"\g<1>{n}", tr))
+    start = inner.find(rows[0])
+    end = inner.rfind(rows[-1]) + len(rows[-1])
+    head2 = re.sub(r'\browCnt="\d+"', f'rowCnt="{len(fixed)}"', head, count=1)
+    return head2 + inner[:start] + "".join(fixed) + inner[end:], changed
+
+
+def flow_xml(xml: str, header: str) -> tuple[str, str, int]:
+    """구역 xml 의 겉 표들에서 긴 글 칸을 행으로 나눈다 — (새 xml, 새 header, 나눈 칸 수)."""
+    borders = _Borders(header)
+    spans = wf._all_tables(xml)
+    outer = [(a, b) for a, b in spans if not any(x < a and b <= y for x, y in spans)]
+    n = 0
+    for a, b in sorted(outer, reverse=True):
+        seg = xml[a:b]
+        if re.search(r"<hp:tbl\b", seg[5:]):              # 안쪽 표가 든 겉 표는 건드리지 않는다
+            continue
+        new, k = _flow_table(seg, borders)
+        if k:
+            xml = xml[:a] + new + xml[b:]
+            n += k
+    return xml, borders.header, n
