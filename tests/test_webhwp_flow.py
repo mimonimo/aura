@@ -94,3 +94,14 @@ def test_prose_rows_get_first_line_indent_but_lists_do_not():
     new = re.search(rf'<hh:paraPr id="{pp[0]}".*?</hh:paraPr>', hdr2, re.S).group(0)
     assert '<hc:intent value="2000"' in new and '<hc:next value="800"' in new
     assert 'hasMargin="1"' in rows[1] and 'left="850"' in rows[1]
+
+
+def test_unflow_merges_rows_back_into_one_cell():
+    xml = "<sec>" + _table([HEAD, _tc(1, [_p(t) for t in BODY])]) + "</sec>"
+    out, hdr, _ = fl.flow_xml(xml, HDR)
+    back, n = fl.unflow_xml(out, hdr)
+    assert n == 1 and 'rowCnt="2"' in back
+    rows = re.findall(r"<hp:tr>.*?</hp:tr>", back, re.S)
+    assert all(t[:6] in rows[1] for t in BODY) and re.search(r'borderFillIDRef="1"', rows[1])   # 원래 테두리로
+    again, _, k = fl.flow_xml(back, hdr)
+    assert k == 1 and again.count("1번째 문단") == 1

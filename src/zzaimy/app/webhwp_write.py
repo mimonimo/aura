@@ -31,7 +31,14 @@ _BEGIN = re.compile(r'<hp:ctrl><hp:fieldBegin\b[^>]*\bid="(\d+)"[^>]*type="CLICK
 def _open(data: bytes) -> tuple[zipfile.ZipFile, dict[str, str]]:
     zin = zipfile.ZipFile(io.BytesIO(data))
     wf.check_zip(zin)
-    return zin, {n: zin.read(n).decode("utf-8") for n in zin.namelist() if _SEC.search(n)}
+    secs = {n: zin.read(n).decode("utf-8") for n in zin.namelist() if _SEC.search(n)}
+    try:                                   # 쪽 넘김용으로 나눈 긴 글 칸은 한 칸으로 읽고 쓴다 — 필드 쓰기가 첫 문단만 바꾸지 않게(webhwp_flow)
+        from zzaimy.app import webhwp_flow as _fl
+        hdr = zin.read("Contents/header.xml").decode("utf-8")
+        secs = {n: _fl.unflow_xml(x, hdr)[0] if "<hp:tbl" in x else x for n, x in secs.items()}
+    except Exception:
+        pass
+    return zin, secs
 
 
 def _pack(zin: zipfile.ZipFile, new: dict[str, str]) -> bytes:

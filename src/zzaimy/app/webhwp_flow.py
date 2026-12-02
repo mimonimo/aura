@@ -22,11 +22,12 @@ FLOW_CHARS = 700        # 이만큼 넘는 글(여러 문단)이 든 전체 폭 
 _TR = re.compile(r"<hp:tr\b[^>]*>.*?</hp:tr>", re.S)
 _TC = re.compile(r"<hp:tc\b.*?</hp:tc>", re.S)
 _P = re.compile(r"<hp:p\b[^>]*>.*?</hp:p>", re.S)
-_T = re.compile(r"<hp:t\b[^>]*>([^<]*)</hp:t>")
+_T = re.compile(r"<hp:t\b[^>]*>(.*?)</hp:t>", re.S)
 
 
 def _text(s: str) -> str:
-    return "".join(_T.findall(s))
+    """칸·문단의 글 — <hp:t> 안의 줄 나눔·탭 같은 태그는 빼고(줄 나눔이 든 글을 0자로 셌다)."""
+    return re.sub(r"<[^>]+>", " ", "".join(_T.findall(s)))
 
 
 def _key(s: str) -> str:
@@ -92,6 +93,11 @@ class _Borders:
             nb = re.sub(r'<hh:topBorder\b[^>]*/>', '<hh:topBorder type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
         if bottom:
             nb = re.sub(r'<hh:bottomBorder\b[^>]*/>', '<hh:bottomBorder type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
+        key = re.sub(r'\bid="\d+"', "", nb, count=1)
+        for mm in re.finditer(r'<hh:borderFill\b[^>]*\bid="(\d+)".*?</hh:borderFill>', self.header, re.S):
+            if re.sub(r'\bid="\d+"', "", mm.group(0), count=1) == key:       # 같은 모양이 이미 있으면 그것 — 저장마다 header 가 늘지 않게
+                self.made[k] = mm.group(1)
+                return mm.group(1)
         self.header = self.header.replace("</hh:borderFills>", nb + "</hh:borderFills>", 1)
         self.header = re.sub(r'(<hh:borderFills\b[^>]*\bitemCnt=")(\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1), self.header, count=1)
         self.made[k] = nid
@@ -122,6 +128,28 @@ def _bid(tc: str) -> str:
 
 def _with_bid(tc: str, bid: str) -> str:
     return re.sub(r'(<hp:tc\b[^>]*\bborderFillIDRef=")\d+', rf"\g<1>{bid}", tc, count=1)
+
+
+def _explode(p: str) -> list[str]:
+    """줄 나눔(<hp:lineBreak/>)으로 이은 한 문단을 줄마다 문단으로 — 칸 쓰기(set_cells)가 줄바꿈을 줄 나눔으로 넣어 본문 전체가 한 문단이었다.
+    누름틀(여닫이)은 첫 줄 문단에 둔다. 빈 줄(줄 나눔 두 번)은 문단 사이 여백이 대신한다."""
+    if "<hp:lineBreak" not in p:
+        return [p]
+    po = re.match(r"<hp:p\b[^>]*>", p).group(0)
+    cp = (re.search(r'<hp:run\b[^>]*\bcharPrIDRef="(\d+)"', p) or [0, "0"])[1]
+    ctrls = "".join(re.findall(r"<hp:ctrl>.*?</hp:ctrl>", p, re.S))
+    body = re.sub(r"<hp:ctrl>.*?</hp:ctrl>", "", p, flags=re.S)
+    inner = "".join(re.findall(r"<hp:t\b[^>]*>(.*?)</hp:t>", body, re.S))
+    segs = [x for x in re.split(r"<hp:lineBreak\s*/>", inner) if re.sub(r"<[^>]+>", "", x).strip()]
+    if len(segs) < 2:
+        return [p]
+    begin = "".join(re.findall(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>", ctrls, re.S))
+    end = "".join(re.findall(r"<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", ctrls))
+    out = []
+    for k, seg in enumerate(segs):
+        pre, post = (begin, end) if k == 0 else ("", "")
+        out.append(f'{po}<hp:run charPrIDRef="{cp}">{pre}<hp:t>{seg}</hp:t>{post}</hp:run></hp:p>')
+    return out
 
 
 def _unwrap_field(paras: list[str]) -> list[str]:
@@ -178,6 +206,8 @@ def _flow_table(tbl: str, borders: _Borders) -> tuple[str, int]:
             j += 1
         body_txt = _text(tc)
         paras = _P.findall(re.search(r"<hp:subList\b[^>]*>(.*)</hp:subList>", tc, re.S).group(1)) if "<hp:subList" in tc else []
+        if len(body_txt) > FLOW_CHARS:
+            paras = [q for p0 in paras for q in _explode(p0)]
         long_ = len(body_txt) > FLOW_CHARS and len([p for p in paras if _text(p).strip()]) >= 2
         if not long_:
             out_rows.append(tr)
@@ -246,3 +276,93 @@ def flow_xml(xml: str, header: str) -> tuple[str, str, int]:
             xml = xml[:a] + new + xml[b:]
             n += k
     return xml, borders.header, n
+
+
+def _border_without_id(hdr: str, bid: str) -> str:
+    m = re.search(rf'<hh:borderFill\b[^>]*\bid="{re.escape(bid)}".*?</hh:borderFill>', hdr, re.S)
+    return re.sub(r'\bid="\d+"', "", m.group(0), count=1) if m else ""
+
+
+def _unflow_table(tbl: str, header: str) -> tuple[str, int]:
+    m = re.match(r"<hp:tbl\b[^>]*>", tbl)
+    if not m:
+        return tbl, 0
+    head = m.group(0)
+    cols = int((re.search(r'colCnt="(\d+)"', head) or [0, 0])[1])
+    inner = tbl[m.end():]
+    if re.search(r"<hp:tbl\b", inner):
+        return tbl, 0
+    rows = _TR.findall(inner)
+    if not rows:
+        return tbl, 0
+    b = _Borders.__new__(_Borders)                       # header 를 읽기만 — 모양을 더하지 않는다
+    from zzaimy.app import webhwp_style as ws
+    b.hdr, b.made = ws._Header(header), {}
+    out, i, n = [], 0, 0
+    while i < len(rows):
+        tc = _row_cell(rows[i], cols)
+        if tc is None or not b.none_side(_bid(tc))[1] or b.none_side(_bid(tc))[0]:
+            out.append(rows[i])
+            i += 1
+            continue
+        j, cont = i + 1, []
+        while j < len(rows):
+            c2 = _row_cell(rows[j], cols)
+            if c2 is None or not b.none_side(_bid(c2))[0]:
+                break
+            cont.append(c2)
+            j += 1
+            if not b.none_side(_bid(c2))[1]:
+                break                                     # 아랫줄이 있는 행이 이 칸의 끝
+        if not cont:
+            out.append(rows[i])
+            i += 1
+            continue
+        paras = "".join(re.search(r"<hp:subList\b[^>]*>(.*)</hp:subList>", c, re.S).group(1) for c in cont)
+        e0 = tc.rfind("</hp:subList>")
+        merged = tc[:e0] + paras + tc[e0:]
+        # 나눌 때 첫 문단 안에서 닫은 문단 필드를 다시 칸 글 끝에서 닫는다 — 아니면 칸 쓰기가 첫 문단만 바꿔 옛 문단이 남았다
+        sub = re.search(r"(<hp:subList\b[^>]*>)(.*)(</hp:subList>)", merged, re.S)
+        ps = _P.findall(sub.group(2))
+        if len(ps) > 1:
+            fe = re.search(r"<hp:ctrl><hp:fieldEnd\b[^>]*beginIDRef=\"(\d+)\"[^>]*/></hp:ctrl>", ps[0])
+            if fe and re.search(rf'<hp:fieldBegin\b[^>]*\bid="{fe.group(1)}"', ps[0]):
+                first = ps[0].replace(fe.group(0), "", 1)
+                # 끝 문단이 빈 다른 문단 필드(양식의 「문단:13」 같은 꼬리)면 그 앞 문단에서 닫는다
+                k = len(ps) - 1
+                lastp = re.sub(r"(</hp:run>)(?!.*</hp:run>)", fe.group(0) + r"\1", ps[k], count=1, flags=re.S)
+                body2 = sub.group(2).replace(ps[0], first, 1)
+                body2 = body2[::-1].replace(ps[k][::-1], lastp[::-1], 1)[::-1]
+                merged = merged[:sub.start(2)] + body2 + merged[sub.end(2):]
+        # 테두리를 원래 한 칸 모양으로 — 머리 칸 모양에 마지막 행의 아랫줄을 단 모양이 header 에 있으면 그것
+        last_bot = re.search(r"<hh:bottomBorder\b[^>]*/>", re.search(rf'<hh:borderFill\b[^>]*\bid="{_bid(cont[-1])}".*?</hh:borderFill>', header, re.S).group(0))
+        want = re.sub(r"<hh:bottomBorder\b[^>]*/>", last_bot.group(0) if last_bot else "", _border_without_id(header, _bid(tc)), count=1)
+        for mm in re.finditer(r'<hh:borderFill\b[^>]*\bid="(\d+)".*?</hh:borderFill>', header, re.S):
+            if re.sub(r'\bid="\d+"', "", mm.group(0), count=1) == want:
+                merged = _with_bid(merged, mm.group(1))
+                break
+        tr_open = re.match(r"<hp:tr\b[^>]*>", rows[i]).group(0)
+        out.append(tr_open + merged + "</hp:tr>")
+        n += 1
+        i = j
+    if not n:
+        return tbl, 0
+    fixed = [re.sub(r'(<hp:cellAddr\b[^>]*rowAddr=")\d+', rf"\g<1>{k}", tr) for k, tr in enumerate(out)]
+    start = inner.find(rows[0])
+    end = inner.rfind(rows[-1]) + len(rows[-1])
+    head2 = re.sub(r'\browCnt="\d+"', f'rowCnt="{len(fixed)}"', head, count=1)
+    return head2 + inner[:start] + "".join(fixed) + inner[end:], n
+
+
+def unflow_xml(xml: str, header: str) -> tuple[str, int]:
+    """flow_xml 로 나눈 행을 다시 한 칸으로 — 편집 도구가 문서를 열 때. 에이전트는 칸 하나로 보고 고치고(표 보기·칸 쓰기·행 지우기),
+    저장할 때 다시 나눈다. 나뉜 행이 보이면 에이전트가 「남은 행」 으로 여겨 지워 본문이 첫 문단만 남았다(12-02 실사용 시험)."""
+    spans = wf._all_tables(xml)
+    outer = [(a, b) for a, b in spans if not any(x < a and b <= y for x, y in spans)]
+    n = 0
+    for a, b in sorted(outer, reverse=True):
+        new, k = _unflow_table(xml[a:b], header)
+        if k:
+            xml = xml[:a] + new + xml[b:]
+            n += k
+    return xml, n

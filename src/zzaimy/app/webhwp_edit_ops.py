@@ -271,8 +271,14 @@ class _Doc:
         if not self.sec_names or "Contents/header.xml" not in names:
             raise EditError("한글 본문(section)·header 가 없는 파일이다.")
         self.secs = {n: self.zin.read(n).decode("utf-8") for n in self.sec_names}
+        hdr0 = self.zin.read("Contents/header.xml").decode("utf-8")
+        try:                                              # 쪽 넘김용으로 나눈 긴 글 칸은 도구에게 한 칸으로 보인다(저장 때 다시 나눔, webhwp_flow)
+            from zzaimy.app import webhwp_flow as _fl
+            self.secs = {n: _fl.unflow_xml(x, hdr0)[0] for n, x in self.secs.items()}
+        except Exception:
+            pass
         self._orig = dict(self.secs)
-        self.hdr = _Hdr(self.zin.read("Contents/header.xml").decode("utf-8"))
+        self.hdr = _Hdr(hdr0)
         self._hdr0 = self.hdr.xml
         self.hpf_name = next((n for n in names if n.endswith("content.hpf")), None)
         self.hpf = self.zin.read(self.hpf_name).decode("utf-8") if self.hpf_name else None

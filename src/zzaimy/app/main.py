@@ -3011,6 +3011,20 @@ def create_app(
                     lines.append("이 프로젝트에 이어진 기준 문서가 없다 — 공고·지침도 프로젝트 문서에 있으면 source=project 로 찾는다.")
             if attachment_text:
                 lines.append(f"이번 메시지 첨부: 있음({len(attachment_text)}자)")
+            # 이 대화에 올린 파일 — 이름과 번호(그림은 hwp_picture image 에 file:<번호>). 사진 4장을 함께 올렸는데 목록이 없어
+            # 「사진 파일 이름을 알려 달라」고 되물었다(12-02 실사용 시험). 최근 올린 것부터
+            try:
+                att_ = list(reversed(db.list_files(kind="attachment", session_id=session_id, limit=30)))   # 최근 30개, 올린 차례로
+            except Exception:
+                att_ = []
+            if att_:
+                pics_a = [f"{f_.get('name')}(file:{f_['id']})" for f_ in att_ if re.search(r"\.(png|jpe?g|gif|bmp|tiff?)$", str(f_.get("name") or ""), re.I)]
+                docs_a = [f"{f_.get('name')}" + (f"(doc:{f_['doc_id']})" if f_.get("doc_id") else "") for f_ in att_ if f_.get("name")
+                          and not re.search(r"\.(png|jpe?g|gif|bmp|tiff?)$", str(f_.get("name") or ""), re.I)]
+                if docs_a:
+                    lines.append("이 대화에 올린 문서 파일: " + ", ".join(docs_a[-12:]))
+                if pics_a:
+                    lines.append(f"이 대화에 올린 그림 파일 {len(pics_a)}개(hwp_picture image 에 file:번호 목록으로, 여럿이면 layout 격자): " + ", ".join(pics_a[-24:]))
             lk = link()
             if hw is not None:
                 lines += hw.state_lines()
