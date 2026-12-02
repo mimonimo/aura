@@ -1223,7 +1223,7 @@ class HwpTools:
             parts.append("【이 프로젝트·대화에 올린 문서 — 사업이 준 양식이나 작년 문서가 있으면 이것을 살려 쓴다(값이 든 것은 옛 값을 비운 사본, 큰 원본은 구조 사본)】\n"
                          + "\n".join(out[:n_proj]))
         if len(out) > n_proj:
-            parts.append("【공통 양식·지난 사업 문서 — 맞춤 양식이 없을 때 출발점. 이름이 비슷하다고 고르지 말고, 목적에 맞지 않으면 hwp_form_create 로 새로 설계한다】\n"
+            parts.append("【공통 양식·지난 사업 문서 — 맞춤 양식이 없을 때 출발점. 이름이 비슷하다고 고르지 말고, 목적에 맞지 않으면 hwp_form_create 로 새로 설계한다. 담당자가 양식을 주지 않았으면 목적에 맞는 것으로 바로 시작하고 끝맺음에 어떤 양식으로 썼는지 알린다 — 양식을 고르라고 되묻지 않는다(바꾸고 싶으면 담당자가 말한다)】\n"
                          + "\n".join(out[n_proj:]))
         tail = ""
         if not mine and self.project and self.project.get("id") and not self.wants_form_made():
