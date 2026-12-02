@@ -1889,6 +1889,16 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                                        else "먼저 add_rows 로 늘린다."))
         plan = _cell_plan(tb, r0, c0, values)
         moved = _check_labels(tb, plan, bool(a.get("overwrite")))   # 서식 라벨을 덮는 값은 오른쪽 값 칸으로 옮긴다
+        if not a.get("overwrite"):
+            # 짧은 값(학번·성명·날짜)이 든 칸을 긴 글로 덮으려 하면 멈춘다 — 「마지막 문단을 줄여 줘」 의 줄인 글이 학번 칸에 들어갔다(12-03 시나리오 C)
+            for (r, c), v in plan.items():
+                old_ = _cell_text(tb, r, c)
+                if v and old_ and len(old_) <= 20 and len(str(v)) >= max(60, 5 * len(old_)):
+                    lab_ = _cell_text(tb, r, 0) if c else ""
+                    raise EditError(f"{r + 1}행 {c + 1}열 칸에는 짧은 값 「{old_}」" + (f"(행 「{lab_[:14]}」)" if lab_ else "")
+                                    + f" 이 들어 있는데 {len(str(v))}자 글로 덮으려 한다 — 짚은 칸이 맞는지 hwp_table_view 로 본다. "
+                                    "긴 글 칸의 한 문단만 고치려면 hwp_table_view {table, cell: [행, 열]} 로 그 칸 글 전체를 본 뒤 칸 전체를 고친 글로 다시 넣거나 "
+                                    "hwp_replace 로 그 문단만 바꾼다. 정말 이 칸을 바꾸는 것이면 overwrite: true.")
         before = {rc: _cell_text(tb, rc[0], rc[1]) for rc in plan} if len(plan) <= 4 else {}
         for (r, c), v in plan.items():
             tb.set_text(r, c, v, doc.ids, ink=doc.hdr.char_plain)
@@ -1983,6 +1993,17 @@ def table_view(data: bytes, a: dict) -> str:
     doc = _Doc(data)
     t = _pick_table(doc, a.get("table"))
     tb = _Table(_table_xml(doc, t))
+    cell = a.get("cell")
+    if isinstance(cell, (list, tuple)) and len(cell) == 2:
+        # 칸 하나의 글 전체를 문단 번호와 함께 — 표 보기는 칸마다 30자라 긴 글 칸의 「마지막 문단」 을 고칠 원문을 볼 수 없었다(12-03)
+        r_, c_ = _idx(cell[0], "행"), _idx(cell[1], "열")
+        tb._check_rc(r_, c_)
+        cv = tb.covering(r_, c_)
+        body = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)
+        paras = [x for x in (_text(p_) for p_ in re.findall(r"<hp:p\b.*?</hp:p>", body, re.S)) if x]
+        return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸 — 문단 {len(paras)}개\n"
+                + "\n".join(f"[{k}] {p_}" for k, p_ in enumerate(paras, 1))[:6000]
+                + "\n(한 문단만 바꾸려면 hwp_replace {find: 그 문단 글, replace: 새 글}, 칸 전체를 바꾸려면 set_cells 로 고친 칸 글 전체)")
     lines = [f"표{t['no']} — {tb.nr}행×{tb.nc}열" + (f", 필드: {', '.join(t['fields'][:8])}" if t["fields"] else "")]
     # 긴 표는 from(1부터 행 번호)부터 60행 — 늘 1행부터 보여 표 끝을 볼 수 없었다(11-12 특성화 재현 3차, 155행 표)
     try:
@@ -4052,8 +4073,8 @@ TOOLS: list[dict] = [
      "args": {"under": "str"}},
     {"name": "hwp_table_view", "writes": False, "label": "표 보기",
      "desc": "표 하나의 칸 글과 합친 칸을 행마다 보기 — 고칠 행·열 번호를 정할 때. 한 번에 60행, 긴 표의 뒤쪽은 from(행 번호)부터. "
-             "args {table: hwp_tables 번호 | {head: 머리줄 글} | {field: 필드 이름}, from?: 행 번호}",
-     "args": {"table": "any", "from": "int"}},
+             "args {table: hwp_tables 번호 | {head: 머리줄 글} | {field: 필드 이름}, from?: 행 번호, cell?: [행, 열] — 그 칸 글 전체를 문단 번호와 함께(긴 글 칸의 문단을 고치기 전에)}",
+     "args": {"table": "any", "from": "int", "cell": "list"}},
     {"name": "hwp_table_edit", "writes": True, "label": "표 고치기",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
              "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_cells {start: [행, 열], values: [[…]]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "

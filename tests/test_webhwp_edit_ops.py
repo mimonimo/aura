@@ -388,3 +388,13 @@ def test_picture_grid_with_captions():
     assert all(c in tbl for c in ("오리엔테이션", "참가자들", "최종 발표")) and tbl.index("오리엔테이션") < tbl.index("참가자들")
     with pytest.raises(eo.EditError):
         eo.picture(_doc(), imgs, {"layout": "격자", "cols": "두"})
+
+
+def test_long_text_does_not_clobber_short_value_cell_and_cell_view_shows_all():
+    # 「마지막 문단을 줄여 줘」 의 글이 학번 칸에 들어갔다(12-03 시나리오 C) — 짧은 값 칸을 긴 글로 덮으면 멈추고, 칸 하나의 글 전체를 볼 수 있게
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "2400000"], ["본문", "첫 문단\n둘째 문단\n마지막 문단"]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if "학번" in x["head"]][0]
+    with pytest.raises(eo.EditError, match="짧은 값"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["줄인 글 " * 20]]})
+    view = eo.table_view(d, {"table": t["no"], "cell": [2, 2]})
+    assert "문단 3개" in view and "[3] 마지막 문단" in view

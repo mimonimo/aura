@@ -247,6 +247,38 @@ def _mark_repeated_issues(db, fid: int, text: str) -> str:
     return "\n".join(lines)
 
 
+def _attachment_terms(text: str) -> list[str]:
+    """첨부 자료의 고유 낱말 — 「」·『』·따옴표로 묶인 이름, 영문 낱말(QR·ZOOM), 「항목: 값」 줄의 값 첫 낱말(「주제: 빌림판 …」 → 빌림판).
+    본문에 빠졌는지 다시 읽기 후보로만 쓴다(12-03 시나리오 A: 메모의 서비스 이름 「빌림판」·QR·오리엔테이션을 빼고 씀)."""
+    out: list[str] = []
+    for m in re.finditer(r"[「『\"'‘“]([^」』\"'’”\n]{2,20})[」』\"'’”]", text):
+        out.append(m.group(1).strip())
+    out += re.findall(r"(?<![A-Za-z])([A-Z][A-Za-z]{1,12})(?![A-Za-z])", text)
+    for ln in text.splitlines():
+        m = re.match(r"\s*[-•·*]?\s*[가-힣A-Za-z ]{1,8}\s*[:：]\s*([가-힣A-Za-z][가-힣A-Za-z0-9]{1,15})", ln)
+        if m:
+            out.append(m.group(1))
+    stop = {"없음", "있음", "확인", "기타", "합계", "내용", "비고"}
+    return [x for x in dict.fromkeys(out) if x not in stop and len(x) >= 2]
+
+
+def _attachment_terms_missing(db, sid, raw: bytes) -> list[str]:
+    """이 대화에 올린 첨부(양식 빼고) 글의 고유 낱말 가운데 작업본에 없는 것."""
+    import io as _io
+    import zipfile as _zf
+    from zzaimy.app import grant_search as _gs
+    z = _zf.ZipFile(_io.BytesIO(raw))
+    body = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", "".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if re.match(r"Contents/section\d+\.xml$", n))))
+    miss: list[str] = []
+    for f in db.list_files(kind="attachment", session_id=int(sid), limit=20):
+        d = db.get_document(int(f["doc_id"])) if f.get("doc_id") else None
+        if not d or d.get("status") != "reviewed" or d.get("kind") == "form" or re.search(r"\.(png|jpe?g|gif|bmp|hwpx?)$", str(f.get("name") or ""), re.I):
+            continue
+        txt = "\n".join(_gs._text(c) for c in db.list_doc_chunks(int(d["id"])) if c.get("kind") in _gs.TEXT_KINDS)
+        miss += [t for t in _attachment_terms(txt) if re.sub(r"\s+", "", t) not in body]
+    return list(dict.fromkeys(miss))
+
+
 def _doc_review_text(hw, request: str, docs=None) -> str:
     """지금 작업본의 다시 읽기 자료(app/doc_review)."""
     from zzaimy.app import doc_review as _dr
@@ -295,6 +327,14 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
     out_ = _dr.review(raw_, request, ledger=led, known=known, texts=texts, recs=recs, start=meta_.get("past_cells") or meta_.get("start_cells"),
                        past=meta_.get("past_lines"))
     out_ = _mark_repeated_issues(hw.db, fid, out_)
+    try:                                                     # 이 대화에 올린 첨부 자료의 고유 낱말이 작업본에 빠졌는지 — 판단은 27B
+        miss_ = _attachment_terms_missing(hw.db, sid, raw_) if sid is not None else []
+        if miss_:
+            out_ = out_.replace("\n\n담당자가 이 문서를 받았을 때", "\n- 이 대화에 올린 자료에 있는데 작업본에 없는 낱말: " + ", ".join(f"「{x}」" for x in miss_[:10])
+                                + " — 요청이 그 자료 내용으로 쓰라는 것이면 빠진 내용(이름·주제·일정)을 본문에 넣는다(넣을 까닭이 없으면 그대로)."
+                                + "\n\n담당자가 이 문서를 받았을 때", 1)
+    except Exception:
+        pass
     try:                                                     # 지난 문서에서 시작한 작업본 — 글자가 그대로인 수 칸(작년 값이 남았을 수 있음)
         from zzaimy.app import webhwp_edit_ops as _eo_r
         same_ = _eo_r.numbers_from_start(raw_, meta_.get("start_cells") or meta_.get("start_texts"))

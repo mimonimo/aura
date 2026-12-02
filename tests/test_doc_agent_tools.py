@@ -786,3 +786,10 @@ def test_placeholder_check_skips_latin_words():
     from zzaimy.app.webhwp_agent import _placeholder
     assert not _placeholder("ZOOM 으로 비대면 운영") and not _placeholder("BOOK 카페 SCHOOL 프로그램")
     assert _placeholder("OO대학교 총장") and _placeholder("○○ 사업") and _placeholder("담당 XXX")
+
+
+def test_attachment_terms_pick_names_values_and_latin():
+    from zzaimy.app.main import _attachment_terms
+    memo = "주제: 동아리 물품 대여를 QR로 기록하는 웹 서비스 「빌림판」.\n첫날: 오리엔테이션(일정·심사 기준 안내) 뒤 역할 분담\n팀: 새벽코더 (홍길동)"
+    t = _attachment_terms(memo)
+    assert "빌림판" in t and "QR" in t and "오리엔테이션" in t and "새벽코더" in t
