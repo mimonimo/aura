@@ -568,3 +568,10 @@ def test_agent_asks_for_missing_values_with_a_form_and_remembers_the_answer(tmp_
     assert asks.facts(db, {"id": sid, "project_id": pid})["사업단명"] == "AI-X 사업단"
     c.post("/chat/send", data={"question": "1.1 절을 다시 써 줘", "session_id": str(sid)}, follow_redirects=False)
     assert "사업단명: AI-X 사업단" in seen["materials"]                       # 다음 작성 재료에 들어간다
+
+
+def test_bundle_drop_only_when_message_sets_up_not_when_it_asks_a_task():
+    # 「첨부한 양식에 메모 내용으로 보고서 써 줘」 + 파일 둘은 프로젝트를 만들지 않고 그 요청을 처리한다(12-02 실사용 시험)
+    from zzaimy.app.chat_routes import bundle_drop
+    assert bundle_drop("이 사업 계획서 작성을 준비하자") and bundle_drop("자료 올립니다") and bundle_drop("특성화 프로젝트로 만들어 줘")
+    assert not bundle_drop("첨부한 양식에 참가 메모 내용으로 바이브톤 참가 보고서 써 줘. 한 페이지 넘게")

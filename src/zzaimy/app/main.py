@@ -2069,6 +2069,23 @@ def create_app(
                 log_note = f"({_ko.reason(e)})"
                 db.add_chat(session_id, "assistant", f"첨부 문서를 읽지 못했습니다 {log_note}")
                 return
+            # 같은 요청에 함께 올린 첨부(같은 시각 이름)도 읽는다 — 마지막 파일 하나만 읽어 양식만 보고 메모를 못 봤다(12-02)
+            try:
+                stamp = stored.name[:15]
+                more_ = []
+                for f_ in db.list_files(kind="attachment", session_id=session_id):
+                    p_ = Path(f_.get("path") or "")
+                    if p_.name[:15] == stamp and p_.name != stored.name and p_.is_file():
+                        try:
+                            t_ = processor.extract_text(p_)
+                        except Exception:
+                            t_ = ""
+                        if t_.strip():
+                            more_.append(f"[첨부 {storage.title_of(p_.name[16:])}]\n{t_}")
+                if more_:
+                    attachment_text = "\n\n".join(more_ + [f"[첨부 {storage.title_of(stored.name[16:])}]\n{attachment_text}"])
+            except Exception:
+                pass
             attachment_text = _fit_attachment(attachment_text)
 
         r = responder or _default_responder()

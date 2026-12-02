@@ -661,6 +661,16 @@ def chat_queue_drop(request: Request, session_id: int, index: int):
     h._owned_chat(request, session_id)
     return {"ok": chat_queue.drop(h.db, session_id, index), **chat_queue.preview(h.db, session_id)}
 
+_BUNDLE_WORDS = re.compile(r"프로젝트|사업\s*(?:자료|세트)|자료\s*(?:묶음|세트)|올려\s*(?:둘게|둔다|놓을게)|올립니다|올려요|등록|준비하자|준비해\s*줘|시작하자")
+
+
+def bundle_drop(q: str) -> bool:
+    """여러 파일과 함께 온 새 대화 글이 「자료를 들여 프로젝트로」 인가 — 프로젝트를 짚었거나 할 일 없이 짧게 「자료 올립니다」 꼴일 때만.
+    「첨부한 양식에 메모 내용으로 보고서 써 줘」 처럼 할 일이 적힌 요청은 아니다(그 요청을 처리한다)."""
+    t = re.sub(r"\s+", " ", q or "").strip()
+    return bool(_BUNDLE_WORDS.search(t)) or len(t) <= 12
+
+
 @router.post("/api/chat/answer-mode")
 def chat_answer_mode(request: Request, mode: str = Form(""), rags: list[str] = Form([]), rags_pick: str = Form(""),
                      effort: str = Form("")):
@@ -823,13 +833,17 @@ def chat_send(
             # 일반 등급은 프로젝트를 만들지 않는다 — 막지 않고 대화 첨부로만 읽는다(안내 한 줄은 대화를 연 뒤에)
             project_id = None
             grade_note = True
-        elif len(files) >= 2:
-            # 새 대화에 문서 세트를 던지면 프로젝트가 생긴다 — 이름은 묶음에서, 기준/접수로 나눠 들인다
+        elif len(files) >= 2 and bundle_drop(q):
+            # 새 대화에 문서 세트를 던지면 프로젝트가 생긴다 — 이름은 묶음에서, 기준/접수로 나눠 들인다.
+            # 요청 글이 할 일(「첨부한 양식에 메모로 보고서 써 줘」)이면 프로젝트를 만들지 않고 첨부로 읽어 바로 처리한다 —
+            # 그 요청을 버리고 「시험」 프로젝트를 만들어 엉뚱한 규정을 이었다(12-02 실사용 시험)
             pname = _title_from_bundle(files)
             pid = db.create_project("grant", pname, owner=getattr(request.state, "user", "zzaimy"))
             made_project = db.get_project(pid) or {"id": pid, "sector": "grant", "name": pname}
             project_id = pid
             title = f"[{pname[:14]}] {q}"
+        elif len(files) >= 2:
+            project_id = None                              # 할 일이 적힌 요청 — 대화 첨부로 읽는다
         else:
             project_id = None
         session_id = db.create_chat_session(
