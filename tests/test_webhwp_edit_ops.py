@@ -368,3 +368,23 @@ def test_set_cells_reports_row_label_of_changed_cell():
     d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
     d2, msg = eo.table_edit(d, {"table": {"head": "추진 과제"}, "op": "set_cells", "start": [2, 2], "values": [["3회"]]})
     assert "바꾼 칸: 2행 「평생교육 네트워크」·「운영 횟수」: 「4회」→「3회」" in msg, msg
+
+
+def test_picture_grid_with_captions():
+    # 활동 사진처럼 여러 장을 cols 장씩 테두리 없는 표에, 그림마다 아래 설명 한 줄(12-02 사용자: Claude 결과물처럼 2×2 + 설명)
+    from PIL import Image
+    imgs = []
+    for k in range(3):
+        b = io.BytesIO()
+        Image.new("RGB", (400, 300), (10 * k, 20, 30)).save(b, "PNG")
+        imgs.append(b.getvalue())
+    d, msg = eo.picture(_doc(), imgs, {"layout": "격자", "cols": 2, "captions": ["오리엔테이션", "참가자들", "최종 발표"],
+                                       "at": {"after_text": "변경 사유"}})
+    _ok(d)
+    x = _sec(d)
+    m = re.search(r'<hp:tbl\b[^>]*rowCnt="2"[^>]*colCnt="2"', x)
+    assert m and "2열 격자" in msg and x.count("<hp:pic ") == 3
+    tbl = x[m.start():x.find("</hp:tbl>", m.start())]
+    assert all(c in tbl for c in ("오리엔테이션", "참가자들", "최종 발표")) and tbl.index("오리엔테이션") < tbl.index("참가자들")
+    with pytest.raises(eo.EditError):
+        eo.picture(_doc(), imgs, {"layout": "격자", "cols": "두"})

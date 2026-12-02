@@ -2442,8 +2442,16 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
     al = ALIGNS.get(str(a.get("align") or "가운데"), "CENTER")
     parts, widths = [], []
     row = str(a.get("layout") or "").strip() in ("나란히", "row", "side", "side_by_side") and len(imgs) > 1
+    grid = str(a.get("layout") or "").strip() in ("격자", "grid", "바둑판") and len(imgs) > 1 and not in_cell
+    try:
+        gcols = max(1, min(int(a.get("cols") or 2), 4))
+    except (TypeError, ValueError):
+        raise EditError("cols 는 1~4 숫자다.")
+    caps = [str(x or "").strip() for x in a.get("captions")] if isinstance(a.get("captions"), list) else []
     gap = hu(4)
     slot = int((width - gap * (len(imgs) - 1)) / len(imgs)) if row else width   # 나란히면 한 줄에 n장 — 장마다 쓸 폭
+    if grid:                                                  # 격자 — 한 줄에 cols 장, 칸 안 여백을 뺀 폭
+        slot = int(width / gcols) - 2 * hu(2) - hu(1)
     imgs = [_shrink_image(x) for x in imgs]
     for one in imgs:
         kind = hf.image_kind(one or b"")
@@ -2477,6 +2485,36 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
         pxml = hf.picture_xml(bin_id, int(doc.ids.new()), w, h, org_w, org_h, doc.hdr.para(pp, al), cp)
         parts.append(pxml.replace('<hp:p id="0"', f'<hp:p id="{doc.ids.new()}"', 1))
         widths.append(mm_of(w))
+    if grid:
+        # 테두리 없는 표에 cols 장씩 — 칸마다 그림과 그 아래 설명 한 줄(captions). 행 사이에서 쪽이 나뉜다(활동 사진 2×2 같은 배치, 12-02)
+        none_bf = doc.hdr.border("", "", "", "", "none")
+        cpp = doc.hdr.para(pp, "CENTER")
+        cw = int(width / gcols)
+        trs = []
+        nrow = (len(parts) + gcols - 1) // gcols
+        for r in range(nrow):
+            tcs = []
+            for c in range(gcols):
+                k = r * gcols + c
+                body = parts[k] if k < len(parts) else hf.paragraph_xml("", cpp, cp)
+                if k < len(parts) and k < len(caps) and caps[k]:
+                    body += hf.paragraph_xml(caps[k], cpp, cp)
+                body = re.sub(r'<hp:p id="0"', lambda _m: f'<hp:p id="{doc.ids.new()}"', body)
+                tcs.append(f'<hp:tc name="" header="0" hasMargin="1" protect="0" editable="0" dirty="0" borderFillIDRef="{none_bf}">'
+                           '<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" '
+                           f'textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">{body}</hp:subList>'
+                           f'<hp:cellAddr colAddr="{c}" rowAddr="{r}"/><hp:cellSpan colSpan="1" rowSpan="1"/>'
+                           f'<hp:cellSz width="{cw}" height="1000"/><hp:cellMargin left="{hu(2)}" right="{hu(2)}" top="{hu(1)}" bottom="{hu(2)}"/></hp:tc>')
+            trs.append("<hp:tr>" + "".join(tcs) + "</hp:tr>")
+        tbl = (f'<hp:tbl id="{doc.ids.new()}" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" '
+               f'pageBreak="CELL" repeatHeader="0" rowCnt="{nrow}" colCnt="{gcols}" cellSpacing="0" borderFillIDRef="{none_bf}" noAdjust="0">'
+               f'<hp:sz width="{cw * gcols}" widthRelTo="ABSOLUTE" height="{1000 * nrow}" heightRelTo="ABSOLUTE" protect="0"/>'
+               '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" '
+               'vertAlign="TOP" horzAlign="CENTER" vertOffset="0" horzOffset="0"/>'
+               '<hp:outMargin left="0" right="0" top="283" bottom="283"/><hp:inMargin left="141" right="141" top="141" bottom="141"/>'
+               + "".join(trs) + "</hp:tbl>")
+        parts = [f'<hp:p id="{doc.ids.new()}" paraPrIDRef="{cpp}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
+                 f'<hp:run charPrIDRef="{cp}">{tbl}</hp:run><hp:run charPrIDRef="{cp}"><hp:t/></hp:run></hp:p>']
     if row:
         # 한 문단에 그림을 이어 둔다(글자처럼 취급하는 그림이라 한 줄에 나란히 선다) — 원본의 사진 두 장 나란히(11-13 6차 4-4)
         pics = [re.search(r"<hp:pic\b.*?</hp:pic>", x, flags=re.S).group(0) for x in parts]
@@ -2499,7 +2537,7 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
         doc.secs[n] = xml[:pos] + "".join(parts) + xml[pos:]
         if replaced:
             replaced += _next_table_note(doc, n, pos + len("".join(parts)))
-    what = (f"그림 {len(widths)}장을 {'한 줄에 나란히 ' if row else ''}넣었다(폭 {', '.join(str(x) for x in widths)}mm)" if len(widths) > 1
+    what = (f"그림 {len(widths)}장을 {'한 줄에 나란히 ' if row else f'{gcols}열 격자로 ' if grid else ''}넣었다(폭 {', '.join(str(x) for x in widths)}mm)" if len(widths) > 1
             else f"그림을 넣었다(폭 {widths[0]}mm)")
     return doc.pack(), f"{what}.{replaced}"
 
@@ -4030,9 +4068,9 @@ TOOLS: list[dict] = [
      "desc": "각주 달기 — 근거·출처를 밝힐 때. args {field: 필드(그 값 끝에) | after_text: 이 글 뒤에, text: 각주 글}",
      "args": {"field": "str", "after_text": "str", "text": "str"}},
     {"name": "hwp_picture", "writes": True, "label": "그림 넣기",
-     "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
+     "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에) | 격자(활동 사진처럼 cols 장씩 줄 맞춰, 테두리 없는 표), cols(격자 한 줄 장수, 기본 2), captions(격자 그림마다 아래 설명 한 줄 — 담당자가 준 설명이나 그림 내용대로, 모르면 빼기), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
              "align: 가운데|왼쪽|오른쪽, " + _AT + "}",
-     "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict"}},
+     "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict", "layout": "str", "cols": "int", "captions": "list"}},
     {"name": "hwp_replace", "writes": True, "label": "찾아 바꾸기",
      "desc": "문서에서 글을 찾아 바꾸거나 지우기(replace: \"\" 이면 지움, 몇 곳 바뀌었는지 돌려줌, 바꾸기 전 판을 남김). replace 를 빼면 찾은 곳 수만 센다. "
              "여러 곳이면 items 로 한 번에 — 곳마다 바꿈·못 찾음을 알려 주므로, 담당자가 바꿀 글을 「」로 짚었으면 먼저 읽어 확인하지 않고 바로 부른다"
