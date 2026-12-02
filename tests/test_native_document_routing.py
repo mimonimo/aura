@@ -32,3 +32,19 @@ def test_hangul_uses_native_parser_before_ocr(monkeypatch, tmp_path, suffix, met
     assert processor._parse_inner(path) == "사업 목표 1,200명"
     assert calls == [path]
     assert processor._ocr_used is False
+
+
+def test_short_word_memo_is_not_reread_as_scan(tmp_path, monkeypatch):
+    # 300자 남짓 워드 메모가 「글이 짧다」고 MinerU OCR 로 다시 읽혀 제목만 남았다(12-02 실사용 시나리오 D) — 워드는 스캔본이 아니다
+    import docx
+    from zzaimy.app import pipeline
+    p = tmp_path / "캠프메모.docx"
+    d = docx.Document()
+    d.add_heading("AI 기초 캠프 운영 메모", 1)
+    for t in ["행사명: 2026 AI 기초 캠프", "대상: 재학생 40명 신청, 36명 수료", "예산: 집행 4,200,000원"]:
+        d.add_paragraph(t, style="List Bullet")
+    d.save(p)
+    processor = pipeline.DocumentProcessor()
+    monkeypatch.setattr(processor, "_parse_mineru", lambda *a, **k: pytest.fail("짧은 워드 메모를 OCR 로 다시 읽음"))
+    text = processor._parse_inner(p)
+    assert "36명 수료" in text and "4,200,000원" in text

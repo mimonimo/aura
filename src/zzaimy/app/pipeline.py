@@ -647,8 +647,11 @@ class DocumentProcessor:
         # 스캔 문서 감지 — 페이지당 텍스트가 빈약하면 MinerU OCR로 재파싱한다.
         # MinerU(오픈소스, PaddleOCR 계열)는 표를 구조로, 그림을 파일로 뽑아준다
         n_pages = max(len(parsed.pages), 1)
-        # 엑셀은 스캔본일 수 없고 원래 짧을 수 있다 — 글이 빈약해도 OCR 로 다시 읽지 않는다
-        if suffix not in (".xlsx", ".xlsm") and len(text.strip()) < max(400, 60 * n_pages) and not os.environ.get(
+        # 엑셀은 스캔본일 수 없고 원래 짧을 수 있다 — 글이 빈약해도 OCR 로 다시 읽지 않는다.
+        # 워드·파워포인트도 글자 구조를 읽은 것이라 짧은 메모(300자)일 뿐 스캔본이 아니다 — 글이 거의 없을 때만(그림만 든 문서) 다시 읽는다.
+        # 짧은 메모가 MinerU OCR 로 다시 읽혀 제목 한 줄만 남고 본문 9줄을 잃었다(12-02 실사용 시나리오 D)
+        office_ = suffix in (".docx", ".pptx", ".pptm")
+        if suffix not in (".xlsx", ".xlsm") and len(text.strip()) < (30 if office_ else max(400, 60 * n_pages)) and not os.environ.get(
             "ZZAIMY_NO_OCR_FALLBACK"
         ):
             ocr_text = self._parse_mineru(file_path)

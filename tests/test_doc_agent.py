@@ -251,3 +251,13 @@ def test_ask_user_after_editing_is_not_redirected():
     replies = [_step("hwp_table_edit", table=3), _step("ask_user", items=[{"name": "달성치"}])]
     ep = doc_agent.run(_client(replies), "보고서 써 줘", lambda: "상태", tools)
     assert asked and ep.finished
+
+
+def test_short_second_finish_after_review_keeps_first_message():
+    # 다시 읽기 뒤 고친 것 없이 끝맺음을 한 줄로 줄이면 앞 끝맺음을 쓴다(12-02 실사용: 「보고서가 완성되어 있습니다」 한 줄로 나감)
+    tools = [doc_agent.Tool("hwp_write", "쓰기", lambda a: "썼다", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    full = "참가 보고서를 작성했습니다. 본문 칸에 대회 개요·진행 과정·느낀 점을 서술형으로 채웠고, 학번은 확인이 필요합니다."
+    replies = [_step("hwp_write", field="본문", text="글"), _step("finish", message=full), _step("finish", message="완성되어 있습니다.")]
+    ep = doc_agent.run(_client(replies), "보고서 써 줘", lambda: "상태", tools, review=lambda: "작업본을 다시 읽는다 — 문제 후보 없음")
+    assert ep.finished and ep.final_message == full

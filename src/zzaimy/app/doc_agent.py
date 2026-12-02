@@ -506,6 +506,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     searched = nudged = False
     changed: list[str] = []                                 # 이번 요청에서 실제로 바뀐 것(쓰기 도구가 거절 글이 아닌 결과를 낸 걸음) — 끝맺음 대조용
     claim_checked = 0
+    held_finish: tuple[str, int] | None = None
     fix_checked = False
     after_write_told = False                             # 고친 뒤 답하기 도구로 끝맺으려 할 때 한 번 알림
     reviewed = False                                     # 마치기 전 다시 읽기는 요청마다 한 번(review)
@@ -703,6 +704,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                     "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다.")
         elif name == "finish" and review is not None and changed and not reviewed and (_rv := _review_text(review)):
             reviewed = True                                            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review)
+            held_finish = (str(args.get("message") or ""), ep.writes)  # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다
             note = _rv
         elif name == "finish" and not str(args.get("message") or "").strip() and "finish" not in empty_asked:
             empty_asked.add("finish")                                  # 한 번만 되묻는다 — 또 비면 아래에서 걸음 기록으로 끝맺음 글을 만든다
@@ -718,6 +720,11 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 # 세 번째도 바뀐 것 없이 했다고 말한다 — 거짓 완료를 내보내지 않고 사실대로(11-28)
                 args = dict(args, message="요청하신 내용을 이번에는 문서에 반영하지 못했습니다(쓰기 도구를 부르지 않았거나 쓰기가 모두 실패). "
                                           "문서를 확인하신 뒤 다시 요청해 주세요.")
+            if (name == "finish" and held_finish and held_finish[1] == ep.writes
+                    and len(str(args.get("message") or "").strip()) < 0.5 * len(held_finish[0].strip())):
+                # 다시 읽은 뒤 고친 것 없이 마치며 끝맺음을 짧게 줄였다 — 앞서 쓴 끝맺음(한 일·확인할 것)이 사라지지 않게 그것을 쓴다.
+                # 12-02 실사용 시험: 「…본문 칸에 서술형으로 채웠습니다…」 가 「보고서가 완성되어 있습니다」 한 줄로 바뀌어 나갔다
+                args = dict(args, message=held_finish[0])
             if name == "finish" and args.get("message"):
                 # 굵은 글씨(**…**)·제목 기호는 걷는다 — 「**채운 내용:**」 처럼 답이 AI 투로 보였다(11-15 실사용). 글은 그대로
                 msg_ = re.sub(r"\*\*(.+?)\*\*", r"\1", str(args["message"]), flags=re.S)
