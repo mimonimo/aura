@@ -1861,6 +1861,8 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             k = int(a.get("para"))
         except (TypeError, ValueError):
             raise EditError("para 는 문단 번호(1부터, hwp_table_view cell 의 [번호])다.")
+        if not filled and ps and k == 1:
+            filled = ps[:1]                                   # 빈 칸 — 첫 문단 자리에 쓴다(비운 뒤 다시 쓰려다 「문단 0개」 로 막혔다, 12-03)
         if not 1 <= k <= len(filled):
             raise EditError(f"그 칸의 문단은 {len(filled)}개다 — para 는 1~{len(filled)}.")
         text = str(a.get("text") or "").strip()
@@ -1880,9 +1882,25 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             newp += f'{po_k}<hp:run charPrIDRef="{cp_}"><hp:t>{escape(ln)}</hp:t></hp:run></hp:p>'
         body = sub.group(2)
         body = body[:m.start()] + newp + body[m.end():]
+        dropped = 0
+        if len(lines_) > 1:
+            # 새 글 줄과 거의 같은 다른 문단은 다시 쓴 옛 글로 보고 걷는다 — 본문 전체를 1번 문단 자리에 거듭 넣어 옛 줄이 쌓였다(12-03 시나리오 C, 2→6→10→14문단)
+            from zzaimy.app.webhwp_flow import _echoed, _key
+            keys = [_key(x) for x in lines_]
+            start_new, end_new = m.start(), m.start() + len(newp)
+            for mm in reversed(list(re.finditer(r"<hp:p\b.*?</hp:p>", body, re.S))):
+                if start_new <= mm.start() < end_new:
+                    continue
+                t_ = _key(_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", mm.group(0), flags=re.S)))
+                if t_ and "<hp:ctrl>" not in mm.group(0) and _echoed(t_, keys):
+                    body = body[:mm.start()] + body[mm.end():]
+                    dropped += 1
         cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
         _replace_table(doc, t, _unmask(t, tb.to_xml()))
-        return doc.pack(), f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단을 바꿨다({len(_text(p_))}자 → {len(text)}자). 다른 문단은 그대로."
+        now_n = len([1 for x in re.findall(r"<hp:p\b.*?</hp:p>", body, re.S) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
+        return doc.pack(), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 자리에 문단 {len(lines_)}개를 넣었다({len(_text(p_))}자 → {len(text)}자)"
+                            + (f", 새 글과 같은 옛 문단 {dropped}개를 걷었다" if dropped else "")
+                            + f". 이제 그 칸 문단 {now_n}개. 다른 문단은 그대로.")
     elif op == "set_cells":
         values = a.get("values")
         if not isinstance(values, list) or not values:

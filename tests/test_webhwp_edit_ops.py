@@ -443,3 +443,17 @@ def test_set_paragraph_splits_lines_into_paragraphs():
     _ok(d2)
     v = eo.table_view(d2, {"table": t["no"], "cell": [2, 1]})
     assert "문단 4개" in v and "[1] 새 첫 문단" in v and "[2] 새 둘째 문단" in v and "[3] 2번째 문단" in v
+
+
+def test_set_paragraph_rewrite_does_not_pile_up_and_writes_into_cleared_cell():
+    # 본문 전체를 1번 문단 자리에 거듭 넣어 옛 줄이 쌓이고(2→6→10→14), 칸을 비운 뒤엔 「문단 0개」 로 막혔다(12-03 시나리오 C)
+    d, _ = eo.table_insert(_doc(), {"values": [["본문"], ["안내 문구"]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
+    body = "\n".join(f"{k}번째 문단 " + "가나다라마바사 " * 6 for k in range(1, 5))
+    for _ in range(3):
+        d, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 1, "text": body})
+    v = eo.table_view(d, {"table": t["no"], "cell": [2, 1]})
+    assert "문단 4개" in v and v.count("2번째 문단") == 1 and "이제 그 칸 문단 4개" in msg
+    d, _ = eo.clear_items(d, {"ids": [f"표{t['no']}:2,1"]})
+    d, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 1, "text": body})
+    assert "문단 4개" in eo.table_view(d, {"table": t["no"], "cell": [2, 1]})
