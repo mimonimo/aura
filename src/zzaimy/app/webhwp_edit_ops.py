@@ -3228,7 +3228,7 @@ def structure_problems(data: bytes) -> list[str]:
     return probs
 
 
-def apply(db, base: Path, fid: int, fn, *, user: str = "AURA") -> str:
+def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None = None) -> str:
     """연산 하나를 파일에 — 고치기 전 판을 남기고, 점검을 통과할 때만 저장한다. 실패면 까닭 글(파일 그대로)."""
     f = webhwp.get(db, fid)
     if not f or not Path(f["path"]).exists():
@@ -3252,6 +3252,16 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA") -> str:
             # 행을 늘리거나 긴 글을 채운 표가 쪽 아래로 넘치지 않게 — 다음 쪽으로 이어지는 표로(webhwp_write.split_tables, 11-15)
             from zzaimy.app import webhwp_write as _ww
             new, _flowed = _ww.split_tables(new)
+            try:                                      # 이 대화 자료의 고유 낱말이 아직 작업본에 없으면 쓰는 때 바로 알린다(다시 읽기 후보만으로는 넘어갔다, 12-03 C·E)
+                sid_t = sid
+                if sid_t is not None and len(_text(" ".join(_Doc(new).secs.values()))) > 300:
+                    from zzaimy.app.attach_terms import attachment_terms_missing as _atm
+                    miss_t = _atm(db, sid_t, new)
+                    if miss_t:
+                        summary = (summary or "") + (" [이 대화 자료에 있는데 아직 작업본에 없는 낱말: " + ", ".join(f"「{x}」" for x in miss_t[:8])
+                                                     + " — 요청이 그 자료로 쓰라는 것이면 본문에 넣는다]")
+            except Exception:
+                pass
             try:                                      # 쪽 넘김용으로 나눈 긴 글 칸이 있으면 — 들여쓰기·간격이 저절로 든다고 알린다
                 from zzaimy.app import webhwp_flow as _fl
                 _z = zipfile.ZipFile(io.BytesIO(new))
@@ -4682,7 +4692,7 @@ class EditTools:
                                    if u["id"] in want_ and _ukey(u["text"]) and _ukey(u["text"]) not in st_]
             except Exception:
                 fresh_clear = []
-        out = apply(db, base, fid, fn)
+        out = apply(db, base, fid, fn, sid=getattr(self.hw, "sid", None))
         if fresh_clear and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += (f" [확인] 비운 곳 가운데 {len(fresh_clear)}곳({', '.join(fresh_clear[:6])})은 원래 문서에 없던, 이 작업본에 새로 쓴 글이었다 — "
                     "담당자가 비우라고 한 글이 아니면 hwp_undo 로 되돌린다.")
