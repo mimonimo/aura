@@ -3766,11 +3766,47 @@ def create_app(
                 run_cards.append((int(mid_), card_))
             return "물었다."
 
+        terms_checked: list = []
+        empty_tbl_checked: list = []
+
         def t_finish(a: dict) -> str:
             if a.get("alternatives") and not alt_box:
                 # 먼저 반영한 뒤 붙이는 「바꾸기」 후보 — 꼴이 틀리면 끝내기 전에 한 번 돌려준다
                 alt_box.append(_choice_card(a.get("alternatives"), "change"))
             touched_ = hw is not None and (hw.fid() != lead_start["fid"] or int(getattr(hw, "writes", 0) or 0) > lead_start["writes"])
+            if touched_ and not terms_checked and re.search(r"자료|메모|첨부|내용으로|바탕으로", q):
+                # 자료 내용으로 쓰라는 요청 — 그 자료의 고유 낱말(서비스·팀 이름)이 아직 없으면 한 번 돌려보낸다. 쓰는 때 알려도 빼고 마쳤다(12-03 19차 A)
+                terms_checked.append(1)
+                try:
+                    from zzaimy.app.attach_terms import attachment_terms_missing as _atm_f
+                    miss_f = _atm_f(db, session_id, Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
+                except Exception:
+                    miss_f = []
+                if miss_f and not any(x in str(a.get("message") or "") for x in miss_f[:3]):
+                    raise doc_agent.Retry("끝내기 전에: 담당자가 이 대화 자료로 쓰라고 했는데 그 자료의 고유 낱말이 작업본에 없다 — "
+                                          + ", ".join(f"「{x}」" for x in miss_f[:8])
+                                          + ". 이름·주제·일정 같은 내용이면 본문(set_paragraph·hwp_write)에 넣고, 넣지 않는 것이 맞으면 끝맺음에 그 까닭을 적는다.")
+            if touched_ and not empty_tbl_checked:
+                # 글이 하나도 없는 표 — 다시 읽기 후보로 보여도 그대로 마쳤다(12-03 19차 D: 「2. 추진 내용」 일정 표가 통째로 빔). 한 번 돌려보낸다
+                empty_tbl_checked.append(1)
+                try:
+                    from zzaimy.app import webhwp_edit_ops as _eo_f
+                    doc_f = _eo_f._Doc(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
+                    empties_ = []
+                    tabs_f = _eo_f.list_tables(doc_f)
+                    if len(tabs_f) > 12:
+                        tabs_f = []                                  # 큰 양식(아직 안 쓴 절의 견본 표가 많은 계획서)은 보지 않는다 — 지우라는 뜻으로 읽힐 수 있다
+                    for t_f in tabs_f:
+                        xml_f = _eo_f._table_xml(doc_f, t_f)
+                        if "【작성방법】" in _eo_f._text(xml_f) or "<hp:pic" in xml_f:
+                            continue
+                        if not _eo_f._text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml_f, flags=re.S)).strip():
+                            empties_.append(f"표{t_f['no']}")
+                except Exception:
+                    empties_ = []
+                if 0 < len(empties_) <= 3:
+                    raise doc_agent.Retry("끝내기 전에: 글이 하나도 없는 표가 있다(" + ", ".join(empties_[:6]) + ") — 그 절에 쓸 내용이 자료에 있으면 채우고(hwp_table_edit set_cells), "
+                                          "쓰지 않는 표면 delete_table 로 지운다. 일부러 비워 둔 것이면 끝맺음에 그 까닭을 적는다.")
             left_ = _lead_placeholders() if touched_ else []
             if left_ and not lead_checked["done"]:
                 # 작업본을 열 때 「앞부분 자리표시는 아는 값으로 바꾼다」 고 알렸는데 그대로 끝내려 한다 — 한 번만 되짚는다(11-09 회의록 표지 ○○ 그대로).

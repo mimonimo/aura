@@ -1362,13 +1362,18 @@ def drop_guides(data: bytes, names) -> tuple[bytes, dict[str, str]]:
                 if _guide_box(nxt):
                     continue
                 inside = _fields_in(nxt)
-                if inside and not inside[0].startswith("절:"):
+                if not inside and "<hp:tbl" in nxt and _table_mostly_filled(nxt):
+                    boxes.append((a, b, g, ["__filled__"]))   # 필드 없는 표가 다 찼다(설계한 양식의 「구분|내용」 표, 12-03 19차 D)
+                elif inside and not inside[0].startswith("절:"):
                     boxes.append((a, b, g, inside))         # 칸·표 묶음 안내
                 elif not inside:
                     boxes.append((a, b, g, None))           # 위 단계 안내
             drop = None
             tops = [x for x in boxes if x[3] is None]
             for a, b, g, inside in boxes:
+                if inside == ["__filled__"]:
+                    drop = (a, b, g, "표")
+                    break
                 if inside is None:
                     later = [t[0] for t in tops if t[0] > a]
                     inside = _fields_in(xml[b:later[0] if later else len(xml)])
