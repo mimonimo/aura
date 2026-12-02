@@ -2941,7 +2941,8 @@ def create_app(
                 mats_box["m"] = drafting.Materials(db, project, sources, find_relevant, extract_nouns,
                                                    db.chunks_for_docs(crit_ids) if crit_ids else [], visible=lambda d_: _viewer_sees(session_id, d_), scope=scope, criteria_ids=crit_ids,
                                                    sink=_chat_sources.setdefault(session_id, []),
-                                                   form_sources=(lambda: _wa.past_template_ids(db, hw.fid())) if hw is not None else None)
+                                                   form_sources=(lambda: _wa.past_template_ids(db, hw.fid())) if hw is not None else None,
+                                                   session_id=session_id)
             return mats_box["m"]
 
         def sections() -> list[dict]:
@@ -4241,7 +4242,7 @@ def create_app(
             skip_ = set()
         proj_ = db.get_project(int(session_["project_id"])) if session_.get("project_id") else None
         sources = {int(f["doc_id"]) for f in db.list_files(kind="google", session_id=session_id) if f.get("doc_id")}
-        mats = drafting.Materials(db, proj_, sources, find_relevant, extract_nouns, db.chunks_for_docs(crit_ids) if crit_ids else [], visible=lambda d_: _viewer_sees(session_id, d_), scope=scope, criteria_ids=crit_ids,
+        mats = drafting.Materials(db, proj_, sources, find_relevant, extract_nouns, db.chunks_for_docs(crit_ids) if crit_ids else [], visible=lambda d_: _viewer_sees(session_id, d_), scope=scope, criteria_ids=crit_ids, session_id=session_id,
                                   sink=_chat_sources.setdefault(session_id, []))
         if drafting.is_event_record(info) and not mats.past_docs() and not sources:
             # 회의록·결과보고서는 이번 회의·회차 자료가 있어야 쓴다 — 자료 없이 절마다 27B 를 돌리면 「자료 필요」만 되풀이한다.
@@ -4628,7 +4629,7 @@ def create_app(
                 review_focus = next((x for x in info["sections"] if x["heading"] == review_focus["heading"]), review_focus)
                 proj_ = db.get_project(int(session_["project_id"])) if session_.get("project_id") else None
                 sources = {int(f["doc_id"]) for f in db.list_files(kind="google", session_id=session_id) if f.get("doc_id")}
-                mats = drafting.Materials(db, proj_, sources, find_relevant, extract_nouns, db.chunks_for_docs(crit_ids) if crit_ids else [], visible=lambda d_: _viewer_sees(session_id, d_), scope=scope, criteria_ids=crit_ids)
+                mats = drafting.Materials(db, proj_, sources, find_relevant, extract_nouns, db.chunks_for_docs(crit_ids) if crit_ids else [], visible=lambda d_: _viewer_sees(session_id, d_), scope=scope, criteria_ids=crit_ids, session_id=session_id)
                 mm = mats.for_section(info, review_focus, request, storage.title_of)
                 review_mat = drafting.render_materials(mm, _asks.facts(db, session_))
                 hits = mm["criteria"] or hits

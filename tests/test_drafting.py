@@ -181,3 +181,28 @@ def test_form_kind_material_named_by_title_and_figure_text_inlined(monkeypatch):
     memo = mats.search_project("메모 표지 사업계획 요약본")[0]
     assert memo["doc_id"] == 2 and "채용직결형 인재 1,200명" in memo["text"]
     assert mats.with_figures("글만 있다") == "글만 있다"
+
+
+def test_materials_include_this_chats_attachments_without_project(monkeypatch):
+    # 프로젝트 없는 대화의 첨부 메모도 재료 — 「예산 집행 내역을 찾지 못함」(12-02 시나리오 D)
+    from zzaimy.app import grant_search
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return []
+
+        def list_files(self, kind=None, session_id=None, limit=200):
+            return [{"id": 1, "doc_id": 9, "name": "캠프메모.docx"}] if session_id == 5 and kind == "attachment" else []
+
+        def get_document(self, did):
+            return {"id": did, "filename": "캠프메모.docx", "status": "reviewed", "kind": "material"}
+
+        def list_doc_chunks(self, did):
+            return [{"id": 90, "kind": "text", "content": "예산: 집행 4,200,000원(강사비 2,400,000원, 다과·재료비 1,800,000원) 캠프 운영 결과 정리 메모 " * 2}]
+
+    monkeypatch.setattr(grant_search, "search", lambda *a, **k: {"hits": [], "steps": []})
+    nouns = lambda t: frozenset(w for w in t.replace("\n", " ").split() if len(w) >= 2)
+    mats = drafting.Materials(DB(), None, set(), lambda *a, **k: [], nouns, [], session_id=5)
+    assert [d["id"] for d in mats.past_docs()] == [9]
+    assert mats.search_project("예산: 집행")[0]["doc_id"] == 9
+    assert drafting.Materials(DB(), None, set(), lambda *a, **k: [], nouns, []).past_docs() == []

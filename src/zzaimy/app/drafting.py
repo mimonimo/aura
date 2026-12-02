@@ -168,7 +168,10 @@ class Materials:
     """프로젝트 하나의 재료 창고 — 지난 자료의 절 정렬은 문서마다 한 번만 계산해 둔다."""
 
     def __init__(self, db, project: dict | None, form_source_ids: set[int], find_relevant, extract_nouns, criteria_chunks: list[dict] | None,
-                 scope: dict | None = None, sink: list | None = None, visible=None, criteria_ids=None, form_sources=None):
+                 scope: dict | None = None, sink: list | None = None, visible=None, criteria_ids=None, form_sources=None,
+                 session_id: int | None = None):
+        # 이 대화에 올린 첨부도 재료다 — 프로젝트 없는 대화에서 첨부 메모의 예산 내역을 「찾지 못함」 이라 했다(12-02 시나리오 D)
+        self.session_id = session_id
         self.visible = visible                 # 문서마다 열람 범위 판정(대화 주인 기준) — 범위 밖 프로젝트 문서는 재료로 쓰지 않는다
         self.scope = scope                     # 문서함 사업 문서 검색(RAG)의 열람 범위 — 없으면 문서함 검색을 하지 않는다
         # 문서함 검색으로 재료에 넣은 문서를 알릴 곳(대화의 근거 목록) — 문서함 패널의 「참고 문서」에 「에이전트가 불러옴」으로 선다
@@ -202,9 +205,16 @@ class Materials:
     def past_docs(self, forms: bool = False) -> list[dict]:
         """근거로 쓸 프로젝트 문서 — 양식 원본은 빼고, 갈래가 양식(form)인 문서도 뺀다. forms=True 면 갈래가 양식인 문서도 넣는다
         (담당자가 제목으로 짚은 자료 — 「자료_표지 표지·신청서」 엑셀이 이름의 「신청서」로 양식 갈래가 되어 근거에서 빠졌다, 12-01 15차)."""
-        if not self.project:
+        docs = self.db.list_documents(self.project["sector"], project_id=int(self.project["id"])) if self.project else []
+        if self.session_id is not None:
+            have = {int(d["id"]) for d in docs}
+            for f in self.db.list_files(kind="attachment", session_id=int(self.session_id), limit=30):
+                d = self.db.get_document(int(f["doc_id"])) if f.get("doc_id") else None
+                if d and int(d["id"]) not in have:
+                    have.add(int(d["id"]))
+                    docs.append(d)
+        if not docs:
             return []
-        docs = self.db.list_documents(self.project["sector"], project_id=int(self.project["id"]))
         # 같은 내용을 다시 올려 기존 문서와 연결된 반입은 기존 문서(다 읽은 것)를 재료로 쓴다(read_failure.resolve_linked)
         from zzaimy.app.read_failure import resolve_linked
         docs = resolve_linked(self.db, docs)
