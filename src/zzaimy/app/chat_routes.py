@@ -664,10 +664,16 @@ def chat_queue_drop(request: Request, session_id: int, index: int):
 _BUNDLE_WORDS = re.compile(r"프로젝트|사업\s*(?:자료|세트)|자료\s*(?:묶음|세트)|올려\s*(?:둘게|둔다|놓을게)|올립니다|올려요|등록|준비하자|준비해\s*줘|시작하자")
 
 
+_TASK_WORDS = re.compile(r"(?:써|쓰|작성|만들|채워|요약|비교|정리|검토|분석|번역|알려|찾아|뽑아|고쳐|바꿔|넣어|읽어|확인)\s*(?:줘|주세요|주십시오|달라|봐|해)")
+
+
 def bundle_drop(q: str) -> bool:
-    """여러 파일과 함께 온 새 대화 글이 「자료를 들여 프로젝트로」 인가 — 프로젝트를 짚었거나 할 일 없이 짧게 「자료 올립니다」 꼴일 때만.
-    「첨부한 양식에 메모 내용으로 보고서 써 줘」 처럼 할 일이 적힌 요청은 아니다(그 요청을 처리한다)."""
+    """여러 파일과 함께 온 새 대화 글이 「자료를 들여 프로젝트로」 인가 — 할 일(써 줘·요약해 줘·만들어 줘)이 적혔으면 아니다(그 요청을 처리한다).
+    할 일 없이 프로젝트를 짚었거나(「특성화 자료 프로젝트로」)·「자료 올립니다」·「준비하자」 꼴일 때만. 12자 이하의 짧은 글도 할 일이 없을 때만
+    (「요약해 줘」 가 짧다고 프로젝트가 되던 것, 12-02 점검)."""
     t = re.sub(r"\s+", " ", q or "").strip()
+    if _TASK_WORDS.search(t) and not re.search(r"프로젝트\s*(?:로|를)\s*(?:만들|준비|등록)", t):
+        return False
     return bool(_BUNDLE_WORDS.search(t)) or len(t) <= 12
 
 
@@ -916,8 +922,8 @@ def chat_send(
         markers.append(f"[첨부#{att_doc}] {attachment.filename}")
     if markers:
         shown = "\n".join(markers) + "\n" + q
-        if web == "model":
-            web = ""                                  # 첨부는 RAG 길에서만 읽는다 — 일반 답은 파일을 보지 않는다
+        # 「일반」 + 첨부는 그대로 둔다 — 답 만들기가 첨부를 보고 문서 작업 에이전트로 넘기며 근거를 이 대화 첨부로 좁힌다(own_only).
+        # 여기서 RAG 로 바꾸면 일반을 고른 뜻과 달리 문서함 전체를 찾았다(12-02 점검)
 
     begin_request(h, session_id, q, shown=shown, web=web, effort=effort, user=user_, role=getattr(request.state, "role", ""),
                   criteria=criteria, stored=stored,

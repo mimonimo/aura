@@ -2825,8 +2825,8 @@ def create_app(
 
     app.state.working_copy_source = _working_copy_source
 
-    _EDIT_CONSENT = r"고쳐|수정|바꿔|정리|지워|삭제|맞춰|넣어|빼|추가|편집"   # 문서를 바꾸는 도구 — 담당자 요청 글에 이 뜻이 있을 때만
-    _EXPORT_CONSENT = r"내보내|한글\s*파일|hwp|제출본|완성본"
+    _EDIT_CONSENT = r"고쳐|수정|바꿔|정리|지워|삭제|맞춰|넣어|빼|추가|편집|다듬|손봐|손질|매만|보기\s*좋게|늘려|줄여|채워|써\s*줘|작성"   # 문서를 바꾸는 도구 — 담당자 요청 글에 이 뜻이 있을 때만
+    _EXPORT_CONSENT = r"내보내|한글\s*파일|hwp|제출본|완성본|출력용|파일로\s*저장|내려\s*받|다운"
     _DOWNLOAD_CONSENT = r"내보내|내려\s*받|다운|받을\s*수|파일로|한글\s*파일|hwpx?|pdf|워드|word|docx|제출본|완성본"
 
     def _hwp_export_links(session_id: int, hw, a: dict) -> str:
@@ -3361,9 +3361,19 @@ def create_app(
                 seen_hits.append({"title": fd["title"], "text": text, "doc_id": did, "chunk_id": ids[start]})
             return note_ + head + "\n" + text + "\n" + tail
 
+        def _att_docs() -> list[dict]:
+            """이 대화에 올린 첨부 가운데 다 읽은 문서(열람 범위 안) — 프로젝트 없는 대화에서도 근거가 된다(12-02 점검: 절 맡기기·실적 모으기가 첨부를 못 봄)."""
+            out_ = []
+            for f_ in db.list_files(kind="attachment", session_id=session_id, limit=30):
+                d_ = db.get_document(int(f_["doc_id"])) if f_.get("doc_id") else None
+                if d_ and d_.get("status") == "reviewed" and _viewer_sees(session_id, d_) and all(int(x["id"]) != int(d_["id"]) for x in out_):
+                    out_.append(d_)
+            return out_
+
         def _fact_docs(titles) -> list[dict]:
-            """실적 모으기 대상 — 이 프로젝트의 근거 문서 전부(양식·작업본 빼고, 열람 범위 안). titles 를 주면 그 제목이 든 문서만."""
+            """실적 모으기 대상 — 이 프로젝트의 근거 문서 전부와 이 대화에 올린 첨부(양식·작업본 빼고, 열람 범위 안). titles 를 주면 그 제목이 든 문서만."""
             docs_ = mats().past_docs()
+            docs_ = docs_ + [d_ for d_ in _att_docs() if all(int(x["id"]) != int(d_["id"]) for x in docs_) and d_.get("kind") != "form"]
             want = [str(t_).strip().strip("《》「」") for t_ in (titles or []) if str(t_).strip()]
             if want:
                 docs_ = [d_ for d_ in docs_ if any(w_ in storage.title_of(d_.get("filename") or "") for w_ in want)]
@@ -3989,10 +3999,16 @@ def create_app(
                 hw.delegating = True
 
                 def _dg_search(query_: str) -> list[dict]:
-                    hits_ = list(mats().search_project(query_) or [])[:3]
+                    # 맡긴 절도 메인 search 와 같은 근거 — 이 대화 작업본 글·첨부까지(12-02 점검: 프로젝트 없는 대화의 메모를 서브가 못 봄)
+                    hits_ = list(_work_hits(query_) or [])[:2] + list(mats().search_project(query_) or [])[:3]
+                    ids_ = {int(d_["id"]) for d_ in _att_docs()}
+                    if ids_:
+                        seen_ = {h_.get("chunk_id") for h_ in hits_}
+                        hits_ += [h_ for h_ in mats()._title_hits(query_, ids_, 2) + mats()._search_docs(query_, ids_, 3)
+                                  if h_.get("chunk_id") not in seen_][:3]
                     if crit_ids:
                         hits_ += list(mats().search_criteria(query_) or [])[:3]
-                    if len(hits_) < 3:
+                    if len(hits_) < 3 and not (scope or {}).get("own_only"):
                         # 프로젝트·기준 문서에 근거가 모자라면 문서함(지난 실적보고서·예결산 등)에서 채운다 — 결과보고서처럼 근거가
                         # 지난 사업 문서에 있는 요청에서 맡긴 절이 「근거에 수치 없음」으로 비던 것(11-09). 다른 기관 자료는 search_library 가 표시
                         hits_ += list(mats().search_library(query_) or [])[:3 - len(hits_) + 1]

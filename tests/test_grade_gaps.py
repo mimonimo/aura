@@ -46,7 +46,7 @@ def test_member_bundle_in_chat_stays_attachment(tmp_path):
     app = _app(tmp_path)
     db = app.state.db
     lee = _client(app, "lee")
-    r = lee.post("/chat/send", data={"question": "검토해 줘"}, files=_two(), follow_redirects=False)
+    r = lee.post("/chat/send", data={"question": "자료 올립니다"}, files=_two(), follow_redirects=False)
     assert r.status_code == 303
     sid = int(r.headers["location"].rsplit("/", 1)[-1])
     assert db.get_chat_session(sid)["project_id"] is None
@@ -54,10 +54,10 @@ def test_member_bundle_in_chat_stays_attachment(tmp_path):
     msgs = db.list_chats(sid)
     assert msgs[0]["role"] == "assistant" and msgs[0]["content"].startswith(chat_routes.PROJECT_GRADE_NOTE)
     user = [m for m in msgs if m["role"] == "user"][0]
-    assert user["content"].count("[첨부#") == 2 and user["content"].endswith("검토해 줘")
+    assert user["content"].count("[첨부#") == 2 and user["content"].endswith("자료 올립니다")
     # 사업 책임자(등급 없는 기존 교직원)은 그대로 프로젝트가 생긴다
     kim = _client(app, "kim")
-    r2 = kim.post("/chat/send", data={"question": "검토해 줘"}, files=_two(), follow_redirects=False)
+    r2 = kim.post("/chat/send", data={"question": "자료 올립니다"}, files=_two(), follow_redirects=False)
     assert db.get_chat_session(int(r2.headers["location"].rsplit("/", 1)[-1]))["project_id"] is not None
 
 

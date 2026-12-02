@@ -260,7 +260,8 @@ def _too_long(v: str) -> bool:
 
 def _placeholder(v: str) -> bool:
     """양식 예시 글자 — ○○·OO·ㅇㅇ·000·□□ 가 든 값(「○○대학교 총장」 같은)."""
-    return bool(re.search(r"○○|OO|ㅇㅇ|□□|◯◯|(?<![\d,])000(?![\d,])|XXX|xxx", v))
+    # 영문 OO·XXX 는 낱말 밖에서만 — 「ZOOM」「BOOK」「SCHOOL」 같은 이름을 예시 글자로 막았다(12-02 점검)
+    return bool(re.search(r"○○|ㅇㅇ|□□|◯◯|(?<![\d,])000(?![\d,])|(?<![A-Za-z])(?:OO+|XXX+|xxx+)(?![A-Za-z])", v))
 
 
 BODY_SHARE = 0.25                 # 절 본문 하나의 길이 상한 — 문맥 한도(토큰)의 몫

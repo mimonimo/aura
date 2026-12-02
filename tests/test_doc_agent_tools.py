@@ -779,3 +779,10 @@ def test_draft_text_reads_message_being_written():
     raw = '{"thought": "인사다", "action": "finish", "args": {"message": "안녕하세요!\\n1) 문서 만들기\\n2) 절 \\"쓰기'
     assert draft_text(raw) == '안녕하세요!\n1) 문서 만들기\n2) 절 "쓰기'
     assert draft_text('{"thought": "찾는다", "action": "search", "args": {"query": "출장"}}') == ""
+
+
+def test_placeholder_check_skips_latin_words():
+    # 「ZOOM」「BOOK」 을 예시 글자 OO 로 막았다(12-02 점검) — 낱말 밖 OO·XXX 만
+    from zzaimy.app.webhwp_agent import _placeholder
+    assert not _placeholder("ZOOM 으로 비대면 운영") and not _placeholder("BOOK 카페 SCHOOL 프로그램")
+    assert _placeholder("OO대학교 총장") and _placeholder("○○ 사업") and _placeholder("담당 XXX")

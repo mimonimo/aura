@@ -361,7 +361,7 @@ def test_new_chat_with_a_document_set_creates_project_and_links_past_materials(t
 def test_existing_chat_accepts_several_attachments(tmp_path):
     app, c = _client(tmp_path)
     db = app.state.db
-    r = c.post("/chat/send", data={"question": "둘 다 검토해 줘"},
+    r = c.post("/chat/send", data={"question": "자료 올립니다"},
                files=[("attachment", ("a.pdf", b"%PDF-1.4 a", "application/pdf")), ("attachment", ("b.pdf", b"%PDF-1.4 b", "application/pdf"))],
                follow_redirects=False)
     sid = int(r.headers["location"].rsplit("/", 1)[-1])
@@ -575,3 +575,10 @@ def test_bundle_drop_only_when_message_sets_up_not_when_it_asks_a_task():
     from zzaimy.app.chat_routes import bundle_drop
     assert bundle_drop("이 사업 계획서 작성을 준비하자") and bundle_drop("자료 올립니다") and bundle_drop("특성화 프로젝트로 만들어 줘")
     assert not bundle_drop("첨부한 양식에 참가 메모 내용으로 바이브톤 참가 보고서 써 줘. 한 페이지 넘게")
+
+
+def test_short_task_with_files_is_not_a_bundle():
+    # 「요약해 줘」 가 12자 이하라 프로젝트가 되던 것(12-02 점검) — 할 일이 있으면 처리한다
+    from zzaimy.app.chat_routes import bundle_drop
+    assert not bundle_drop("요약해 줘") and not bundle_drop("비교해 줘") and not bundle_drop("자료 올립니다. 이걸로 계획서 써 주세요")
+    assert bundle_drop("자료 올립니다") and bundle_drop("이 사업 계획서 작성을 준비하자")
