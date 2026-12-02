@@ -270,8 +270,10 @@ def _attachment_terms_missing(db, sid, raw: bytes) -> list[str]:
     z = _zf.ZipFile(_io.BytesIO(raw))
     body = re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", "".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if re.match(r"Contents/section\d+\.xml$", n))))
     miss: list[str] = []
+    from zzaimy.app.read_failure import resolve_linked as _rl
     for f in db.list_files(kind="attachment", session_id=int(sid), limit=20):
         d = db.get_document(int(f["doc_id"])) if f.get("doc_id") else None
+        d = _rl(db, [d])[0] if d else None                 # 같은 내용을 다시 올린 첨부는 먼저 읽은 문서로(새 줄은 「같은 내용」 표시로 남는다)
         if not d or d.get("status") != "reviewed" or d.get("kind") == "form" or re.search(r"\.(png|jpe?g|gif|bmp|hwpx?)$", str(f.get("name") or ""), re.I):
             continue
         txt = "\n".join(_gs._text(c) for c in db.list_doc_chunks(int(d["id"])) if c.get("kind") in _gs.TEXT_KINDS)
@@ -3405,8 +3407,10 @@ def create_app(
         def _att_docs() -> list[dict]:
             """이 대화에 올린 첨부 가운데 다 읽은 문서(열람 범위 안) — 프로젝트 없는 대화에서도 근거가 된다(12-02 점검: 절 맡기기·실적 모으기가 첨부를 못 봄)."""
             out_ = []
+            from zzaimy.app.read_failure import resolve_linked as _rl
             for f_ in db.list_files(kind="attachment", session_id=session_id, limit=30):
                 d_ = db.get_document(int(f_["doc_id"])) if f_.get("doc_id") else None
+                d_ = _rl(db, [d_])[0] if d_ else None          # 다시 올린 같은 내용은 먼저 읽은 문서로
                 if d_ and d_.get("status") == "reviewed" and _viewer_sees(session_id, d_) and all(int(x["id"]) != int(d_["id"]) for x in out_):
                     out_.append(d_)
             return out_
@@ -3751,6 +3755,12 @@ def create_app(
                       "kind": _asks.norm_kind(x.get("kind")), "how": _ko.clip(str(x.get("how") or "").strip(), 100)}
                      for x in (a.get("items") or []) if isinstance(x, dict) and x.get("name")]
             card_ = _choice_card(a.get("choices"), "ask") if a.get("choices") else None
+            asks_form_ = any("양식" in x["name"] for x in items) or "양식" in json.dumps(a.get("choices") or [], ensure_ascii=False)
+            if hw is not None and not hw.fid() and not form_ask_told and asks_form_ and not re.search(r"양식", q):
+                # 양식을 고르라고 묻지 않는다(한 번 돌려보냄) — 항목으로도 선택 카드로도(12-03 시나리오 D: 선택 카드로 「어떤 양식으로」)
+                form_ask_told.append(1)
+                raise doc_agent.Retry("담당자가 양식을 정해 주지 않았다 — 양식을 고르라고 묻지 않는다. hwp_forms 후보 가운데 요청 목적에 가장 맞는 것으로 "
+                                      "hwp_start 하고(맞는 것이 없으면 hwp_form_create), 끝맺음에 어떤 양식으로 썼는지 알린다. 다른 값은 따로 묻는다.")
             if card_ is not None and not items:
                 # 고르기만 묻는다 — 값 입력 칸 없이 선택 카드 하나(질문 머리말은 message, 없으면 첫 질문)
                 mid_ = db.add_chat(session_id, "assistant", _scrub_internal(str(a.get("message") or "").strip() or card_["questions"][0]["question"]))
@@ -3758,12 +3768,6 @@ def create_app(
                 return "물었다(선택)."
             if not items:
                 return "items 가 비었다."
-            if (hw is not None and not hw.fid() and not form_ask_told and any("양식" in x["name"] for x in items)
-                    and not re.search(r"양식", q)):
-                # 양식을 고르라고 묻지 않는다(한 번 돌려보냄) — 「캠프 메모로 결과보고서 써 줘」 에 맞는 공통 양식이 있는데 「어느 양식으로 할지」 물었다(12-03 시나리오 D)
-                form_ask_told.append(1)
-                raise doc_agent.Retry("담당자가 양식을 정해 주지 않았다 — 양식을 고르라고 묻지 않는다. hwp_forms 후보 가운데 요청 목적에 가장 맞는 것으로 "
-                                      "hwp_start 하고(맞는 것이 없으면 hwp_form_create), 끝맺음에 어떤 양식으로 썼는지 알린다. 다른 값은 따로 묻는다.")
             sess_ = db.get_chat_session(session_id)
             # 이미 받은 값은 다시 묻지 않는다 — 담당자가 앞서 알려 준 값을 또 물어 같은 답을 두 번 하게 했다(11-10)
             known_ = _asks.told(db, sess_)
@@ -4026,8 +4030,10 @@ def create_app(
                     out_, pending_ = ([attachment_text] if attachment_text else []), False
                     try:
                         from zzaimy.app import grant_search as _gs_a
+                        from zzaimy.app.read_failure import resolve_linked as _rl
                         for f_ in db.list_files(kind="attachment", session_id=session_id, limit=30):
                             d_ = db.get_document(int(f_["doc_id"])) if f_.get("doc_id") else None
+                            d_ = _rl(db, [d_])[0] if d_ else None      # 다시 올린 같은 내용은 먼저 읽은 문서로
                             if d_ and d_.get("status") != "reviewed" and d_.get("status") != "failed":
                                 pending_ = True                   # 아직 읽는 중 — 다음 대조 때 다시 모은다
                             if d_ and d_.get("status") == "reviewed" and _viewer_sees(session_id, d_):

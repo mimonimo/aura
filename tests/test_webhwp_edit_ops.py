@@ -433,3 +433,13 @@ def test_set_paragraph_changes_one_paragraph_and_shrink_is_guarded():
         eo.table_edit(d2, {"table": t["no"], "op": "set_cells", "start": [2, 1], "values": [["짧게 다시 쓴 글 " * 5]]})
     d3, _ = eo.table_edit(d2, {"table": t["no"], "op": "set_cells", "start": [2, 1], "values": [["짧게 다시 쓴 글 " * 5]], "shrink": True})
     _ok(d3)
+
+
+def test_set_paragraph_splits_lines_into_paragraphs():
+    long_ = "\n".join([f"{k}번째 문단 " + "가나다라마바사 " * 12 for k in range(1, 4)])
+    d, _ = eo.table_insert(_doc(), {"values": [["본문"], [long_]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 1, "text": "새 첫 문단\n새 둘째 문단"})
+    _ok(d2)
+    v = eo.table_view(d2, {"table": t["no"], "cell": [2, 1]})
+    assert "문단 4개" in v and "[1] 새 첫 문단" in v and "[2] 새 둘째 문단" in v and "[3] 2번째 문단" in v

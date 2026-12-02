@@ -1873,7 +1873,11 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         ctrls = "".join(re.findall(r"<hp:ctrl>.*?</hp:ctrl>", p_, re.S))   # 문단에 걸린 필드 여닫이는 지킨다
         begin = "".join(re.findall(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>", ctrls, re.S))
         end = "".join(re.findall(r"<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", ctrls))
-        newp = f'{po}<hp:run charPrIDRef="{cp_}">{begin}<hp:t>{escape(text)}</hp:t>{end}</hp:run></hp:p>'
+        lines_ = [x.strip() for x in text.split("\n") if x.strip()]      # 줄마다 문단 — 한 문단으로 뭉치면 쪽 넘김·들여쓰기가 문단 단위로 안 된다
+        newp = f'{po}<hp:run charPrIDRef="{cp_}">{begin}<hp:t>{escape(lines_[0])}</hp:t>{end}</hp:run></hp:p>'
+        for ln in lines_[1:]:
+            po_k = re.sub(r'\bid="\d+"', f'id="{doc.ids.new()}"', po, count=1)
+            newp += f'{po_k}<hp:run charPrIDRef="{cp_}"><hp:t>{escape(ln)}</hp:t></hp:run></hp:p>'
         body = sub.group(2)
         body = body[:m.start()] + newp + body[m.end():]
         cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
