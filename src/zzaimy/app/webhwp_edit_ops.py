@@ -364,6 +364,12 @@ def _is_guide_para(seg: str) -> bool:
     return "<hp:tbl" in seg and bool(_GUIDE_BOX.match(_text(seg)))
 
 
+def _shown(frag: str) -> str:
+    """에이전트에게 보여 줄 칸 글 — 문단·줄 나눔 자리를 띄운다. 붙이면 「…정리한다.1. 대회 개요」 로 보여 띄어쓰기가 틀렸다고 여겼다(12-02 실사용 시험).
+    값 판정(단위 칸 맞추기 등)은 그대로 _text."""
+    return _text(re.sub(r"</hp:p>|<hp:lineBreak\s*/>|<hp:tab\b[^>]*/>", " ", frag))
+
+
 def _text(frag: str) -> str:
     frag = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", frag, flags=re.S)
     t = re.sub(r"<[^>]+>", "", frag)
@@ -2006,7 +2012,7 @@ def table_view(data: bytes, a: dict) -> str:
                 parts.append("↑")
             else:
                 tag = f"[합침 {x['rs']}×{x['cs']}]" if x["rs"] * x["cs"] > 1 else ""
-                parts.append((_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)) or "(빈 칸)")[:30] + tag)
+                parts.append((_shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)) or "(빈 칸)")[:30] + tag)
             c = x["c"] + x["cs"]
         lines.append(f"{r + 1}행: " + " | ".join(parts))
     return "\n".join(lines)

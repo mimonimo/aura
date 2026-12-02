@@ -25,7 +25,12 @@ MAX_ISSUES = 12
 
 
 def _txt(xml: str) -> str:
-    return re.sub(r"\s+", " ", _INL.sub(" ", "".join(_T.findall(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml, flags=re.S))))).strip()
+    # 문단마다 이어 붙이고 문단 사이는 띄운다 — 붙이면 칸 글이 「…정리한다.1. 대회 개요」 로 읽혀 띄어쓰기가 틀렸다고 여겼다(12-02 실사용 시험).
+    # 한 문단 안의 글 조각(글자 모양 경계)은 띄우지 않는다
+    xml = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml, flags=re.S)
+    xml = re.sub(r"<hp:lineBreak\s*/>", "\u2028", xml)
+    parts = re.split(r"</hp:p>", xml)
+    return re.sub(r"\s+", " ", " ".join(_INL.sub(" ", "".join(_T.findall(p_))) for p_ in parts).replace("\u2028", " ")).strip()
 
 
 def _rows(tbl: str) -> list[list[str]]:

@@ -29,22 +29,43 @@ def clean(t: str) -> str:
     return t
 
 
+def fallback(question: str, limit: int = 24) -> str:
+    """모델 없이 짓는 제목 — 요청의 첫 글 줄(첨부 표시 줄 빼고)을 낱말 경계에서 limit 자 안으로. 잘랐으면 끝에 「…」."""
+    lines = [ln.strip() for ln in (question or "").splitlines() if ln.strip() and not ln.strip().startswith("[첨부")]
+    t = _PREFIX.sub("", re.sub(r"\s+", " ", lines[0] if lines else "")).strip(" .,·")
+    if len(t) <= limit:
+        return t if len(t) >= 4 else ""
+    cut = t[:limit]
+    sp = cut.rfind(" ")
+    return (cut[:sp] if sp >= limit // 2 else cut).rstrip(" .,·@#(「") + "…"
+
+
 def shorten(db, sid: int, question: str, original: str, client=None) -> str:
     """제목을 지어 바꾼다 — 바꾼 제목(못 바꾸면 빈 글)."""
     q = re.sub(r"\s+", " ", question or "").strip()
     body = _PREFIX.sub("", original or "")
     if len(body) <= 22 or not q:                          # 이미 짧은 제목은 그대로
         return ""
-    try:
-        if client is None:
+    title = ""
+    clients = [client] if client is not None else []
+    if client is None:
+        try:
             from zzaimy.generate.client import VllmClient
-            client = VllmClient(role="review", timeout=20, max_retries=0)
-        r = client.client.chat.completions.create(model=client.model, temperature=0.0, max_tokens=40, extra_body=client._extra,
+            # 검토 연결이 바쁘거나 늦으면 주 연결로 한 번 더 — 검토 연결 20초 실패로 요청 앞 60자가 낱말 중간에서 잘린 채 남았다(12-02 zzdev)
+            clients = [VllmClient(role="review", timeout=20, max_retries=0), VllmClient(timeout=40, max_retries=0)]
+        except Exception as e:
+            log.info("대화 제목 연결 없음: %s", e)
+    for cl in clients:
+        try:
+            r = cl.client.chat.completions.create(model=cl.model, temperature=0.0, max_tokens=40, extra_body=cl._extra,
                                                   messages=[{"role": "user", "content": PROMPT.format(q=q[:600])}])
-        title = clean(r.choices[0].message.content or "")
-    except Exception as e:                                 # 서버가 없거나 늦으면 처음 제목 그대로
-        log.info("대화 제목 짓기 건너뜀: %s", e)
-        return ""
+            title = clean(r.choices[0].message.content or "")
+        except Exception as e:
+            log.info("대화 제목 짓기 실패: %s", e)
+        if title:
+            break
+    if not title:
+        title = fallback(question)                         # 모델이 못 지으면 첫 줄을 낱말 경계에서 — 낱말 중간에서 잘리지 않게
     if not title:
         return ""
     s = db.get_chat_session(int(sid)) or {}

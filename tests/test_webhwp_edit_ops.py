@@ -78,7 +78,7 @@ def test_table_insert_and_edit():
     _ok(d)
     assert "#FFF2CC" in zipfile.ZipFile(io.BytesIO(d)).read("Contents/header.xml").decode()
     view = eo.table_view(d, {"table": tb})
-    assert view.startswith(f"표{no} — 3행×3열") and "가1" in view   # 합친 칸의 글은 이어 붙고 풀어도 첫 칸에 남는다
+    assert view.startswith(f"표{no} — 3행×3열") and "가 1" in view   # 합친 칸의 글은 문단 사이를 띄워 이어 보이고 풀어도 첫 칸에 남는다
     with pytest.raises(eo.EditError):
         eo.table_edit(d, {"table": tb, "op": "delete_rows", "row": 1, "count": 9})
 
