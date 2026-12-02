@@ -398,3 +398,23 @@ def test_long_text_does_not_clobber_short_value_cell_and_cell_view_shows_all():
         eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["줄인 글 " * 20]]})
     view = eo.table_view(d, {"table": t["no"], "cell": [2, 2]})
     assert "문단 3개" in view and "[3] 마지막 문단" in view
+
+
+def test_picture_remove_from_grid_by_caption_and_number():
+    # 「두 번째 사진은 빼 줘」 — 설명 글만 지우고 사진을 뺐다고 답하던 것(12-03 시나리오 B)
+    from PIL import Image
+    imgs = []
+    for k in range(2):
+        b = io.BytesIO()
+        Image.new("RGB", (300, 200), (10 * k, 20, 30)).save(b, "PNG")
+        imgs.append(b.getvalue())
+    d, _ = eo.picture(_doc(), imgs, {"layout": "격자", "captions": ["오리엔테이션", "최종 발표"], "at": {"after_text": "변경 사유"}})
+    d2, msg = eo.picture_remove(d, {"which": "최종 발표"})
+    _ok(d2)
+    x = _sec(d2)
+    assert x.count("<hp:pic ") == 1 and "최종 발표" not in x and "오리엔테이션" in x and "남은 그림 1장" in msg
+    d3, msg3 = eo.picture_remove(d2, {"which": 1})
+    _ok(d3)
+    assert "<hp:pic " not in _sec(d3) and "오리엔테이션" not in _sec(d3)          # 빈 격자 표는 표째 빠진다
+    with pytest.raises(eo.EditError):
+        eo.picture_remove(d3, {"which": 1})

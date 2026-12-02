@@ -2575,6 +2575,64 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"{what}.{replaced}"
 
 
+def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
+    """그림 빼기 — which: 문서 안 그림 차례(1부터) 또는 그림 설명·바로 옆 글. 격자 표 칸의 그림이면 그 칸의 설명 문단도 함께 비우고,
+    격자 표에 그림이 하나도 안 남으면 표째 뺀다. 「두 번째 사진은 빼 줘」 에 그림 도구가 없어 설명 글만 지우고 「사진을 뺐다」 고 답했다(12-03 시나리오 B)."""
+    doc = _Doc(data)
+    which = a.get("which") if a.get("which") is not None else a.get("picture")
+    pics = []                                                # (구역, 시작, 끝, 둘레 글)
+    for n in doc.sec_names:
+        x = doc.secs[n]
+        for m in re.finditer(r"<hp:pic\b.*?</hp:pic>", x, re.S):
+            tc0 = x.rfind("<hp:tc ", 0, m.start())
+            tc1 = x.find("</hp:tc>", m.end())
+            near = _text(x[tc0:tc1]) if tc0 >= 0 and tc1 > 0 and x.rfind("</hp:tc>", 0, m.start()) < tc0 else ""
+            pics.append((n, m.start(), m.end(), near))
+    if not pics:
+        raise EditError("문서에 그림이 없다.")
+    pick = None
+    try:
+        k = int(str(which).strip())
+        if 1 <= k <= len(pics):
+            pick = pics[k - 1]
+    except (TypeError, ValueError):
+        w = re.sub(r"\s+", "", str(which or ""))
+        hits = [p_ for p_ in pics if w and w in re.sub(r"\s+", "", p_[3])]
+        if len(hits) == 1:
+            pick = hits[0]
+        elif len(hits) > 1:
+            raise EditError(f"「{which}」 가 든 그림이 {len(hits)}장이다 — which 에 그림 차례(1~{len(pics)})를 준다.")
+    if pick is None:
+        raise EditError(f"빼려는 그림을 못 찾았다 — which 에 그림 차례(1~{len(pics)}) 또는 그림 설명 글. 그림 둘레 글: "
+                        + "; ".join(f"{i}) {p_[3][:20] or '(설명 없음)'}" for i, p_ in enumerate(pics, 1)))
+    n, a0, a1, near = pick
+    x = doc.secs[n]
+    tc0 = x.rfind("<hp:tc ", 0, a0)
+    in_grid = tc0 >= 0 and x.rfind("</hp:tc>", 0, a0) < tc0
+    if in_grid:
+        # 격자 칸 — 칸 안 문단을 빈 문단 하나로
+        s0 = x.find(">", x.find("<hp:subList", tc0)) + 1
+        s1 = x.find("</hp:subList>", s0)
+        pp = (re.search(r'paraPrIDRef="(\d+)"', x[s0:s1]) or [0, "0"])[1]
+        cp = (re.search(r'charPrIDRef="(\d+)"', x[s0:s1]) or [0, "0"])[1]
+        x = x[:s0] + f'<hp:p id="{doc.ids.new()}" paraPrIDRef="{pp}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="{cp}"><hp:t/></hp:run></hp:p>' + x[s1:]
+        # 표에 그림이 안 남았으면 표가 든 문단째 뺀다
+        t0 = x.rfind("<hp:tbl", 0, tc0)
+        t1 = x.find("</hp:tbl>", tc0) + len("</hp:tbl>")
+        if "<hp:pic" not in x[t0:t1]:
+            ps = x.rfind("<hp:p ", 0, t0)
+            pe = x.find("</hp:p>", t1) + len("</hp:p>")
+            if not _text(re.sub(r"<hp:tbl\b.*?</hp:tbl>", "", x[ps:pe], flags=re.S)).strip():
+                x = x[:ps] + x[pe:]
+        what = "격자 칸의 그림과 설명을 뺐다"
+    else:
+        x = x[:a0] + x[a1:]
+        what = "그림을 뺐다"
+    doc.secs[n] = x
+    left = sum(len(re.findall(r"<hp:pic\b", doc.secs[k])) for k in doc.sec_names)
+    return doc.pack(), f"{what}({near[:20] or '설명 없음'}) — 남은 그림 {left}장."
+
+
 def _next_table_note(doc: "_Doc", n: str, at: int) -> str:
     """표를 그림으로 바꾼 자리 바로 뒤(사이에 글 없이)에 표가 이어 있으면 알린다 — 같은 부분의 서식 표인지는 에이전트가 판단한다.
     요약본 제목 상자만 그림으로 바꾸고 바로 뒤 요약 표(21×19)를 「다음 부분 제목 상자」로 여겨 남긴 것(11-14 13차 3단계)."""
@@ -4113,6 +4171,9 @@ TOOLS: list[dict] = [
      "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에) | 격자(활동 사진처럼 cols 장씩 줄 맞춰, 테두리 없는 표), cols(격자 한 줄 장수, 기본 2), captions(격자 그림마다 아래 설명 한 줄 — 담당자가 준 설명이나 그림 내용대로, 모르면 빼기), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
              "align: 가운데|왼쪽|오른쪽, " + _AT + "}",
      "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict", "layout": "str", "cols": "int", "captions": "list"}},
+    {"name": "hwp_picture_remove", "writes": True, "label": "그림 빼기",
+     "desc": "그림 빼기(글로 지우지 않는다). args {which: 그림 차례(1부터) 또는 설명 글}",
+     "args": {"which": "any"}},
     {"name": "hwp_replace", "writes": True, "label": "찾아 바꾸기",
      "desc": "문서에서 글을 찾아 바꾸거나 지우기(replace: \"\" 이면 지움, 몇 곳 바뀌었는지 돌려줌, 바꾸기 전 판을 남김). replace 를 빼면 찾은 곳 수만 센다. "
              "여러 곳이면 items 로 한 번에 — 곳마다 바꿈·못 찾음을 알려 주므로, 담당자가 바꿀 글을 「」로 짚었으면 먼저 읽어 확인하지 않고 바로 부른다"
@@ -4435,7 +4496,7 @@ class EditTools:
         ops = {"hwp_repeat_block": repeat_block, "hwp_page_setup": page_setup, "hwp_table_insert": table_insert, "hwp_table_edit": table_edit,
                "hwp_page_number": page_number, "hwp_header_footer": header_footer, "hwp_page_break": page_break,
                "hwp_text_style": text_style, "hwp_footnote": footnote, "hwp_toc_pages": toc_pages,
-               "hwp_table_clone": table_clone, "hwp_clear": clear_items}
+               "hwp_table_clone": table_clone, "hwp_clear": clear_items, "hwp_picture_remove": picture_remove}
         if name == "hwp_map":
             self._stale, self._fresh = None, set()
         if name == "hwp_table_view" and self._stale is not None:

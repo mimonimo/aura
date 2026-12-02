@@ -3744,6 +3744,8 @@ def create_app(
             _cp.scrub_numbers(card_, seen_c)
             return card_
 
+        form_ask_told: list = []
+
         def t_ask(a: dict) -> str:
             items = [{"name": _asks.clean_name(x.get("name"))[:60], "hint": _ko.clip(str(x.get("why") or x.get("hint") or ""), 120),
                       "kind": _asks.norm_kind(x.get("kind")), "how": _ko.clip(str(x.get("how") or "").strip(), 100)}
@@ -3756,6 +3758,12 @@ def create_app(
                 return "물었다(선택)."
             if not items:
                 return "items 가 비었다."
+            if (hw is not None and not hw.fid() and not form_ask_told and any("양식" in x["name"] for x in items)
+                    and not re.search(r"양식", q)):
+                # 양식을 고르라고 묻지 않는다(한 번 돌려보냄) — 「캠프 메모로 결과보고서 써 줘」 에 맞는 공통 양식이 있는데 「어느 양식으로 할지」 물었다(12-03 시나리오 D)
+                form_ask_told.append(1)
+                raise doc_agent.Retry("담당자가 양식을 정해 주지 않았다 — 양식을 고르라고 묻지 않는다. hwp_forms 후보 가운데 요청 목적에 가장 맞는 것으로 "
+                                      "hwp_start 하고(맞는 것이 없으면 hwp_form_create), 끝맺음에 어떤 양식으로 썼는지 알린다. 다른 값은 따로 묻는다.")
             sess_ = db.get_chat_session(session_id)
             # 이미 받은 값은 다시 묻지 않는다 — 담당자가 앞서 알려 준 값을 또 물어 같은 답을 두 번 하게 했다(11-10)
             known_ = _asks.told(db, sess_)
