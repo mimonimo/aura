@@ -3957,7 +3957,29 @@ def create_app(
             hw.form_search = lambda query_: list(mats().search_project(query_) or [])[:3] + (list(mats().search_criteria(query_) or [])[:3] if crit_ids else [])
             from zzaimy.app import fact_ledger as _fl_ev
             from zzaimy.verify.numbers import given as _given     # 담당자가 쓴 글은 숫자+단위만 맞으면 근거(수치 맥락 대조)
-            hw.evidence = lambda: [_given(q), *notes, _fl_ev.evidence_text(db, session_id),
+            _att_cache: dict = {}
+
+            def _att_texts() -> list[str]:
+                """이 대화에 올린 첨부 문서 글 — 담당자가 준 자료라 수치 근거다. 메모의 「13시~12시·무박 2일」 이 근거에 없다고 막혀 본문이
+                들어가지 못했다(12-02 실사용 시험 4차: 메모를 이름으로 먼저 읽은 3차만 통과)."""
+                if "v" not in _att_cache:
+                    out_, pending_ = ([attachment_text] if attachment_text else []), False
+                    try:
+                        from zzaimy.app import grant_search as _gs_a
+                        for f_ in db.list_files(kind="attachment", session_id=session_id, limit=30):
+                            d_ = db.get_document(int(f_["doc_id"])) if f_.get("doc_id") else None
+                            if d_ and d_.get("status") != "reviewed" and d_.get("status") != "failed":
+                                pending_ = True                   # 아직 읽는 중 — 다음 대조 때 다시 모은다
+                            if d_ and d_.get("status") == "reviewed" and _viewer_sees(session_id, d_):
+                                out_.append("\n".join(_gs_a._text(c) for c in db.list_doc_chunks(int(d_["id"]))
+                                                      if c.get("kind") in _gs_a.TEXT_KINDS)[:40000])
+                    except Exception:
+                        pending_ = True
+                    if pending_:
+                        return out_
+                    _att_cache["v"] = out_
+                return _att_cache["v"]
+            hw.evidence = lambda: [_given(q), *notes, _fl_ev.evidence_text(db, session_id), *_att_texts(),
                                    *[_given(m_.get("content")) for m_ in db.list_chats(session_id, limit=400) if m_.get("role") == "user"]]
             hw.remember_start()
             from zzaimy.app import delegate as _dg
