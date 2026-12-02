@@ -105,3 +105,16 @@ def test_unflow_merges_rows_back_into_one_cell():
     assert all(t[:6] in rows[1] for t in BODY) and re.search(r'borderFillIDRef="1"', rows[1])   # 원래 테두리로
     again, _, k = fl.flow_xml(back, hdr)
     assert k == 1 and again.count("1번째 문단") == 1
+
+
+def test_reflow_from_a_split_row_style_restores_outer_lines():
+    # 다시 나눌 때 바탕 모양이 이미 아랫줄 없는 행 모양이어도 마지막 행 아랫줄·첫 행 윗줄은 상자 옆줄로 다시 긋는다(12-02)
+    xml = "<sec>" + _table([HEAD, _tc(1, [_p(t) for t in BODY])]) + "</sec>"
+    out, hdr, _ = fl.flow_xml(xml, HDR)
+    mid = re.search(r'borderFillIDRef="(\d+)"', re.findall(r"<hp:tr>.*?</hp:tr>", out, re.S)[2]).group(1)
+    xml2 = "<sec>" + _table([HEAD, _tc(1, [_p(t) for t in BODY], bid=mid)]) + "</sec>"
+    out2, hdr2, n = fl.flow_xml(xml2, hdr)
+    rows = re.findall(r"<hp:tr>.*?</hp:tr>", out2, re.S)
+    b = fl._Borders(hdr2)
+    assert n == 1 and b.none_side(re.search(r'borderFillIDRef="(\d+)"', rows[-1]).group(1)) == (True, False)
+    assert b.none_side(re.search(r'borderFillIDRef="(\d+)"', rows[1]).group(1)) == (False, True)

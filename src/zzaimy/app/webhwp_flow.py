@@ -78,7 +78,7 @@ class _Borders:
         return (bool(top) and top.group(1) == "NONE", bool(bot) and bot.group(1) == "NONE")
 
     def without(self, bid: str, top: bool, bottom: bool) -> str:
-        if not (top or bottom):
+        if not (top or bottom) and self.none_side(bid) == (False, False):
             return bid
         k = (bid, top, bottom)
         if k in self.made:
@@ -89,10 +89,13 @@ class _Borders:
         ids = [int(x) for x in re.findall(r'<hh:borderFill\b[^>]*\bid="(\d+)"', self.header)]
         nid = str(max(ids) + 1)
         nb = re.sub(r'(<hh:borderFill\b[^>]*\bid=")\d+', rf"\g<1>{nid}", b, count=1)
-        if top:
-            nb = re.sub(r'<hh:topBorder\b[^>]*/>', '<hh:topBorder type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
-        if bottom:
-            nb = re.sub(r'<hh:bottomBorder\b[^>]*/>', '<hh:bottomBorder type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
+        side = re.search(r'<hh:leftBorder\b([^>]*)/>', nb)
+        for name, off in (("top", top), ("bottom", bottom)):
+            if off:
+                nb = re.sub(rf'<hh:{name}Border\b[^>]*/>', f'<hh:{name}Border type="NONE" width="0.1 mm" color="#000000"/>', nb, count=1)
+            elif side and re.search(rf'<hh:{name}Border\b[^>]*type="NONE"', nb):
+                # 남겨야 할 줄이 없는 모양(앞서 나눈 행 모양을 바탕으로 다시 나눈 경우) — 상자 옆줄과 같은 선으로 다시 긋는다(12-02: 본문 상자 아랫줄이 사라짐)
+                nb = re.sub(rf'<hh:{name}Border\b[^>]*/>', f'<hh:{name}Border{side.group(1)}/>', nb, count=1)
         key = re.sub(r'\bid="\d+"', "", nb, count=1)
         for mm in re.finditer(r'<hh:borderFill\b[^>]*\bid="(\d+)".*?</hh:borderFill>', self.header, re.S):
             if re.sub(r'\bid="\d+"', "", mm.group(0), count=1) == key:       # 같은 모양이 이미 있으면 그것 — 저장마다 header 가 늘지 않게
