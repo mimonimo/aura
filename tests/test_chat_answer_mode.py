@@ -159,14 +159,14 @@ def test_rag_mode_uses_account_scope_and_narrows_only(staff):
     assert ">RAG · 공통</span>" in kim.get(f"/chat/{sid}").text
     # 범위 밖 것만 보내면 저장은 기본(전부)으로 — 범위 밖이 저장되지 않는다
     got = kim.post("/api/chat/answer-mode", data={"rags_pick": "1", "rags": ["산학협력단"]}).json()
-    assert got["label"] == "" and set(got["picked"]) == {"공통", "기획처"}
+    assert got["label"] == "" and set(got["picked"]) == {answer_pref.OWN, "공통", "기획처"}
     assert json.loads(app.state.db.get_setting("chat_mode_pref:kim"))["rags"] == []
 
 
 def test_narrow_is_intersection_and_fails_closed():
     scope = {"space": "dept:기획처", "role": "staff", "user": "kim", "dept": "기획처", "grant": True, "grant_depts": ["기획처", "공통"]}
     choices = answer_pref.rag_choices(scope)
-    assert choices == ["공통", "기획처"]
+    assert choices == [answer_pref.OWN, "공통", "기획처"]
     assert answer_pref.narrow(scope, [], choices) is scope                         # 기본 = 그대로
     assert answer_pref.narrow(scope, ["공통", "기획처"], choices) is scope
     one = answer_pref.narrow(scope, ["기획처", "산학협력단"], choices)
@@ -174,7 +174,7 @@ def test_narrow_is_intersection_and_fails_closed():
     shut = answer_pref.narrow(scope, ["산학협력단"], choices)
     assert shut["grant"] is False and shut["grant_depts"] == [] and shut["dept"] == "공통"   # 넓히지 않고 닫는다
     dev = {"space": "dev", "role": "dev", "grant": True, "grant_depts": None}
-    assert answer_pref.rag_choices(dev, ["기획처", "산학협력단"]) == ["공통", "기획처", "산학협력단"]
+    assert answer_pref.rag_choices(dev, ["기획처", "산학협력단"]) == [answer_pref.OWN, "공통", "기획처", "산학협력단"]
     assert answer_pref.narrow(dev, ["산학협력단"], answer_pref.rag_choices(dev, ["기획처", "산학협력단"]))["grant_depts"] == ["산학협력단"]
     assert answer_pref.rag_choices({"levels": ("student",), "grant": False, "grant_depts": []}) == []
 
@@ -307,3 +307,14 @@ def test_document_work_mark_is_read_first_or_last():
     assert web_search._split_route("[인터넷 확인: 문서 작업]") == ("", "doc")
     assert web_search._split_route("[인터넷 확인: 문서 작업]\n보고서를 쓰겠습니다") == ("보고서를 쓰겠습니다", "doc")
     assert web_search._split_route("답.\n[인터넷 확인: 문서 작업]") == ("답.", "doc")
+
+
+def test_own_materials_only_choice_turns_off_library():
+    """RAG 범위에서 「이 대화·프로젝트 자료」 만 고르면 문서함 검색을 끄고 이 대화·프로젝트 문서만 쓴다(12-02). 부서를 다 고르면 전부."""
+    scope = {"space": "dept:기획처", "role": "staff", "user": "kim", "dept": "기획처", "grant": True, "grant_depts": ["기획처", "공통"]}
+    choices = answer_pref.rag_choices(scope)
+    own = answer_pref.narrow(scope, [answer_pref.OWN], choices)
+    assert own["own_only"] and own["grant"] is False and own["grant_depts"] == []
+    assert answer_pref.narrow(scope, ["공통", "기획처"], choices) is scope
+    assert answer_pref.narrow(scope, [answer_pref.OWN, "공통"], choices)["grant_depts"] == ["공통"]
+    assert answer_pref.label([answer_pref.OWN], choices) == answer_pref.OWN and answer_pref.label(["공통", "기획처"], choices) == ""

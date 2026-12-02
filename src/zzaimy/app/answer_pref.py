@@ -16,6 +16,7 @@ from zzaimy.app import effort as _effort
 
 MODES = ("rag", "model")          # 입력줄 토글 두 갈래 — 폼 web 값으로는 "" 와 "model"
 COMMON = "공통"
+OWN = "이 대화·프로젝트 자료"   # RAG 범위의 맨 앞 — 이것만 고르면 이 대화 첨부·작업본·프로젝트 문서만 근거(문서함 검색 안 함, 12-02)
 
 
 def _key(user: str) -> str:
@@ -30,8 +31,8 @@ def rag_choices(scope: dict | None, all_depts: list[str] | None = None) -> list[
     depts = scope.get("grant_depts")
     if depts is None:
         depts = [COMMON, *(all_depts or [])]
-    out = [COMMON] if COMMON in depts else []
-    out += [d for d in dict.fromkeys(str(x).strip() for x in depts) if d and d != COMMON]
+    out = [OWN] + ([COMMON] if COMMON in depts else [])
+    out += [d for d in dict.fromkeys(str(x).strip() for x in depts) if d and d not in (COMMON, OWN)]
     return out
 
 
@@ -49,9 +50,17 @@ def narrow(scope: dict, picked, choices: list[str]) -> dict:
     if not raw or not choices:
         return scope
     keep = clean(raw, choices)
-    if keep and set(keep) == set(choices):
-        return scope
+    depts_all = [c for c in choices if c != OWN]
+    if keep and set(d for d in keep if d != OWN) == set(depts_all):
+        return scope                                    # 부서를 다 고른 것 = 전부(「이 대화·프로젝트 자료」 는 늘 들어간다)
     out = dict(scope)
+    if OWN in keep and not [d for d in keep if d != OWN]:
+        # 「이 대화·프로젝트 자료」만 — 문서함(부서 RAG) 검색을 끄고 이 대화·프로젝트 문서만 쓴다(문서 작업 에이전트가 own_only 를 읽는다)
+        out.update({"grant": False, "grant_depts": [], "own_only": True})
+        out.setdefault("user", scope.get("user") or "")
+        out["space"] = f"{scope.get('space', '')}|pick:own"
+        return out
+    keep = [d for d in keep if d != OWN]
     out["grant_depts"] = keep
     if not keep:
         out["grant"] = False
@@ -106,9 +115,11 @@ def message_pick(db, mid: int | None) -> dict | None:
 def label(picked: list[str], choices: list[str]) -> str:
     """대화에 보일 짧은 이름 — 전부면 빈 글(그냥 「RAG」), 좁혔으면 「공통·기획처」."""
     keep = clean(picked, choices)
-    if not keep or set(keep) == set(choices):
+    if not keep or set(d for d in keep if d != OWN) == set(c for c in choices if c != OWN):
         return ""
-    return "·".join(keep)
+    if OWN in keep and len(keep) == 1:
+        return OWN
+    return "·".join(d for d in keep if d != OWN)
 
 
 def load(db, user: str) -> dict:

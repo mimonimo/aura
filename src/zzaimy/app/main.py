@@ -3146,7 +3146,7 @@ def create_app(
             if (scope or {}).get("own_only") and src in ("library", "rules") and not own_told.get(src):
                 # 막지 않고 한 번 알린다 — 「일반」 은 대개 이 대화 첨부로 쓰라는 뜻이지만, 요청이 문서함·규정을 짚었으면 다시 찾으면 된다(12-02)
                 own_told[src] = True
-                raise doc_agent.Retry("담당자가 「일반」 으로 보냈다 — 대개 이 대화에 올린 첨부·작업본을 근거로 쓰라는 뜻이다. 요청이 문서함·규정·지난 자료를 "
+                raise doc_agent.Retry("담당자가 「일반」 이나 RAG 범위 「이 대화·프로젝트 자료」 로 보냈다 — 대개 이 대화에 올린 첨부·작업본·프로젝트 문서를 근거로 쓰라는 뜻이다. 요청이 문서함·규정·지난 자료를 "
                                       "따로 짚지 않았으면 첨부·작업본(source=project, 요청 글)으로 하고, 짚었으면 같은 검색을 다시 하면 찾는다.")
             searched_src.add(src)
             targets = asks_in(query)

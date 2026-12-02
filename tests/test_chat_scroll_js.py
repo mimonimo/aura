@@ -32,3 +32,11 @@ def test_streaming_answer_uses_same_blocks_as_final():
     out = r.stdout
     assert out.count("<li") == 2 and "<ul" in out and "<p " in out
     assert "<b>HiVE</b>" in out and "**" not in out
+
+
+def test_hwp_and_office_attachments_open_own_preview_not_google():
+    # 구글 미리보기는 제3자 쿠키를 막은 브라우저에서 「쿠키 허용」 화면만 떴다(12-02 zzdev) — 한글·오피스 원본은 /doc/{id}/original
+    from pathlib import Path
+    js = Path("src/zzaimy/app/static/chat-documents.js").read_text(encoding="utf-8")
+    i = js.index("hwpx?|docx?|xlsx?|pptx?")
+    assert "/original" in js[i:i + 400] and js.index("hwpx?|docx?|xlsx?|pptx?") < js.index("api('/api/doc/'+d.id+'/google')")

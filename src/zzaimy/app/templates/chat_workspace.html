@@ -302,7 +302,7 @@
           {# 고르기 창 — 범위·깊이 같은 꼴(제목 + 한 줄 설명, 고른 것은 오른쪽 체크). 누른 단추 옆에, 아래가 넉넉하면 아래로 뜬다(placePop) #}
           <div class="chat-pop chat-rag-menu" id="ragPickMenu" role="group" aria-label="RAG 범위" hidden>
             <div class="chat-pop-head">RAG 범위</div>
-            {% for c in am.choices %}<label class="chat-pop-item"><input type="checkbox" name="rags" value="{{ c }}"{% if not am.picked or c in am.picked %} checked{% endif %}><span class="chat-pop-text"><b>{{ c }}</b>{% if c == '공통' %}<span>모든 부서 공용</span>{% endif %}</span><span class="chat-pop-check" aria-hidden="true"></span></label>{% endfor %}
+            {% for c in am.choices %}<label class="chat-pop-item"><input type="checkbox" name="rags" value="{{ c }}"{% if not am.picked or c in am.picked %} checked{% endif %}><span class="chat-pop-text"><b>{{ c }}</b>{% if c == '공통' %}<span>모든 부서 공용</span>{% elif loop.first and c != '공통' %}<span>첨부·작업본·프로젝트 문서만</span>{% endif %}</span><span class="chat-pop-check" aria-hidden="true"></span></label>{% endfor %}
           </div>
         </div>
         {% endif %}

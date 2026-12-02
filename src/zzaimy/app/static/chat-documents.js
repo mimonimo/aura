@@ -614,6 +614,9 @@
        groups[key].list.insertBefore(a,groups[key].list.querySelector('[data-drive-ref]'));
        a.onclick=async()=>{a.disabled=true;status.textContent='구글 열람본을 여는 중…';
          if(isImage){a.disabled=false;status.textContent='';previewImage(d.name,imageUrl,a);return;}
+         // 한글·오피스 원본은 우리 서버의 원본 미리보기(PDF)로 — 구글 미리보기는 브라우저가 제3자 쿠키를 막으면 「쿠키 허용」 화면만 떴다(12-02 zzdev)
+         if(/^(hwpx?|docx?|xlsx?|pptx?)$/i.test(d.original_format||'')){a.disabled=false;status.textContent='';
+           const own='/doc/'+encodeURIComponent(d.id)+'/original';showViewer({title:d.name,embed_url:own,url:own,original_format:d.original_format,page:d.page,doc_id:d.id,is_doc:false});return;}
          try{const g=await api('/api/doc/'+d.id+'/google');if(panel!==current)return;const preview='https://drive.google.com/file/d/'+encodeURIComponent(g.id)+'/preview';showViewer({title:d.name,embed_url:preview,url:preview,original_format:d.original_format,page:d.page,doc_id:d.id,is_doc:g.mime==='application/vnd.google-apps.document'});}
          catch(error){status.textContent=error.message;a.disabled=false;}};
      }
