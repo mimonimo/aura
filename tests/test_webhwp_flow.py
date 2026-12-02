@@ -80,3 +80,17 @@ def test_cell_holding_section_field_is_not_split():
     body[0] = body[0].replace('<hp:run charPrIDRef="1">', '<hp:run charPrIDRef="1"><hp:ctrl><hp:fieldBegin id="7" type="CLICK_HERE" name="절:1. 추진 배경"></hp:fieldBegin></hp:ctrl>', 1)
     xml = "<sec>" + _table([HEAD, _tc(1, body)]) + "</sec>"
     assert fl.flow_xml(xml, HDR)[2] == 0
+
+
+def test_prose_rows_get_first_line_indent_but_lists_do_not():
+    hdr = HDR + ('<hh:paraProperties itemCnt="1"><hh:paraPr id="1"><hh:align horizontal="JUSTIFY"/><hp:default>'
+                 '<hh:margin><hc:intent value="0"/><hc:left value="0"/><hc:prev value="0"/><hc:next value="0"/></hh:margin>'
+                 '</hp:default></hh:paraPr></hh:paraProperties>')
+    body = [_p(BODY[0] * 2), _p("□ 목록 문단 " + "가나다 " * 60), _p(BODY[2] * 2)]
+    out, hdr2, n = fl.flow_xml("<sec>" + _table([HEAD, _tc(1, body)]) + "</sec>", hdr)
+    rows = re.findall(r"<hp:tr>.*?</hp:tr>", out, re.S)
+    pp = [re.search(r'<hp:p\b[^>]*paraPrIDRef="(\d+)"', rows[k]).group(1) for k in (1, 2, 3)]
+    assert n == 1 and pp[0] != "1" and pp[1] == "1" and pp[2] == pp[0]
+    new = re.search(rf'<hh:paraPr id="{pp[0]}".*?</hh:paraPr>', hdr2, re.S).group(0)
+    assert '<hc:intent value="2000"' in new and '<hc:next value="800"' in new
+    assert 'hasMargin="1"' in rows[1] and 'left="850"' in rows[1]

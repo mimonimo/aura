@@ -15,6 +15,9 @@ import re
 
 from zzaimy.app import webhwp_fields as wf
 
+PROSE_INDENT_PT = 10    # 첫 줄 들여쓰기(pt) — 10pt 글자 한 자
+PROSE_AFTER_PT = 4      # 문단 뒤 간격(pt)
+_LIST_HEAD = re.compile(r"^\s*(?:[□■○●◦▪▫◇◆※·•\-–*]|\(?\d{1,2}[.)]|[가-하][.)]|[①-⑳])")
 FLOW_CHARS = 700        # 이만큼 넘는 글(여러 문단)이 든 전체 폭 칸 — 쪽의 반쯤. 짧은 칸은 그대로 둔다
 _TR = re.compile(r"<hp:tr\b[^>]*>.*?</hp:tr>", re.S)
 _TC = re.compile(r"<hp:tc\b.*?</hp:tc>", re.S)
@@ -46,8 +49,21 @@ class _Borders:
     """header.xml 의 테두리 모양 — 원본 모양에서 윗줄·아랫줄만 없앤 모양을 만들어 id 를 돌려준다(같은 것은 한 번만)."""
 
     def __init__(self, header: str):
-        self.header = header
+        from zzaimy.app import webhwp_style as ws
+        self.hdr = ws._Header(header)                     # 문단 모양(들여쓰기·간격)도 같은 header 에 더한다
         self.made: dict[tuple[str, bool, bool], str] = {}
+
+    @property
+    def header(self) -> str:
+        return self.hdr.xml
+
+    @header.setter
+    def header(self, v: str) -> None:
+        self.hdr.xml = v
+
+    def prose(self, pp: str) -> str:
+        """본문 산문 문단 모양 — 첫 줄 들여쓰기(한 글자쯤)·문단 뒤 간격. 12-02 사용자: 본문 문단 들여쓰기를 기본으로, 서식을 보기 좋게."""
+        return self.hdr.para_style(pp, indent=PROSE_INDENT_PT, after=PROSE_AFTER_PT)
 
     def _get(self, bid: str) -> str | None:
         m = re.search(rf'<hh:borderFill\b[^>]*\bid="{re.escape(bid)}".*?</hh:borderFill>', self.header, re.S)
@@ -182,8 +198,20 @@ def _flow_table(tbl: str, borders: _Borders) -> tuple[str, int]:
         s1 = tc.find(">", s0) + 1
         e0 = tc.rfind("</hp:subList>")
         new = []
+        last = len(paras) - 1
         for k, p in enumerate(paras):
+            t_ = _text(p).strip()
+            if t_ and not _LIST_HEAD.match(t_):           # 목록(□·○·-·1.)이 아닌 산문 문단만 들여 쓴다
+                pp_ = re.search(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', p)
+                if pp_:
+                    p = p.replace(pp_.group(0), pp_.group(0)[:-len(pp_.group(1)) - 1] + borders.prose(pp_.group(1)) + '"', 1)
+            p = re.sub(r"<hp:linesegarray\b.*?</hp:linesegarray>|<hp:linesegarray\b[^>]*/>", "", p, flags=re.S)   # 옛 칸의 줄 배치 — 남기면 행 경계에서 줄이 겹쳐 그려졌다
             cell = tc[:s1] + p + tc[e0:]
+            # 칸 안 여백 — 좌우 3mm, 맨 위·맨 아래 2mm, 문단 사이 1.5mm(여백 0 이면 기안기가 앞 문단 끝 줄과 다음 행 첫 줄을 겹쳐 그렸다)
+            mg = f'<hp:cellMargin left="850" right="850" top="{567 if k == 0 else 141}" bottom="{567 if k == last else 425}"/>'
+            cell = re.sub(r"<hp:cellMargin\b[^>]*/>", mg, cell, count=1) if "<hp:cellMargin" in cell else cell.replace("</hp:tc>", mg + "</hp:tc>", 1)
+            cell = (re.sub(r'(<hp:tc\b[^>]*\bhasMargin=")\d', r"\g<1>1", cell, count=1) if re.match(r'<hp:tc\b[^>]*\bhasMargin=', cell)
+                    else cell.replace("<hp:tc ", '<hp:tc hasMargin="1" ', 1))
             cell = re.sub(r'(<hp:cellSz\b[^>]*height=")\d+', r"\g<1>1000", cell, count=1)
             cell = _with_bid(cell, borders.without(base, k > 0, k < len(paras) - 1))
             new.append(cell)
