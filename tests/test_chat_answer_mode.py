@@ -268,3 +268,23 @@ def test_rag_without_evidence_offers_web_with_users_own_question(staff):
     page = kim.get(f"/chat/{sid}").text
     chip = page.split('aria-label="다음 작업 제안"', 1)[1].split("</form>", 1)[0]
     assert 'name="web" value="1"' in chip and 'value="올해 전문대학 수는?"' in chip
+
+
+def test_general_mode_with_attached_work_goes_to_document_path(staff, monkeypatch, tmp_path):
+    """「일반」 이라도 대화에 첨부·한글 작업본이 있으면 문서 길(에이전트)이 받는다 — 일반 답은 도구가 없어 「.hwpx 를 고칠 수 없으니
+    복사해 붙이세요」로 답했다(12-02 zzdev 대화 519). 근거 범위는 이 대화 것만(문서함 끔)."""
+    app, r, login = staff
+    calls = []
+    monkeypatch.setattr(web_search, "answer_from_model", lambda q, **kw: calls.append(q) or {"answer": "고칠 수 없습니다", "offer_web": False})
+    kim = login("kim", "kim-pass")
+    sid = int(kim.post("/chat/send", data={"question": "안녕", "web": "model"}, follow_redirects=False)
+              .headers["location"].rsplit("/", 1)[1])
+    db = app.state.db
+    assert _wait(lambda: db.list_chats(sid)[-1]["role"] == "assistant") and calls == ["안녕"]   # 첨부 없는 대화는 그대로 일반 답
+    f = tmp_path / "보고서.hwpx"
+    f.write_bytes(b"x")
+    db.add_file("attachment", str(f), name="보고서.hwpx", session_id=sid)
+    n = len(db.list_chats(sid))
+    kim.post("/chat/send", data={"session_id": sid, "question": "띄어쓰기 맞춰서 수정 작업 해 줘", "web": "model"})
+    assert _wait(lambda: len(db.list_chats(sid)) > n + 1 and db.list_chats(sid)[-1]["role"] == "assistant")
+    assert calls == ["안녕"] and r.seen and (r.seen[-1]["scope"] or {}).get("own_only")

@@ -1985,6 +1985,18 @@ def create_app(
                         "platform": plat}
             except Exception:
                 return {}
+        # 「일반」 이라도 이 대화에 한글 작업본이 이어져 있거나 첨부가 있으면 문서 작업 에이전트가 받는다 — 일반 답 길은 도구가 없어
+        # 「띄어쓰기 맞춰 줘」「수정 작업 해 줘」에 「저는 .hwpx 를 고칠 수 없습니다, 복사해 붙이세요」로 답했다(12-02 zzdev 대화 519).
+        # 근거는 이 대화의 첨부·작업본만(문서함·규정 검색 안 함) — 일반 모드를 고른 뜻을 지킨다
+        own_only = False
+        if web == "model" and not is_student:
+            try:
+                from zzaimy.app import webhwp_agent as _wa0
+                has_work = bool(_wa0.files_of(db, session_id)) or bool(db.list_files(kind="attachment", session_id=session_id))
+            except Exception:
+                has_work = False
+            if has_work:
+                web, own_only = "", True
         # 모델 지식 모드: 검색·문서 없이 27B 가 학습한 지식으로만 답한다 — 밖으로 나가는 것이 없고, 출처 없음을 답 끝에 붙인다
         if web == "model":
             _chat_step(session_id, "답변 작성 중")
@@ -2108,6 +2120,8 @@ def create_app(
             scope = _answer_pref.narrow_shared(scope, scope if _sender == owner else _owner_scope(_sender), _pick["rags"], _all_depts())
         else:                                        # 남긴 값이 없는 지난 질문 — 대화 주인의 저장값
             scope = _answer_pref.narrow(scope, _answer_pref.load(db, owner)["rags"], _answer_pref.rag_choices(scope, _all_depts()))
+        if own_only:                                   # 「일반」 으로 보낸 작업본 요청 — 이 대화 첨부·작업본만 근거(문서함 검색 끔)
+            scope = {**scope, "own_only": True, "grant": False}
         # 대화에 구글 독스가 연결돼 있으면 답만 하지 않고 문서를 바로 고친다(gdocs_agent) — 명령 → 편집 계획 → 적용
         # 문서 작업 에이전트 — 안전 관문 뒤부터는 Writer 가 도구를 골라 가며 처리한다. 실패하면 아래 기존 경로로 물러난다
         if os.environ.get("ZZAIMY_DOC_AGENT", "1") != "0" and not is_student:
@@ -3123,6 +3137,9 @@ def create_app(
                 raise doc_agent.Retry(f"쓰기 없이 찾기를 {SEARCH_RUN_MAX}번 넘게 했다 — 찾기는 충분하다. 지금까지 찾은 근거로 할 일을 한다: "
                                       "절을 채우는 요청이면 빈 절을 delegate_section(절마다 맡은 쪽이 다시 찾는다)이나 hwp_write 로 쓰고, "
                                       "자료에 없는 수치는 「확인 필요」 로 둔 뒤 끝에 묻는다. 질문이면 answer_question.")
+            if (scope or {}).get("own_only") and src in ("library", "rules"):
+                raise doc_agent.Retry("담당자가 「일반」 으로 보냈다 — 이 대화에 올린 첨부·작업본만 근거로 쓰고 문서함·규정은 찾지 않는다. "
+                                      "작업본을 고치는 요청이면 바로 쓰기 도구로 고치고, 질문이면 첨부·작업본 글로 answer_question.")
             searched_src.add(src)
             targets = asks_in(query)
             if targets and all(_asks.norm_kind(x.get("kind")) == _asks.DECISION for x in targets):
