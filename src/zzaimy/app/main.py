@@ -4048,7 +4048,13 @@ def create_app(
             tools.append(doc_agent.Tool(
                 "hwp_export", "작업본 내려받기(담당자가 내보내기·내려받기·파일로 달라고 했을 때만) — 답 아래에 내려받기 단추를 단다. "
                 "args {format: hwpx(기본)·hwp·pdf·docx 가운데 담당자가 말한 것}",
-                lambda a_: _hwp_export_links(session_id, hw, a_), final=True, consent=_DOWNLOAD_CONSENT))
+                lambda a_: _say_final(_hwp_export_links(session_id, hw, a_)), final=True, consent=_DOWNLOAD_CONSENT))
+        def _say_final(text_: str) -> str:
+            """끝맺는 도구의 안내 글을 대화에 남긴다 — 내려받기 단추만 달고 글을 남기지 않아 「남길 답을 만들지 못했습니다」 로 끝났다(12-02 시나리오 B)."""
+            if text_ and not text_.startswith("이 대화에 이어진 한글 작업본이 없다"):
+                db.add_chat(session_id, "assistant", text_)
+            return text_
+
         def on_json(step_: dict) -> None:                       # 걸음 JSON 에 덧붙인 받지 못한 값의 갈래(한 번)
             if isinstance(step_.get("ask_kinds"), dict):
                 _asks.set_kinds(db, session_id, step_["ask_kinds"])
