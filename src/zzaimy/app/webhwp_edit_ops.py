@@ -1491,6 +1491,10 @@ _UNIT_ONLY = re.compile(r"^[개원명%점건회년월일시간학점과팀]{1,2}
 _LEFT = re.compile(r"^\s*[←◀]\s*$")
 
 
+_EMPTY_FIELD = re.compile(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>|<hp:ctrl><hp:fieldBegin\b[^>]*/></hp:ctrl>"
+                          r"|<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", re.S)
+
+
 def _sample_text(t: str) -> bool:
     """칸의 견본 글(비워도 되는 글) — OOO·○○·0000·「~ 입력」 안내."""
     # 「0000」「000명」 같은 견본만 — 「28,200,000원」 안의 000 을 견본으로 보아 빈 값 「」 이 실제 금액을 지웠다(11-23)
@@ -1510,6 +1514,12 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | Non
             cell = tb.covering(r0 + i, c0 + j)
             if cell is None:
                 continue
+            if j == 0 and cell["r"] == r0 + i and cell["c"] < c0 and str(v).strip():
+                # 값 줄 첫 자리가 왼쪽에서 합친 칸(라벨) 가운데 — 그 칸을 덮고 뒤 값이 한 칸씩 밀린다. 12-04 G 39차: 「학번」(1~2열 합침) 행에
+                # start 2열로 넣어 「학번」 이 「확인 필요」, 2400000 자리가 「성명」 이 됐다. 글이 든 칸이면 아무것도 쓰지 않고 그 행의 칸을 보인다
+                old_ = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
+                if old_ and not _sample_text(old_):
+                    raise EditError("아무것도 쓰지 않았다 — " + _covered_note(tb, r0 + i, c0))
             key = (cell["r"], cell["c"])
             v = str(v)
             if _LEFT.match(v):
@@ -1930,6 +1940,20 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         if len(lines_) == 1 and re.sub(r"\s+", "", lines_[0]) == re.sub(r"\s+", "", _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p_, flags=re.S))):
             # 같은 글 — 바꾼 것이 없다(「두 문장으로 줄여 줘」 인데 이미 두 문장이라 같은 글을 넣고 「줄였다」 고 답했다, 12-03 28차 C)
             raise EditError(f"{k}번째 문단은 이미 그 글이다 — 바뀐 것이 없다. 요청한 꼴이 이미 되어 있으면 끝맺음에 그렇게(「이미 ~이다」) 알린다.")
+        # 밀린 번호 — 넣을 글이 짚은 문단과 거의 안 겹치고 같은 칸의 다른 문단과 많이 겹치면 쓰지 않는다. 12-04 A 39차: 문단을 하나씩 나누는 동안
+        # 번호가 밀려 9번(다른 문단, 78자)에 「느낀 점」 글을 넣었고 원래 「느낀 점」 문단이 남아 같은 글이 두 번 들어갔다
+        from zzaimy.app.webhwp_flow import _bigrams
+        _plain = lambda x: _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))
+        nb = _bigrams(re.sub(r"\s+", "", text))
+        ov = lambda t_: len(nb & _bigrams(re.sub(r"\s+", "", t_))) / max(1, min(len(nb), len(_bigrams(re.sub(r"\s+", "", t_)))))
+        old_t = _plain(p_)
+        if nb and len(re.sub(r"\s+", "", old_t)) >= 20 and ov(old_t) < 0.2 and not a.get("overwrite"):
+            near = [(i + 1, ov(_plain(x.group(0)))) for i, x in enumerate(filled) if i != k - 1 and len(_plain(x.group(0)).strip()) >= 20]
+            best = max(near, key=lambda z: z[1], default=(0, 0))
+            if best[1] >= 0.6:
+                raise EditError(f"쓰지 않았다 — {k}번째 문단은 「{old_t.strip()[:30]}…」 인데 넣을 글은 {best[0]}번째 문단 「{_plain(filled[best[0] - 1].group(0)).strip()[:30]}…」 과 "
+                                "거의 같다 — 앞서 문단을 나누거나 더해 번호가 밀렸는지 hwp_table_view {table, cell} 로 지금 번호를 보고 다시 짚는다"
+                                "(정말 이 문단을 바꾸는 것이면 overwrite: true).")
         newp = f'{po}<hp:run charPrIDRef="{cp_}">{begin}<hp:t>{escape(lines_[0])}</hp:t>{end}</hp:run></hp:p>'
         for ln in lines_[1:]:
             po_k = re.sub(r'\bid="\d+"', f'id="{doc.ids.new()}"', po, count=1)
@@ -1946,7 +1970,8 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                 if start_new <= mm.start() < end_new:
                     continue
                 t_ = _key(_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", mm.group(0), flags=re.S)))
-                if t_ and "<hp:ctrl>" not in mm.group(0) and _echoed(t_, keys):
+                # 빈 누름틀(문단마다 붙는 「문단:N」)만 든 문단도 걷는다 — 컨트롤로 보고 건너뛰어 옛 「느낀 점」 이 남았다(12-04 A 39차)
+                if t_ and "<hp:ctrl>" not in _EMPTY_FIELD.sub("", mm.group(0)) and _echoed(t_, keys):
                     body = body[:mm.start()] + body[mm.end():]
                     dropped += 1
         cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]

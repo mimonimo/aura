@@ -476,6 +476,32 @@ def test_set_paragraph_on_covered_merge_spot_points_to_real_cells():
     assert "덮인 자리" in eo.table_view(d, {"table": t["no"], "cell": [1, 2]})
 
 
+def test_set_cells_row_starting_inside_merged_label_writes_nothing():
+    # 「학번」(1~2열 합침) 행에 start 2열로 넣어 라벨이 「확인 필요」, 값 자리가 「성명」 이 됐다(12-04 G 39차) — 쓰지 않고 그 행 칸을 알린다
+    d, _ = eo.table_insert(_doc(), {"values": [["프로그램명", "", "가", "", ""], ["학번", "", "2400000", "성명", "홍길동"]],
+                                    "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("프로그램명")][0]
+    d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [2, 1, 2, 2]})
+    with pytest.raises(eo.EditError, match="덮인 자리"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["확인 필요", "성명", "확인 필요"]]})
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 3], "values": [["확인 필요", None, "확인 필요"]]})
+    tb = eo._Table(eo._table_xml(eo._Doc(d2), [x for x in eo.list_tables(eo._Doc(d2)) if x["no"] == t["no"]][0]))
+    assert [eo._cell_text(tb, 1, c) for c in range(5)] == ["학번", "", "확인 필요", "성명", "확인 필요"]
+
+
+def test_set_paragraph_refuses_stale_index_but_allows_expanding_same_paragraph():
+    # 문단을 나누는 동안 번호가 밀려 다른 문단 자리에 「느낀 점」 글을 넣어 같은 글이 두 번 들어갔다(12-04 A 39차)
+    body = "첫날에는 오리엔테이션이 진행되었고 역할을 나누어 개발을 시작했다.\n이번 대회를 통해 느낀 점은 무엇을 만들지 정하는 것이 더 어렵다는 것이었다."
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "2400000"], ["본문", body]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if "학번" in x["head"]][0]
+    with pytest.raises(eo.EditError, match="번호가 밀렸는지"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 2], "para": 1,
+                          "text": "이번 대회를 통해 느낀 점은 무엇을 만들지 정하는 것이 더 어렵다는 것이었다. 멘토 검토로 사용자 눈으로 보게 되었다."})
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 2], "para": 2,
+                                "text": "이번 대회를 통해 느낀 점은 무엇을 만들지 정하는 것이 더 어렵다는 것이었다. 멘토 검토로 사용자 눈으로 보게 되었다."})
+    assert "멘토 검토" in eo.table_view(d2, {"table": t["no"], "cell": [2, 2]})
+
+
 def test_drop_blank_rows_keeps_header_filled_rows_and_label_rows():
     # 공통 양식 표의 예비 행이 채우고 남아 다 빈 행으로 끝났다(12-03 22차 D) — 값 든 행이 있는 표에서 다 빈 행만 지운다
     d, _ = eo.table_insert(_doc(), {"values": [["일자", "내용"], ["8.4.", "파이썬 기초"], ["", ""], ["8.6.", "발표"], ["", ""], ["합계", ""]],

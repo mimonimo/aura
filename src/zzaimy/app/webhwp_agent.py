@@ -1313,9 +1313,38 @@ class HwpTools:
                         + "어느 문서인지(또는 올려 달라고) ask_user 로 한 번 묻는다.")
         return None
 
+    def _form_doc_id(self, form: str) -> str:
+        """hwp_start 의 form 을 이 대화가 짚을 수 있는 문서 id(doc:N)로 맞춘다 — 못 맞추면 그대로.
+        12-04 시나리오 C 39차: 같은 양식을 다시 올린 첨부(#54161)는 반입이 「같은 내용의 문서가 이미 있다」 로 기존 문서(#53698)에 이어지고
+        대화 문서 목록에는 기존 문서만 오른다 — 첨부 id 로 열자 「볼 수 있는 문서가 아니다」, 제목(「보고서양식 시험」)으로 열자 「id 를 쓴다」 로
+        막혀 양식을 열지 못한 채 끝났다. 다시 올린 문서는 이어진 기존 문서로, 제목은 대화 문서 가운데 하나로 맞으면 그 문서로."""
+        try:
+            docs = self.project_docs() or []
+        except Exception:
+            return form
+        ids = {int(x["id"]) for x in docs}
+        m = re.fullmatch(r"doc:(\d+)", form)
+        if m:
+            n = int(m.group(1))
+            seen = set()
+            while n not in ids and n not in seen:
+                seen.add(n)
+                d0 = self.db.get_document(n) or {}
+                nxt = d0.get("version_of") or (re.search(r"#(\d+)", str(d0.get("error") or "")) or [None, None])[1]
+                if not nxt or not str(nxt).isdigit():
+                    return form
+                n = int(nxt)
+            return f"doc:{n}" if n in ids else form
+        if form.startswith("tpl:") or not form:
+            return form
+        key = lambda t: re.sub(r"[\s_\-·()\[\]「」『』]+", "", re.sub(r"\.(hwpx?|docx?|pdf|pptx?|xlsx?)$", "", t or "", flags=re.I))
+        want = key(form)
+        hits = [x for x in docs if want and key(storage.title_of(x.get("filename") or "")) == want]
+        return f"doc:{hits[0]['id']}" if len(hits) == 1 else form
+
     def start(self, a: dict) -> str:
         from zzaimy.app import webhwp_convert
-        form = str(a.get("form") or "").strip()
+        form = self._form_doc_id(str(a.get("form") or "").strip())
         _wants_new = bool(a.get("new")) or bool(a.get("carry")) or bool(_NEW_DOC_ASK.search(re.sub(r"\s+", " ", self.request or "")))
         g = self.request_gate(form, _wants_new)
         if g:

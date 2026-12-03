@@ -23,6 +23,8 @@ _TR = re.compile(r"<hp:tr\b[^>]*>.*?</hp:tr>", re.S)
 _TC = re.compile(r"<hp:tc\b.*?</hp:tc>", re.S)
 _P = re.compile(r"<hp:p\b[^>]*>.*?</hp:p>", re.S)
 _T = re.compile(r"<hp:t\b[^>]*>(.*?)</hp:t>", re.S)
+_EMPTY_FIELD = re.compile(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>|<hp:ctrl><hp:fieldBegin\b[^>]*/></hp:ctrl>"
+                          r"|<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", re.S)
 
 
 def _text(s: str) -> str:
@@ -225,7 +227,9 @@ def _flow_table(tbl: str, borders: _Borders) -> tuple[str, int]:
         heads = [_key(_text(p)) for p in paras]
         extra = [p for c in cont for p in _P.findall(c) if _key(_text(p)) and not _echoed(_key(_text(p)), heads)]
         paras = _unwrap_field(paras) + extra                # 머리에 없는 이어진 행 글은 잃지 않게 뒤에 붙인다
-        paras = [p for k, p in enumerate(paras) if k == 0 or _text(p).strip() or "<hp:ctrl" in p]
+        # 빈 문단은 행으로 만들지 않는다 — 글 없이 빈 누름틀(여닫이 한 쌍)만 든 문단도 빈 문단이다(12-04 G 39차: 「문단:14」 빈 누름틀 문단이
+        # 다 빈 행 둘로 남음). 그림·글상자 같은 다른 컨트롤이 든 문단은 남긴다
+        paras = [p for k, p in enumerate(paras) if k == 0 or _text(p).strip() or "<hp:ctrl" in _EMPTY_FIELD.sub("", p)]
         base = _bid(tc)
         s0 = tc.find("<hp:subList")
         s1 = tc.find(">", s0) + 1

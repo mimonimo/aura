@@ -132,3 +132,13 @@ def test_heading_and_empty_field_paragraph_keep_with_table():
     keep = {m.group(1) for m in re.finditer(r'<hh:paraPr id="(\d+)".*?</hh:paraPr>', hdr2, re.S) if 'keepWithNext="1"' in m.group(0)}
     assert ids[0] in keep and ids[1] in keep and ids[-1] == "1"
     assert fl.keep_headings(out, hdr2)[2] == 0
+
+
+def test_empty_field_only_paragraphs_do_not_become_rows():
+    # 글 없이 빈 누름틀만 든 문단(「문단:14」)이 다 빈 행으로 남았다(12-04 G 39차) — 빈 문단은 행으로 만들지 않는다
+    empty = ('<hp:p id="0" paraPrIDRef="1"><hp:run charPrIDRef="1"><hp:ctrl><hp:fieldBegin id="9" type="CLICK_HERE" name="문단:14">'
+             '<hp:parameters cnt="1"><hp:stringParam name="Direction">x</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl>'
+             '<hp:ctrl><hp:fieldEnd beginIDRef="9"/></hp:ctrl><hp:t/></hp:run></hp:p>')
+    xml = "<sec>" + _table([HEAD, _tc(1, [_p(BODY[0]), empty, _p(BODY[1]), empty, _p(BODY[2]), _p(BODY[3])])]) + "</sec>"
+    out, _, n = fl.flow_xml(xml, HDR)
+    assert n == 1 and 'rowCnt="5"' in out                  # 머리 행 + 글 문단 넷
