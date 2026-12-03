@@ -3743,8 +3743,9 @@ def create_app(
                 return "물었다(선택)."
             if not items:
                 return "items 가 비었다."
-            if (hw is not None and hw.fid() and not terms_checked and int(getattr(hw, "writes", 0) or 0) > 0
-                    and re.search(r"자료|메모|첨부|내용으로|바탕으로", q)):
+            touched_a = hw is not None and hw.fid() and (hw.fid() != lead_start["fid"] or int(getattr(hw, "writes", 0) or 0) > lead_start["writes"]
+                                                         or (start_tables.get("fid") == hw.fid() and _eo_tt(hw) != start_tables.get("t")))
+            if (touched_a and not terms_checked and re.search(r"자료|메모|첨부|내용으로|바탕으로", q)):
                 # 묻기로 끝나도 — 자료에 있는 내용(팀 이름 등)은 묻기 전에 넣는다(12-03 25차 E: 「코드온」 을 빼고 양식 칸만 묻고 끝남)
                 terms_checked.append(1)
                 try:
@@ -3784,6 +3785,14 @@ def create_app(
             if card_ is not None:
                 run_cards.append((int(mid_), card_))
             return "물었다."
+
+        def _eo_tt(hw_) -> set:
+            """지금 작업본의 표 글들(손댔는지 견주는 데)."""
+            try:
+                from zzaimy.app import webhwp_edit_ops as _eo_t2
+                return _eo_t2.table_texts(Path(_webhwp.get(db, hw_.fid())["path"]).read_bytes())
+            except Exception:
+                return set()
 
         start_tables: dict = {}
         try:                                                  # 요청 시작 때 작업본의 표 글들 — 이번에 손댄 표를 가린다
@@ -3828,7 +3837,9 @@ def create_app(
             if a.get("alternatives") and not alt_box:
                 # 먼저 반영한 뒤 붙이는 「바꾸기」 후보 — 꼴이 틀리면 끝내기 전에 한 번 돌려준다
                 alt_box.append(_choice_card(a.get("alternatives"), "change"))
-            touched_ = hw is not None and (hw.fid() != lead_start["fid"] or int(getattr(hw, "writes", 0) or 0) > lead_start["writes"])
+            # 손댔나 — 작업본을 새로 만들었거나, 기안기 명령으로 썼거나, 파일 도구로 고쳐 표 글이 달라졌다(파일 도구 쓰기는 writes 를 올리지 않는다, 12-03)
+            touched_ = hw is not None and bool(hw.fid()) and (hw.fid() != lead_start["fid"] or int(getattr(hw, "writes", 0) or 0) > lead_start["writes"]
+                                                              or (start_tables.get("fid") == hw.fid() and _eo_tt(hw) != start_tables.get("t")))
             if touched_ and not terms_checked and re.search(r"자료|메모|첨부|내용으로|바탕으로", q):
                 # 자료 내용으로 쓰라는 요청 — 그 자료의 고유 낱말(서비스·팀 이름)이 아직 없으면 한 번 돌려보낸다. 쓰는 때 알려도 빼고 마쳤다(12-03 19차 A)
                 terms_checked.append(1)
