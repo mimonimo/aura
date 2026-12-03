@@ -2722,6 +2722,41 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"{what}({near[:20] or '설명 없음'}) — 남은 그림 {left}장."
 
 
+def drop_blank_rows(data: bytes, max_tables: int = 12) -> tuple[bytes, int]:
+    """다 빈 행 정리 — 값이 든 행이 있는 표에서 머리줄을 빼고 칸이 모두 빈 행(글·그림 없음)을 지운다. 작은 문서(표 max_tables 개 이하)만 —
+    큰 양식은 아직 안 쓴 절의 견본 표가 많아 건드리지 않는다. 공통 양식 표의 예비 행이 채우고 남아 「다 빈 행」 으로 끝났다(12-03 22차 D, 표 8개). (새 바이트, 지운 행 수)."""
+    doc = _Doc(data)
+    tabs = list_tables(doc)
+    if not tabs or len(tabs) > max_tables:
+        return data, 0
+    gone = 0
+    for t in reversed(tabs):                                 # 뒤 표부터 — 앞 표 자리가 밀리지 않게
+        xml = _table_xml(doc, t)
+        if "<hp:pic" in xml or "【작성방법】" in _text(xml):
+            continue
+        tb = _Table(xml)
+        if tb.nr < 3:
+            continue
+        def blank(r: int) -> bool:
+            for c in range(tb.nc):
+                cv = tb.covering(r, c)
+                if cv is None:
+                    continue
+                if cv["rs"] > 1 or "<hp:pic" in cv["xml"]:
+                    return False                             # 행 합침에 걸린 행은 건드리지 않는다
+                if _cell_text(tb, cv["r"], cv["c"]) and cv["r"] == r:
+                    return False
+            return True
+        rows = [r for r in range(1, tb.nr) if blank(r)]
+        if not rows or len(rows) >= tb.nr - 1:
+            continue                                         # 값이 든 행이 없는 표는 그대로(지울지 채울지는 에이전트가)
+        for r in reversed(rows):
+            tb.delete_rows(r, 1)
+            gone += 1
+        _replace_table(doc, t, _unmask(t, tb.to_xml()))
+    return (doc.pack(), gone) if gone else (data, 0)
+
+
 def _next_table_note(doc: "_Doc", n: str, at: int) -> str:
     """표를 그림으로 바꾼 자리 바로 뒤(사이에 글 없이)에 표가 이어 있으면 알린다 — 같은 부분의 서식 표인지는 에이전트가 판단한다.
     요약본 제목 상자만 그림으로 바꾸고 바로 뒤 요약 표(21×19)를 「다음 부분 제목 상자」로 여겨 남긴 것(11-14 13차 3단계)."""

@@ -3784,6 +3784,7 @@ def create_app(
                         d2, _ = _ww_q.tidy_filled(d2, only2_)        # 쓴 절 안의 빨간 서식 안내 문단·다 찬 표의 빈 칸 안내
                         d3, g_ = _ww_q.drop_guides(d2, sorted(only_))
                         box_q["guides"] = g_
+                        d3, _gone = _eo_q.drop_blank_rows(d3)             # 채우고 남은 예비 행(작은 문서만)
                         return d3, "다 쓴 절의 안내 글을 지웠다"
                     _eo_q.apply(db, Path(db_path).parent, hw.fid(), _tidy_q)
                     if box_q.get("guides"):

@@ -474,3 +474,15 @@ def test_set_paragraph_on_covered_merge_spot_points_to_real_cells():
     with pytest.raises(eo.EditError, match="덮인 자리"):
         eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [1, 2], "para": 1, "text": "2400123"})
     assert "덮인 자리" in eo.table_view(d, {"table": t["no"], "cell": [1, 2]})
+
+
+def test_drop_blank_rows_keeps_header_filled_rows_and_label_rows():
+    # 공통 양식 표의 예비 행이 채우고 남아 다 빈 행으로 끝났다(12-03 22차 D) — 값 든 행이 있는 표에서 다 빈 행만 지운다
+    d, _ = eo.table_insert(_doc(), {"values": [["일자", "내용"], ["8.4.", "파이썬 기초"], ["", ""], ["8.6.", "발표"], ["", ""], ["합계", ""]],
+                                    "at": {"after_text": "변경 사유"}})
+    d2, n = eo.drop_blank_rows(d)
+    _ok(d2)
+    t = [x for x in eo.list_tables(eo._Doc(d2)) if x["head"].startswith("일자")][0]
+    assert n == 2 and t["rows"] == 4                       # 머리줄·8.4.·8.6.·합계(라벨만 든 행은 남김)
+    d3, _ = eo.table_insert(_doc(), {"values": [["일자", "내용"], ["", ""], ["", ""]], "at": {"after_text": "변경 사유"}})
+    assert eo.drop_blank_rows(d3)[1] == 0                  # 값 든 행이 없는 표는 그대로
