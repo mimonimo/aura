@@ -207,3 +207,18 @@ def test_twin_note_names_plan_and_ratio_columns_only():
     assert "2열" in note and "4열" in note and "[2, 2]" in note and "[2, 4]" in note and "[2, 3]" not in note
     assert "3열(「집행 금액」)의 값은" in note
     assert eo.twin_note(doc, t, evidence="계획 금액 4,200천원") == ""
+
+
+def test_tables_pipe_text_lets_derive_see_work_doc_tables():
+    """작업본 표를 칸 꼴로 읽어 셈이 고친 값 기준 비중을 낸다 — 12-04 F 36차: 인원을 고친 뒤 비중(%)을 「확인 필요」 로 비웠다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_templates as wt
+    from zzaimy.app import webhwp_write as ww
+    from zzaimy.app.table_sums import derive
+    data = wt.build(wt.GRANT["budget_change"])
+    body = ("| 프로그램 | 총 참여 인원(명) | 비중(%) |\n|---|---|---|\n| 코딩 기초 특강 | 42 | 확인 필요 |\n"
+            "| AI 활용 워크숍 | 58 | 확인 필요 |\n| 진로 멘토링 | 80 | 확인 필요 |\n| 합계 | 180 | 확인 필요 |")
+    data, _ = ww.write_section(data, "절:1. 변경 사유", ww.parse_body(body))
+    pipe = eo.tables_pipe_text(data)
+    assert "| 진로 멘토링 | 80 |" in pipe
+    assert "진로 멘토링 44.4%" in derive([pipe])

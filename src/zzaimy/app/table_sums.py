@@ -139,6 +139,16 @@ def derive(texts: list[str], limit: int = 40) -> str:
                 # 칸 값에 머리 단위를 붙인 꼴 — 「운영 횟수(회)」 열의 3 이 본문에서 「3회」 로 쓰여 막혔다
                 if unit:
                     parts.append(f"{h} 값 " + " ".join(dict.fromkeys(f"{_fmt(v)[0]}{unit}" for v, _ in vals)))
+                # 행마다 열 합계에 대한 비중 — 「비중(%)」 칸을 코드가 셈한 값으로(12-04 F 36차: 인원을 고친 뒤 비중을 근거가 없어 비웠다)
+                lab_col = txt_cols[0] if txt_cols else None
+                if tot and lab_col is not None and len(vals) <= 20 and any(re.search(r"비중|비율|구성비|점유|%", x or "") for x in head):
+                    shares = []
+                    for r in body:
+                        if j < len(r) and lab_col < len(r) and r[lab_col].strip() and _num(r[j]):
+                            pct = _num(r[j])[0] / tot * 100
+                            shares.append(f"{r[lab_col].strip()} {round(pct, 1)}% {round(pct, 2)}%")
+                    if len(shares) >= 2:
+                        parts.append(f"{h} 비중 " + " · ".join(shares) + " · 합계 100% 100.0%")
                 for g in txt_cols:
                     groups: dict[str, float] = {}
                     count: dict[str, int] = {}

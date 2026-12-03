@@ -2374,7 +2374,16 @@ class HwpTools:
             # 근거·작업본의 표에서 코드가 셈한 값(열 합계·같은 이름 행끼리 합·단위 붙인 칸 값) — 맞게 더한 합계가 어느 쓰기 경로에서든
             # 「근거에 없는 수치」 로 막히지 않게(12-04 시나리오 F 33차). 틀린 손셈은 여기에도 없다
             from zzaimy.app.table_sums import derive
-            got = derive([e for e in ev if isinstance(e, str)])
+            src = [e for e in ev if isinstance(e, str)]
+            try:
+                # 작업본 표를 칸 꼴로 — 평문(form_text)으로는 표 셈을 못 한다(12-04 F 36차: 고친 인원 기준 비중이 막힘)
+                f = webhwp.get(self.db, self.fid() or 0)
+                if f:
+                    from zzaimy.app.webhwp_edit_ops import tables_pipe_text
+                    src.append(tables_pipe_text(Path(f["path"]).read_bytes()))
+            except Exception:
+                pass
+            got = derive(src)
             if got:
                 ev.append(got)
         except Exception:

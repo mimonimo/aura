@@ -32,3 +32,13 @@ def test_list_lines_sum_per_label_unit():
     assert "45명" in got and "112시간" in got
     assert "13일" not in got.split("=")[-1]          # 날짜는 더하지 않는다
     assert "224" not in got                          # 합계 줄은 더하지 않는다
+
+
+def test_derive_shares_only_when_table_has_share_column():
+    from zzaimy.app.table_sums import derive
+    t = ("| 프로그램 | 운영 횟수(회) | 총 참여 인원(명) | 비중(%) |\n| 코딩 기초 특강 | 4 | 42 | 확인 필요 |\n"
+         "| AI 활용 워크숍 | 2 | 58 | 확인 필요 |\n| 진로 멘토링 | 5 | 80 | 확인 필요 |\n| 합계 | 11 | 180 | 확인 필요 |")
+    d = derive([t])
+    assert "진로 멘토링 44.4%" in d and "AI 활용 워크숍 32.2%" in d
+    plain = t.replace(" 비중(%) |", " 비고 |")
+    assert "44.4%" not in derive([plain])

@@ -2248,6 +2248,23 @@ def toc_pages(data: bytes, a: dict, pdf_text=None) -> tuple[bytes, str]:
     return doc.pack(), msg + "."
 
 
+def tables_pipe_text(data: bytes, limit: int = 60) -> str:
+    """작업본 표들을 「| 칸 | 칸 |」 줄로 — 수치 관문 근거의 셈(table_sums.derive)이 작업본 표를 보게 한다. 표 사이는 빈 줄.
+    12-04 시나리오 F 36차: 담당자가 6월 진로 멘토링을 42→45 로 고치게 하자 인원·합계는 고쳤지만 비중(%) 4칸을 「확인 필요」 로 비웠다 —
+    근거의 셈이 원자료(엑셀) 표만 보고, 고친 작업본 표(80/180)는 태그를 지운 평문이라 셈하지 못했다."""
+    try:
+        doc = _Doc(data)
+        out = []
+        for t in list_tables(doc)[:limit]:
+            tb = _Table(_table_xml(doc, t))
+            rows = [[_cell_text(tb, r, c).replace("|", " ").replace("\n", " ") for c in range(tb.nc)] for r in range(tb.nr)]
+            if len(rows) >= 3:
+                out.append("\n".join("| " + " | ".join(r) + " |" for r in rows))
+        return "\n\n".join(out)
+    except Exception:
+        return ""
+
+
 def twin_note(doc, t, evidence: str = "") -> str:
     """계획·목표 열에 집행·실적 열과 같은 수가 여러 행 — 한 값을 두 열에 넣은 꼴이면 한 줄(아니면 빈 글).
     evidence 를 주면 그 글에 계획·목표 낱말이 있을 때(자료에 계획 값이 따로 있을 수 있다) 짚지 않는다.
