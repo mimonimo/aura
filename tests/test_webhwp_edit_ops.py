@@ -562,3 +562,18 @@ def test_request_row_misses_finds_unedited_target_row():
     assert miss and "6월" in miss[0][1]
     d2, _ = eo.replace_text(d, {"find": "42", "replace": "45"})
     assert eo.request_row_misses(d2, q) == []
+
+
+def test_memo_text_is_not_cell_text():
+    # 칸에 단 메모(주석) 글이 칸 글로 읽혀 바꿔도 안 바뀐 것처럼 보였다(12-03 32차 E)
+    x = ('<hp:p><hp:run><hp:ctrl><hp:fieldBegin id="1" type="MEMO" name=""><hp:parameters cnt="0"/><hp:subList><hp:p><hp:run><hp:ctrl>'
+         '<hp:fieldBegin id="2" type="CLICK_HERE" name="문단:1"><hp:parameters cnt="0"/></hp:fieldBegin></hp:ctrl><hp:t>팀명 기재 ex) 우리사이팀</hp:t>'
+         '<hp:ctrl><hp:fieldEnd beginIDRef="2"/></hp:ctrl></hp:run></hp:p></hp:subList></hp:fieldBegin></hp:ctrl><hp:t>코드온</hp:t></hp:run></hp:p>')
+    assert eo._text(x) == "코드온"
+
+
+def test_set_cells_refuses_scattered_cells_arg():
+    d, _ = eo.table_insert(_doc(), {"values": [["구분", "인원"], ["가", "1"], ["합계", "1"]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
+    with pytest.raises(eo.EditError, match="받지 않는다"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["2"]], "cells": [[3, 2, "2"]]})

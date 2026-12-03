@@ -370,7 +370,34 @@ def _shown(frag: str) -> str:
     return _text(re.sub(r"</hp:p>|<hp:lineBreak\s*/>|<hp:tab\b[^>]*/>", " ", frag))
 
 
+def _strip_memos(frag: str) -> str:
+    """메모(주석) 필드의 속 글을 뺀다 — 양식 작성자가 칸에 단 메모(「팀번호 기재 후 팀명 기재 ex) 우리사이팀」)는 본문에 보이지 않는데
+    칸 글로 읽혀, 칸을 「코드온」 으로 바꿔도 안 바뀐 것처럼 보여 같은 쓰기를 되풀이했다(12-03 32차 E). 안쪽 필드가 겹쳐 있어 짝을 세어 자른다."""
+    if 'type="MEMO"' not in frag:
+        return frag
+    out, pos = [], 0
+    for m in re.finditer(r'<hp:fieldBegin\b[^>]*type="MEMO"[^>]*>', frag):
+        if m.start() < pos:
+            continue
+        depth, k = 1, m.end()
+        for t in re.finditer(r"<hp:fieldBegin\b[^>]*?(/?)>|</hp:fieldBegin>", frag[m.end():]):
+            if t.group(0).startswith("</"):
+                depth -= 1
+            elif not t.group(1):
+                depth += 1
+            if depth == 0:
+                k = m.end() + t.end()
+                break
+        else:
+            continue
+        out.append(frag[pos:m.start()])
+        pos = k
+    out.append(frag[pos:])
+    return "".join(out)
+
+
 def _text(frag: str) -> str:
+    frag = _strip_memos(frag)
     frag = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", frag, flags=re.S)
     t = re.sub(r"<[^>]+>", "", frag)
     return re.sub(r"\s+", " ", t.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&quot;", '"')).strip()
@@ -1929,6 +1956,11 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                             + (f", 새 글과 같은 옛 문단 {dropped}개를 걷었다" if dropped else "")
                             + f". 이제 그 칸 문단 {now_n}개. 다른 문단은 그대로.")
     elif op == "set_cells":
+        cl_ = a.get("cells")
+        if isinstance(cl_, list) and cl_ and all(isinstance(x, list) and len(x) == 3 for x in cl_):
+            # 떨어진 칸을 [[행, 열, 값], …] 으로 덧붙였다 — 받지 않는 인자라 조용히 빠졌는데 답에는 「합계 177→180」 이라 했다(12-03 32차 F)
+            raise EditError("set_cells 의 cells([[행, 열, 값], …])는 받지 않는다 — 아무것도 쓰지 않았다. 이어진 칸은 start+values 한 번에, "
+                            "떨어진 칸(예: 6월 행과 합계 행)은 hwp_table_edit set_cells 를 칸 덩어리마다 따로 부른다.")
         values = a.get("values")
         if not isinstance(values, list) or not values:
             raise EditError("values 는 2차원 배열이다(start 칸부터 채운다).")
