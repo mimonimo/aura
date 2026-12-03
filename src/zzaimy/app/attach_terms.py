@@ -36,3 +36,22 @@ def attachment_terms_missing(db, sid, raw: bytes) -> list[str]:
         txt = "\n".join(_gs._text(c) for c in db.list_doc_chunks(int(d["id"])) if c.get("kind") in _gs.TEXT_KINDS)
         miss += [t for t in attachment_terms(txt) if re.sub(r"\s+", "", t) not in body]
     return list(dict.fromkeys(miss))
+
+
+def attachment_lines(db, sid, terms: list[str]) -> list[str]:
+    """이 대화 첨부(다시 올린 것은 먼저 읽은 문서)에서 낱말이 든 줄 — 「자료에 없다」 고 잘못 여기지 않게 근거 줄을 보인다."""
+    from zzaimy.app import grant_search as _gs
+    from zzaimy.app.read_failure import resolve_linked as _rl
+    out: list[str] = []
+    for f in db.list_files(kind="attachment", session_id=int(sid), limit=20):
+        d = db.get_document(int(f["doc_id"])) if f.get("doc_id") else None
+        d = _rl(db, [d])[0] if d else None
+        if not d or d.get("status") != "reviewed":
+            continue
+        for c in db.list_doc_chunks(int(d["id"])):
+            if c.get("kind") not in _gs.TEXT_KINDS:
+                continue
+            for ln in _gs._text(c).splitlines():
+                if any(t in ln for t in terms) and ln.strip() not in out:
+                    out.append(ln.strip()[:160])
+    return out

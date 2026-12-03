@@ -3024,7 +3024,11 @@ def create_app(
                 if project and not crit_ids:
                     lines.append("이 프로젝트에 이어진 기준 문서가 없다 — 공고·지침도 프로젝트 문서에 있으면 source=project 로 찾는다.")
             if attachment_text:
-                lines.append(f"이번 메시지 첨부: 있음({len(attachment_text)}자)")
+                if len(attachment_text) <= 4000:
+                    # 짧은 첨부는 전문을 — 검색에 걸린 앞 조각만 보고 써서 메모의 서비스 이름·첫날 일정을 「메모에 없다」 며 뺐다(12-03 23차 C)
+                    lines.append(f"이번 메시지 첨부 글 전문({len(attachment_text)}자, 담당자가 준 자료 — 내용 근거):\n" + attachment_text.strip())
+                else:
+                    lines.append(f"이번 메시지 첨부: 있음({len(attachment_text)}자) — 필요한 부분은 search·read_found 로 읽는다")
             # 이 대화에 올린 파일 — 이름과 번호(그림은 hwp_picture image 에 file:<번호>). 사진 4장을 함께 올렸는데 목록이 없어
             # 「사진 파일 이름을 알려 달라」고 되물었다(12-02 실사용 시험). 최근 올린 것부터
             try:
@@ -3811,10 +3815,14 @@ def create_app(
                     miss_f = _atm_f(db, session_id, Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
                 except Exception:
                     miss_f = []
-                if miss_f and not any(x in str(a.get("message") or "") for x in miss_f[:3]):
-                    raise doc_agent.Retry("끝내기 전에: 담당자가 이 대화 자료로 쓰라고 했는데 그 자료의 고유 낱말이 작업본에 없다 — "
+                if miss_f:
+                    # 자료의 그 줄을 함께 — 「메모에 그런 내용이 없다」 며 넣지 않고 마쳤다(검색 앞 조각만 봤다, 12-03 23차 C). 끝맺음에 적기만 해도 지나가던 것도 막는다
+                    from zzaimy.app.attach_terms import attachment_lines as _atl_f
+                    src_ = _atl_f(db, session_id, miss_f[:8])
+                    raise doc_agent.Retry("끝내기 전에: 담당자가 이 대화 자료로 쓰라고 했는데 그 자료의 다음 내용이 작업본에 없다 — "
                                           + ", ".join(f"「{x}」" for x in miss_f[:8])
-                                          + ". 이름·주제·일정 같은 내용이면 본문(set_paragraph·hwp_write)에 넣고, 넣지 않는 것이 맞으면 끝맺음에 그 까닭을 적는다.")
+                                          + ". 자료의 그 줄(아래)을 보고 본문(set_paragraph·hwp_write)에 넣는다. 정말 넣지 않을 까닭이 있으면 그 까닭을 끝맺음에 적는다.",
+                                          data="자료의 그 줄:\n" + "\n".join(src_[:10]))
             if touched_ and not empty_tbl_checked:
                 # 글이 하나도 없는 표 — 다시 읽기 후보로 보여도 그대로 마쳤다(12-03 19차 D: 「2. 추진 내용」 일정 표가 통째로 빔). 한 번 돌려보낸다
                 empty_tbl_checked.append(1)
