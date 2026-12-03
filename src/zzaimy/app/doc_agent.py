@@ -507,7 +507,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     changed: list[str] = []                                 # 이번 요청에서 실제로 바뀐 것(쓰기 도구가 거절 글이 아닌 결과를 낸 걸음) — 끝맺음 대조용
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
-    fix_checked = False
+    fix_checked = 0
     after_write_told = False                             # 고친 뒤 답하기 도구로 끝맺으려 할 때 한 번 알림
     reviewed = False                                     # 마치기 전 다시 읽기는 요청마다 한 번(review)
     empty_asked = set()                                # 빈 끝맺음·빈 답을 되물은 도구 — 도구마다 한 번(11-10 gpt-oss: 끝냈는데 남길 글이 비었다)
@@ -696,12 +696,14 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("끝맺음 글이 문서를 쓰거나 고쳤다고 말하지만, 이번 요청에서 실제로 바뀐 것이 없다(쓰기 도구를 부르지 않았거나 결과가 모두 거절·실패). "
                     "앞 대화의 답을 되풀이하지 않는다 — 지금 작업본에 요청한 내용이 아직 없으면 쓰기 도구(hwp_revise·hwp_write 등)로 지금 하고, "
                     "이미 있거나 할 수 없으면 그 사실(무엇을 왜 못 했는지)대로 finish 한다.")
-        elif (name == "finish" and review is not None and changed and not fix_checked
+        elif (name == "finish" and review is not None and changed and fix_checked < 2
               and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review))
                              or unbacked_figures(str(args.get("message") or ""), _review_text(review))))):
-            fix_checked = True                                         # 한 번만 — 실제로 고치거나 끝맺음을 고쳐 쓰면 받는다
+            # 두 번까지 — 12-04 D 35차: 한 번 알린 뒤에도 「강사비 2,400,000원 … 채웠다」 를 그대로 적어 마쳤다(그 칸은 「확인 필요」)
+            fix_checked += 1
             note = ("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
-                    "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다.")
+                    "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
+                    + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
         elif name == "finish" and review is not None and changed and not reviewed and (_rv := _review_text(review)):
             reviewed = True                                            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review)
             held_finish = (str(args.get("message") or ""), ep.writes)  # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다

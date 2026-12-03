@@ -3914,20 +3914,14 @@ def create_app(
                     doc_tw = _eo_tw._Doc(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
                     bad_tw = []
                     for t_tw in _eo_tw.list_tables(doc_tw)[:40]:
-                        tb_tw = _eo_tw._Table(_eo_tw._table_xml(doc_tw, t_tw))
-                        rows_tw = [[re.sub(r"[원명건회%\s]", "", _eo_tw._cell_text(tb_tw, r_, c_)) for c_ in range(tb_tw.nc)] for r_ in range(tb_tw.nr)]
-                        if rows_tw:
-                            rows_tw[0] = [_eo_tw._cell_text(tb_tw, 0, c_) for c_ in range(tb_tw.nc)]
-                        tw = _twin(rows_tw)
-                        if tw and re.search(r"계획|목표|예산|배정|편성", tw[0]) and re.search(r"집행|실적|결과|달성|사용", tw[1]):
-                            kw_ = re.sub(r"\s*(?:금액|액|\(.*\))\s*$", "", tw[0]).strip() or tw[0]
-                            if ev_tw.strip() and not re.search(rf"{re.escape(kw_[:2])}", ev_tw):
-                                bad_tw.append(f"표{t_tw['no']} 「{tw[0]}」=「{tw[1]}」 {tw[2]}행")
+                        n_tw = _eo_tw.twin_note(doc_tw, t_tw, ev_tw) if ev_tw.strip() else ""
+                        if n_tw:
+                            bad_tw.append(n_tw)
                 except Exception:
                     bad_tw = []
                 if bad_tw:
                     raise doc_agent.Retry("끝내기 전에: 「계획·목표」 열에 「집행·실적」 값이 그대로 들어갔는데 자료에는 계획·목표 값이 따로 없다 — 지어 넣지 말고 "
-                                          "그 열 칸은 「확인 필요」 로 두고, 그 값으로 셈한 비율(집행률·달성률) 칸도 「확인 필요」 로 바꾼다(hwp_table_edit set_cells).",
+                                          "계획·목표 열과 그 값으로 셈한 비율 열 칸만 「확인 필요」 로 바꾼다(hwp_table_edit set_cells). 집행·실적 열 값은 그대로 둔다.",
                                           data="; ".join(bad_tw))
             if touched_ and not hint_checked:
                 # 표 칸에 남은 양식 안내 문구(「운영기간을 기재 ex) 2025.9.1.~」) — 다시 읽기 후보를 넘겼다(12-03 29차 E). 한 번 돌려보낸다

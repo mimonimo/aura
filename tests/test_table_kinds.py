@@ -190,3 +190,20 @@ def test_text_style_text_scope_reaches_table_cell():
     data, _ = ww.write_section(data, "절:1. 변경 사유", ww.parse_body(body))
     out, msg = eo.text_style(data, {"scope": {"text": "연구원 2명 인건비"}, "indent_mm": 5})
     assert "문단 1개" in msg and out != data
+
+
+def test_twin_note_names_plan_and_ratio_columns_only():
+    """계획=집행 열 알림은 바꿀 열(계획·비율)과 둘 열(집행)을 열 번호로 — 12-04 D 35차: 집행 금액까지 지웠다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_templates as wt
+    from zzaimy.app import webhwp_write as ww
+    data = wt.build(wt.GRANT["budget_change"])
+    body = ("| 비목 | 계획 금액 | 집행 금액 | 집행률(%) |\n|---|---|---|---|\n| 강사비 | 2,400 | 2,400 | 100 |\n"
+            "| 재료비 | 1,800 | 1,800 | 100 |\n| 합계 | 4,200 | 4,200 | 100 |")
+    data, _ = ww.write_section(data, "절:1. 변경 사유", ww.parse_body(body))
+    doc = eo._Doc(data)
+    t = [x for x in eo.list_tables(doc) if "계획" in eo._cell_text(eo._Table(eo._table_xml(doc, x)), 0, 1)][0]
+    note = eo.twin_note(doc, t)
+    assert "2열" in note and "4열" in note and "[2, 2]" in note and "[2, 4]" in note and "[2, 3]" not in note
+    assert "3열(「집행 금액」)의 값은" in note
+    assert eo.twin_note(doc, t, evidence="계획 금액 4,200천원") == ""

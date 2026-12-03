@@ -2267,8 +2267,23 @@ def twin_note(doc, t, evidence: str = "") -> str:
     kw = re.sub(r"\s*(?:금액|액|\(.*\))\s*$", "", tw[0]).strip() or tw[0]
     if evidence.strip() and re.search(re.escape(kw[:2]), evidence):
         return ""
-    return (f"표{t['no']} 「{tw[0]}」 열이 「{tw[1]}」 열과 {tw[2]}행 같은 값이다 — 자료에 {kw[:2]} 값이 따로 없으면 지어 넣지 말고 "
-            f"그 열 칸과 그 값으로 셈한 비율(집행률·달성률) 칸을 「확인 필요」 로 둔다(hwp_table_edit set_cells)")
+    # 어느 열을 바꾸고 어느 열은 둘지 열 번호로 — 12-04 D 35차: 「그 열 칸」 을 두 열로 읽어 집행 금액까지 「확인 필요」 로 지우고 집행률 100% 는 남겼다
+    head = rows[0]
+    pc = next((j for j, h in enumerate(head) if h.strip() == tw[0]), None)
+    ec = next((j for j, h in enumerate(head) if h.strip() == tw[1]), None)
+    rc = [j for j, h in enumerate(head) if re.search(r"률|비율|%", h) and j not in (pc, ec)]
+    if pc is None or ec is None:
+        return ""
+    cols = sorted([pc] + rc)
+    args_ = []
+    for r in range(1, len(rows)):
+        if rows[r][pc].strip() and rows[r][pc].strip() == rows[r][ec].strip():
+            for j in cols:
+                args_.append(f"[{r + 1}, {j + 1}]")
+    return (f"표{t['no']} 「{tw[0]}」({pc + 1}열) 이 「{tw[1]}」({ec + 1}열) 과 {tw[2]}행 같은 값이다 — 자료에 {kw[:2]} 값이 따로 없으면 지어 넣지 말고 "
+            f"{pc + 1}열" + (" 과 그 값으로 셈한 비율 " + "·".join(f"{j + 1}열" for j in rc) if rc else "")
+            + f" 칸만 「확인 필요」 로 바꾼다(hwp_table_edit set_cells, 칸 {' '.join(args_[:12])}). "
+            f"{ec + 1}열(「{tw[1]}」)의 값은 자료에 있는 값이니 그대로 둔다")
 
 
 def table_check_text(data: bytes, no) -> str:
