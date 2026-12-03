@@ -24,6 +24,9 @@ _ITEM = re.compile(r"^\s*(\d{1,2})\)\s")
 MAX_ISSUES = 12
 
 
+_FORM_HINT = re.compile(r"(?:^|\s)(?:ex\)|e\.g\.|예\)|예시\)|예:\s)|기재\s*후|(?:을|를)\s*기재(?:하시오|하세요|하여\s*주세요|바람)|작성\s*바랍니다|입력\s*하세요", re.I)
+
+
 def _txt(xml: str) -> str:
     # 문단마다 이어 붙이고 문단 사이는 띄운다 — 붙이면 칸 글이 「…정리한다.1. 대회 개요」 로 읽혀 띄어쓰기가 틀렸다고 여겼다(12-02 실사용 시험).
     # 한 문단 안의 글 조각(글자 모양 경계)은 띄우지 않는다
@@ -573,6 +576,10 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             raw_ = [c for r in data_rows for c in r[1:] if re.fullmatch(r"\d{5,}", c.strip())]
             if raw_ and not any(re.search(r"\d{1,3}(?:,\d{3})+", c) for r in rows for c in r):
                 issues.append(f"「{label}」 표{tno} 에 쉼표 없는 큰 수가 있다(「{raw_[0]}」 등 {len(raw_)}칸) — 금액·인원 같은 값이면 「1,234,000」 처럼 자리 쉼표를 넣는다.")
+            guide_ = [c for r in rows for c in r if _FORM_HINT.search(c)]
+            if guide_:
+                # 양식의 예시·기재 안내 문구가 칸에 남음 — 「팀번호 기재 후 팀명 기재 ex) 우리사이팀 코드온」 처럼 안내 뒤에 값만 덧붙였다(12-03 27차 E)
+                issues.append(f"「{label}」 표{tno} 칸에 양식 안내 문구가 남았다: 「{guide_[0][:50]}」 — 안내 문구는 지우고 값만 남긴다(hwp_table_edit set_cells 로 칸을 통째로).")
             for r in data_rows:
                 for c in r:
                     if _PH.search(c):
