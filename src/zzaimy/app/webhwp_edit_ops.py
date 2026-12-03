@@ -2785,6 +2785,30 @@ def _verified_totals(grid: dict, a: dict, r0: int, c0: int, vals) -> set:
     return out
 
 
+def _column_sums(grid: dict, r0: int, c0: int, vals) -> dict:
+    """set_cells 를 넣은 뒤 표에서 합계 행이 아닌 행들의 열마다 합(수 칸이 둘 이상인 열만) — {열 번호: 글로 쓴 합}."""
+    full = dict(grid)
+    for i, r in enumerate(vals if isinstance(vals, list) else []):
+        for j, v in enumerate(r if isinstance(r, list) else [r]):
+            if v is not None and str(v) != "":
+                full[(r0 - 1 + i, c0 - 1 + j)] = str(v)
+    if not full:
+        return {}
+    nr = max(r for r, _ in full) + 1
+    nc = max(c for _, c in full) + 1
+    totals = {r for r in range(nr) if _TOTAL_ROW.match(full.get((r, 0), "") or "")}
+    out = {}
+    for c in range(1, nc):
+        if not any(_num(full.get((t, c), "")) is not None or (full.get((t, c), "") or "").strip() for t in totals):
+            continue
+        parts = [_num(full.get((r, c), "")) for r in range(1, nr) if r not in totals]
+        parts = [x for x in parts if x is not None]
+        if len(parts) >= 2:
+            v = sum(parts)
+            out[c] = f"{int(v):,}" if v == int(v) else f"{v:,.2f}"
+    return out
+
+
 def _group_sums(rows: list, others: list) -> set:
     """쓰는 행(첫 칸 = 이름)의 수 칸 가운데, 다른 표에서 그 이름이 든 행들의 같은 뜻 열(수 열 어느 것이든) 합과 꼭 맞는 (이름, 값).
     합계 행은 이 표 안의 합으로 본다(_verified_totals) — 여기서는 이름 있는 행만."""
@@ -2811,6 +2835,40 @@ def _group_sums(rows: list, others: list) -> set:
                         out.add((str(r[0]).strip(), str(v).strip()))
                         break
     return out
+
+
+def request_row_misses(data: bytes, q: str) -> list:
+    """「6월 진로 멘토링 참여 인원을 45명으로 고쳐」 꼴 요청 — 요청의 이름 낱말이 둘 이상 함께 든 표 행이 있는데 그 행에 요청 수가 없으면
+    [(표 번호, 행 글)]. 다른 표(프로그램별 합계)를 고치고 「고쳤다」 고 답했다(12-03 31차 F). 맞는 행이 하나라도 그 수를 가지면 빈 목록."""
+    nums = re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*(?:명|원|회|건|개|%|점|시간)?\s*(?:으로|로)\s*(?:고쳐|고치|바꿔|바꾸|수정|맞춰|변경)", q or "")
+    if not nums:
+        return []
+    words = [w for w in re.findall(r"\d{1,2}월|[가-힣A-Za-z]{2,}", q) if not re.search(
+        r"(?:으로|에서|하고|해\s*줘|고쳐|바꿔|수정|맞춰|변경|합계|인원|금액|참여|줘|주세요|^그리고|^다시)$", w)]
+    words = list(dict.fromkeys(words))
+    if len(words) < 2:
+        return []
+    try:
+        doc = _Doc(data)
+        tabs = list_tables(doc)[:40]
+    except Exception:
+        return []
+    scored = []
+    for t in tabs:
+        tb = _Table(_table_xml(doc, t))
+        for r in range(1, tb.nr):
+            row = " ".join(_cell_text(tb, r, c) for c in range(tb.nc))
+            flat = re.sub(r"\s+", "", row)
+            k = sum(1 for w in words if re.sub(r"\s+", "", w) in flat)
+            if k >= 2:
+                scored.append((k, t["no"], row))
+    if not scored:
+        return []
+    top = max(k for k, _, _ in scored)
+    best = [(n, row) for k, n, row in scored if k == top]           # 요청 낱말이 가장 많이 든 행(6월·진로·멘토링)만 본다
+    if any(any(re.search(rf"(?<![\d,.]){re.escape(x)}(?![\d])", row) for x in nums) for _, row in best):
+        return []
+    return [(n, row.strip()[:80]) for n, row in best[:4]]
 
 
 def drop_blank_rows(data: bytes, max_tables: int = 12, keep_texts: set | None = None) -> tuple[bytes, int]:
@@ -3260,6 +3318,28 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     if len(find) > 200:
         raise EditError("찾을 글은 200자까지다.")
     rep = str(a.get("replace") if a.get("replace") is not None else "")[:2000]
+    key_ = re.sub(r"\s+", "", find)
+    if key_ and rep.strip().startswith(find.strip()) and re.sub(r"\s+", "", rep) != key_ and len(key_) <= 12:
+        # 머리 칸 글 뒤에 값을 덧붙임 — 「학번」→「학번 2400123」 으로 머리 칸을 고치고 옆 값 칸 2400000 은 그대로 둔 채
+        # 「바꿨다」 고 답했다(12-03 31차 B). 머리 칸이고 옆(오른쪽·아래) 칸에 값이 있으면 그 값 칸을 고치게 돌려보낸다
+        try:
+            for t_ in list_tables(doc)[:60]:
+                tb_ = _Table(_table_xml(doc, t_))
+                for r_ in range(tb_.nr):
+                    for c_ in range(tb_.nc):
+                        if re.sub(r"\s+", "", _cell_text(tb_, r_, c_)) != key_:
+                            continue
+                        for rr_, cc_ in ((r_, c_ + 1), (r_ + 1, c_)):
+                            if rr_ < tb_.nr and cc_ < tb_.nc:
+                                v_ = _cell_text(tb_, rr_, cc_).strip()
+                                if v_ and len(v_) <= 60 and re.sub(r"\s+", "", v_) != key_:
+                                    raise EditError(f"「{find.strip()}」 은 표{t_['no']} {r_ + 1}행 {c_ + 1}열의 머리 칸이다 — 값은 옆 칸 "
+                                                    f"({rr_ + 1}행 {cc_ + 1}열 「{v_[:30]}」)에 있다. 머리 칸에 값을 덧붙이지 말고 "
+                                                    f"hwp_table_edit {{table: {t_['no']}, op: set_cells, start: [{rr_ + 1}, {cc_ + 1}], values: [[새 값]]}} 로 값 칸을 바꾼다.")
+        except EditError:
+            raise
+        except Exception:
+            pass
     want = escape(find)
     total = 0
     for n, s, e in _scope_spans(doc, a):
@@ -4604,6 +4684,13 @@ class EditTools:
                 bad_cols = sorted({j for r in rows for j, c in enumerate(r) if any(re.search(rf"(?<![\d.,]){re.escape(b)}", c) for b in bad)})
                 why += self._ledger_table([r[0] for r in rows if r], [head[j] for j in bad_cols if j < len(head)], head[0] if head else "")
                 why += self._unit_column_fix(head, rows, bad)
+            if name == "hwp_table_edit" and grid and any(_TOTAL_ROW.match(r[0] or "") for r in rows if r):
+                # 합계 행이 걸렸으면 같은 열을 지금 값대로 더한 값을 알려 준다 — 손셈 169(42+58+45, 실제 145)를 되풀이하다
+                # 「합계를 확정해 달라」 고 넘겼다(12-03 31차 F). 셈은 코드가 하고, 그 값으로 넣으면 관문이 셈을 확인해 통과시킨다
+                sums_ = _column_sums(grid, r0, c0, vals)
+                if sums_:
+                    why += " 이 표 같은 열을 지금 값대로 더하면: " + ", ".join(f"{(head[j] if j < len(head) else str(j + 1) + '열')[:14]} {v}" for j, v in sums_.items()) + \
+                           " — 합계 칸은 이 값으로 넣는다(같은 열 합과 꼭 맞는 합계는 셈이 확인돼 통과한다)."
             if name == "hwp_table_edit" and head and any(head):
                 # 넣은 뒤 행을 열 머리와 함께 보인다 — 11-22 12차: 목표·달성률 두 값을 [2, 2] 부터 넣어 달성률이 실적 열에 들어가는 줄
                 # 모르고 같은 쓰기를 되풀이해 걸음 한도에 닿았다(실적 9·31 은 집계에 나와 있었다)

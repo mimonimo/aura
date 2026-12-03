@@ -3833,6 +3833,7 @@ def create_app(
         terms_checked: list = []
         empty_tbl_checked: list = []
         hint_checked: list = []
+        rowreq_checked: list = []
         whole_checked: list = []
 
         def t_finish(a: dict) -> str:
@@ -3858,6 +3859,18 @@ def create_app(
                                           + ", ".join(f"「{x}」" for x in miss_f[:8])
                                           + ". 자료의 그 줄(아래)을 보고 본문(set_paragraph·hwp_write)에 넣는다. 정말 넣지 않을 까닭이 있으면 그 까닭을 끝맺음에 적는다.",
                                           data="자료의 그 줄:\n" + "\n".join(src_[:10]))
+            if touched_ and not rowreq_checked:
+                # 「6월 진로 멘토링을 45명으로 고쳐」 — 요청한 행에 그 수가 실제로 들어갔는지(12-03 31차 F: 다른 표를 고치고 「고쳤다」)
+                rowreq_checked.append(1)
+                try:
+                    from zzaimy.app import webhwp_edit_ops as _eo_rr
+                    miss_r = _eo_rr.request_row_misses(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes(), q)
+                except Exception:
+                    miss_r = []
+                if miss_r:
+                    raise doc_agent.Retry("끝내기 전에: 담당자가 고치라고 한 행에 그 값이 아직 없다 — 요청의 이름 낱말이 함께 든 행을 찾아 그 행의 칸을 고친다"
+                                          "(같은 수를 묶어 낸 다른 표·합계·본문은 그다음에 맞춘다).",
+                                          data="요청 낱말이 든 행: " + "; ".join(f"표{n} 「{r}」" for n, r in miss_r))
             if touched_ and not hint_checked:
                 # 표 칸에 남은 양식 안내 문구(「운영기간을 기재 ex) 2025.9.1.~」) — 다시 읽기 후보를 넘겼다(12-03 29차 E). 한 번 돌려보낸다
                 hint_checked.append(1)

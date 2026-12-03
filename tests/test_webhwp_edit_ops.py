@@ -538,3 +538,27 @@ def test_set_cells_reports_old_value_left_outside_table():
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
     _d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["180"]]})
     assert "옛 값이 이 표 밖에 남았다: 「177」 1곳" in msg
+
+
+def test_replace_refuses_appending_value_to_label_cell():
+    # 「학번」→「학번 2400123」 으로 머리 칸만 고치고 값 칸 2400000 이 남았다(12-03 31차 B)
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "2400000"], ["성명", "홍길동"]], "at": {"after_text": "변경 사유"}})
+    with pytest.raises(eo.EditError, match="머리 칸"):
+        eo.replace_text(d, {"find": "학번", "replace": "학번 2400123"})
+    d2, _ = eo.replace_text(d, {"find": "2400000", "replace": "2400123"})
+    assert "2400123" in eo._text(" ".join(eo._Doc(d2).secs.values()))
+
+
+def test_column_sums_after_edit():
+    grid = {(0, 0): "프로그램", (0, 1): "인원", (1, 0): "가", (1, 1): "42", (2, 0): "나", (2, 1): "58", (3, 0): "다", (3, 1): "77", (4, 0): "합계", (4, 1): "177"}
+    assert eo._column_sums(grid, 4, 2, [["45"]]) == {1: "145"}
+
+
+def test_request_row_misses_finds_unedited_target_row():
+    d, _ = eo.table_insert(_doc(), {"values": [["월", "프로그램", "인원"], ["6월", "진로 멘토링", "42"], ["9월", "진로 멘토링", "35"]],
+                                    "at": {"after_text": "변경 사유"}})
+    q = "진로 멘토링 6월 참여 인원을 45명으로 고치고 합계도 맞춰 줘."
+    miss = eo.request_row_misses(d, q)
+    assert miss and "6월" in miss[0][1]
+    d2, _ = eo.replace_text(d, {"find": "42", "replace": "45"})
+    assert eo.request_row_misses(d2, q) == []
