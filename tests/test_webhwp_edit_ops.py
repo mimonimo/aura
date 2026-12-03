@@ -505,3 +505,10 @@ def test_drop_blank_rows_only_touches_changed_tables_when_start_given():
     d3, n = eo.drop_blank_rows(d2, max_tables=0, keep_texts=start)
     heads = {x["head"].split(" | ")[0]: x["rows"] for x in eo.list_tables(eo._Doc(d3))}
     assert n == 1 and heads.get("일자") == 2 and heads.get("견본") == 3
+
+
+def test_set_paragraph_same_text_is_reported_as_no_change():
+    d, _ = eo.table_insert(_doc(), {"values": [["본문"], ["첫 문단\n마지막 문단이다. 두 문장이다."]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
+    with pytest.raises(eo.EditError, match="바뀐 것이 없다"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 2, "text": "마지막 문단이다. 두 문장이다."})

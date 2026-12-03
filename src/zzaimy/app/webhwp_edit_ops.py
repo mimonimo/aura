@@ -1900,6 +1900,9 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         begin = "".join(re.findall(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>", ctrls, re.S))
         end = "".join(re.findall(r"<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", ctrls))
         lines_ = [x.strip() for x in text.split("\n") if x.strip()]      # 줄마다 문단 — 한 문단으로 뭉치면 쪽 넘김·들여쓰기가 문단 단위로 안 된다
+        if len(lines_) == 1 and re.sub(r"\s+", "", lines_[0]) == re.sub(r"\s+", "", _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p_, flags=re.S))):
+            # 같은 글 — 바꾼 것이 없다(「두 문장으로 줄여 줘」 인데 이미 두 문장이라 같은 글을 넣고 「줄였다」 고 답했다, 12-03 28차 C)
+            raise EditError(f"{k}번째 문단은 이미 그 글이다 — 바뀐 것이 없다. 요청한 꼴이 이미 되어 있으면 끝맺음에 그렇게(「이미 ~이다」) 알린다.")
         newp = f'{po}<hp:run charPrIDRef="{cp_}">{begin}<hp:t>{escape(lines_[0])}</hp:t>{end}</hp:run></hp:p>'
         for ln in lines_[1:]:
             po_k = re.sub(r'\bid="\d+"', f'id="{doc.ids.new()}"', po, count=1)
