@@ -502,6 +502,18 @@ def test_set_paragraph_refuses_stale_index_but_allows_expanding_same_paragraph()
     assert "멘토 검토" in eo.table_view(d2, {"table": t["no"], "cell": [2, 2]})
 
 
+def test_kept_form_values_lists_unchanged_value_cells_after_body_written():
+    # 본문을 다 쓰고도 머리 표의 프로그램명이 양식 예시로 남았다(12-04 G 40차) — 라벨 옆 값 칸이 양식 그대로면 보인다(판단은 27B)
+    d, _ = eo.table_insert(_doc(), {"values": [["프로그램명", "AID 전환 바이브톤"], ["학번", "2400000"], ["본문", "사진을 첨부하여 자유롭게 작성"]],
+                                    "at": {"after_text": "변경 사유"}})
+    st = eo.unit_texts(d)
+    assert eo.kept_form_values(d, st) == []                # 아직 쓴 글이 없다
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("프로그램명")][0]
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [3, 2], "values": [["봉사활동을 했다. " * 40]], "overwrite": True})
+    got = eo.kept_form_values(d2, st)
+    assert any("AID 전환 바이브톤" in x and "프로그램명" in x for x in got) and not any("「프로그램명」(" in x for x in got)
+
+
 def test_drop_blank_rows_keeps_header_filled_rows_and_label_rows():
     # 공통 양식 표의 예비 행이 채우고 남아 다 빈 행으로 끝났다(12-03 22차 D) — 값 든 행이 있는 표에서 다 빈 행만 지운다
     d, _ = eo.table_insert(_doc(), {"values": [["일자", "내용"], ["8.4.", "파이썬 기초"], ["", ""], ["8.6.", "발표"], ["", ""], ["합계", ""]],

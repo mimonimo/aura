@@ -4513,6 +4513,37 @@ def numbers_from_start(data: bytes, start) -> list[str]:
     return out
 
 
+def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
+    """라벨 바로 오른쪽 값 칸 가운데 작업본을 만들 때와 글자가 그대로인 칸 — 「표2:1,2 「AID 전환 바이브톤 경진대회」(「프로그램명」)」.
+    본문을 새로 쓴 뒤에만(새 글 300자 이상) 돌려준다. 양식 예시값인지 이번 자료의 값인지는 27B 가 판단한다.
+    12-04 G 40차: 봉사활동 보고서 본문을 다 쓰고도 머리 표의 프로그램명·기간이 양식 예시(「AID 전환 바이브톤 경진대회」·11. 26.)로 남았다."""
+    st = set(start or [])
+    if not st:
+        return []
+    try:
+        us = _units(_Doc(data))
+    except EditError:
+        return []
+    if sum(len(u["text"]) for u in us if _ukey(u["text"]) not in st) < 300:
+        return []
+    by = {u["id"]: u for u in us if u["cell"]}
+    out = []
+    for u in us:
+        m = re.fullmatch(r"표(\d+):(\d+),(\d+)", u["id"])
+        if not m or int(m.group(3)) == 1 or _ukey(u["text"]) not in st or len(u["text"]) > 60:
+            continue
+        left = None
+        for c in range(int(m.group(3)) - 1, 0, -1):            # 합친 칸이면 왼쪽으로 더 가서 라벨을 찾는다
+            left = by.get(f"표{m.group(1)}:{m.group(2)},{c}")
+            if left:
+                break
+        lt = (left or {}).get("text", "")
+        if not lt or len(lt) > 14 or re.search(r"\d", lt) or _ukey(lt) not in st:
+            continue
+        out.append(f"{u['id']} 「{u['text'][:30]}」(「{lt}」)")
+    return out
+
+
 def leftovers_text(data: bytes, limit: int = 140, start: list[str] | None = None) -> str:
     """작업본에 남은 글 목록(번호·글) — 지난 문서로 시작한 작업본에서 무엇을 남기고 무엇을 지울지 에이전트가 판단하게 보인다.
     start(작업본을 만들 때의 글 열쇠)를 주면 그 뒤 새로 쓴 글에 표시를 단다 — 11-23 시연: 다 채운 올해 결과보고서를 「짜임만 남긴

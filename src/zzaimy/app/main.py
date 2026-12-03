@@ -317,6 +317,15 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
                      "번호는 hwp_clear {ids} 와 같은 「표N:행,열」 이다.")
     except Exception:
         pass
+    try:                                                     # 라벨 옆 값 칸이 양식 그대로(예시값일 수 있음) — 판단은 27B(12-04 G 40차)
+        from zzaimy.app import webhwp_edit_ops as _eo_k
+        kept_ = _eo_k.kept_form_values(raw_, meta_.get("start_texts"))
+        if kept_:
+            out_ += ("\n\n양식에 처음부터 적혀 있던 값이 그대로인 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
+                     + " — 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료의 값으로 바꾸고, 자료에 없으면 「확인 필요」 로 둔다"
+                     "(hwp_table_edit set_cells — 행·열은 번호 그대로). 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
+    except Exception:
+        pass
     return out_
 
 

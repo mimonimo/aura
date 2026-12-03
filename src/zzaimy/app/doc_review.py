@@ -573,7 +573,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                               "여러 문서의 합이 실적이면 그 칸을 문서 합으로 바꾼다: hwp_table_edit " + fix_
                               + " (비율 열이 있으면 함께 다시 셈). 합이 아니라고 보면 collect_facts {items: [지표 이름 항목, 실적 항목]} 로 모은 뒤 "
                               "aggregate_facts 로 확인한다.")
-            raw_ = [c for r in data_rows for c in r[1:] if re.fullmatch(r"\d{5,}", c.strip())]
+            # 번호 칸(학번·사번·연락처·코드 등)은 쉼표를 넣는 수가 아니다 — 12-04 A 40차: 이 안내를 따라 학번이 「2,400,000」 이 됐다
+            raw_ = [c for r in data_rows for j_, c in enumerate(r) if j_ and re.fullmatch(r"\d{5,}", c.strip())
+                    and not re.search(r"번호|학번|사번|코드|연락처|전화|휴대|우편|계좌|등록|아이디|ID|No|연도|년도", r[j_ - 1] + (rows[0][j_] if j_ < len(rows[0]) else ""), re.I)]
             if raw_ and not any(re.search(r"\d{1,3}(?:,\d{3})+", c) for r in rows for c in r):
                 issues.append(f"「{label}」 표{tno} 에 쉼표 없는 큰 수가 있다(「{raw_[0]}」 등 {len(raw_)}칸) — 금액·인원 같은 값이면 「1,234,000」 처럼 자리 쉼표를 넣는다.")
             guide_ = [(ri_ + 1, ci_ + 1, c) for ri_, r in enumerate(rows) for ci_, c in enumerate(r) if _FORM_HINT.search(c)]
