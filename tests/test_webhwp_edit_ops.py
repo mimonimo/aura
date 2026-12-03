@@ -486,3 +486,12 @@ def test_drop_blank_rows_keeps_header_filled_rows_and_label_rows():
     assert n == 2 and t["rows"] == 4                       # 머리줄·8.4.·8.6.·합계(라벨만 든 행은 남김)
     d3, _ = eo.table_insert(_doc(), {"values": [["일자", "내용"], ["", ""], ["", ""]], "at": {"after_text": "변경 사유"}})
     assert eo.drop_blank_rows(d3)[1] == 0                  # 값 든 행이 없는 표는 그대로
+
+
+def test_set_cells_reports_value_dropped_by_merged_cell():
+    # 「학번」(1~2열 합침) 다음 값이 덮인 2열로 가 말없이 사라졌다(12-03 24차 B) — 넣지 않은 값과 다음 칸을 알린다
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "", "2400000", "성명"], ["본문", "", "", ""]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("학번")][0]
+    d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [1, 1, 1, 2]})
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 1], "values": [["학번", "2400123"]]})
+    assert "넣지 않은 값 「2400123」" in msg and "start: [1, 3]" in msg

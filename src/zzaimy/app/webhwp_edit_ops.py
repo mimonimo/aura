@@ -1470,7 +1470,7 @@ def _sample_text(t: str) -> bool:
     return bool(re.search(r"[OＯ○◯]{2,}|(?<![\d,.])0{3,}(?![\d,.])|입력\s*$", t or ""))
 
 
-def _cell_plan(tb: "_Table", r0: int, c0: int, values: list) -> dict:
+def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | None = None) -> dict:
     """set_cells 값 → {(칸 첫 행, 첫 열): 넣을 글}. 합친 칸은 그 칸의 첫 값만 받는다.
     빈 값(「」)은 글을 지우지 않는다 — 원본 표를 옮긴 값 줄에서 합친 칸의 나머지 자리가 빈 값으로 와 방금 넣은 값을 지웠다(10차: 대구광역시·472명이 사라짐).
     빈 값은 견본 글(OOO)만 비운다. 「〃」(위와 같음)·「←」(왼쪽과 같음)은 합치기 표시라 글로 넣지 않는다(아래 _merge_* 가 합친다)."""
@@ -1495,6 +1495,8 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list) -> dict:
                 blanks.setdefault(key, cell)
                 continue
             if key in plan and not hf.DITTO.match(plan[key]):
+                if dropped is not None and v.strip() and v.strip() != plan[key].strip():
+                    dropped.append((r0 + i, c0 + j, v, key, cell["cs"]))   # 말없이 버리지 않는다 — 결과에 알린다(12-03 24차 B: 학번 값이 덮인 열로 가 사라짐)
                 continue                                    # 합친 칸에 값이 둘 — 첫 값만(뒤 값이 덮지 않게)
             unit = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
             if _UNIT_ONLY.match(unit) and re.search(r"\d$", v.strip()):
@@ -1966,7 +1968,8 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                     raise EditError(f"값이 표({tb.nr}행×{tb.nc}열) 밖으로 나간다 — "
                                     + ("열이 모자란다: 표 꼴(hwp_table_view)을 보고 값 줄을 맞추거나 add_cols 로 늘린다." if c0 + j >= tb.nc
                                        else "먼저 add_rows 로 늘린다."))
-        plan = _cell_plan(tb, r0, c0, values)
+        dropped_: list = []
+        plan = _cell_plan(tb, r0, c0, values, dropped_)
         moved = _check_labels(tb, plan, bool(a.get("overwrite")))   # 서식 라벨을 덮는 값은 오른쪽 값 칸으로 옮긴다
         if not a.get("overwrite"):
             # 긴 글 칸을 크게 줄여 덮으려 하면 멈춘다 — 「느낀 점을 늘려 줘」 에 칸 전체를 다시 쓰다 1001자가 444자가 됐다(12-03 시나리오 A)
@@ -2002,6 +2005,11 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         merged = _merge_dittos(tb, r0, c0, values)
         merged += _merge_lefts(tb, r0, c0, values)
         msg = f"칸 {n}개에 값을 넣었다" + (f"(모자란 {grown}행을 표 끝에 늘림)" if grown else "") + (f", 「〃」·「←」 칸 {merged}개는 위·왼쪽 칸과 합침" if merged else "")
+        for (rr, cc, vv, kk, cs_) in dropped_[:4]:
+            nxt_c = kk[1] + cs_
+            nxt_t = _cell_text(tb, kk[0], nxt_c) if nxt_c < tb.nc else ""
+            msg += (f" · 넣지 않은 값 「{str(vv)[:20]}」: {rr + 1}행 {cc + 1}열은 {kk[0] + 1}행 {kk[1] + 1}열 합친 칸({cs_}열 너비)에 덮인 자리라 그 칸은 첫 값만 받았다"
+                    + (f" — 다음 칸은 {nxt_c + 1}열(「{nxt_t[:16]}」), 그 칸에 넣으려면 start: [{kk[0] + 1}, {nxt_c + 1}]" if nxt_c < tb.nc else ""))
         if changed_:
             msg += " · 바꾼 칸: " + "; ".join(changed_) + " — 고치려던 행이 맞는지 본다"
         if moved:
