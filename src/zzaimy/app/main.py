@@ -3394,10 +3394,16 @@ def create_app(
             """실적 모으기 대상 — 이 프로젝트의 근거 문서 전부와 이 대화에 올린 첨부(양식·작업본 빼고, 열람 범위 안). titles 를 주면 그 제목이 든 문서만."""
             docs_ = mats().past_docs()
             docs_ = docs_ + [d_ for d_ in _att_docs() if all(int(x["id"]) != int(d_["id"]) for x in docs_) and d_.get("kind") != "form"]
-            want = [str(t_).strip().strip("《》「」") for t_ in (titles or []) if str(t_).strip()]
+            want = [_title_key(t_) for t_ in (titles or []) if _title_key(t_)]
             if want:
-                docs_ = [d_ for d_ in docs_ if any(w_ in storage.title_of(d_.get("filename") or "") for w_ in want)]
+                docs_ = [d_ for d_ in docs_ if any(w_ in _title_key(storage.title_of(d_.get("filename") or "")) for w_ in want)]
             return docs_
+
+        def _title_key(t_) -> str:
+            """제목 맞추기 열쇠 — 파일 이름(「프로그램실적_시험.xlsx」)으로 불러도 본문 제목(「프로그램실적 시험」)과 맞게
+            확장자·밑줄·띄어쓰기·괄호를 뺀다(12-04 시나리오 F 34차: 파일 이름으로 다섯 번 불러 「모을 문서가 없다」 만 받음)."""
+            t_ = re.sub(r"\.(?:xlsx?|csv|docx?|hwpx?|pptx?|pdf|txt|png|jpe?g)$", "", str(t_ or "").strip(), flags=re.I)
+            return re.sub(r"[\s_\-《》「」\[\]()（）]+", "", t_)
 
         def t_collect(a: dict) -> str:
             from zzaimy.app import fact_ledger as _fl
@@ -3406,7 +3412,10 @@ def create_app(
                 items_ = [x_ for x_ in re.split(r"[,·/]\s*", items_) if x_.strip()]
             docs_ = _fact_docs(a.get("documents"))
             if not docs_:
-                raise doc_agent.Retry("모을 문서가 없다 — 이 프로젝트에 다 읽은 근거 문서가 없거나 documents 의 제목이 맞지 않는다.")
+                have_ = [storage.title_of(d_.get("filename") or "") for d_ in _fact_docs(None)][:12]
+                raise doc_agent.Retry("모을 문서가 없다 — " + (f"documents 의 제목이 맞지 않는다. 모을 수 있는 문서: " + " · ".join(f"「{h_}」" for h_ in have_)
+                                                              + " — 이 제목으로 다시 부르거나 documents 를 빼면 전부에서 모은다." if have_
+                                                              else "이 프로젝트·대화에 다 읽은 근거 문서가 없다(첨부가 아직 읽히는 중이면 search 로 내용을 본다)."))
             obs_ = _fl.collect(db, session_id, docs_, list(items_), client, title_of=lambda d_: storage.title_of(d_.get("filename") or ""))
             all_ = _fact_docs(None)
             if len(docs_) < len(all_):
@@ -3725,6 +3734,24 @@ def create_app(
 
         form_ask_told: list = []
 
+        def _left_hints() -> list[str]:
+            """표 칸에 남은 양식 예시·기재 안내(「팀번호 기재 후 팀명 기재 ex) …」) 자리 — 자료 값이 들어갈 칸일 수 있다(12-04 34차 E)."""
+            try:
+                from zzaimy.app import webhwp_edit_ops as _eo_h
+                from zzaimy.app.doc_review import _FORM_HINT as _fh
+                doc_h = _eo_h._Doc(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
+                left_h = []
+                for t_h in _eo_h.list_tables(doc_h)[:40]:
+                    tb_h = _eo_h._Table(_eo_h._table_xml(doc_h, t_h))
+                    for r_h in range(tb_h.nr):
+                        for c_h in range(tb_h.nc):
+                            tx_h = _eo_h._cell_text(tb_h, r_h, c_h)
+                            if tx_h and _fh.search(tx_h) and "【작성방법】" not in tx_h:
+                                left_h.append(f"표{t_h['no']} {r_h + 1}행 {c_h + 1}열 「{tx_h[:40]}」")
+                return list(dict.fromkeys(left_h))
+            except Exception:
+                return []
+
         def t_ask(a: dict) -> str:
             items = [{"name": _asks.clean_name(x.get("name"))[:60], "hint": _ko.clip(str(x.get("why") or x.get("hint") or ""), 120),
                       "kind": _asks.norm_kind(x.get("kind")), "how": _ko.clip(str(x.get("how") or "").strip(), 100)}
@@ -3754,9 +3781,12 @@ def create_app(
                 except Exception:
                     miss_a = []
                 if miss_a:
+                    lh_a = _left_hints()
                     raise doc_agent.Retry("묻기 전에: 이 대화 자료에 있는 다음 내용이 작업본에 아직 없다 — " + ", ".join(f"「{x}」" for x in miss_a[:8])
-                                          + ". 자료의 그 줄(아래)을 보고 맞는 칸·본문에 먼저 넣은 뒤, 자료에 없는 값만 묻는다.",
-                                          data="자료의 그 줄:\n" + "\n".join(_atl_a(db, session_id, miss_a[:8])[:10]))
+                                          + ". 자료의 그 줄(아래)을 보고 맞는 칸·본문에 먼저 넣은 뒤, 자료에 없는 값만 묻는다."
+                                          + (" 양식 안내가 남은 칸(아래)이 그 값을 묻는 칸이면 hwp_table_edit set_cells 로 그 칸을 값만으로 바꾼다." if lh_a else ""),
+                                          data="자료의 그 줄:\n" + "\n".join(_atl_a(db, session_id, miss_a[:8])[:10])
+                                          + ("\n양식 안내가 남은 칸: " + "; ".join(lh_a[:6]) if lh_a else ""))
             sess_ = db.get_chat_session(session_id)
             # 이미 받은 값은 다시 묻지 않는다 — 담당자가 앞서 알려 준 값을 또 물어 같은 답을 두 번 하게 했다(11-10)
             known_ = _asks.told(db, sess_)
@@ -3858,8 +3888,10 @@ def create_app(
                     src_ = _atl_f(db, session_id, miss_f[:8])
                     raise doc_agent.Retry("끝내기 전에: 담당자가 이 대화 자료로 쓰라고 했는데 그 자료의 다음 내용이 작업본에 없다 — "
                                           + ", ".join(f"「{x}」" for x in miss_f[:8])
-                                          + ". 자료의 그 줄(아래)을 보고 본문(set_paragraph·hwp_write)에 넣는다. 정말 넣지 않을 까닭이 있으면 그 까닭을 끝맺음에 적는다.",
-                                          data="자료의 그 줄:\n" + "\n".join(src_[:10]))
+                                          + ". 자료의 그 줄(아래)을 보고 본문(set_paragraph·hwp_write)에 넣는다 — 양식 안내가 남은 칸(아래)이 그 값을 묻는 칸이면 "
+                                          "hwp_table_edit set_cells 로 그 칸을 값만으로 바꾼다. 정말 넣지 않을 까닭이 있으면 그 까닭을 끝맺음에 적는다.",
+                                          data="자료의 그 줄:\n" + "\n".join(src_[:10])
+                                          + ("\n양식 안내가 남은 칸: " + "; ".join(_left_hints()[:6]) if _left_hints() else ""))
             if touched_ and not rowreq_checked:
                 # 「6월 진로 멘토링을 45명으로 고쳐」 — 요청한 행에 그 수가 실제로 들어갔는지(12-03 31차 F: 다른 표를 고치고 「고쳤다」)
                 rowreq_checked.append(1)
@@ -3900,20 +3932,7 @@ def create_app(
             if touched_ and not hint_checked:
                 # 표 칸에 남은 양식 안내 문구(「운영기간을 기재 ex) 2025.9.1.~」) — 다시 읽기 후보를 넘겼다(12-03 29차 E). 한 번 돌려보낸다
                 hint_checked.append(1)
-                try:
-                    from zzaimy.app import webhwp_edit_ops as _eo_h
-                    from zzaimy.app.doc_review import _FORM_HINT as _fh
-                    doc_h = _eo_h._Doc(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
-                    left_h = []
-                    for t_h in _eo_h.list_tables(doc_h)[:40]:
-                        tb_h = _eo_h._Table(_eo_h._table_xml(doc_h, t_h))
-                        for r_h in range(tb_h.nr):
-                            for c_h in range(tb_h.nc):
-                                tx_h = _eo_h._cell_text(tb_h, r_h, c_h)
-                                if tx_h and _fh.search(tx_h) and "【작성방법】" not in tx_h:
-                                    left_h.append(f"표{t_h['no']} {r_h + 1}행 {c_h + 1}열 「{tx_h[:40]}」")
-                except Exception:
-                    left_h = []
+                left_h = _left_hints()
                 if left_h:
                     raise doc_agent.Retry("끝내기 전에: 표 칸에 양식의 예시·기재 안내 문구가 남았다 — 안내 문구는 지우고 값만 남긴다(값을 모르면 「확인 필요」). "
                                           "hwp_table_edit set_cells 로 그 칸을 통째로 바꾼다.", data="남은 칸: " + "; ".join(left_h[:8]))

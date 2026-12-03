@@ -1899,6 +1899,14 @@ class HwpTools:
             ws_ = [f"{k.split(':', 1)[-1]} → {w}{_over(k)}" for k in done[:6] if k.startswith("칸:") for w in [_eo4.field_cell_where(raw_w, k)] if w]
             if ws_:
                 where_txt = " · 넣은 자리: " + " / ".join(ws_) + " — 열이 맞는지 본다(다른 열이면 hwp_table_edit set_cells 로 그 열에 넣는다)"
+            try:                                            # 계획 열에 집행 값을 넣은 꼴 — 채운 자리에서 짚는다(12-04 D 34차)
+                doc_tw = _eo4._Doc(raw_w)
+                ev_tw = " ".join(str(e or "") for e in (self.evidence() or []) if isinstance(e, str))
+                tws_ = [x for x in (_eo4.twin_note(doc_tw, t_, ev_tw) for t_ in _eo4.list_tables(doc_tw)[:40]) if x]
+                if tws_:
+                    where_txt += " · " + " / ".join(tws_[:3])
+            except Exception:
+                pass
             # 천원·만원 단위 열에 원 단위 금액이 그대로 들어갔다 — 41차 B 짧게(11-28): 칸:강사료 에 11,400,000 이 집행액(천원) 열로 들어가고
             # 알림이 없어 세목별 집행액이 모두 천 배로 남았다(맞는 값 11,400). 고칠지는 모델이 정한다 — 바로 부를 인자를 보인다
             from decimal import Decimal as _D

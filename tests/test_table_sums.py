@@ -23,3 +23,12 @@ def test_derived_sums_let_correct_totals_through_only():
 
 def test_no_tables_no_lines():
     assert derive(["표 없는 글 42명"]) == ""
+
+
+def test_list_lines_sum_per_label_unit():
+    t = ("날짜별 활동\n- 9월 13일(토) 스마트폰 교실 1회차, 참여 12명, 봉사 24시간\n- 10월 11일(토) 말벗 활동, 참여 9명, 봉사 27시간\n"
+         "- 11월 8일(토) 스마트폰 교실 2회차, 참여 10명, 봉사 30시간\n- 11월 29일(토) 생신 잔치, 참여 14명, 봉사 31시간\n총 봉사 시간: 112시간")
+    got = derive([t])
+    assert "45명" in got and "112시간" in got
+    assert "13일" not in got.split("=")[-1]          # 날짜는 더하지 않는다
+    assert "224" not in got                          # 합계 줄은 더하지 않는다

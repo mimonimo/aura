@@ -356,6 +356,59 @@ def fill_labeled(kept: list[dict], items: list[str], text: str) -> list[dict]:
     return kept
 
 
+_DATE_IN_LINE = re.compile(r"(?:20\d\d[.년]\s*)?\d{1,2}\s*(?:월|\.)\s*\d{1,2}\s*일?\.?(?:\s*\([월화수목금토일]\))?")
+
+
+def fill_from_line(kept: list[dict], items: list[str], text: str) -> list[dict]:
+    """기록 하나가 문서의 한 줄(목록 줄 「- 9월 13일(토) 스마트폰 교실 1회차, 참여 12명, 봉사 24시간」)에서 나왔는데 그 줄에 적힌
+    값 하나를 27B 가 빠뜨렸으면 그 줄에서 채운다 — 다른 기록들이 그 항목에 쓴 단위(시간)의 수가 그 줄에 하나뿐일 때만, 날짜 항목은
+    날짜 꼴이 하나뿐일 때만. 문서 글 그대로라 지어낸 값이 아니다.
+    12-04 시나리오 G 34차: 첫 줄의 봉사 24시간이 빠져 합계가 88시간(정답 112)으로 근거에 남고 표 합계에 그대로 쓰였다."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if len(kept) < 2 or not lines:
+        return kept
+    def _u(v):
+        m = re.search(r"\d[\d,]*(?:\.\d+)?\s*([가-힣%]{1,2})", str(v or ""))
+        return m.group(1) if m else ""
+    units, dates = {}, set()
+    for it in items:
+        us = {_u(r.get(it)) for r in kept if str(r.get(it) or "").strip()}
+        filled = [r for r in kept if str(r.get(it) or "").strip()]
+        if len(filled) >= 2 and len(us) == 1 and next(iter(us)) and number(filled[0].get(it)) is not None:
+            units[it] = next(iter(us))
+        elif (filled and all(_DATE_IN_LINE.search(str(r.get(it))) for r in filled)) or re.search(r"날짜|일자|일시", it):
+            dates.add(it)
+    if not units and not dates:
+        return kept
+    for r in kept:
+        vals = [_norm(v) for k, v in r.items() if not str(k).startswith("_") and k in items and str(v or "").strip()]
+        if not vals:
+            continue
+        best, hit = "", 0
+        for ln in lines:
+            n_ = _norm(ln)
+            h = sum(1 for v in vals if v and v in n_)
+            if h > hit:
+                best, hit = ln, h
+        if hit < min(2, len(vals)) or sum(1 for ln in lines if sum(1 for v in vals if v and v in _norm(ln)) == hit) > 1:
+            continue                                     # 줄을 하나로 못 가리면 두지 않는다
+        for it in items:
+            if str(r.get(it) or "").strip():
+                continue
+            if it in units:
+                got = [m.group(0).strip() for m in re.finditer(r"\d[\d,]*(?:\.\d+)?\s*" + re.escape(units[it]) + r"(?![가-힣])", best)]
+                got = [g for g in got if _norm(g) not in vals]
+                if len(got) == 1:
+                    r[it] = got[0]
+                    r.setdefault("_from_line", []).append(it)
+            elif it in dates:
+                got = [m.group(0).strip() for m in _DATE_IN_LINE.finditer(best)]
+                if len(got) == 1:
+                    r[it] = got[0]
+                    r.setdefault("_from_line", []).append(it)
+    return kept
+
+
 def fill_aliases(pairs: list[tuple[dict, str]], items: list[str]) -> list[str]:
     """문서마다 다른 이름으로 적힌 같은 칸을 문서들 사이에서 배워 빈 항목을 채운다 — 어떤 문서에서 뽑은 「분야」 값이 그 문서의
     「추진 과제 | 지역 연계 강좌」 줄 값과 같으면(문서 둘 이상에서 같은 칸) 「분야」 는 문서의 「추진 과제」 칸이다. 그 칸이 있는데
@@ -630,6 +683,7 @@ def collect(db, session_id: int, docs: list[dict], items: list[str], client, *, 
                 pass
         kept = keep_doc_values(kept, old_, kept_lost(kept, old_, want))
         kept = fill_labeled(kept, want, text)
+        kept = fill_from_line(kept, want, text)
         return k, {"doc_id": d["id"], "title": title, "items": want, "records": kept, "dropped": dropped}
 
     n_par = parallel or int(os.environ.get("ZZAIMY_FACTS_PARALLEL", "4") or 4)
@@ -1013,6 +1067,12 @@ def aggregate(db, session_id: int, group_by: list[str], sums: list[str], count: 
             expr = "+".join(_fmt(x) for x in sub) + f"={_fmt(t)}{u}" if len(sub) > 1 else f"{_fmt(t)}{u}"
             obs.append(f"  합계 · {s}: {_fmt(t)}{u}")
             ev.append(f"◇ 집계 합계 · {s}: {expr}")
+            # 그 항목 값이 빈 기록이 있으면 합계가 모자랄 수 있다 — 12-04 G 34차: 첫 기록의 봉사 시간이 빠져 88시간(정답 112)
+            blank_ = [r for r in recs if number(r.get(s)) is None and id(r) not in dup[s]]
+            if blank_ and len(blank_) < len(recs):
+                obs.append(f"  (주의: 기록 {len(recs)}건 가운데 {len(blank_)}건에 「{s}」 값이 없어 합계에서 빠졌다 — "
+                           + "; ".join(" | ".join(f"{k}={v}" for k, v in r.items() if not str(k).startswith("_") and str(v or "").strip())[:60] for r in blank_[:3])
+                           + ". 문서에 그 값이 있으면 이 합계는 모자란 값이다 — 문서에 적힌 합계(「총 …」)와 대조한다)")
             # 둘 이상으로 묶었으면 기준마다 소계도 — 36차 B 한번에(11-25): [분기, 과제] 로만 묶어 과제별 190·분기별 127 이 결과에 없어
             # 손으로 더한 값이 관문에 막히자 칸 하나의 값(2분기 지역 연계 64)을 과제 참석자로 넣었다
             klen = max((len(k_) for k_ in groups if k_), default=0)

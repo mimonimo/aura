@@ -976,3 +976,14 @@ def test_partial_month_row_points_to_month_sum():
     out = fl.partial_rows(db, 16, [["10월", "매칭 데이", "52"], ["12월", "공유회", "70"]], ["월", "주요 활동", "참여 인원(명)"])
     assert len(out) == 2 and "10월" in out[0] and "85" in out[0] and "날짜:월" in out[-1]
     assert fl.partial_rows(db, 16, [["10월", "", "85"]], ["월", "주요 활동", "참여 인원(명)"]) == []
+
+
+def test_fill_from_line_fills_missing_unit_value_and_date():
+    from zzaimy.app.fact_ledger import fill_from_line
+    t = ("- 9월 13일(토) 스마트폰 교실 1회차, 참여 12명, 봉사 24시간\n- 10월 11일(토) 말벗 활동, 참여 9명, 봉사 27시간\n"
+         "- 11월 8일(토) 스마트폰 교실 2회차, 참여 10명, 봉사 30시간\n")
+    it = ["날짜", "참여 인원", "봉사 시간"]
+    k = [{"날짜": "9월 13일(토)", "참여 인원": "12명"}, {"참여 인원": "9명", "봉사 시간": "27시간"}, {"참여 인원": "10명", "봉사 시간": "30시간"}]
+    out = fill_from_line(k, it, t)
+    assert out[0]["봉사 시간"] == "24시간"
+    assert out[1]["날짜"].startswith("10월 11일")

@@ -2248,6 +2248,29 @@ def toc_pages(data: bytes, a: dict, pdf_text=None) -> tuple[bytes, str]:
     return doc.pack(), msg + "."
 
 
+def twin_note(doc, t, evidence: str = "") -> str:
+    """계획·목표 열에 집행·실적 열과 같은 수가 여러 행 — 한 값을 두 열에 넣은 꼴이면 한 줄(아니면 빈 글).
+    evidence 를 주면 그 글에 계획·목표 낱말이 있을 때(자료에 계획 값이 따로 있을 수 있다) 짚지 않는다.
+    12-04 시나리오 D 34차: 첫 요청이 걸음 한도로 끝나 끝맺음 검사가 돌지 않았고 「계획 금액」=「집행 금액」 4행이 남았다 — 채운 자리에서 짚는다."""
+    from zzaimy.app.doc_review import twin_columns
+    try:
+        tb = _Table(_table_xml(doc, t))
+        rows = [[re.sub(r"[원명건회%\s]", "", _cell_text(tb, r, c)) for c in range(tb.nc)] for r in range(tb.nr)]
+        if not rows:
+            return ""
+        rows[0] = [_cell_text(tb, 0, c) for c in range(tb.nc)]
+        tw = twin_columns(rows)
+    except Exception:
+        return ""
+    if not (tw and re.search(r"계획|목표|예산|배정|편성", tw[0]) and re.search(r"집행|실적|결과|달성|사용", tw[1])):
+        return ""
+    kw = re.sub(r"\s*(?:금액|액|\(.*\))\s*$", "", tw[0]).strip() or tw[0]
+    if evidence.strip() and re.search(re.escape(kw[:2]), evidence):
+        return ""
+    return (f"표{t['no']} 「{tw[0]}」 열이 「{tw[1]}」 열과 {tw[2]}행 같은 값이다 — 자료에 {kw[:2]} 값이 따로 없으면 지어 넣지 말고 "
+            f"그 열 칸과 그 값으로 셈한 비율(집행률·달성률) 칸을 「확인 필요」 로 둔다(hwp_table_edit set_cells)")
+
+
 def table_check_text(data: bytes, no) -> str:
     """표 하나를 검사한 결과 한 줄 — 문제가 없으면 빈 글(webhwp_lint.table_problems)."""
     from zzaimy.app import webhwp_lint as _lint
@@ -2255,6 +2278,9 @@ def table_check_text(data: bytes, no) -> str:
         doc = _Doc(data)
         t = _pick_table(doc, no)
         probs = _lint.table_problems(_table_xml(doc, t), doc.secs[t["sec"]])
+        tw_ = twin_note(doc, t)
+        if tw_:
+            probs.append(tw_)
     except Exception:
         return ""
     return (f" [표{t['no']} 보기 검사] " + " / ".join(probs)) if probs else f" [표{t['no']} 보기 검사] 문제 없음."
@@ -2402,9 +2428,10 @@ _NOTE = re.compile(r"^\s*(?:※|\*|주\s*\)|주\d*\)|출처\s*[:：])")
 _HEAD_NO = re.compile(r"^\s*(?:[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\.|\d{1,2}(?:\.\d{1,2}){0,3}\.|[가-하]\.|\(?\d{1,2}\)|\(?[가-하]\))\s*\S")
 
 
-def text_role(xml: str, ps: int, pe: int) -> str:
-    """문단 하나의 글 갈래 — 상자(1×1 표 안)·표 칸·표 제목·주석·제목(번호 머리의 짧은 줄)·본문."""
-    if _in_table(xml, ps):
+def text_role(xml: str, ps: int, pe: int, in_cell_as_text: bool = False) -> str:
+    """문단 하나의 글 갈래 — 상자(1×1 표 안)·표 칸·표 제목·주석·제목(번호 머리의 짧은 줄)·본문.
+    in_cell_as_text: 본문이 큰 칸 하나인 양식에서 칸 안 문단도 글 꼴로 가린다."""
+    if _in_table(xml, ps) and not in_cell_as_text:
         t0 = xml.rfind("<hp:tbl", 0, ps)
         m = re.match(r'<hp:tbl\b[^>]*\browCnt="(\d+)"[^>]*\bcolCnt="(\d+)"', xml[t0:t0 + 600])
         return "box" if m and m.group(1) == "1" and m.group(2) == "1" else "cell"
@@ -2449,7 +2476,23 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
     if role not in (None, "") and str(role) not in TEXT_ROLES:
         raise EditError("role 은 제목|본문|표 제목|주석|상자|표 칸 이다.")
     role = TEXT_ROLES.get(str(role), "") if role not in (None, "") else ""
-    tables = a.get("tables") is True or role in ("box", "cell")
+    sc_ = a.get("scope")
+    # 문단 글이나 칸 필드로 집어 준 범위는 표 칸 안이어도 그 문단이다 — 12-04 G 34차: 양식 본문이 큰 칸 하나라
+    # 「들여쓰기」 가 {text: 「1. 활동 개요」} 에도 「범위 안에 바꿀 문단이 없다」 로 막혀 끝내 반영되지 않았다
+    tables = a.get("tables") is True or role in ("box", "cell") or (isinstance(sc_, dict) and bool(sc_.get("text") or str(sc_.get("field") or "").startswith("칸:"))) \
+        or (isinstance(sc_, str) and sc_.startswith("칸:"))
+    big_only = False
+    if not tables and role in ("", "body", "heading", "caption", "note"):
+        # 범위에 표 밖 본문 문단이 없고 본문이 큰 칸(문단 5개 넘는 칸) 안에 있는 양식 — 그 큰 칸의 문단을 본문으로 본다
+        has_body = False
+        for n, s, e in _scope_spans(doc, a):
+            xml = doc.secs[n]
+            if any(s <= ps and pe <= e and not _in_table(xml, ps) and not re.search(r"<hp:p\b", xml[ps + 1:pe])
+                   and re.sub(r"<[^>]+>", "", xml[ps:pe]).strip() and "<hp:secPr" not in xml[ps:pe] for ps, pe, _d in _paras(xml)):
+                has_body = True
+                break
+        if not has_body:
+            tables = big_only = True
     changed = seen = 0
     for n, s, e in _scope_spans(doc, a):
         xml = doc.secs[n]
@@ -2461,7 +2504,12 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
                 continue
             if not tables and _in_table(xml, ps):
                 continue
-            if role and text_role(xml, ps, pe) != role:
+            if big_only and _in_table(xml, ps):
+                sl0 = xml.rfind("<hp:subList", 0, ps)
+                sl1 = xml.find("</hp:subList>", ps)
+                if sl0 < 0 or sl1 < 0 or len(re.findall(r"<hp:p\b", xml[sl0:sl1])) <= 5:
+                    continue                                  # 머리 칸(프로그램명·기간)은 그대로, 본문 큰 칸만
+            if role and text_role(xml, ps, pe, in_cell_as_text=big_only) != role:
                 continue
             if "<hp:secPr" in xml[ps:pe] or re.search(r"<hp:(header|footer|footNote)\b", xml[max(0, ps - 2000):ps]) and \
                     xml.rfind("<hp:subList", 0, ps) > xml.rfind("</hp:subList>", 0, ps) and not _in_table(xml, ps):

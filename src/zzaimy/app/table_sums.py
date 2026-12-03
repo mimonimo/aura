@@ -59,6 +59,50 @@ def _tables(text: str) -> list[list[list[str]]]:
     return out
 
 
+_PAIR = re.compile(r"(?:([가-힣]{1,6})\s*:?\s*)?(\d[\d,]*(?:\.\d+)?)\s*([가-힣%]{1,2})(?![가-힣])")
+_ORDER_UNITS = ("월", "일", "년", "차", "회차", "시", "분", "학년", "호", "층", "번")
+
+
+def _list_sums(text: str) -> list[str]:
+    """목록 줄 덩어리(「- 9월 13일 … 참여 12명, 봉사 24시간」 처럼 같은 이름·단위의 수가 줄마다 되풀이)에서 이름·단위마다 더한 값.
+    12-04 시나리오 G 34차: PDF 활동 기록의 날짜별 줄을 표로 옮기며 넣은 합계 45명이 「근거에 없는 수치」 로 막혔다(표 꼴만 셈했다)."""
+    out: list[str] = []
+    block: list[dict] = []
+
+    def flush():
+        if len(block) >= 2:
+            keys = {}
+            for d in block:
+                for k_, v in d.items():
+                    keys.setdefault(k_, []).append(v)
+            for (lab, unit), vs in keys.items():
+                if len(vs) >= 2:
+                    tot = sum(vs)
+                    out.append(f"{lab + ' ' if lab else ''}" + "+".join(_fmt(v)[-1] for v in vs) + "=" + " ".join(f"{x}{unit}" for x in _fmt(tot)))
+        block.clear()
+
+    for ln in (text or "").splitlines():
+        if re.match(r"\s*[-·•*]?\s*(?:총|합\s*계|소\s*계|누\s*계|계\s*[:：])", ln):
+            flush()                                      # 합계 줄은 더할 값이 아니다
+            continue
+        d: dict = {}
+        for m in _PAIR.finditer(ln):
+            unit = m.group(3)
+            if unit in _ORDER_UNITS:
+                continue
+            try:
+                v = float(m.group(2).replace(",", ""))
+            except ValueError:
+                continue
+            d.setdefault((m.group(1) or "", unit), v)
+        if d:
+            block.append(d)
+        else:
+            flush()
+    flush()
+    return out
+
+
 def derive(texts: list[str], limit: int = 40) -> str:
     """근거 글들의 표마다 셈한 값 줄 — 「[셈] 참여 인원(명) 합계 177명 · 진로 멘토링 참여 인원(명) 77명 …」. 표가 없으면 빈 글."""
     lines: list[str] = []
@@ -107,4 +151,11 @@ def derive(texts: list[str], limit: int = 40) -> str:
                                                 for name, v in groups.items() if count[name] >= 2))
             if parts:
                 lines.append("[셈] " + " · ".join(parts))
+    for t in texts:
+        if len(lines) >= limit:
+            break
+        got = [x for x in _list_sums(t if isinstance(t, str) else "") if x not in seen]
+        seen.update(got)
+        if got:
+            lines.append("[셈] " + " · ".join(got[:12]))
     return "\n".join(lines[:limit])

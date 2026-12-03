@@ -576,10 +576,14 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             raw_ = [c for r in data_rows for c in r[1:] if re.fullmatch(r"\d{5,}", c.strip())]
             if raw_ and not any(re.search(r"\d{1,3}(?:,\d{3})+", c) for r in rows for c in r):
                 issues.append(f"「{label}」 표{tno} 에 쉼표 없는 큰 수가 있다(「{raw_[0]}」 등 {len(raw_)}칸) — 금액·인원 같은 값이면 「1,234,000」 처럼 자리 쉼표를 넣는다.")
-            guide_ = [c for r in rows for c in r if _FORM_HINT.search(c)]
+            guide_ = [(ri_ + 1, ci_ + 1, c) for ri_, r in enumerate(rows) for ci_, c in enumerate(r) if _FORM_HINT.search(c)]
             if guide_:
-                # 양식의 예시·기재 안내 문구가 칸에 남음 — 「팀번호 기재 후 팀명 기재 ex) 우리사이팀 코드온」 처럼 안내 뒤에 값만 덧붙였다(12-03 27차 E)
-                issues.append(f"「{label}」 표{tno} 칸에 양식 안내 문구가 남았다: 「{guide_[0][:50]}」 — 안내 문구는 지우고 값만 남긴다(hwp_table_edit set_cells 로 칸을 통째로).")
+                # 양식의 예시·기재 안내 문구가 칸에 남음 — 「팀번호 기재 후 팀명 기재 ex) 우리사이팀 코드온」 처럼 안내 뒤에 값만 덧붙였다(12-03 27차 E).
+                # 자리(행·열)를 함께 — 34차 E: 안내가 묻는 팀명(코드온)을 넣으려다 다른 칸(프로젝트명)에 넣고 되돌렸다
+                gr_, gc_, gt_ = guide_[0]
+                issues.append(f"「{label}」 표{tno} {gr_}행 {gc_}열 칸에 양식 안내 문구가 남았다: 「{gt_[:50]}」 — 안내가 묻는 값을 자료에서 찾아 "
+                              f"그 칸을 값만으로 통째로 바꾼다: hwp_table_edit {{table: {tno}, op: set_cells, start: [{gr_}, {gc_}], values: [[값]]}} "
+                              "(자료에 없으면 「확인 필요」).")
             for r in data_rows:
                 for c in r:
                     if _PH.search(c):

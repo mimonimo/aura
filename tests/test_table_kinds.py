@@ -178,3 +178,15 @@ def test_schedule_dates_with_weekday_and_time():
     assert tk.value_type("11. 20.(목)") == "date" and tk.value_type("11. 20. 10:00~12:00") == "date"
     assert tk.value_type("1일차", "일정") == "date" and tk.value_type("오전", "내용") != "date"
     assert tk.classify([["일자", "내용", "비고"], ["11. 20.(목)", "협약 회의", "본관"], ["11. 21.(금)", "현장 방문", ""]])[0] == "schedule"
+
+
+def test_text_style_text_scope_reaches_table_cell():
+    """문단 글로 집은 범위는 표 칸 안 문단이어도 바꾼다 — 본문이 큰 칸 하나인 양식의 들여쓰기(12-04 G 34차)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_templates as wt
+    from zzaimy.app import webhwp_write as ww
+    data = wt.build(wt.GRANT["budget_change"])
+    body = "| 비목 | 산출 근거 |\n|---|---|\n| 인건비 | 연구원 2명 인건비 |\n| 운영비 | 회의비 |"
+    data, _ = ww.write_section(data, "절:1. 변경 사유", ww.parse_body(body))
+    out, msg = eo.text_style(data, {"scope": {"text": "연구원 2명 인건비"}, "indent_mm": 5})
+    assert "문단 1개" in msg and out != data
