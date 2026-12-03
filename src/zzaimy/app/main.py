@@ -4137,8 +4137,10 @@ def create_app(
                            review=((lambda: _doc_review_text(hw, q, docs=lambda: _fact_docs(None))) if hw is not None else None),
                            **({"max_steps": hw.step_budget()} if hw is not None else {}))
         if hw is not None and ep.writes:
-            if not ep.finished and hw.fid():
-                _tidy_written()                                  # 걸음 한도로 끝맺지 못하고 멈춰도 다 쓴 절의 안내를 뗀다(12-03 20차 D)
+            if hw.fid():
+                # 끝맺기(finish) 말고 묻기(ask_user)·걸음 한도로 끝나도 다 쓴 절의 안내·남은 예비 행을 정리한다 — 여러 번 돌아도 같다
+                # (12-03 20차 D: 걸음 한도, 23차 D: 묻기로 끝나 작성방법 8개·빈 행 18개가 남음)
+                _tidy_written()
             # 다 쓴 절의 작성방법 안내 상자 — 칸 길로 흘려 쓴 절은 저장 때 떼지 못해 남는다. 요청 끝에 한 번 저장으로 뗀다(11-10 결과보고서)
             try:
                 hw.sweep_guides()
