@@ -3832,6 +3832,8 @@ def create_app(
 
         terms_checked: list = []
         empty_tbl_checked: list = []
+        hint_checked: list = []
+        whole_checked: list = []
 
         def t_finish(a: dict) -> str:
             if a.get("alternatives") and not alt_box:
@@ -3856,6 +3858,38 @@ def create_app(
                                           + ", ".join(f"「{x}」" for x in miss_f[:8])
                                           + ". 자료의 그 줄(아래)을 보고 본문(set_paragraph·hwp_write)에 넣는다. 정말 넣지 않을 까닭이 있으면 그 까닭을 끝맺음에 적는다.",
                                           data="자료의 그 줄:\n" + "\n".join(src_[:10]))
+            if touched_ and not hint_checked:
+                # 표 칸에 남은 양식 안내 문구(「운영기간을 기재 ex) 2025.9.1.~」) — 다시 읽기 후보를 넘겼다(12-03 29차 E). 한 번 돌려보낸다
+                hint_checked.append(1)
+                try:
+                    from zzaimy.app import webhwp_edit_ops as _eo_h
+                    from zzaimy.app.doc_review import _FORM_HINT as _fh
+                    doc_h = _eo_h._Doc(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
+                    left_h = []
+                    for t_h in _eo_h.list_tables(doc_h)[:40]:
+                        tb_h = _eo_h._Table(_eo_h._table_xml(doc_h, t_h))
+                        for r_h in range(tb_h.nr):
+                            for c_h in range(tb_h.nc):
+                                tx_h = _eo_h._cell_text(tb_h, r_h, c_h)
+                                if tx_h and _fh.search(tx_h) and "【작성방법】" not in tx_h:
+                                    left_h.append(f"표{t_h['no']} {r_h + 1}행 {c_h + 1}열 「{tx_h[:40]}」")
+                except Exception:
+                    left_h = []
+                if left_h:
+                    raise doc_agent.Retry("끝내기 전에: 표 칸에 양식의 예시·기재 안내 문구가 남았다 — 안내 문구는 지우고 값만 남긴다(값을 모르면 「확인 필요」). "
+                                          "hwp_table_edit set_cells 로 그 칸을 통째로 바꾼다.", data="남은 칸: " + "; ".join(left_h[:8]))
+            if touched_ and not whole_checked and re.search(r"(?:써|작성해|만들어)\s*(?:줘|주세요)", q) and not re.search(r"\d{1,2}\.\s*\S|절\b|부분", q):
+                # 문서 전체를 쓰라는 요청 — 절 절반 넘게 비었으면 한 번 돌려보낸다(12-03 29차 F: 10절 가운데 1절만 쓰고 「이어 작성할까요?」)
+                whole_checked.append(1)
+                try:
+                    secs_w = [x for x in hw._fields() if x.get("kind") == "절"]
+                except Exception:
+                    secs_w = []
+                empty_w = [x["name"][2:] for x in secs_w if not str(x.get("text") or "").strip()]
+                if len(secs_w) >= 4 and len(empty_w) * 2 > len(secs_w):
+                    raise doc_agent.Retry(f"끝내기 전에: 담당자는 문서 전체를 써 달라고 했는데 절 {len(secs_w)}개 가운데 {len(empty_w)}개가 비었다 — "
+                                          "자료로 쓸 수 있는 빈 절은 delegate_section(여러 절을 한 번에)이나 hwp_write 로 채우고, 자료가 정말 없는 절만 비워 둔 채 "
+                                          "끝맺음에 어느 절이 왜 비었는지 알린다.", data="빈 절: " + ", ".join(empty_w[:12]))
             if touched_ and not empty_tbl_checked:
                 # 글이 하나도 없는 표 — 다시 읽기 후보로 보여도 그대로 마쳤다(12-03 19차 D: 「2. 추진 내용」 일정 표가 통째로 빔). 한 번 돌려보낸다
                 empty_tbl_checked.append(1)

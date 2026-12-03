@@ -512,3 +512,12 @@ def test_set_paragraph_same_text_is_reported_as_no_change():
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
     with pytest.raises(eo.EditError, match="바뀐 것이 없다"):
         eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 2, "text": "마지막 문단이다. 두 문장이다."})
+
+
+def test_verified_totals_accepts_recomputed_sum_only():
+    # 담당자가 고친 값(42→45)으로 다시 더한 합계 180 을 근거 없다고 막았다(12-03 29차 F) — 같은 열 합과 꼭 맞는 합계만 셈이 맞는 값
+    grid = {(0, 0): "월", (0, 1): "참여 인원(명)", (1, 0): "3월", (1, 1): "24", (2, 0): "6월", (2, 1): "42", (3, 0): "9월", (3, 1): "111",
+            (4, 0): "합계", (4, 1): "177"}
+    ok = eo._verified_totals(grid, {}, 3, 2, [["45"], [None], ["180"]])
+    assert ok == {"180"}
+    assert eo._verified_totals(grid, {}, 3, 2, [["45"], [None], ["999"]]) == set()

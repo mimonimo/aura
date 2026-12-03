@@ -2733,6 +2733,44 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"{what}({near[:20] or '설명 없음'}) — 남은 그림 {left}장."
 
 
+_TOTAL_ROW = re.compile(r"^\s*(?:합\s*계|총\s*계|소\s*계|계|합\s*산|누\s*계|total)\s*$", re.I)
+
+
+def _num(v: str) -> float | None:
+    m = re.fullmatch(r"\s*([\d,]+(?:\.\d+)?)\s*[가-힣%]{0,3}\s*", str(v or ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _verified_totals(grid: dict, a: dict, r0: int, c0: int, vals) -> set:
+    """set_cells 를 넣은 뒤의 표에서 합계 행 칸 가운데 같은 열 다른 행 값의 합과 꼭 맞는 값(글 그대로) — 셈을 코드가 확인한 값."""
+    if not grid:
+        return set()
+    full = dict(grid)
+    for i, r in enumerate(vals if isinstance(vals, list) else []):
+        for j, v in enumerate(r if isinstance(r, list) else [r]):
+            if v is not None and str(v) != "":
+                full[(r0 - 1 + i, c0 - 1 + j)] = str(v)
+    nr = max(r for r, _ in full) + 1
+    nc = max(c for _, c in full) + 1
+    total_rows = [r for r in range(nr) if _TOTAL_ROW.match(full.get((r, 0), "") or "")]
+    out = set()
+    for tr in total_rows:
+        for c in range(1, nc):
+            want = _num(full.get((tr, c), ""))
+            if want is None:
+                continue
+            parts = [_num(full.get((r, c), "")) for r in range(1, nr) if r not in total_rows]
+            parts = [x for x in parts if x is not None]
+            if len(parts) >= 2 and abs(sum(parts) - want) < 1e-6:
+                out.add(full[(tr, c)].strip())
+    return out
+
+
 def drop_blank_rows(data: bytes, max_tables: int = 12, keep_texts: set | None = None) -> tuple[bytes, int]:
     """다 빈 행 정리 — 값이 든 행이 있는 표에서 머리줄을 빼고 칸이 모두 빈 행(글·그림 없음)을 지운다. 작은 문서(표 max_tables 개 이하)만 —
     큰 양식은 아직 안 쓴 절의 견본 표가 많아 건드리지 않는다. 공통 양식 표의 예비 행이 채우고 남아 「다 빈 행」 으로 끝났다(12-03 22차 D, 표 8개). (새 바이트, 지운 행 수)."""
@@ -4488,6 +4526,12 @@ class EditTools:
             new_vals = [c for r in rows for c in r]
         if not rows:
             return None
+        verified = _verified_totals(grid if name == "hwp_table_edit" else {}, a, r0 if name == "hwp_table_edit" else 1,
+                                    c0 if name == "hwp_table_edit" else 1, vals)
+        if verified:
+            # 같은 표 같은 열의 값을 더한 것과 꼭 맞는 합계 칸은 셈이 맞는 값이다 — 담당자가 고친 값(42→45)으로 다시 더한 합계 180 을
+            # 「근거에 없는 수치」 로 막아 「직접 바꿔 달라」 고 넘겼다(12-03 29차 F). 그 칸만 관문에서 뺀다(다른 칸은 그대로 본다)
+            rows = [[("" if (c.strip() and c.strip() in verified and r and _TOTAL_ROW.match(r[0] or "")) else c) for c in r] for r in rows]
         md = "\n".join("| " + " | ".join(c.replace("|", "/") for c in r) + " |" for r in [head, ["---"] * len(head)] + rows)
         why = gate(md)
         if why:
