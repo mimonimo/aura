@@ -2008,6 +2008,20 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         merged = _merge_dittos(tb, r0, c0, values)
         merged += _merge_lefts(tb, r0, c0, values)
         msg = f"칸 {n}개에 값을 넣었다" + (f"(모자란 {grown}행을 표 끝에 늘림)" if grown else "") + (f", 「〃」·「←」 칸 {merged}개는 위·왼쪽 칸과 합침" if merged else "")
+        try:
+            # 바꾼 수의 옛 값이 문서의 다른 곳(개요 글·다른 표)에 남았으면 알린다 — 합계 177→180 을 고치고 1절 「참여 인원 177명」 이 남았다(12-03 30차 F)
+            rest_txt = _text(" ".join(doc.secs.values()).replace(_table_xml(doc, t), " ")) if before else ""
+            stale_ = []
+            for (r, c), old_ in before.items():
+                new_ = _cell_text(tb, r, c)
+                if _num(old_) is not None and _num(new_) is not None and _num(old_) != _num(new_) and len(re.sub(r"\D", "", old_)) >= 2:
+                    k_ = len(re.findall(rf"(?<![\d,.]){re.escape(re.sub(r'[^\d,.]', '', old_))}(?![\d,])", rest_txt))
+                    if k_:
+                        stale_.append(f"「{old_}」 {k_}곳")
+            if stale_:
+                msg += " · 옛 값이 이 표 밖에 남았다: " + ", ".join(stale_[:4]) + " — 같은 것을 가리키는 수(개요의 인원·다른 표의 합계)면 함께 고친다"
+        except Exception:
+            pass
         for (rr, cc, vv, kk, cs_) in dropped_[:4]:
             nxt_c = kk[1] + cs_
             nxt_t = _cell_text(tb, kk[0], nxt_c) if nxt_c < tb.nc else ""
@@ -2768,6 +2782,34 @@ def _verified_totals(grid: dict, a: dict, r0: int, c0: int, vals) -> set:
             parts = [x for x in parts if x is not None]
             if len(parts) >= 2 and abs(sum(parts) - want) < 1e-6:
                 out.add(full[(tr, c)].strip())
+    return out
+
+
+def _group_sums(rows: list, others: list) -> set:
+    """쓰는 행(첫 칸 = 이름)의 수 칸 가운데, 다른 표에서 그 이름이 든 행들의 같은 뜻 열(수 열 어느 것이든) 합과 꼭 맞는 (이름, 값).
+    합계 행은 이 표 안의 합으로 본다(_verified_totals) — 여기서는 이름 있는 행만."""
+    out = set()
+    for r in rows:
+        if not r or not str(r[0]).strip() or _TOTAL_ROW.match(r[0] or ""):
+            continue
+        name = re.sub(r"\s+", "", str(r[0]))
+        for v in r[1:]:
+            want = _num(v)
+            if want is None or want == 0:
+                continue
+            for g in others:
+                if not g:
+                    continue
+                nr = max(rr for rr, _ in g) + 1
+                nc = max(cc for _, cc in g) + 1
+                hit_rows = [rr for rr in range(1, nr) if any(re.sub(r"\s+", "", g.get((rr, cc), "")) == name for cc in range(nc))]
+                if len(hit_rows) < 2:
+                    continue
+                for cc in range(nc):
+                    vals_ = [_num(g.get((rr, cc), "")) for rr in hit_rows]
+                    if all(x is not None for x in vals_) and abs(sum(vals_) - want) < 1e-6:
+                        out.add((str(r[0]).strip(), str(v).strip()))
+                        break
     return out
 
 
@@ -4498,6 +4540,8 @@ class EditTools:
                 head = (t or {}).get("head", "").split(" | ") if t else []
                 if t:
                     grid = {(c["r"], c["c"]): str(c.get("text") or "") for c in ws._cells(_table_xml(doc_, t))}
+                    # 다른 표들 — 같은 이름 행을 묶어 더한 값(월별 표 → 프로그램별 합계 표)을 셈으로 확인하는 데(12-03 30차 F)
+                    others_ = [{(c["r"], c["c"]): str(c.get("text") or "") for c in ws._cells(_table_xml(doc_, x))} for x in tabs if x is not t][:30]
             except Exception:
                 head, grid = [], {}
             new_vals = [c for r in rows for c in r]
@@ -4528,10 +4572,14 @@ class EditTools:
             return None
         verified = _verified_totals(grid if name == "hwp_table_edit" else {}, a, r0 if name == "hwp_table_edit" else 1,
                                     c0 if name == "hwp_table_edit" else 1, vals)
+        grouped = _group_sums(rows, locals().get("others_") or []) if name == "hwp_table_edit" else set()
         if verified:
             # 같은 표 같은 열의 값을 더한 것과 꼭 맞는 합계 칸은 셈이 맞는 값이다 — 담당자가 고친 값(42→45)으로 다시 더한 합계 180 을
             # 「근거에 없는 수치」 로 막아 「직접 바꿔 달라」 고 넘겼다(12-03 29차 F). 그 칸만 관문에서 뺀다(다른 칸은 그대로 본다)
             rows = [[("" if (c.strip() and c.strip() in verified and r and _TOTAL_ROW.match(r[0] or "")) else c) for c in r] for r in rows]
+        if grouped:
+            # 다른 표에서 같은 이름 행을 묶어 더한 값과 꼭 맞는 칸 — 셈을 코드가 확인했다(행 이름, 값)
+            rows = [[("" if (r and (r[0].strip(), c.strip()) in grouped) else c) for c in r] for r in rows]
         md = "\n".join("| " + " | ".join(c.replace("|", "/") for c in r) + " |" for r in [head, ["---"] * len(head)] + rows)
         why = gate(md)
         if why:

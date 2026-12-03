@@ -521,3 +521,20 @@ def test_verified_totals_accepts_recomputed_sum_only():
     ok = eo._verified_totals(grid, {}, 3, 2, [["45"], [None], ["180"]])
     assert ok == {"180"}
     assert eo._verified_totals(grid, {}, 3, 2, [["45"], [None], ["999"]]) == set()
+
+
+def test_group_sums_accepts_per_name_totals_from_another_table():
+    # 월별 표의 진로 멘토링 행(45·35)을 묶어 더한 80 을 프로그램별 표에 넣지 못했다(12-03 30차 F)
+    monthly = {(0, 0): "월", (0, 1): "프로그램", (0, 2): "참여 인원(명)", (1, 0): "6월", (1, 1): "진로 멘토링", (1, 2): "45",
+               (2, 0): "9월", (2, 1): "진로 멘토링", (2, 2): "35", (3, 0): "4월", (3, 1): "AI 활용 워크숍", (3, 2): "31"}
+    got = eo._group_sums([["진로 멘토링", "80", "5"], ["AI 활용 워크숍", "99"]], [monthly])
+    assert ("진로 멘토링", "80") in got and ("AI 활용 워크숍", "99") not in got
+
+
+def test_set_cells_reports_old_value_left_outside_table():
+    # 합계 177→180 을 고치고 개요 글의 「177명」 이 남았다(12-03 30차 F) — 옛 값이 표 밖에 남으면 알린다
+    d, _ = eo.table_insert(_doc(), {"values": [["구분", "인원"], ["합계", "177"]], "at": {"after_text": "변경 사유"}})
+    d, _ = eo.replace_text(d, {"find": "변경 사유", "replace": "변경 사유 참여 인원 177명"})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
+    _d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["180"]]})
+    assert "옛 값이 이 표 밖에 남았다: 「177」 1곳" in msg
