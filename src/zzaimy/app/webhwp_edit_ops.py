@@ -1629,6 +1629,25 @@ def _cell_text(tb: "_Table", r: int, c: int) -> str:
     return _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip()
 
 
+def _covered_note(tb: "_Table", r: int, c: int) -> str:
+    """짚은 자리가 합친 칸에 덮여 있으면 그 행의 실제 칸 목록 — 「학번」 라벨(1~2열 합침)의 2열을 짚어 라벨을 값으로 바꿨다(12-03 21차 B)."""
+    cv = tb.covering(r, c)
+    if cv is None or (cv["r"] == r and cv["c"] == c):
+        return ""
+    cells, k = [], 0
+    while k < tb.nc:
+        x = tb.covering(r, k)
+        if x is None:
+            k += 1
+            continue
+        if x["r"] == r:
+            t_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S))[:16] or "(빈 칸)"
+            cells.append(f"{x['c'] + 1}열 「{t_}」" + (f"(합침 {x['rs']}×{x['cs']})" if x["rs"] * x["cs"] > 1 else ""))
+        k = x["c"] + x["cs"]
+    return (f"{r + 1}행 {c + 1}열은 {cv['r'] + 1}행 {cv['c'] + 1}열 칸(합침 {cv['rs']}×{cv['cs']})에 덮인 자리다 — 그 행의 칸: " + " · ".join(cells)
+            + ". 값을 넣을 칸의 열 번호로 다시 짚는다.")
+
+
 def _check_column_count(tb: "_Table", r0: int, c0: int, values: list) -> None:
     """한 열만(값 줄마다 칸 하나) 넣는데 그 아래 행들의 다른 열이 이미 채워져 있고, 채워진 행 수와 값 수가 다르면 막는다.
     월별 표에서 활동·근거 열을 따로따로 넣다 값 22개를 21행에 넣어 인원·근거 문서가 한 칸씩 밀린 채 끝났다(11-21 결과보고서 3차).
@@ -1851,6 +1870,9 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             raise EditError("cell 은 [행, 열](1부터)이다.")
         r_, c_ = _idx(cell[0], "행"), _idx(cell[1], "열")
         tb._check_rc(r_, c_)
+        note_ = _covered_note(tb, r_, c_)
+        if note_:
+            raise EditError(note_)
         cv = tb.covering(r_, c_)
         sub = re.search(r"(<hp:subList\b[^>]*>)(.*)(</hp:subList>)", cv["xml"], re.S)
         if not sub:
@@ -2062,6 +2084,9 @@ def table_view(data: bytes, a: dict) -> str:
         # 칸 하나의 글 전체를 문단 번호와 함께 — 표 보기는 칸마다 30자라 긴 글 칸의 「마지막 문단」 을 고칠 원문을 볼 수 없었다(12-03)
         r_, c_ = _idx(cell[0], "행"), _idx(cell[1], "열")
         tb._check_rc(r_, c_)
+        note_ = _covered_note(tb, r_, c_)
+        if note_:
+            return note_
         cv = tb.covering(r_, c_)
         body = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)
         paras = [x for x in (_text(p_) for p_ in re.findall(r"<hp:p\b.*?</hp:p>", body, re.S)) if x]

@@ -464,3 +464,13 @@ def test_replace_miss_points_to_table_cell():
     d, _ = eo.table_insert(_doc(), {"values": [["팀명", "팀번호 기재 후 팀명 기재\nex) 우리사이팀"]], "at": {"after_text": "변경 사유"}})
     with pytest.raises(eo.EditError, match="set_cells, start: \\[1, 2\\]"):
         eo.replace_text(d, {"find": "팀번호 기재 후 팀명 기재 ex) 우리사이팀", "replace": "코드온"})
+
+
+def test_set_paragraph_on_covered_merge_spot_points_to_real_cells():
+    # 「학번」 라벨(1~2열 합침)의 2열을 짚어 라벨이 값으로 바뀌었다(12-03 21차 B) — 덮인 자리는 멈추고 그 행 칸을 알린다
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "", "2400000", "성명"], ["본문", "", "", ""]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("학번")][0]
+    d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [1, 1, 1, 2]})
+    with pytest.raises(eo.EditError, match="덮인 자리"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [1, 2], "para": 1, "text": "2400123"})
+    assert "덮인 자리" in eo.table_view(d, {"table": t["no"], "cell": [1, 2]})
