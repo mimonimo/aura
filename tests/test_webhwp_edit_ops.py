@@ -457,3 +457,10 @@ def test_set_paragraph_rewrite_does_not_pile_up_and_writes_into_cleared_cell():
     d, _ = eo.clear_items(d, {"ids": [f"표{t['no']}:2,1"]})
     d, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 1, "text": body})
     assert "문단 4개" in eo.table_view(d, {"table": t["no"], "cell": [2, 1]})
+
+
+def test_replace_miss_points_to_table_cell():
+    # 칸 글이 줄로 나뉘어 찾아 바꾸기가 못 찾으면 그 칸과 set_cells 인자를 짚는다(12-03 20차 E: 팀명 칸 예시 글)
+    d, _ = eo.table_insert(_doc(), {"values": [["팀명", "팀번호 기재 후 팀명 기재\nex) 우리사이팀"]], "at": {"after_text": "변경 사유"}})
+    with pytest.raises(eo.EditError, match="set_cells, start: \\[1, 2\\]"):
+        eo.replace_text(d, {"find": "팀번호 기재 후 팀명 기재 ex) 우리사이팀", "replace": "코드온"})

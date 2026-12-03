@@ -3134,6 +3134,23 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     if not total:
         key = re.sub(r"\s+", " ", find).strip()
         split = any(key in _text(doc.secs[n][s:e]) for n, s, e in _scope_spans(doc, a))
+        # 표 칸 안의 글이면 그 칸을 짚어 준다 — 칸 글이 여러 조각·줄로 나뉘어 찾아 바꾸기가 못 찾자 「기안기에서 직접 바꿔 달라」 고 넘겼다(12-03 20차 E: 팀명 칸)
+        nk = re.sub(r"\s+", "", find)
+        for t_ in list_tables(doc) if len(nk) >= 4 else []:
+            tb_ = _Table(_table_xml(doc, t_))
+            hit_ = None
+            for r_ in range(tb_.nr):
+                for c_ in range(tb_.nc):
+                    cv_ = tb_.covering(r_, c_)
+                    if cv_ and cv_["r"] == r_ and cv_["c"] == c_ and nk in re.sub(r"\s+", "", _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv_["xml"], flags=re.S))):
+                        hit_ = (r_, c_)
+                        break
+                if hit_:
+                    break
+            if hit_:
+                cur_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", tb_.covering(*hit_)["xml"], flags=re.S))
+                raise EditError(f"「{find[:30]}」 은 표{t_['no']} {hit_[0] + 1}행 {hit_[1] + 1}열 칸 글에 있다(칸 글: 「{cur_[:60]}」) — 찾아 바꾸기 대신 "
+                                f"hwp_table_edit {{table: {t_['no']}, op: set_cells, start: [{hit_[0] + 1}, {hit_[1] + 1}], values: [[칸에 둘 글 전체]]}} 로 칸을 통째로 바꾼다.")
         raise EditError(f"「{find[:30]}」 을 찾지 못했다(0곳)." + (
             " 문서에는 있지만 글자 모양 경계로 쪼개져 있다 — 더 짧은 조각(연도·낱말 하나)으로 나눠 바꾸거나, 기안기가 열려 있으면 "
             "hwp_action AllReplace 로 바꾼다." if split else ""))
