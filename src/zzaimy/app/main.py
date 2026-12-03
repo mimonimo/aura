@@ -47,6 +47,8 @@ from zzaimy.generate import model_info as _model_info
 ALLOWED_EXTENSIONS = {
     ".pdf", ".hwp", ".hwpx", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".txt", ".md",
+    # 반입이 읽을 수 있는 나머지 형식도 받는다(12-03 사용자: pdf·ppt·docx·hwpx 등 다 받게) — pipeline.READABLE·LEGACY·_IMAGE_SUFFIX 와 같게
+    ".xlsm", ".pptm", ".csv", ".rtf", ".ods", ".xlt", ".hwp3", ".bmp", ".webp", ".html", ".htm", ".eml", ".mht", ".mhtml",
 }
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -3766,6 +3768,32 @@ def create_app(
                 run_cards.append((int(mid_), card_))
             return "물었다."
 
+        def _tidy_written() -> None:
+            """다 채운 절의 빨간 「본문 입력」 안내 글·작성방법 상자를 뗀다(필드는 남김) — 끝맺을 때와, 걸음 한도로 끝맺지 못하고 멈춘 때도.
+            12-03 20차 D: 32걸음을 다 써 finish 없이 멈추자 다 쓴 절 6곳의 작성방법 상자가 그대로 남았다."""
+            try:
+                from zzaimy.app import webhwp_edit_ops as _eo_q, webhwp_write as _ww_q
+                only_ = hw.filled_sections(hw.fid())
+                if only_:
+                    box_q: dict = {}
+
+                    def _tidy_q(d_):
+                        # 다 채운 절(표·그림·칸 값으로 채운 절 포함)의 빨간 안내 글과 작성방법 안내 상자를 함께 뗀다(11-13: 표로만 채운 절에 상자가 남음)
+                        only2_ = set(only_) | _ww_q.filled_parents(d_, only_)   # 아래 절이 다 쓰인 위 절(소제목만 묶는 절)의 안내도
+                        d2, _ = _ww_q.quiet_hints(d_, only2_)
+                        d2, _ = _ww_q.tidy_filled(d2, only2_)        # 쓴 절 안의 빨간 서식 안내 문단·다 찬 표의 빈 칸 안내
+                        d3, g_ = _ww_q.drop_guides(d2, sorted(only_))
+                        box_q["guides"] = g_
+                        return d3, "다 쓴 절의 안내 글을 지웠다"
+                    _eo_q.apply(db, Path(db_path).parent, hw.fid(), _tidy_q)
+                    if box_q.get("guides"):
+                        try:
+                            hw._keep_guides(hw.fid(), box_q["guides"])   # 뗀 작성방법은 작업본 기록에 남겨 고쳐 쓰기·맡기기가 계속 읽는다
+                        except Exception:
+                            pass
+            except Exception:
+                logging.getLogger("zzaimy.app.webhwp").warning("안내 글 정리 실패(대화 %s)", session_id)
+
         terms_checked: list = []
         empty_tbl_checked: list = []
 
@@ -3846,29 +3874,7 @@ def create_app(
                 except Exception:
                     pass
             if touched_ and hw is not None and hw.fid():
-                # 다 채운 절의 빨간 「본문 입력」 안내 글을 지운다(필드는 남김) — 이번까지 채운 절만(webhwp_write.quiet_hints)
-                try:
-                    from zzaimy.app import webhwp_edit_ops as _eo_q, webhwp_write as _ww_q
-                    only_ = hw.filled_sections(hw.fid())
-                    if only_:
-                        box_q: dict = {}
-
-                        def _tidy_q(d_):
-                            # 다 채운 절(표·그림·칸 값으로 채운 절 포함)의 빨간 안내 글과 작성방법 안내 상자를 함께 뗀다(11-13: 표로만 채운 절에 상자가 남음)
-                            only2_ = set(only_) | _ww_q.filled_parents(d_, only_)   # 아래 절이 다 쓰인 위 절(소제목만 묶는 절)의 안내도
-                            d2, _ = _ww_q.quiet_hints(d_, only2_)
-                            d2, _ = _ww_q.tidy_filled(d2, only2_)        # 쓴 절 안의 빨간 서식 안내 문단·다 찬 표의 빈 칸 안내
-                            d3, g_ = _ww_q.drop_guides(d2, sorted(only_))
-                            box_q["guides"] = g_
-                            return d3, "다 쓴 절의 안내 글을 지웠다"
-                        _eo_q.apply(db, Path(db_path).parent, hw.fid(), _tidy_q)
-                        if box_q.get("guides"):
-                            try:
-                                hw._keep_guides(hw.fid(), box_q["guides"])   # 뗀 작성방법은 작업본 기록에 남겨 고쳐 쓰기·맡기기가 계속 읽는다
-                            except Exception:
-                                pass
-                except Exception:
-                    logging.getLogger("zzaimy.app.webhwp").warning("안내 글 정리 실패(대화 %s)", session_id)
+                _tidy_written()
             msg = str(a.get("message") or "").strip()
             if msg and touched_:
                 # 끝내는 말을 문서 기록과 맞춘다 — 「작성 완료된 절(10개)」 라고 했는데 실제로 쓴 곳은 5곳이던 일(11-10 시나리오 A).
@@ -4130,6 +4136,8 @@ def create_app(
                            review=((lambda: _doc_review_text(hw, q, docs=lambda: _fact_docs(None))) if hw is not None else None),
                            **({"max_steps": hw.step_budget()} if hw is not None else {}))
         if hw is not None and ep.writes:
+            if not ep.finished and hw.fid():
+                _tidy_written()                                  # 걸음 한도로 끝맺지 못하고 멈춰도 다 쓴 절의 안내를 뗀다(12-03 20차 D)
             # 다 쓴 절의 작성방법 안내 상자 — 칸 길로 흘려 쓴 절은 저장 때 떼지 못해 남는다. 요청 끝에 한 번 저장으로 뗀다(11-10 결과보고서)
             try:
                 hw.sweep_guides()

@@ -40,3 +40,16 @@ def test_hwp_and_office_attachments_open_own_preview_not_google():
     js = Path("src/zzaimy/app/static/chat-documents.js").read_text(encoding="utf-8")
     i = js.index("hwpx?|docx?|xlsx?|pptx?")
     assert "/original" in js[i:i + 400] and js.index("hwpx?|docx?|xlsx?|pptx?") < js.index("api('/api/doc/'+d.id+'/google')")
+
+
+def test_chat_attach_accepts_many_files_and_formats_and_keeps_mode():
+    # 여러 파일 첨부·끌어다 놓기(첫 파일 하나만 붙던 것), 반입이 읽는 형식 전부, 파일을 붙여도 「일반」 을 RAG 로 바꾸지 않음(12-03)
+    from pathlib import Path
+    from zzaimy.app.main import ALLOWED_EXTENSIONS
+    from zzaimy.app.pipeline import LEGACY, READABLE, _IMAGE_SUFFIX
+    html = Path("src/zzaimy/app/templates/chat_workspace.html").read_text(encoding="utf-8")
+    tag = html[html.index('id="chatFile"') - 80:html.index('id="chatFile"') + 400]
+    assert " multiple " in tag and ".pptx" in tag and ".csv" in tag
+    assert (READABLE | set(LEGACY) | _IMAGE_SUFFIX) <= ALLOWED_EXTENSIONS
+    assert "e.dataTransfer.files[0]" not in html and "addFiles(e.dataTransfer.files)" in html
+    assert 'setMode("rag", false); });' not in html

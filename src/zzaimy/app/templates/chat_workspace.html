@@ -282,7 +282,7 @@
   </div>
   <div class="dock-row">
   <div class="dock-chips" id="dockChips"></div>{# 첨부·기준 칩은 입력 상자 안 위쪽 줄에 #}
-    <input type="file" name="attachment" id="chatFile" hidden accept=".pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.txt,.md">
+    <input type="file" name="attachment" id="chatFile" hidden multiple accept=".pdf,.hwp,.hwpx,.hwp3,.doc,.docx,.rtf,.xls,.xlsx,.xlsm,.xlt,.ods,.csv,.ppt,.pptx,.pptm,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.txt,.md,.html,.htm,.eml,.mht,.mhtml">
     {% set am = answer_mode or {'mode': 'rag', 'choices': [], 'picked': [], 'label': ''} %}
     <input type="hidden" name="web" id="webField" value="{{ 'model' if am.mode == 'model' and not is_student else '' }}">
     <textarea name="question" id="chatInput" rows="1" placeholder="{{ '학사 관련 질문을 입력하세요' if is_student else '질문이나 수정할 내용을 입력하세요' }}"
@@ -590,9 +590,25 @@
   /* ---- 첨부 — 파일을 채팅 영역에 끌어다 놓는다 ---- */
   var fileInput = document.getElementById("chatFile");
   var chips = document.getElementById("dockChips");
-  if (fileInput) fileInput.addEventListener("change", renderChips);
-  // 파일을 붙이면 RAG 로 — 첨부는 RAG 답에서만 읽는다(계정에 기억한 방식은 바꾸지 않는다)
-  if (fileInput) fileInput.addEventListener("change", function () { if (fileInput.files.length) setMode("rag", false); });
+  // 여러 파일 — 고르기 창에서 여럿, 끌어다 놓기로 여럿(앞서 붙인 것에 더한다). 「일반」 이어도 첨부를 읽는다(서버가 이 대화 첨부로 문서 작업, 12-03)
+  var keptFiles = [];
+  function setFiles(list) {
+    try {
+      var dt = new DataTransfer();
+      list.forEach(function (f) { dt.items.add(f); });
+      fileInput.files = dt.files;
+    } catch (err) { /* DataTransfer 를 못 쓰는 브라우저 — 고르기 창 선택 그대로 */ }
+    keptFiles = Array.prototype.slice.call(fileInput.files || []);
+    renderChips();
+  }
+  function addFiles(more) {
+    var have = keptFiles.map(function (f) { return f.name + ":" + f.size; });
+    setFiles(keptFiles.concat(Array.prototype.filter.call(more, function (f) { return have.indexOf(f.name + ":" + f.size) < 0; })));
+  }
+  if (fileInput) fileInput.addEventListener("change", function () {
+    var now = Array.prototype.slice.call(fileInput.files || []);
+    if (keptFiles.length && now.length) addFiles(now); else { keptFiles = now; renderChips(); }
+  });
 
   var dropZone = document.querySelector(".chat-main");
   if (dropZone && fileInput) {
@@ -613,12 +629,7 @@
     dropZone.addEventListener("drop", function (e) {
       if (!e.dataTransfer || !e.dataTransfer.files.length) return;
       e.preventDefault(); show(false);
-      try {
-        var dt = new DataTransfer();
-        dt.items.add(e.dataTransfer.files[0]);
-        fileInput.files = dt.files;
-      } catch (err) { return; }
-      renderChips();
+      addFiles(e.dataTransfer.files);                       // 놓은 파일 전부(첫 파일 하나만 붙던 것)
       if (input) input.focus();
     });
   }
@@ -666,31 +677,32 @@
     chips.innerHTML = "";
     if (chipThumbUrl) { URL.revokeObjectURL(chipThumbUrl); chipThumbUrl = null; }
     if (fileInput && fileInput.files.length) {
-      var f = document.createElement("span");
-      f.className = "dock-chip dock-chip-file";
-      var picked0 = fileInput.files[0];
-      // 사진이면 작은 미리보기, 아니면 클립 아이콘
-      if (/^image\//.test(picked0.type || "") && window.URL && URL.createObjectURL) {
-        chipThumbUrl = URL.createObjectURL(picked0);
-        var th = document.createElement("img");
-        th.className = "dock-chip-thumb"; th.alt = ""; th.src = chipThumbUrl;
-        f.appendChild(th);
-      } else {
-        f.innerHTML = '<iconify-icon icon="solar:paperclip-linear"></iconify-icon>';
-      }
-      f.title = picked0.name;
-      var fn = document.createElement("span");
-      fn.textContent = fileInput.files[0].name;
-      f.appendChild(fn);
-      var fx = document.createElement("button");
-      fx.type = "button"; fx.title = "첨부 빼기";
-      fx.innerHTML = '<iconify-icon icon="solar:close-circle-linear"></iconify-icon>';
-      fx.addEventListener("click", function () {
-        fileInput.value = "";
-        renderChips();
+      Array.prototype.forEach.call(fileInput.files, function (picked0, idx) {
+        var f = document.createElement("span");
+        f.className = "dock-chip dock-chip-file";
+        // 사진이면 작은 미리보기(첫 사진만 — 주소를 하나만 들고 있다), 아니면 클립 아이콘
+        if (!chipThumbUrl && /^image\//.test(picked0.type || "") && window.URL && URL.createObjectURL) {
+          chipThumbUrl = URL.createObjectURL(picked0);
+          var th = document.createElement("img");
+          th.className = "dock-chip-thumb"; th.alt = ""; th.src = chipThumbUrl;
+          f.appendChild(th);
+        } else {
+          f.innerHTML = '<iconify-icon icon="solar:paperclip-linear"></iconify-icon>';
+        }
+        f.title = picked0.name;
+        var fn = document.createElement("span");
+        fn.textContent = picked0.name.length > 28 ? picked0.name.slice(0, 28) + "…" : picked0.name;
+        f.appendChild(fn);
+        var fx = document.createElement("button");
+        fx.type = "button"; fx.title = "첨부 빼기";
+        fx.innerHTML = '<iconify-icon icon="solar:close-circle-linear"></iconify-icon>';
+        fx.addEventListener("click", function () {
+          setFiles(keptFiles.filter(function (_f, k) { return k !== idx; }));
+          if (!keptFiles.length) fileInput.value = "";
+        });
+        f.appendChild(fx);
+        chips.appendChild(f);
       });
-      f.appendChild(fx);
-      chips.appendChild(f);
     }
     DOCS.forEach(function (d) {
       if (!picked.has(d.id)) return;
