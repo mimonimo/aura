@@ -2362,6 +2362,15 @@ class HwpTools:
             # 이번 요청을 시작할 때 작업본에 있던 글 — 앞 요청에서 관문을 지나 들어간 값이다. 이번 요청에서 잘못 덮은 칸을 되돌리는 값이
             # 지금 작업본에도 이번 요청 근거에도 없어 막혔다(45차 B 짧게, 11-29: 앞 요청에서 찾아 넣은 목표치 250·120)
             ev.append(st[1])
+        try:
+            # 근거·작업본의 표에서 코드가 셈한 값(열 합계·같은 이름 행끼리 합·단위 붙인 칸 값) — 맞게 더한 합계가 어느 쓰기 경로에서든
+            # 「근거에 없는 수치」 로 막히지 않게(12-04 시나리오 F 33차). 틀린 손셈은 여기에도 없다
+            from zzaimy.app.table_sums import derive
+            got = derive([e for e in ev if isinstance(e, str)])
+            if got:
+                ev.append(got)
+        except Exception:
+            pass
         return ev
 
     def remember_start(self) -> None:

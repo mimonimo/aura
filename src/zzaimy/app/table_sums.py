@@ -1,0 +1,110 @@
+"""근거 글에 든 표(엑셀·문서 표를 옮긴 「| 칸 | 칸 |」 줄, 탭 줄)에서 코드가 셈한 값 — 수치 관문의 근거에 덧붙인다.
+
+12-04 시나리오 F 33차: 엑셀의 월별 실적(참여 인원 24·31·18·42·27·35)을 표로 옮기며 합계 행 177·프로그램별 합 77 을 넣자
+수치 관문이 「근거에 없는 수치」 로 막아, 합계 행·여러 절이 「확인 필요」 로 비었다. 앞서 표 칸 고치기 경로에만 넣은 셈 확인
+(_verified_totals)이 본문 쓰기·표 넣기·절 맡기기 경로에는 없었다. 관문 자체의 근거에 셈한 값을 넣어 어느 경로든 같게 한다.
+
+셈은 코드가 한다(열 합계, 같은 이름 행끼리 묶은 합, 칸 값에 머리의 단위를 붙인 꼴). 틀린 손셈(169)은 여전히 근거에 없다.
+"""
+from __future__ import annotations
+
+import re
+
+_NUM = re.compile(r"^\s*(-?[\d,]+(?:\.\d+)?)\s*([가-힣%]{0,2})\s*$")
+_TOTAL = re.compile(r"^\s*(?:합\s*계|총\s*계|소\s*계|계|합\s*산|누\s*계|total)\s*$", re.I)
+_UNIT = re.compile(r"[(（]\s*([가-힣%]{1,3})\s*[)）]\s*$")
+
+
+def _num(v: str) -> tuple[float, str] | None:
+    m = _NUM.match(v or "")
+    if not m or not re.search(r"\d", m.group(1)):
+        return None
+    try:
+        return float(m.group(1).replace(",", "")), m.group(2)
+    except ValueError:
+        return None
+
+
+def _fmt(v: float) -> list[str]:
+    if v != int(v):
+        return [f"{v:.2f}".rstrip("0").rstrip("."), f"{v:,.2f}".rstrip("0").rstrip(".")]
+    i = int(v)
+    return list(dict.fromkeys([f"{i:,}", str(i)]))
+
+
+def _tables(text: str) -> list[list[list[str]]]:
+    """「| a | b |」 줄 덩어리·탭으로 나뉜 줄 덩어리 → 표(행 목록). 구분 줄(---)은 뺀다."""
+    out, cur, kind = [], [], None
+    for ln in (text or "").splitlines():
+        s = ln.strip()
+        k = "pipe" if s.startswith("|") and s.count("|") >= 3 else ("tab" if s.count("\t") >= 2 else None)
+        if k and (kind in (None, k)):
+            kind = k
+            if k == "pipe":
+                cells = [c.strip() for c in s.strip("|").split("|")]
+                if all(re.fullmatch(r":?-{2,}:?", c) or not c for c in cells):
+                    continue
+            else:
+                cells = [c.strip() for c in s.split("\t")]
+            cur.append(cells)
+            continue
+        if len(cur) >= 3:
+            out.append(cur)
+        cur, kind = [], None
+        if k:
+            kind = k
+            cur.append([c.strip() for c in (s.strip("|").split("|") if k == "pipe" else s.split("\t"))])
+    if len(cur) >= 3:
+        out.append(cur)
+    return out
+
+
+def derive(texts: list[str], limit: int = 40) -> str:
+    """근거 글들의 표마다 셈한 값 줄 — 「[셈] 참여 인원(명) 합계 177명 · 진로 멘토링 참여 인원(명) 77명 …」. 표가 없으면 빈 글."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for t in texts:
+        for tb in _tables(t if isinstance(t, str) else ""):
+            if len(lines) >= limit:
+                break
+            head = tb[0]
+            body = [r for r in tb[1:] if r and not _TOTAL.match(r[0] or "")]
+            if len(body) < 2:
+                continue
+            nc = max(len(r) for r in tb)
+            key = "|".join(head) + str(len(body))
+            if key in seen:
+                continue
+            seen.add(key)
+            num_cols = [j for j in range(nc) if sum(1 for r in body if j < len(r) and _num(r[j])) >= max(2, len(body) // 2)
+                        # 날짜·차례 열(3월·연번·연도)은 더하지 않는다
+                        and not re.search(r"^(?:월|일|일자|날짜|연도|년도|학년|연번|번호|순번|no\.?|차시|회차)$", (head[j] if j < len(head) else "").strip(), re.I)
+                        and not any(_num(r[j]) and _num(r[j])[1] in ("월", "일", "년", "차") for r in body if j < len(r))]
+            txt_cols = [j for j in range(nc) if j not in num_cols]
+            parts: list[str] = []
+            for j in num_cols:
+                h = head[j] if j < len(head) else f"{j + 1}열"
+                unit = (_UNIT.search(h) or [None, ""])[1] if _UNIT.search(h) else ""
+                vals = [_num(r[j]) for r in body if j < len(r)]
+                vals = [v for v in vals if v]
+                if not vals:
+                    continue
+                unit = unit or next((u for _, u in vals if u), "")
+                tot = sum(v for v, _ in vals)
+                parts.append(f"{h} 합계 " + " ".join(f"{x}{unit}" for x in _fmt(tot)))
+                # 칸 값에 머리 단위를 붙인 꼴 — 「운영 횟수(회)」 열의 3 이 본문에서 「3회」 로 쓰여 막혔다
+                if unit:
+                    parts.append(f"{h} 값 " + " ".join(dict.fromkeys(f"{_fmt(v)[0]}{unit}" for v, _ in vals)))
+                for g in txt_cols:
+                    groups: dict[str, float] = {}
+                    count: dict[str, int] = {}
+                    for r in body:
+                        if j < len(r) and g < len(r) and r[g].strip() and _num(r[j]):
+                            groups[r[g].strip()] = groups.get(r[g].strip(), 0) + _num(r[j])[0]
+                            count[r[g].strip()] = count.get(r[g].strip(), 0) + 1
+                    if 2 <= len(groups) < len(body) and any(c >= 2 for c in count.values()):
+                        parts.append(" · ".join(f"{name} {h} " + " ".join(f"{x}{unit}" for x in _fmt(v))
+                                                for name, v in groups.items() if count[name] >= 2))
+            if parts:
+                lines.append("[셈] " + " · ".join(parts))
+    return "\n".join(lines[:limit])
