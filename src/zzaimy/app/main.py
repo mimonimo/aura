@@ -3743,6 +3743,19 @@ def create_app(
                 return "물었다(선택)."
             if not items:
                 return "items 가 비었다."
+            if (hw is not None and hw.fid() and not terms_checked and int(getattr(hw, "writes", 0) or 0) > 0
+                    and re.search(r"자료|메모|첨부|내용으로|바탕으로", q)):
+                # 묻기로 끝나도 — 자료에 있는 내용(팀 이름 등)은 묻기 전에 넣는다(12-03 25차 E: 「코드온」 을 빼고 양식 칸만 묻고 끝남)
+                terms_checked.append(1)
+                try:
+                    from zzaimy.app.attach_terms import attachment_terms_missing as _atm_a, attachment_lines as _atl_a
+                    miss_a = _atm_a(db, session_id, Path(_webhwp.get(db, hw.fid())["path"]).read_bytes())
+                except Exception:
+                    miss_a = []
+                if miss_a:
+                    raise doc_agent.Retry("묻기 전에: 이 대화 자료에 있는 다음 내용이 작업본에 아직 없다 — " + ", ".join(f"「{x}」" for x in miss_a[:8])
+                                          + ". 자료의 그 줄(아래)을 보고 맞는 칸·본문에 먼저 넣은 뒤, 자료에 없는 값만 묻는다.",
+                                          data="자료의 그 줄:\n" + "\n".join(_atl_a(db, session_id, miss_a[:8])[:10]))
             sess_ = db.get_chat_session(session_id)
             # 이미 받은 값은 다시 묻지 않는다 — 담당자가 앞서 알려 준 값을 또 물어 같은 답을 두 번 하게 했다(11-10)
             known_ = _asks.told(db, sess_)
@@ -3772,6 +3785,14 @@ def create_app(
                 run_cards.append((int(mid_), card_))
             return "물었다."
 
+        start_tables: dict = {}
+        try:                                                  # 요청 시작 때 작업본의 표 글들 — 이번에 손댄 표를 가린다
+            if hw is not None and hw.fid():
+                from zzaimy.app import webhwp_edit_ops as _eo_st
+                start_tables.update(fid=hw.fid(), t=_eo_st.table_texts(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes()))
+        except Exception:
+            pass
+
         def _tidy_written() -> None:
             """다 채운 절의 빨간 「본문 입력」 안내 글·작성방법 상자를 뗀다(필드는 남김) — 끝맺을 때와, 걸음 한도로 끝맺지 못하고 멈춘 때도.
             12-03 20차 D: 32걸음을 다 써 finish 없이 멈추자 다 쓴 절 6곳의 작성방법 상자가 그대로 남았다."""
@@ -3788,7 +3809,8 @@ def create_app(
                         d2, _ = _ww_q.tidy_filled(d2, only2_)        # 쓴 절 안의 빨간 서식 안내 문단·다 찬 표의 빈 칸 안내
                         d3, g_ = _ww_q.drop_guides(d2, sorted(only_))
                         box_q["guides"] = g_
-                        d3, _gone = _eo_q.drop_blank_rows(d3)             # 채우고 남은 예비 행(작은 문서만)
+                        # 채우고 남은 예비 행 — 이번 요청에서 손댄 표만(시작 때 작업본이 없었으면 새로 만든 작업본이라 모든 표)
+                        d3, _gone = _eo_q.drop_blank_rows(d3, keep_texts=(start_tables["t"] if start_tables.get("fid") == hw.fid() else set()))
                         return d3, "다 쓴 절의 안내 글을 지웠다"
                     _eo_q.apply(db, Path(db_path).parent, hw.fid(), _tidy_q)
                     if box_q.get("guides"):

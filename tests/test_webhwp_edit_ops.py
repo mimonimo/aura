@@ -495,3 +495,13 @@ def test_set_cells_reports_value_dropped_by_merged_cell():
     d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [1, 1, 1, 2]})
     d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 1], "values": [["학번", "2400123"]]})
     assert "넣지 않은 값 「2400123」" in msg and "start: [1, 3]" in msg
+
+
+def test_drop_blank_rows_only_touches_changed_tables_when_start_given():
+    # 큰 양식(표 16개)이라 건너뛰던 것 — 요청 시작 때 표 글을 주면 손댄 표만 정리하고 그대로인 견본 표는 남긴다(12-03 25차 E)
+    d, _ = eo.table_insert(_doc(), {"values": [["견본", "값"], ["", ""], ["가", "1"]], "at": {"after_text": "변경 사유"}})
+    start = eo.table_texts(d)
+    d2, _ = eo.table_insert(d, {"values": [["일자", "내용"], ["8.4.", "기초"], ["", ""]], "at": {"after_text": "변경 사유"}})
+    d3, n = eo.drop_blank_rows(d2, max_tables=0, keep_texts=start)
+    heads = {x["head"].split(" | ")[0]: x["rows"] for x in eo.list_tables(eo._Doc(d3))}
+    assert n == 1 and heads.get("일자") == 2 and heads.get("견본") == 3

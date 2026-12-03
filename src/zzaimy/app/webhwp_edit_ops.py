@@ -2730,18 +2730,22 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"{what}({near[:20] or '설명 없음'}) — 남은 그림 {left}장."
 
 
-def drop_blank_rows(data: bytes, max_tables: int = 12) -> tuple[bytes, int]:
+def drop_blank_rows(data: bytes, max_tables: int = 12, keep_texts: set | None = None) -> tuple[bytes, int]:
     """다 빈 행 정리 — 값이 든 행이 있는 표에서 머리줄을 빼고 칸이 모두 빈 행(글·그림 없음)을 지운다. 작은 문서(표 max_tables 개 이하)만 —
     큰 양식은 아직 안 쓴 절의 견본 표가 많아 건드리지 않는다. 공통 양식 표의 예비 행이 채우고 남아 「다 빈 행」 으로 끝났다(12-03 22차 D, 표 8개). (새 바이트, 지운 행 수)."""
     doc = _Doc(data)
     tabs = list_tables(doc)
-    if not tabs or len(tabs) > max_tables:
+    # keep_texts(요청 시작 때 표 글들)를 주면 그때와 글이 같은 표(이번에 손대지 않은 견본 표)는 문서 크기와 상관없이 건드리지 않는다 —
+    # 큰 양식(표 16개)이라 건너뛰어 이번에 채운 표의 예비 행 9개가 남았다(12-03 25차 E)
+    if not tabs or (keep_texts is None and len(tabs) > max_tables):
         return data, 0
     gone = 0
     for t in reversed(tabs):                                 # 뒤 표부터 — 앞 표 자리가 밀리지 않게
         xml = _table_xml(doc, t)
         if "<hp:pic" in xml or "【작성방법】" in _text(xml):
             continue
+        if keep_texts is not None and _text(xml) in keep_texts:
+            continue                                         # 요청 시작 때와 같은 표 — 이번에 손대지 않았다
         tb = _Table(xml)
         if tb.nr < 3:
             continue
@@ -5107,3 +5111,12 @@ def doc_tools(hw, Tool) -> list:
     """main.py 의 문서 에이전트 도구 목록에 붙일 Tool 들 — Tool 은 doc_agent.Tool."""
     et = EditTools(hw)
     return [Tool(t["name"], t["desc"], (lambda n: lambda a: et.run(n, a))(t["name"]), writes=t["writes"]) for t in TOOLS]
+
+
+def table_texts(data: bytes) -> set:
+    """문서의 표마다 글 — 요청 시작 때 것과 견줘 이번에 손댄 표를 가린다(drop_blank_rows keep_texts)."""
+    try:
+        doc = _Doc(data)
+        return {_text(_table_xml(doc, t)) for t in list_tables(doc)}
+    except Exception:
+        return set()
