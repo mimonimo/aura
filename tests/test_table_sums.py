@@ -42,3 +42,12 @@ def test_derive_shares_only_when_table_has_share_column():
     assert "진로 멘토링 44.4%" in d and "AI 활용 워크숍 32.2%" in d
     plain = t.replace(" 비중(%) |", " 비고 |")
     assert "44.4%" not in derive([plain])
+
+
+def test_derive_reads_rows_without_leading_pipe():
+    """엑셀 읽기 결과처럼 맨 앞 「|」 가 없는 줄도 표로 셈한다(12-04 F 38차: 「2회·3회」 가 막혔다)."""
+    from zzaimy.app.table_sums import derive
+    t = ("월 | 프로그램 | 참여 인원(명) | 운영 횟수(회) | 집행액(원)\n3월 | 코딩 기초 특강 | 24 | 2 | 480000\n"
+         "4월 | AI 활용 워크숍 | 31 | 1 | 650000\n6월 | 진로 멘토링 | 42 | 3 | 900000")
+    d = derive([t])
+    assert "3회" in d and "운영 횟수(회) 합계 6회" in d

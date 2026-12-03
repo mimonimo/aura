@@ -703,7 +703,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             # (hwp_text_style scope all 한 번이면 되는 일). 도구로 정말 못 하는 일이면 다시 마칠 때 그대로 나간다
             handoff_checked = True
             note = ("끝맺음이 문서 손질을 담당자에게 직접 하라고 넘긴다 — 쓰기 도구로 할 수 있는 일이면 지금 한다"
-                    + ("(글자·문단 모양을 본문 전체에: hwp_text_style scope: \"all\" 한 번)" if "hwp_text_style" in reg else "")
+                    + ("(글자·문단 모양을 본문 전체에: hwp_text_style scope: \"all\" 한 번)" if "hwp_text_style" in reg
+                       and re.search(r"들여|내어|모양|글꼴|글자 크기|정렬|줄 간격|여백|서식", str(args.get("message") or "")) else "")
                     + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
         elif (name == "finish" and review is not None and changed and fix_checked < 2
               and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review))
@@ -913,7 +914,7 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
     return list(dict.fromkeys(out))[:4]
 
 
-_HANDOFF = re.compile(r"(?:직접|손으로|수동으로)\s*(?:\S+\s*){0,2}?(?:적용|수정|입력|변경|편집|바꿔|고쳐|넣어|맞춰|설정)(?:해|하여|하시|하셔|해야|하셔야)")
+_HANDOFF = re.compile(r"(?:직접|손으로|수동으로)\s*(?:\S+\s*){0,2}?(?:적용|편집|설정|맞춰)(?:해|하여|하시|하셔|해야|하셔야)")
 
 
 def _hands_off(message: str) -> bool:

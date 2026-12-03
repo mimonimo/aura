@@ -222,3 +222,15 @@ def test_tables_pipe_text_lets_derive_see_work_doc_tables():
     pipe = eo.tables_pipe_text(data)
     assert "| 진로 멘토링 | 80 |" in pipe
     assert "진로 멘토링 44.4%" in derive([pipe])
+
+
+def test_free_form_note_on_bullet_body_in_free_form_template():
+    """양식이 「자유롭게 작성」 인데 칸에 개조식 줄을 넣으면 서술형으로 다시 쓰라고 알린다(12-04 G 37·38차)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    st = ["사진을첨부하여자유롭게작성하여주세요.한페이지이상작성부탁드립니다."]
+    body = ("1. 활동 개요\n가. 봉사 동아리 별빛나눔은 2026년 2학기 동안 해바라기 요양원에서 봉사활동을 진행함.\n나. 참여 학생은 총 28명임.\n\n"
+            "2. 활동 내용\n가. 스마트폰 교실: 기본 조작·영상통화 실습 중심 교육\n나. 말벗 활동: 어르신과 1:1 대화\n다. 생신 잔치 준비")
+    assert "[문체]" in eo.free_form_note({"values": [[body]]}, st)
+    prose = "별빛나눔은 2학기 동안 해바라기 요양원에서 봉사했다. " * 6
+    assert eo.free_form_note({"values": [[prose]]}, st) == ""
+    assert eo.free_form_note({"values": [[body]]}, ["1. 개요 작성방법"]) == ""

@@ -37,7 +37,10 @@ def _tables(text: str) -> list[list[list[str]]]:
     out, cur, kind = [], [], None
     for ln in (text or "").splitlines():
         s = ln.strip()
-        k = "pipe" if s.startswith("|") and s.count("|") >= 3 else ("tab" if s.count("\t") >= 2 else None)
+        # 맨 앞 「|」 없이 「3월 | 코딩 기초 특강 | 24 | 2 | 480000」 꼴(엑셀 읽기 결과)도 표 줄이다 — 12-04 F 38차: 이 꼴을 못 알아봐
+        # 「운영 횟수(회)」 열의 2·3 이 「2회·3회」 로 막혔다
+        k = ("pipe" if (s.startswith("|") and s.count("|") >= 3) or s.count(" | ") >= 2
+             else ("tab" if s.count("\t") >= 2 else None))
         if k and (kind in (None, k)):
             kind = k
             if k == "pipe":

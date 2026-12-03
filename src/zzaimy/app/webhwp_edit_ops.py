@@ -2265,6 +2265,26 @@ def tables_pipe_text(data: bytes, limit: int = 60) -> str:
         return ""
 
 
+_FREE_FORM = re.compile(r"자유\s*롭게\s*(?:작성|기술|서술|써)|자유\s*(?:서술|형식|기술)")
+_NUMBERED = re.compile(r"^\s*(?:\d+[.)]|[가-하][.)]|\(\d+\)|[□○●▪◦-])\s")
+
+
+def free_form_note(a: dict, start_texts) -> str:
+    """양식 안내가 「자유롭게 작성」 인 작업본에서 칸 하나에 개조식 번호 줄 넷 이상을 넣었으면 한 줄(아니면 빈 글).
+    12-04 G 37·38차: 본문 칸이 「사진을 첨부하여 자유롭게 작성하여 주세요」 인 양식에 hwp_write 가 없어(절 필드 없음) set_cells 로 쓰면서
+    「1. 활동 개요 / 가. … / 나. …」 개조식으로 채웠다 — 쓰기 도구의 서술형 지침(자유 서술 칸)이 칸 채우기 길에는 닿지 않았다."""
+    if not any(_FREE_FORM.search(str(x)) for x in start_texts or []):
+        return ""
+    vals = a.get("values") if isinstance(a.get("values"), list) else []
+    cells = [str(c) for r in vals for c in (r if isinstance(r, list) else [r]) if isinstance(c, str)]
+    for c in cells:
+        lines = [x for x in c.splitlines() if x.strip()]
+        if len(c) >= 120 and sum(1 for x in lines if _NUMBERED.match(x)) > 3:
+            return (" [문체] 이 양식은 본문을 「자유롭게 작성」 하라고 한다 — 개조식 번호 줄(1.·가.·-) 대신 「~했다」 로 끝나는 서술형 문단"
+                    "(한 문단에 한 이야기, 소제목이 필요하면 짧은 제목 줄만)으로 같은 칸을 다시 쓴다. 담당자가 개조식을 바랐으면 그대로 둔다.")
+    return ""
+
+
 def twin_note(doc, t, evidence: str = "") -> str:
     """계획·목표 열에 집행·실적 열과 같은 수가 여러 행 — 한 값을 두 열에 넣은 꼴이면 한 줄(아니면 빈 글).
     evidence 를 주면 그 글에 계획·목표 낱말이 있을 때(자료에 계획 값이 따로 있을 수 있다) 짚지 않는다.
@@ -5083,6 +5103,8 @@ class EditTools:
         if fresh_clear and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += (f" [확인] 비운 곳 가운데 {len(fresh_clear)}곳({', '.join(fresh_clear[:6])})은 원래 문서에 없던, 이 작업본에 새로 쓴 글이었다 — "
                     "담당자가 비우라고 한 글이 아니면 hwp_undo 로 되돌린다.")
+        if name == "hwp_table_edit" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
+            out += free_form_note(a, (webhwp.meta(db, fid) or {}).get("start_texts") or [])
         if name in ("hwp_table_edit", "hwp_table_clone", "hwp_table_insert") and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             # 표를 쓰거나 고친 자리에서 바로 그 표가 보기 좋은지 검사해 붙인다 — 에이전트가 이어서 고친다(11-16 사용자)
             try:
