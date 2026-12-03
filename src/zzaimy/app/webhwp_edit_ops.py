@@ -2570,7 +2570,11 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
     what = [x for x in (f"글꼴 {face}" if face else "", f"{pt:g}pt" if pt else "", "굵게" if bold else ("굵게 끔" if bold is False else ""),
                         f"줄 간격 {line}%" if line else "", f"정렬 {a.get('align')}" if al else "",
                         f"왼쪽 여백 {a.get('left_mm')}mm" if left is not None else "", f"첫 줄 {a.get('indent_mm')}mm" if indent is not None else "") if x]
-    return doc.pack(), f"문단 {changed}개에 {', '.join(what)} 을 입혔다."
+    tip = ""
+    if isinstance(a.get("scope"), dict) and a["scope"].get("text") and changed <= 2 and (indent is not None or line or left is not None):
+        # 12-04 G 37차: 「문단은 들여쓰기 해서」 를 문단 글 범위로 하나씩 부르다 넷에서 멈추고 「나머지는 기안기에서 직접」 으로 넘겼다
+        tip = " (본문 문단 모두에 입히려면 문단마다 부르지 않고 scope: \"all\" 한 번 — 표 칸 하나가 본문인 양식도 그 칸 문단까지 닿는다.)"
+    return doc.pack(), f"문단 {changed}개에 {', '.join(what)} 을 입혔다." + tip
 
 
 @_guarded

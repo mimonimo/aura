@@ -508,6 +508,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
     fix_checked = 0
+    handoff_checked = False                              # 끝맺음이 문서 손질을 담당자에게 넘길 때 한 번 돌려보냄(12-04 G 37차)
     after_write_told = False                             # 고친 뒤 답하기 도구로 끝맺으려 할 때 한 번 알림
     reviewed = False                                     # 마치기 전 다시 읽기는 요청마다 한 번(review)
     empty_asked = set()                                # 빈 끝맺음·빈 답을 되물은 도구 — 도구마다 한 번(11-10 gpt-oss: 끝냈는데 남길 글이 비었다)
@@ -696,6 +697,14 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("끝맺음 글이 문서를 쓰거나 고쳤다고 말하지만, 이번 요청에서 실제로 바뀐 것이 없다(쓰기 도구를 부르지 않았거나 결과가 모두 거절·실패). "
                     "앞 대화의 답을 되풀이하지 않는다 — 지금 작업본에 요청한 내용이 아직 없으면 쓰기 도구(hwp_revise·hwp_write 등)로 지금 하고, "
                     "이미 있거나 할 수 없으면 그 사실(무엇을 왜 못 했는지)대로 finish 한다.")
+        elif (name == "finish" and not handoff_checked and any(t.writes for t in tools)
+              and _hands_off(str(args.get("message") or ""))):
+            # 한 번 — 12-04 G 37차: 들여쓰기를 문단 넷에만 입히고 「문단 전체에 일괄 적용하려면 기안기에서 직접 적용해 주십시오」 로 마쳤다
+            # (hwp_text_style scope all 한 번이면 되는 일). 도구로 정말 못 하는 일이면 다시 마칠 때 그대로 나간다
+            handoff_checked = True
+            note = ("끝맺음이 문서 손질을 담당자에게 직접 하라고 넘긴다 — 쓰기 도구로 할 수 있는 일이면 지금 한다"
+                    + ("(글자·문단 모양을 본문 전체에: hwp_text_style scope: \"all\" 한 번)" if "hwp_text_style" in reg else "")
+                    + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
         elif (name == "finish" and review is not None and changed and fix_checked < 2
               and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review))
                              or unbacked_figures(str(args.get("message") or ""), _review_text(review))))):
@@ -902,6 +911,14 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
                 out.append(seg.strip()[:40])
                 break
     return list(dict.fromkeys(out))[:4]
+
+
+_HANDOFF = re.compile(r"(?:직접|손으로|수동으로)\s*(?:\S+\s*){0,2}?(?:적용|수정|입력|변경|편집|바꿔|고쳐|넣어|맞춰|설정)(?:해|하여|하시|하셔|해야|하셔야)")
+
+
+def _hands_off(message: str) -> bool:
+    """끝맺음 글이 문서 손질을 담당자에게 직접 하라고 넘기는가(「기안기에서 직접 적용해 주십시오」)."""
+    return bool(_HANDOFF.search(message or ""))
 
 
 def _claims_change(message: str) -> bool:

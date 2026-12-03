@@ -261,3 +261,20 @@ def test_short_second_finish_after_review_keeps_first_message():
     replies = [_step("hwp_write", field="본문", text="글"), _step("finish", message=full), _step("finish", message="완성되어 있습니다.")]
     ep = doc_agent.run(_client(replies), "보고서 써 줘", lambda: "상태", tools, review=lambda: "작업본을 다시 읽는다 — 문제 후보 없음")
     assert ep.finished and ep.final_message == full
+
+
+def test_finish_handing_edit_back_to_user_is_returned_once():
+    """끝맺음이 도구로 할 수 있는 손질을 담당자에게 「직접 적용해 주십시오」 로 넘기면 한 번 돌려보낸다(12-04 G 37차)."""
+    styled = []
+    tools = [doc_agent.Tool("hwp_text_style", "모양", lambda a: styled.append(a.get("scope")) or "문단 19개에 첫 줄 5mm 을 입혔다.", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    hand = "일부 문단에 들여쓰기를 했습니다. 문단 전체에 일괄 적용하려면 기안기에서 직접 적용해 주십시오."
+    replies = [_step("hwp_text_style", scope={"text": "1. 개요"}, indent_mm=5), _step("finish", message=hand),
+               _step("hwp_text_style", scope="all", indent_mm=5), _step("finish", message="본문 문단 모두 들여 썼습니다")]
+    ep = doc_agent.run(_client(replies), "문단은 들여쓰기 해서", lambda: "상태", tools)
+    assert "담당자에게 직접 하라고 넘긴다" in ep.steps[1]["observation"] and 'scope: "all"' in ep.steps[1]["observation"]
+    assert styled[-1] == "all" and ep.final_message == "본문 문단 모두 들여 썼습니다"
+    # 한 번만 — 도구로 못 하는 일이면 다시 마칠 때 그대로 나간다
+    ep = doc_agent.run(_client([_step("hwp_text_style", scope="all", indent_mm=5), _step("finish", message=hand), _step("finish", message=hand)]),
+                       "들여쓰기", lambda: "상태", tools)
+    assert ep.final_message == hand
