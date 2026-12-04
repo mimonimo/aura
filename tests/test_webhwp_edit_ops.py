@@ -621,3 +621,18 @@ def test_replace_refuses_multi_paragraph_text():
     # 본문 810자를 찾아 바꾸기로 넣어 한 문단으로 뭉쳤다(12-04 A 41차) — 여러 문단 글은 문단 도구로
     with pytest.raises(eo.EditError, match="여러 문단"):
         eo.replace_text(_doc(), {"find": "변경 사유", "replace": "첫 문단\n둘째 문단\n셋째 문단"})
+
+
+def test_kept_form_values_flags_unchanged_document_title():
+    # 머리 표 값은 고쳤으나 문서 맨 앞 제목(표 첫 칸)이 양식 예시 행사명으로 남았다(12-04 G 46차) — 문서 제목도 보인다
+    d, _ = eo.table_insert(_doc(), {"values": [["프로그램명", "AID"], ["본문", "자유롭게 작성"]], "at": {"after_text": "변경 사유"}})
+    first = next(u for u in eo._units(eo._Doc(d)) if u["text"].strip())
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("프로그램명")][0]
+    body = [["봉사활동을 했다. " * 40]]
+    st_short = eo.unit_texts(d)
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": body, "overwrite": True})
+    assert not any("(문서 제목)" in x for x in eo.kept_form_values(d2, st_short))   # 첫 글이 짧은 라벨(「사업명」)이면 제목이 아니다
+    d, _ = eo.replace_text(d, {"find": first["text"], "replace": "2026학년도 AID 전환 바이브톤 경진대회 보고서"})
+    st = eo.unit_texts(d)
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": body, "overwrite": True})
+    assert any("(문서 제목)" in x and "AID 전환" in x for x in eo.kept_form_values(d2, st))

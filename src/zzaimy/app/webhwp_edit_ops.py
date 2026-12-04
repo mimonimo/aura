@@ -4534,9 +4534,14 @@ def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
         return []
     by = {u["id"]: u for u in us if u["cell"]}
     out = []
+    # 문서 맨 앞 글(제목)도 양식 그대로면 알린다 — 12-04 G 46차: 머리 표 값은 고쳤으나 표1 첫 칸 제목 「2026학년도 AID 전환 바이브톤
+    # 경진대회 프로그램 보고서」 가 남았다(1열이라 라벨 옆 값 칸 조건에서 빠짐)
+    first = next((u for u in us if u["text"].strip()), None)
+    if first and _ukey(first["text"]) in st and 6 <= len(first["text"]) <= 80:
+        out.append(f"{first['id']} 「{first['text'][:40]}」(문서 제목)")
     for u in us:
         m = re.fullmatch(r"표(\d+):(\d+),(\d+)", u["id"])
-        if not m or int(m.group(3)) == 1 or _ukey(u["text"]) not in st or len(u["text"]) > 60:
+        if not m or int(m.group(3)) == 1 or _ukey(u["text"]) not in st or len(u["text"]) > 60 or u is first:
             continue
         left = None
         for c in range(int(m.group(3)) - 1, 0, -1):            # 합친 칸이면 왼쪽으로 더 가서 라벨을 찾는다
