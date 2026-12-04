@@ -14,7 +14,86 @@ from zzaimy.app import webhwp_write as ww
 
 _PH = re.compile(r"확인\s*필요|○○|\(\s*\)|XX|본문\s*입력")
 _HAN = re.compile(r"[一-鿿]+")
-_TBL = re.compile(r"<hp:tbl\b.*?</hp:tbl>", re.S)
+class _Match:
+    def __init__(self, text: str, start: int, end: int):
+        self._t, self._s, self._e = text, start, end
+
+    def group(self, _i: int = 0) -> str:
+        return self._t
+
+    def start(self) -> int:
+        return self._s
+
+    def end(self) -> int:
+        return self._e
+
+
+class _Tables:
+    """표 꺼내기 — 짝을 맞춰 표 안 표도 따로 꺼낸다(표 시작 순서 = 작업본 표 번호). 12-05 E 49차: 정규식 <hp:tbl.*?</hp:tbl> 이
+    바깥 표를 안쪽 표 끝에서 잘라, LINC 캡스톤 양식처럼 표 안에 든 기본 정보 표(목적·운영기간·담당교수)가 다시 읽기에서 통째로 빠졌다.
+    바깥 표 글에서는 안쪽 표를 뺀다(두 번 세지 않게). finditer 의 start/end 는 맨 바깥 표 자리(안쪽 표는 빈 자리)."""
+    _OPEN = re.compile(r"<hp:tbl\b")
+    _CLOSE = "</hp:tbl>"
+
+    def _spans(self, xml: str) -> list[tuple[int, int, int]]:
+        """(시작, 끝, 깊이) — 시작 순서."""
+        out, stack, i = [], [], 0
+        while True:
+            mo = self._OPEN.search(xml, i)
+            mc = xml.find(self._CLOSE, i)
+            if mc < 0 and not mo:
+                break
+            if mo and (mc < 0 or mo.start() < mc):
+                stack.append((mo.start(), len(out)))
+                out.append([mo.start(), -1, len(stack) - 1])
+                i = mo.end()
+            else:
+                if stack:
+                    _s, k = stack.pop()
+                    out[k][1] = mc + len(self._CLOSE)
+                i = mc + len(self._CLOSE)
+        # 절 필드가 표 칸 안에 있으면 절 경계가 표 가운데를 지나 닫는 꼬리 없는 표가 남는다 — 절 끝까지를 그 표로 읽는다
+        # (12-05 E 49차: 「붙임」 칸의 절 필드로 머리의 기본 정보 표가 다시 읽기에서 빠졌다)
+        for o in out:
+            if o[1] < 0:
+                o[1] = len(xml)
+        return [(a, b, d) for a, b, d in out if b > a]
+
+    def _own(self, xml: str, spans: list, k: int) -> str:
+        a, b, d = spans[k]
+        parts, pos = [], a
+        for a2, b2, d2 in spans:
+            if d2 == d + 1 and a < a2 and b2 <= b:
+                parts.append(xml[pos:a2])
+                pos = b2
+        parts.append(xml[pos:b])
+        return "".join(parts)
+
+    def findall(self, xml: str) -> list[str]:
+        sp = self._spans(xml)
+        return [self._own(xml, sp, k) for k in range(len(sp))]
+
+    def finditer(self, xml: str):
+        sp = self._spans(xml)
+        last_end = 0
+        for k, (a, b, d) in enumerate(sp):
+            if d == 0:
+                last_end = b
+                yield _Match(self._own(xml, sp, k), a, b)
+            else:
+                yield _Match(self._own(xml, sp, k), last_end, last_end)
+
+    def sub(self, repl: str, xml: str) -> str:
+        sp = [(a, b) for a, b, d in self._spans(xml) if d == 0]
+        out, pos = [], 0
+        for a, b in sp:
+            out.append(xml[pos:a] + repl)
+            pos = b
+        out.append(xml[pos:])
+        return "".join(out)
+
+
+_TBL = _Tables()
 _TR = re.compile(r"<hp:tr\b.*?</hp:tr>", re.S)
 _TC = re.compile(r"<hp:tc\b.*?</hp:tc>", re.S)
 _T = re.compile(r"<hp:t\b[^>]*>((?:[^<]|<hp:(?:tab|lineBreak|fwSpace|nbSpace|hyphen)\b[^>]*/>)*)</hp:t>")   # 「가)⇥본문」 처럼 탭·줄바꿈이 낀 글도(11-18 — 8절 항목을 빈 문단으로 읽었다)
@@ -464,6 +543,51 @@ def table_total_issues(data: bytes, tno: int, recs: list[dict] | None = None, st
     return [x for x in total_mismatches(tables, recs, start) if f"표{tno}(" in x]
 
 
+_SRC_LABEL = re.compile(r"(?<![가-힣])([가-힣]{1,6})\s*[:：]\s*")
+
+
+def label_value_mismatches(tables: list, texts: list[tuple[str, str]] | None, limit: int = 4) -> list[str]:
+    """자료에 「라벨: 값」 으로 적힌 값이 작업본 표에서 뜻이 다른 라벨 옆에 들어간 칸 — 12-05 E 49차: 발표 자료의 「팀: 코드온」 이
+    캡스톤 양식 「목 적」 칸에 들어갔다. 두 라벨이 낱말 조각(두 글자)도 겹치지 않을 때만 후보로 — 지도교수·담당교수 같은 비슷한 말은 넘긴다.
+    판단은 27B 가 한다."""
+    if not texts:
+        return []
+    src: dict[str, set[str]] = {}
+    for _t, x in texts:
+        x = str(x or "")
+        ms = list(_SRC_LABEL.finditer(x))
+        for i, m in enumerate(ms):
+            end = ms[i + 1].start() if i + 1 < len(ms) else min(len(x), m.end() + 60)
+            v = re.split(r"[(\n·|,（]", x[m.end():end], maxsplit=1)[0].strip()
+            if 2 <= len(v) <= 24 and not re.fullmatch(r"[\d\s.~\-]+", v):
+                src.setdefault(re.sub(r"\s+", "", v), set()).add(m.group(1))
+    if not src:
+        return []
+
+    def near(a: str, b: str) -> bool:
+        a, b = re.sub(r"\s+", "", a), re.sub(r"\s+", "", b)
+        if not a or not b or a in b or b in a:
+            return True
+        return bool({a[i:i + 2] for i in range(len(a) - 1)} & {b[i:i + 2] for i in range(len(b) - 1)})
+
+    out: list[str] = []
+    for label, tno, rows in tables:
+        for r in rows:
+            for j in range(len(r) - 1):
+                lab, val = (r[j] or "").strip(), (r[j + 1] or "").strip()
+                if not lab or not val or len(lab) > 10 or re.search(r"\d", lab) or lab == val:
+                    continue
+                key = re.sub(r"\s+", "", val)
+                labs = src.get(key)
+                if not labs or any(near(lab, L) for L in labs):
+                    continue
+                out.append(f"「{label}」 표{tno} 「{lab}」 칸에 「{val[:20]}」 이 들어 있다 — 자료에서는 「{'·'.join(sorted(labs))}」 의 값이다. "
+                           f"라벨 뜻에 맞는 값으로 바꾸거나(자료에 없으면 「확인 필요」), 그 값은 맞는 칸에 넣는다.")
+                if len(out) >= limit:
+                    return out
+    return out
+
+
 def review(data: bytes, request: str = "", ledger=None, known: set[str] | None = None, texts: list[tuple[str, str]] | None = None,
            recs: list[dict] | None = None, start=None, past=None) -> str:
     """다시 읽기 자료 — 요청한 절(짚지 않았으면 전체)의 글 + 절별 모습 + 코드가 본 문제 후보. 27B 가 읽고 판단한다.
@@ -612,6 +736,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     if only:
         gone_ = [x for x in gone_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
     issues = issues + gone_
+    issues = label_value_mismatches(all_tables, texts) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)
