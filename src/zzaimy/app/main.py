@@ -324,7 +324,8 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
             out_ += ("\n\n양식에 처음부터 적혀 있던 값이 그대로인 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
                      + " — 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료에서 그 라벨에 꼭 맞는 값으로 바꾸고(학번 칸엔 학번, 기간 칸엔 날짜만 — "
                      "인원·장소처럼 다른 내용을 끼워 넣지 않는다), 자료에 없으면 「확인 필요」 로 둔다"
-                     "(hwp_table_edit set_cells — 행·열은 번호 그대로). 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
+                     "(hwp_table_edit set_cells — 행·열은 번호 그대로, 칸마다 따로 start: [행, 열]·values: [[값]]. 떨어진 칸을 한 줄 값으로 이어 넣으면 "
+                     "사이의 라벨 칸이 덮인다). 문서 제목이 다른 행사·사업 이름이면 이번 문서에 맞는 제목으로 바꾼다. 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
     except Exception:
         pass
     return out_
@@ -2728,7 +2729,7 @@ def create_app(
         return ("올린 문서 가운데 읽지 못한 것이 있다 — 본문이 없어 근거로 쓸 수 없다. 담당자에게 사유를 알리고 다시 올려 달라고 한다(지어내지 않는다):\n"
                 + "\n".join(lines[:6]))
 
-    def _doc_outline(doc: dict, limit: int = 1800) -> str:
+    def _doc_outline(doc: dict, limit: int = 1800, per: int = 300) -> str:
         """이미 글이 읽힌 문서의 앞부분(차례·첫 조각들) — 판독할 그림 쪽이 없을 때 다음 걸음 재료로 건넨다."""
         try:
             rows = db.list_doc_chunks(int(doc["id"]))
@@ -2739,7 +2740,7 @@ def create_app(
             t = re.sub(r"\s+", " ", str(r.get("content") or "")).strip()
             if not t:
                 continue
-            out.append(t[:300])
+            out.append(t[:per])
             n += len(out[-1])
             if n >= limit:
                 break
@@ -3640,7 +3641,17 @@ def create_app(
                 # 같은 판독을 되풀이하다 멈췄다(12-01 특성화 15차 표지·신청서). 고르는 후보가 이 프로젝트에 올린 문서뿐이다
                 did_ = int(doc["id"])
                 found_docs.setdefault(did_, {"title": storage.title_of(doc.get("filename") or ""), "chunks": [], "src": "project"})
-                text += f" 이어 읽기: read_found {{document: {did_}, from: 1}}"
+                # 짚은 문서는 앞부분(조각마다 300자·1800자)이 아니라 글 전체를 한도 안에서 준다 — 12-04 E 48차: 「결과 부분을 발표 자료에 있는
+                # 것만으로 늘려 줘」 에 잘린 앞부분만 보고 read_document 를 네 번 되풀이하다 형식 오류로 끝났다(read_found 안내를 따르지 않음)
+                full_ = _doc_outline(doc, limit=6000, per=6000)
+                if len(full_) > len(outline):
+                    outline = full_
+                    text = text.replace("아래가 그 문서 앞부분이다", "아래가 그 문서 글이다" + (" (앞 6000자)" if len(full_) >= 6000 else " (전부)"))
+                if len(full_) >= 6000:
+                    text += f" 이어 읽기: read_found {{document: {did_}, from: 1}}"
+                else:
+                    text += (" 글을 다 보였다 — 같은 문서를 다시 읽지 말고 이 글로 바로 고친다"
+                             f"(조각 단위로 다시 볼 때만 read_found {{document: {did_}, from: 1}}).")
             if not ok:
                 # 판독하지 못했다는 안내는 요청을 끝내는 답이 아니다 — 관찰로 돌려주고 다음 걸음(읽기·양식 열기·알리기)을 고르게 한다(11-10 대화 172)
                 raise doc_agent.Retry(text, outline)

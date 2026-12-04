@@ -647,3 +647,14 @@ def test_set_cells_refuses_non_number_in_id_label_cell():
     d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["확인 필요", "성명", "김철수"]], "overwrite": True})
     d3, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["2400123"]], "overwrite": True})
     assert "2400123" in eo.table_view(d3, {"table": t["no"]})
+
+
+def test_set_cells_refuses_covering_form_label_between_filled_value_cells():
+    # 학번 값(2열)·성명 값(4열)을 [1,2] 에서 이어 넣어 사이 「성명」 라벨이 「확인 필요」 가 됐다(12-04 G 48차)
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "2400000", "성명", "홍길동"], ["본문", "자유롭게", "", ""]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("학번")][0]
+    with pytest.raises(eo.EditError, match="칸마다 따로"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["확인 필요", "확인 필요"]]})
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 4], "values": [["확인 필요"]]})
+    v = eo.table_view(d2, {"table": t["no"]})
+    assert "성명" in v and "홍길동" not in v

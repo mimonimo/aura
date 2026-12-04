@@ -1757,6 +1757,11 @@ def _gap_note(tb: "_Table", r0: int, c0: int, values: list) -> str:
 _MARKER = re.compile(r"^(?:[\u2460-\u2473\u3251-\u325f]|\(?\d{1,2}[.)]|[가-하][.)]|\([가-하\d]{1,2}\)|[□○◦▪•■◇◆※-])$")
 
 
+_FORM_LABEL = re.compile(r"^\s*(?:성\s*명|이\s*름|학\s*번|사\s*번|소\s*속|학\s*과|전\s*공|학\s*년|직\s*위|직\s*급|직\s*책|연락처|전화(?:\s*번호)?|"
+                         r"휴대(?:폰|전화)|이메일|e-?mail|기\s*간|일\s*시|일\s*자|장\s*소|주\s*소|프로그램명|사업명|과제명|팀\s*명|담당자|"
+                         r"부\s*서|지도\s*교수|생년월일|서\s*명)\s*[:：]?\s*$", re.I)
+
+
 def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False) -> list:
     """서식 라벨 칸을 값으로 덮는가 — 덮으려는 값을 라벨 오른쪽 값 칸으로 옮긴다(옮긴 것 목록을 돌려준다).
     열을 한 칸 잘못 짚어 「계열 수」「본교/분교」 라벨을 값으로 덮고, 값 칸에는 단위 「개」 만 남던 것(10차 대학 현황 표).
@@ -1797,6 +1802,11 @@ def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False) -> list:
             continue
         if not overwrite and (not rt or _sample_text(rt)):
             bad.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」(오른쪽 {r + 1}행 {nc + 1}열이 빈 값 자리)")
+        elif not overwrite and _FORM_LABEL.match(old) and c > 0:
+            # 오른쪽 값 칸이 이미 채워진 행 가운데 라벨 — 12-04 G 48차: 학번(3열)·성명 값(5열)을 [3,3] 에서 [["확인 필요","확인 필요"]] 로
+            # 이어 넣어 사이 「성명」 라벨이 「확인 필요」 가 됐다(오른쪽 「홍길동」 이 차 있어 걸리지 않았다)
+            bad.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」(라벨 — 그 값 칸은 오른쪽 {r + 1}행 {nc + 1}열 「{rt[:12]}」. "
+                       f"떨어진 값 칸은 칸마다 따로 set_cells 한다)")
     if bad:
         raise EditError("넣지 않았다 — 서식 라벨 칸을 값으로 덮으려 했다: " + "; ".join(bad[:4])
                         + ". 값은 라벨 오른쪽 값 칸에 넣는다(start 열을 맞추거나, 합친 칸은 값 하나로). 라벨을 꼭 바꿔야 하면 overwrite: true.")
