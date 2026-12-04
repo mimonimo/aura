@@ -25,3 +25,10 @@ def test_admin_parentheses_are_still_checked():
     from zzaimy.verify.numbers import mask_unsupported
     _, bad = mask_unsupported("성과지표 KPI(85%) 를 달성하고 LINC(4.5) 사업에 참여한다.", ["관련 없는 근거"])
     assert "85" in bad                                    # 「KPI(85%)」 는 코드가 아니다
+
+
+def test_semester_is_an_order_unit_not_a_fact_value():
+    """「2026년 2학기」 는 차례 말이다 — 둘레 낱말이 달라도 막지 않는다(12-04 G 40·41차). 지어낸 인원은 그대로 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["봉사 동아리 별빛나눔 2026년 2학기 활동 기록 참여 학생: 28명"]
+    assert mask_unsupported("봉사동아리는 2026년 2학기에 요양원에서 봉사했다. 학생 30명이 참여했다.", ev, context=True)[1] == ["30"]

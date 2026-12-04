@@ -3479,6 +3479,12 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     if len(find) > 200:
         raise EditError("찾을 글은 200자까지다.")
     rep = str(a.get("replace") if a.get("replace") is not None else "")[:2000]
+    if len([x for x in rep.split("\n") if x.strip()]) >= 3:
+        # 여러 문단 글을 찾아 바꾸기로 넣으면 줄바꿈이 빠져 한 문단으로 뭉친다 — 12-04 A 41차: 본문 810자가 문단 하나로 들어가
+        # 쪽 넘김용으로 나뉘지도 않았다. 문단 단위로 쓰는 도구로 돌려보낸다
+        raise EditError("쓰지 않았다 — 여러 문단 글(줄 " + str(len([x for x in rep.split(chr(10)) if x.strip()])) + "개)은 찾아 바꾸기로 넣지 않는다"
+                        "(줄바꿈이 빠져 한 문단으로 뭉친다). 표 칸이면 hwp_table_edit set_cells {table, start: [행, 열], values: [[글]], overwrite: true} "
+                        "또는 set_paragraph, 절이면 hwp_write 로 쓴다(안내 문구는 그 칸을 통째로 새 글로 바꾸면 함께 사라진다).")
     key_ = re.sub(r"\s+", "", find)
     if key_ and rep.strip().startswith(find.strip()) and re.sub(r"\s+", "", rep) != key_ and len(key_) <= 12:
         # 머리 칸 글 뒤에 값을 덧붙임 — 「학번」→「학번 2400123」 으로 머리 칸을 고치고 옆 값 칸 2400000 은 그대로 둔 채

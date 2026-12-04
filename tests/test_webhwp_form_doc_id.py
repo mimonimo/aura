@@ -24,3 +24,9 @@ def test_reuploaded_attachment_maps_to_linked_doc_and_title_resolves():
     assert hw._form_doc_id("보고서양식_시험.hwpx") == "doc:53698"
     assert hw._form_doc_id("tpl:12") == "tpl:12"
     assert hw._form_doc_id("없는 양식") == "없는 양식"
+
+
+def test_missing_section_note_points_cell_address_to_set_cells():
+    note = wa.missing_section_note("표2:4,1", [])
+    assert "set_cells" in note and "start: [4, 1]" in note and "table: 2" in note
+    assert "절 필드: 1. 개요" in wa.missing_section_note("2. 없는 절", ["1. 개요"])

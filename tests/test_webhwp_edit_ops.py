@@ -615,3 +615,9 @@ def test_set_cells_refuses_scattered_cells_arg():
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
     with pytest.raises(eo.EditError, match="받지 않는다"):
         eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["2"]], "cells": [[3, 2, "2"]]})
+
+
+def test_replace_refuses_multi_paragraph_text():
+    # 본문 810자를 찾아 바꾸기로 넣어 한 문단으로 뭉쳤다(12-04 A 41차) — 여러 문단 글은 문단 도구로
+    with pytest.raises(eo.EditError, match="여러 문단"):
+        eo.replace_text(_doc(), {"find": "변경 사유", "replace": "첫 문단\n둘째 문단\n셋째 문단"})

@@ -615,6 +615,21 @@ def amount_lines(text: str) -> list[str]:
     return out[:6]
 
 
+def missing_section_note(field: str, names: list[str]) -> str:
+    """hwp_write 의 field 가 절 필드가 아닐 때 — 칸 번호(「표2:4,1」)로 짚었으면 그 칸에 바로 쓸 인자를 보인다.
+    12-04 G 41차: 절 필드가 없는 양식(본문이 큰 표 칸)에 hwp_write 「표2:4,1」 이 「그런 절 필드가 없다. 절 필드: 」(빈 목록)만 받고,
+    기안기 대기 명령(hwp_live)으로 넣어 파일에는 본문이 들어가지 않은 채 끝났다."""
+    m = re.search(r"표\s*(\d+)\s*[:：]\s*(\d+)\s*,\s*(\d+)", field or "")
+    if m:
+        t, r, c = m.groups()
+        return (f"쓰지 않았다 — 「{field}」 은 절 필드가 아니라 표 칸이다" + ("(이 작업본에는 절 필드가 없다 — 본문이 표 칸인 양식)" if not names else "")
+                + f". 그 칸에는 hwp_table_edit {{table: {t}, op: set_cells, start: [{r}, {c}], values: [[본문 글]], overwrite: true}} 로 바로 쓴다"
+                "(문단마다 줄을 바꾼다 — 마크다운 표는 칸 글에 들어가지 않으니 표는 hwp_table_insert {at: {table: " + t + ", where: \"after\"}} 로 따로). "
+                "기안기 대기 명령(hwp_live)은 편집기를 열 때까지 파일에 들어가지 않는다.")
+    return (f"그런 절 필드가 없다. 절 필드: {', '.join(names[:30])}" if names else
+            "이 작업본에는 절 필드가 없다 — hwp_tables 로 본문 칸을 찾아 hwp_table_edit set_cells 로 쓴다.")
+
+
 class HwpTools:
     def __init__(self, db, base: Path, session_id: int, owner: str, dept: str, project: dict | None, project_docs):
         self.db, self.base, self.sid, self.owner = db, Path(base), int(session_id), owner
@@ -2133,7 +2148,7 @@ class HwpTools:
             data, guides = ww.drop_guides(data, [k for k, v in ww.field_values(data).items() if str(v).strip()])
         except KeyError:
             names = [x["name"] for x in self._fields() if x["kind"] == "절"]
-            return f"그런 절 필드가 없다. 절 필드: {', '.join(names[:30])}"
+            return missing_section_note(field, names)
         webhwp.save(self.db, self.base, fid, data, user="AURA")
         self._keep_guides(fid, guides)
         # 절 필드와 이어 쓰기 필드의 글을 칸 글 표에 — 써 넣기(overlay)가 AURA 글을 옛 글로 되돌리지 않고, 다시 불러온 편집 화면의
