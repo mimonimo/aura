@@ -741,6 +741,13 @@ class HwpTools:
                 d for d in docs if k and (k in _title_key(d["name"]) or _title_key(d["name"]) in k)]
             pick = self._best_of(same, want) if same else None
         if pick is None:
+            cur_ = self.fid()
+            if cur_ and any(d["id"] == cur_ for d in docs):
+                # 지금 이어진 작업본이 있으면 그것부터 — 12-04 G 44차: 내용 제목(「봉사활동 결과보고서」)으로 찾다 못 찾자 새 작업본을 만들었다
+                now_ = next(d for d in docs if d["id"] == cur_)
+                return (f"그런 작업본이 없다 — 이 대화의 지금 작업본은 「{now_['name']}」(#{cur_})이다(파일 이름은 처음 만들 때 제목이라 "
+                        "본문 제목과 다를 수 있다). 고치기 요청이면 바꾸지 않고 이 문서를 hwp_tables·hwp_table_view 로 보고 고친다. 다른 작업본: "
+                        + (", ".join(f"「{d['name']}」(#{d['id']})" for d in docs if d["id"] != cur_) or "없음"))
             return "그런 작업본이 없다 — 고를 수 있는 것: " + ", ".join(f"「{d['name']}」(#{d['id']})" for d in docs)
         if pick["id"] == self.fid():
             return f"「{pick['name']}」 은(는) 이미 지금 작업본이다 — hwp_fields 로 필드를 보고 고친다."
@@ -1281,6 +1288,24 @@ class HwpTools:
             self._remember_forms(now)
         return out
 
+    def edit_request_gate(self) -> str | None:
+        """글이 든 작업본이 있는데 고치기 요청에 새 작업본을 만들려 하면 막는다(에이전트의 new 인자로도 넘지 않는다)."""
+        req = re.sub(r"\s+", " ", _nfc(self.request or ""))
+        cur = self.fid()
+        if not req.strip():
+            return None
+        if (cur and not self._empty_doc(cur) and not _NEW_DOC_ASK.search(req) and not _REF_ASK.search(req) and not _FRESH_ASK.search(req)
+                and not re.search(r"양식|서식|새\s*(작업본|문서|보고서|파일)|다시\s*(만들|작성|써)|처음부터", req)
+                and re.search(r"넣어|넣고|고쳐|바꿔|정리|늘려|줄여|추가|채워|지워|맞춰|붙여|달아|수정|다듬", req)
+                and not re.search(r"(보고서|계획서|회의록|공문|신청서|기안|안내문|문서)\S{0,3}\s*(도\s*)?(써|작성|만들)", req)):
+            # 글이 든 작업본이 있고 담당자가 새 문서·양식을 말하지 않았다 — 고치기 요청이다. 12-04 G 44차: 「날짜별 활동을 표로 정리해서 넣어 줘」 에
+            # 작업본을 내용 제목으로 찾다 못 찾자 양식에서 새 작업본을 만들어(new: true) 1단계 본문이 버려졌다. 에이전트의 new 인자로도 넘지 않는다
+            name_ = Path((webhwp.get(self.db, cur) or {}).get("name") or "").stem
+            return (f"새 작업본을 만들지 않았다 — 이 대화에는 이미 쓰고 있는 작업본 「{name_}」(#{cur})이 있고, 담당자는 새 문서를 말하지 않았다. "
+                    "이번 요청은 그 문서를 고치는 것이다 — hwp_tables·hwp_table_view 로 지금 문서를 보고 그 자리에서 고친다"
+                    "(절 필드가 없는 양식이면 표 칸을 hwp_table_edit·hwp_table_insert 로).")
+        return None
+
     def request_gate(self, form: str, wants_new: bool) -> str | None:
         """담당자 요구대로 시작하는지 — (c) 지금 작업본에 이어 쓰라 했으면 새 작업본을 만들지 않고, (b) 양식 없이 새로 설계하라 했으면 기존 양식으로
         시작하지 않고, (a) 올린 문서를 짚었으면 그 문서로만, (d) 짚은 문서를 못 찾으면 비슷한 후보를 보여 한 번 묻게 한다. 판단은 에이전트, 여기는 관문."""
@@ -1452,6 +1477,9 @@ class HwpTools:
                     state_ = ""
                 return (f"「{dup['name']}」 작업본이 이미 있다(#{dup['id']}).{state_} 그 문서를 고치는 요청이면 hwp_switch {{doc: \"{dup['name']}\"}} 로 바꾼 뒤 "
                         "hwp_fields·hwp_revise 로 고친다. 담당자가 새 문서(다른 판·짜임만 남긴 사본 등)를 바라면 hwp_start 에 new: true 를 준다(제목이 같아도 된다).")
+        g_edit = self.edit_request_gate()
+        if g_edit:
+            return g_edit
         carry_note = ""
         if a.get("carry") and cur:
             data, moved = self._carry(cur, data)
