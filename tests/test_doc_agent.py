@@ -289,5 +289,7 @@ def test_review_short_form_falls_back_to_last_full_text():
         calls["n"] += 1
         return ("다시 읽기 — 만족도 평균 4.7점 · 양식에 처음부터 적혀 있던 값이 그대로인 칸 1곳" if calls["n"] == 1
                 else "작업본이 앞서 다시 읽은 뒤로 바뀌지 않았다(2번째 다시 읽기) — 위에 보인 글로 판단한다.")
-    assert "4.7점" in doc_agent._review_text(review)
-    assert "처음부터 적혀" in doc_agent._review_text(review)
+    last: dict = {}
+    assert "4.7점" in doc_agent._review_text(review, last)
+    assert "처음부터 적혀" in doc_agent._review_text(review, last)
+    assert doc_agent._review_text(review, {}).startswith("작업본이 앞서")   # 다른 실행의 글은 쓰지 않는다

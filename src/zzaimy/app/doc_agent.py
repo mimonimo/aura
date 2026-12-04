@@ -397,24 +397,23 @@ def step_tokens(client=None) -> int:
     return max(700, min(cap, room))
 
 _REVIEW_SAME = "작업본이 앞서 다시 읽은 뒤로 바뀌지 않았다"
-_review_last: dict = {}
 
 
-def _review_text(review: Callable[[], str]) -> str:
+def _review_text(review: Callable[[], str], last: dict | None = None) -> str:
     """다시 읽기 자료 — 실패하면 빈 글(그대로 마친다). 작업본이 그대로라 짧은 글(「앞서 다시 읽은 뒤로 바뀌지 않았다」)이 오면
-    앞서 받은 전체 글을 쓴다 — 12-04 G 42차: 끝맺음 값 대조가 먼저 전체 글을 받아 쓰고 나면, 정작 보여 줄 다시 읽기와 두 번째 대조는
-    짧은 글만 받아 양식 값 칸 후보가 한 번도 보이지 않았고, 문서에 있는 「평균 4.7점」 을 「없다」 고 거짓으로 짚었다."""
+    이번 실행(run)에서 앞서 받은 전체 글(last["full"])을 쓴다 — 12-04 G 42차: 끝맺음 값 대조가 먼저 전체 글을 받아 쓰고 나면, 정작 보여 줄
+    다시 읽기와 두 번째 대조는 짧은 글만 받아 양식 값 칸 후보가 보이지 않았고, 문서에 있는 「평균 4.7점」 을 「없다」 고 거짓으로 짚었다.
+    last 는 run 마다 새로 만드는 dict 다 — 실행·대화 사이에 글이 섞이지 않게 전역에 두지 않는다."""
     try:
         t = str(review() or "")
     except Exception:
         return ""
-    key = id(review)
+    if last is None:
+        return t
     if t.startswith(_REVIEW_SAME):
-        return _review_last.get(key, t)
+        return last.get("full") or t
     if t:
-        if len(_review_last) > 64:
-            _review_last.clear()
-        _review_last[key] = t
+        last["full"] = t
     return t
 
 
@@ -522,6 +521,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
     fix_checked = 0
+    review_last: dict = {}                               # 이번 실행에서 받은 마지막 다시 읽기 전체 글(_review_text) — 실행마다 새로
     handoff_checked = False                              # 끝맺음이 문서 손질을 담당자에게 넘길 때 한 번 돌려보냄(12-04 G 37차)
     after_write_told = False                             # 고친 뒤 답하기 도구로 끝맺으려 할 때 한 번 알림
     reviewed = False                                     # 마치기 전 다시 읽기는 요청마다 한 번(review)
@@ -721,14 +721,14 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                        and re.search(r"들여|내어|모양|글꼴|글자 크기|정렬|줄 간격|여백|서식", str(args.get("message") or "")) else "")
                     + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
         elif (name == "finish" and review is not None and changed and fix_checked < 2
-              and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review))
-                             or unbacked_figures(str(args.get("message") or ""), _review_text(review))))):
+              and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review, review_last))
+                             or unbacked_figures(str(args.get("message") or ""), _review_text(review, review_last))))):
             # 두 번까지 — 12-04 D 35차: 한 번 알린 뒤에도 「강사비 2,400,000원 … 채웠다」 를 그대로 적어 마쳤다(그 칸은 「확인 필요」)
             fix_checked += 1
             note = ("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
                     "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
                     + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
-        elif name == "finish" and review is not None and changed and not reviewed and (_rv := _review_text(review)):
+        elif name == "finish" and review is not None and changed and not reviewed and (_rv := _review_text(review, review_last)):
             reviewed = True                                            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review)
             held_finish = (str(args.get("message") or ""), ep.writes)  # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다
             note = _rv
