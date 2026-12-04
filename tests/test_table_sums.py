@@ -51,3 +51,13 @@ def test_derive_reads_rows_without_leading_pipe():
          "4월 | AI 활용 워크숍 | 31 | 1 | 650000\n6월 | 진로 멘토링 | 42 | 3 | 900000")
     d = derive([t])
     assert "3회" in d and "운영 횟수(회) 합계 6회" in d
+
+
+def test_derive_keeps_edited_work_table_beside_same_shape_source():
+    """원본 표와 꼴이 같아도 값을 고친 작업본 표는 따로 셈한다(12-04 F 45차: 6월 42→45 뒤 프로그램별 합 80 이 막힘)."""
+    src = ("월 | 프로그램 | 참여 인원(명)\n3월 | 코딩 | 24\n6월 | 멘토링 | 42\n7월 | 코딩 | 27\n9월 | 멘토링 | 35")
+    work = src.replace("| 42", "| 45")
+    out = derive([src, work])
+    assert "멘토링 참여 인원(명) 77" in out and "멘토링 참여 인원(명) 80" in out
+    assert "참여 인원(명) 합계 131" in out
+    assert derive([src, src]).count("[셈]") == 1

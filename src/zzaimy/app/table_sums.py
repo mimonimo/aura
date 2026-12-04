@@ -119,7 +119,9 @@ def derive(texts: list[str], limit: int = 40) -> str:
             if len(body) < 2:
                 continue
             nc = max(len(r) for r in tb)
-            key = "|".join(head) + str(len(body))
+            # 열쇠는 표 내용 전체 — 머리줄·행 수만 보면 원본 엑셀 표가 먼저 들어온 뒤 값을 고친 작업본 표(같은 꼴)를 건너뛰어,
+            # 고친 값으로 다시 셈한 묶음 합(진로 멘토링 45+35=80)이 근거에 없었다(12-04 F 45차)
+            key = "\n".join("|".join(r) for r in tb)
             if key in seen:
                 continue
             seen.add(key)
