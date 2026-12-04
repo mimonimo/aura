@@ -636,3 +636,14 @@ def test_kept_form_values_flags_unchanged_document_title():
     st = eo.unit_texts(d)
     d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": body, "overwrite": True})
     assert any("(문서 제목)" in x and "AID 전환" in x for x in eo.kept_form_values(d2, st))
+
+
+def test_set_cells_refuses_non_number_in_id_label_cell():
+    # 학번 칸을 「컴퓨터정보과 16명 · 간호학과 12명」 으로 채웠다(12-04 G 47차) — 번호 칸에는 번호나 「확인 필요」 만
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "2400000", "성명", "홍길동"], ["본문", "자유롭게", "", ""]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("학번")][0]
+    with pytest.raises(eo.EditError, match="번호가 들어간다"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["컴퓨터정보과 16명 · 간호학과 12명"]], "overwrite": True})
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["확인 필요", "성명", "김철수"]], "overwrite": True})
+    d3, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["2400123"]], "overwrite": True})
+    assert "2400123" in eo.table_view(d3, {"table": t["no"]})

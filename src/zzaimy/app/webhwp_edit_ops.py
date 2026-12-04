@@ -1538,11 +1538,35 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | Non
             unit = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
             if _UNIT_ONLY.match(unit) and re.search(r"\d$", v.strip()):
                 v = v.strip() + unit                        # 단위만 든 값 칸(「명」)에 숫자만 오면 단위를 살린다(12차: 「4,971」 만 남음)
+            if cell["c"] > 0:
+                left_ = tb.covering(cell["r"], cell["c"] - 1)
+                if left_ is not None:
+                    lk_ = (left_["r"], left_["c"])
+                    lt_ = plan.get(lk_) or _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", left_["xml"], flags=re.S)).strip()
+                    _id_value_check(lt_, v)
             plan[key] = v
     for key, cell in blanks.items():
         if key not in plan and _sample_text(_text(cell["xml"]).strip()):
             plan[key] = ""
     return plan
+
+
+_ID_LABEL = re.compile(r"^\s*(?:학번|사번|교번|직번|학생\s*번호|주민(?:등록)?\s*번호|전화(?:\s*번호)?|연락처|휴대(?:폰|전화)(?:\s*번호)?|핸드폰|"
+                       r"우편\s*번호|사업자(?:\s*등록)?\s*번호|계좌(?:\s*번호)?|팩스(?:\s*번호)?)\s*$")
+
+
+def _id_value_check(label: str, value: str) -> None:
+    """번호 칸(학번·사번·연락처…) 오른쪽에 번호가 아닌 글을 넣으면 막는다 — 12-04 G 47차: 「양식 예시값을 이번 자료 값으로」 안내에
+    학번 칸(2400000)을 「컴퓨터정보과 16명 · 간호학과 12명(총 28명)」 으로 채웠다. 네 자리 넘는 숫자 줄이 있으면 번호로 본다."""
+    if not _ID_LABEL.match(label or ""):
+        return
+    v = re.sub(r"확인\s*필요", "", str(value or ""))
+    if len(v) > 60:                                          # 긴 글이 짧은 값 칸을 덮는 경우는 아래 「짧은 값」 관문이 더 맞게 알린다
+        return
+    if re.search(r"\d{4,}", v) or len(re.findall(r"[가-힣]", v)) < 2:
+        return
+    raise EditError(f"넣지 않았다 — 「{label.strip()}」 칸에는 번호가 들어간다(넣으려던 값 「{str(value)[:40]}」 은 번호가 아니다). "
+                    "자료에 그 사람의 번호가 없으면 「확인 필요」 로 두고, 다른 내용(인원·소속 등)은 그 내용에 맞는 칸이나 본문에 쓴다.")
 
 
 _COUNT_U = r"명|건|개|곳|회|과목|개사|팀|기"
