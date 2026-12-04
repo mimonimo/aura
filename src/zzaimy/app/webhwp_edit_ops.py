@@ -2344,6 +2344,36 @@ def free_form_note(a: dict, start_texts) -> str:
     return ""
 
 
+def free_form_cells(data: bytes, start_texts) -> list[str]:
+    """「자유롭게 작성」 양식의 작업본에서 개조식 번호 문단이 넷 넘는 표 칸 번호(「표2:4,1」) — 다시 읽기 후보로.
+    12-05 G 50차: 칸에 쓸 때 한 번 나온 [문체] 안내를 넘기고 개조식 본문으로 끝냈다(다시 읽기에는 짚는 후보가 없었다)."""
+    if not any(_FREE_FORM.search(str(x)) for x in start_texts or []):
+        return []
+    try:
+        doc = _Doc(data)
+        tables = list_tables(doc)
+    except EditError:
+        return []
+    out = []
+    for t in tables:
+        try:
+            tb = _Table(_table_xml(doc, t))
+        except Exception:
+            continue
+        seen = set()
+        for r in range(tb.nr):
+            for c in range(tb.nc):
+                cell = tb.covering(r, c)
+                if cell is None or (cell["r"], cell["c"]) in seen:
+                    continue
+                seen.add((cell["r"], cell["c"]))
+                paras = [_text(p).strip() for p in re.findall(r"<hp:p\b.*?</hp:p>", cell["xml"], re.S)]
+                paras = [p for p in paras if p]
+                if sum(len(p) for p in paras) >= 120 and sum(1 for p in paras if _NUMBERED.match(p)) > 3:
+                    out.append(f"표{t['no']}:{cell['r'] + 1},{cell['c'] + 1}")
+    return out
+
+
 def twin_note(doc, t, evidence: str = "") -> str:
     """계획·목표 열에 집행·실적 열과 같은 수가 여러 행 — 한 값을 두 열에 넣은 꼴이면 한 줄(아니면 빈 글).
     evidence 를 주면 그 글에 계획·목표 낱말이 있을 때(자료에 계획 값이 따로 있을 수 있다) 짚지 않는다.
@@ -4575,7 +4605,8 @@ def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
         out.append(f"{first['id']} 「{first['text'][:40]}」(문서 제목)")
     for u in us:
         m = re.fullmatch(r"표(\d+):(\d+),(\d+)", u["id"])
-        if not m or int(m.group(3)) == 1 or _ukey(u["text"]) not in st or len(u["text"]) > 60 or u is first:
+        if (not m or int(m.group(3)) == 1 or _ukey(u["text"]) not in st or len(u["text"]) > 60 or u is first
+                or _FORM_LABEL.match(u["text"])):                # 라벨 낱말은 값이 아니다(12-05 G 50차: 학번 값을 비운 뒤 「성명」 을 학번 값으로 짚음)
             continue
         left = None
         for c in range(int(m.group(3)) - 1, 0, -1):            # 합친 칸이면 왼쪽으로 더 가서 라벨을 찾는다
@@ -4586,6 +4617,30 @@ def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
         if not lt or len(lt) > 14 or re.search(r"\d", lt) or _ukey(lt) not in st:
             continue
         out.append(f"{u['id']} 「{u['text'][:30]}」(「{lt}」)")
+    # 라벨 옆 값 칸이 비었으면 그것도 — 12-05 G 50차: 머리 값(프로그램명·기간·학번·성명)을 다 비우고 「기록에 없는 값」 이라 했으나
+    # 기간은 자료에 있었다. 비워 둘지(확인 필요)·자료 값으로 채울지는 27B 가 판단한다
+    try:
+        doc_ = _Doc(data)
+        for t in list_tables(doc_):
+            tb = _Table(_table_xml(doc_, t))
+            for r in range(tb.nr):
+                c = 0
+                while c < tb.nc:
+                    cell = tb.covering(r, c)
+                    if cell is None:
+                        c += 1
+                        continue
+                    nc_ = cell["c"] + cell["cs"]
+                    lab = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
+                    if _FORM_LABEL.match(lab) and nc_ < tb.nc:
+                        right = tb.covering(r, nc_)
+                        if right is not None and right is not cell:
+                            rt = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", right["xml"], flags=re.S)).strip()
+                            if not rt:
+                                out.append(f"표{t['no']}:{right['r'] + 1},{right['c'] + 1} 빈 칸(「{lab}」)")
+                    c = max(nc_, c + 1)
+    except Exception:
+        pass
     return out
 
 

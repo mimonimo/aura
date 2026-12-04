@@ -658,3 +658,17 @@ def test_set_cells_refuses_covering_form_label_between_filled_value_cells():
     d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 4], "values": [["확인 필요"]]})
     v = eo.table_view(d2, {"table": t["no"]})
     assert "성명" in v and "홍길동" not in v
+
+
+def test_kept_form_values_lists_emptied_label_cells_and_free_form_cells():
+    # 머리 값을 다 비우고 개조식 본문으로 끝냈다(12-05 G 50차) — 라벨 옆 빈 칸·자유 작성 칸의 개조식을 다시 읽기 후보로
+    d, _ = eo.table_insert(_doc(), {"values": [["기간", "2026. 11. 26."], ["성명", "홍길동"], ["본문", "사진을 첨부하여 자유롭게 작성하여 주세요."]],
+                                    "at": {"after_text": "변경 사유"}})
+    st = eo.unit_texts(d)
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("기간")][0]
+    body = "\n".join(["1. 개요", "가. 활동 단체: 별빛나눔 봉사 동아리", "나. 활동 장소: 요양원", "다. 참여 학생: 28명", "라. 활동 내용: 스마트폰 교실"] * 8)
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [3, 2], "values": [[body]], "overwrite": True})
+    d2, _ = eo.clear_items(d2, {"ids": [f"표{t['no']}:1,2"]})
+    got = eo.kept_form_values(d2, st)
+    assert any("빈 칸(「기간」)" in x for x in got) and not any("(「성명」)" in x and "홍길동" not in x for x in got if "빈 칸" in x)
+    assert eo.free_form_cells(d2, st) == [f"표{t['no']}:3,2"]

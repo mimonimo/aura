@@ -321,12 +321,17 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
         from zzaimy.app import webhwp_edit_ops as _eo_k
         kept_ = _eo_k.kept_form_values(raw_, meta_.get("start_texts"))
         if kept_:
-            cand_ = ("양식에 처음부터 적혀 있던 값이 그대로인 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
-                     + " — 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료에서 그 라벨에 꼭 맞는 값으로 바꾸고(학번 칸엔 학번, 기간 칸엔 날짜만 — "
+            cand_ = ("양식에 처음부터 적혀 있던 값이 그대로이거나 라벨 옆이 빈 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
+                     + " — 빈 칸은 자료에 그 라벨의 값이 있으면 채우고(기간·장소·행사명은 자료에 있는 경우가 많다) 없으면 「확인 필요」 로 둔다. 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료에서 그 라벨에 꼭 맞는 값으로 바꾸고(학번 칸엔 학번, 기간 칸엔 날짜만 — "
                      "인원·장소처럼 다른 내용을 끼워 넣지 않는다), 자료에 없으면 「확인 필요」 로 둔다"
                      "(hwp_table_edit set_cells — 행·열은 번호 그대로, 칸마다 따로 start: [행, 열]·values: [[값]]. 떨어진 칸을 한 줄 값으로 이어 넣으면 "
                      "사이의 라벨 칸이 덮인다). 문서 제목이 다른 행사·사업 이름이면 이번 문서에 맞는 제목으로 바꾼다. 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
             out_ = _add_review_issue(out_, cand_)
+        ff_ = _eo_k.free_form_cells(raw_, meta_.get("start_texts"))
+        if ff_:
+            out_ = _add_review_issue(out_, "이 양식은 본문을 「자유롭게 작성」 하라고 하는데 " + ", ".join(ff_[:3])
+                                     + " 칸이 개조식 번호 줄(1.·가.·-)로 되어 있다 — 「~했다」 로 끝나는 서술형 문단(한 문단에 한 이야기, 소제목은 짧은 제목 줄만)으로 "
+                                     "그 칸을 다시 쓴다(hwp_table_edit set_cells overwrite: true). 담당자가 개조식을 바랐으면 그대로 둔다.")
     except Exception:
         pass
     out_ = _mark_repeated_issues(hw.db, fid, out_)
