@@ -278,3 +278,16 @@ def test_finish_handing_edit_back_to_user_is_returned_once():
     ep = doc_agent.run(_client([_step("hwp_text_style", scope="all", indent_mm=5), _step("finish", message=hand), _step("finish", message=hand)]),
                        "들여쓰기", lambda: "상태", tools)
     assert ep.final_message == hand
+
+
+def test_review_short_form_falls_back_to_last_full_text():
+    """작업본이 그대로라 다시 읽기가 짧은 글로 오면 앞서 받은 전체 글로 대조·표시한다 — 12-04 G 42차: 문서에 있는 「평균 4.7점」 을
+    두 번째 대조에서 「없다」 고 짚었고, 양식 값 칸 후보가 한 번도 보이지 않았다."""
+    calls = {"n": 0}
+
+    def review():
+        calls["n"] += 1
+        return ("다시 읽기 — 만족도 평균 4.7점 · 양식에 처음부터 적혀 있던 값이 그대로인 칸 1곳" if calls["n"] == 1
+                else "작업본이 앞서 다시 읽은 뒤로 바뀌지 않았다(2번째 다시 읽기) — 위에 보인 글로 판단한다.")
+    assert "4.7점" in doc_agent._review_text(review)
+    assert "처음부터 적혀" in doc_agent._review_text(review)

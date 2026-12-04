@@ -396,12 +396,26 @@ def step_tokens(client=None) -> int:
         room = 700
     return max(700, min(cap, room))
 
+_REVIEW_SAME = "작업본이 앞서 다시 읽은 뒤로 바뀌지 않았다"
+_review_last: dict = {}
+
+
 def _review_text(review: Callable[[], str]) -> str:
-    """다시 읽기 자료 — 실패하면 빈 글(그대로 마친다)."""
+    """다시 읽기 자료 — 실패하면 빈 글(그대로 마친다). 작업본이 그대로라 짧은 글(「앞서 다시 읽은 뒤로 바뀌지 않았다」)이 오면
+    앞서 받은 전체 글을 쓴다 — 12-04 G 42차: 끝맺음 값 대조가 먼저 전체 글을 받아 쓰고 나면, 정작 보여 줄 다시 읽기와 두 번째 대조는
+    짧은 글만 받아 양식 값 칸 후보가 한 번도 보이지 않았고, 문서에 있는 「평균 4.7점」 을 「없다」 고 거짓으로 짚었다."""
     try:
-        return str(review() or "")
+        t = str(review() or "")
     except Exception:
         return ""
+    key = id(review)
+    if t.startswith(_REVIEW_SAME):
+        return _review_last.get(key, t)
+    if t:
+        if len(_review_last) > 64:
+            _review_last.clear()
+        _review_last[key] = t
+    return t
 
 
 _DRAFT_ACT = re.compile(r'"action"\s*:\s*"(finish|answer_question)"')
