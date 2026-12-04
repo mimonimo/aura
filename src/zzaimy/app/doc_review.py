@@ -35,37 +35,40 @@ class _Tables:
     _OPEN = re.compile(r"<hp:tbl\b")
     _CLOSE = "</hp:tbl>"
 
-    def _spans(self, xml: str) -> list[tuple[int, int, int]]:
-        """(시작, 끝, 깊이) — 시작 순서."""
-        out, stack, i = [], [], 0
+    def _spans(self, xml: str) -> list[list]:
+        """[시작, 끝, 깊이, 자식 번호들] — 시작 순서. 한 번 훑어 부모-자식을 함께 적는다(표마다 전체를 다시 훑지 않게)."""
+        out: list[list] = []
+        stack: list[int] = []
+        i = 0
         while True:
             mo = self._OPEN.search(xml, i)
             mc = xml.find(self._CLOSE, i)
             if mc < 0 and not mo:
                 break
             if mo and (mc < 0 or mo.start() < mc):
-                stack.append((mo.start(), len(out)))
-                out.append([mo.start(), -1, len(stack) - 1])
+                if stack:
+                    out[stack[-1]][3].append(len(out))
+                stack.append(len(out))
+                out.append([mo.start(), -1, len(stack) - 1, []])
                 i = mo.end()
             else:
                 if stack:
-                    _s, k = stack.pop()
-                    out[k][1] = mc + len(self._CLOSE)
+                    out[stack.pop()][1] = mc + len(self._CLOSE)
                 i = mc + len(self._CLOSE)
         # 절 필드가 표 칸 안에 있으면 절 경계가 표 가운데를 지나 닫는 꼬리 없는 표가 남는다 — 절 끝까지를 그 표로 읽는다
         # (12-05 E 49차: 「붙임」 칸의 절 필드로 머리의 기본 정보 표가 다시 읽기에서 빠졌다)
         for o in out:
             if o[1] < 0:
                 o[1] = len(xml)
-        return [(a, b, d) for a, b, d in out if b > a]
+        return out
 
     def _own(self, xml: str, spans: list, k: int) -> str:
-        a, b, d = spans[k]
+        a, b = spans[k][0], spans[k][1]
         parts, pos = [], a
-        for a2, b2, d2 in spans:
-            if d2 == d + 1 and a < a2 and b2 <= b:
-                parts.append(xml[pos:a2])
-                pos = b2
+        for c in spans[k][3]:
+            a2, b2 = spans[c][0], spans[c][1]
+            parts.append(xml[pos:a2])
+            pos = b2
         parts.append(xml[pos:b])
         return "".join(parts)
 
@@ -76,7 +79,7 @@ class _Tables:
     def finditer(self, xml: str):
         sp = self._spans(xml)
         last_end = 0
-        for k, (a, b, d) in enumerate(sp):
+        for k, (a, b, d, _ch) in enumerate(sp):
             if d == 0:
                 last_end = b
                 yield _Match(self._own(xml, sp, k), a, b)
@@ -84,7 +87,7 @@ class _Tables:
                 yield _Match(self._own(xml, sp, k), last_end, last_end)
 
     def sub(self, repl: str, xml: str) -> str:
-        sp = [(a, b) for a, b, d in self._spans(xml) if d == 0]
+        sp = [(a, b) for a, b, d, _ch in self._spans(xml) if d == 0]
         out, pos = [], 0
         for a, b in sp:
             out.append(xml[pos:a] + repl)
