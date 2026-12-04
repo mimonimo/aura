@@ -114,3 +114,33 @@ def test_lineseg_kept_outside_edited_paragraphs():
     x = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode()
     i = x.find("그대로 둘 문단")
     assert "<hp:linesegarray>" in x[i:i + 600]                    # 글을 바꾸지 않은 문단의 배치는 남긴다
+
+
+def _tc(r, c, cs, body):
+    return (f'<hp:tc name=""><hp:subList id="">{body}</hp:subList><hp:cellAddr colAddr="{c}" rowAddr="{r}"/>'
+            f'<hp:cellSpan colSpan="{cs}" rowSpan="1"/></hp:tc>')
+
+
+def _pp(t=""):
+    return f'<hp:p id="1"><hp:run charPrIDRef="0"><hp:t>{t}</hp:t></hp:run></hp:p>' if t else '<hp:p id="1"><hp:run charPrIDRef="0"/></hp:p>'
+
+
+def test_repair_section_fields_moves_to_empty_row_and_drops_list_items():
+    # 12-05 51차 E(RISE 결과보고서 양식): 「1. 수행내용」 제목 칸 아래 빈 행이 본문 자리인데 제목 칸에 써서 아래 행이 비었고,
+    # 「붙임 | 1. 실적보고서 | 2. CQI보고서」 목록 칸을 빈 절로 보고 아무 글이나 써 넣었다
+    from zzaimy.app import webhwp_fields as wf
+    ids = wf._Ids([""])
+    slot = lambda n: '<hp:p id="2"><hp:run charPrIDRef="0">' + wf.field_xml(n, "본문 입력", ids) + "</hp:run></hp:p>"
+    t1 = ('<hp:tbl id="5" rowCnt="3" colCnt="2"><hp:tr>' + _tc(0, 0, 1, _pp("결과물명")) + _tc(0, 1, 1, _pp()) + "</hp:tr><hp:tr>"
+          + _tc(1, 0, 2, _pp("1. 수행내용") + slot("절:1. 수행내용")) + "</hp:tr><hp:tr>" + _tc(2, 0, 2, _pp()) + "</hp:tr></hp:tbl>")
+    t2 = ('<hp:tbl id="6" rowCnt="1" colCnt="5"><hp:tr>' + _tc(0, 0, 1, _pp("붙임"))
+          + _tc(0, 1, 2, _pp("1. 실적보고서") + slot("절:1. 실적보고서")) + _tc(0, 3, 2, _pp("2. CQI보고서") + slot("절:2. CQI보고서"))
+          + "</hp:tr></hp:tbl>")
+    xml = f'<hs:sec><hp:p id="0"><hp:run charPrIDRef="0">{t1}</hp:run></hp:p><hp:p id="0"><hp:run charPrIDRef="0">{t2}</hp:run></hp:p></hs:sec>'
+    out, gone = wf.repair_section_fields(xml, ids)
+    assert sorted(gone) == ["절:1. 실적보고서", "절:2. CQI보고서"] and 'name="절:2. CQI보고서"' not in out
+    i = out.find('name="절:1. 수행내용"')
+    assert i > out.find('rowAddr="1"') and out.find('<hp:cellAddr colAddr="0" rowAddr="2"/>', i) > i
+    assert out.count("<hp:fieldBegin") == 1 and out.count("<hp:tc ") == 7
+    # 다시 돌려도 바뀌지 않는다(이미 옮긴 필드는 제목 칸에 없다)
+    assert wf.repair_section_fields(out, ids)[0] == out

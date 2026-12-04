@@ -330,6 +330,29 @@ def _paras(xml: str) -> list[tuple[int, int, int]]:
     return sorted(out)
 
 
+class _PM:
+    """re.Match 꼴의 문단 조각(group(0)·start·end)."""
+    __slots__ = ("_x", "_s", "_e")
+
+    def __init__(self, x: str, s: int, e: int):
+        self._x, self._s, self._e = x, s, e
+
+    def group(self, _=0) -> str:
+        return self._x[self._s:self._e]
+
+    def start(self) -> int:
+        return self._s
+
+    def end(self) -> int:
+        return self._e
+
+
+def _top_ps(xml: str) -> list:
+    """xml 조각의 맨 바깥 문단만 — 칸 메모(주석) 속 문단은 짝을 세어 바깥 문단 안에 둔다. 「<hp:p.*?</hp:p>」 는 메모 속 첫 </hp:p> 에서 끊겨
+    메모 안내 글이 칸 문단으로 보이고, 그 반쪽 문단을 바꾸면 파일이 깨졌다(12-05 51차 E: 운영기간 칸 set_paragraph 「웰폼드 아님」)."""
+    return [_PM(xml, s, e) for s, e, d in _paras(xml) if d == 0]
+
+
 def _container(xml: str, pos: int) -> tuple[int, int]:
     """pos 를 품은 가장 안쪽 subList(표 칸·머리말·각주) 범위 — 없으면 문서 전체."""
     best = (0, len(xml))
@@ -1950,7 +1973,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         sub = re.search(r"(<hp:subList\b[^>]*>)(.*)(</hp:subList>)", cv["xml"], re.S)
         if not sub:
             raise EditError("그 칸에 문단 자리가 없다.")
-        ps = [m for m in re.finditer(r"<hp:p\b.*?</hp:p>", sub.group(2), re.S)]
+        ps = _top_ps(sub.group(2))
         filled = [m for m in ps if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", m.group(0), flags=re.S))]
         try:
             k = int(a.get("para"))
@@ -2000,7 +2023,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             from zzaimy.app.webhwp_flow import _echoed, _key
             keys = [_key(x) for x in lines_]
             start_new, end_new = m.start(), m.start() + len(newp)
-            for mm in reversed(list(re.finditer(r"<hp:p\b.*?</hp:p>", body, re.S))):
+            for mm in reversed(_top_ps(body)):
                 if start_new <= mm.start() < end_new:
                     continue
                 t_ = _key(_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", mm.group(0), flags=re.S)))
@@ -2010,7 +2033,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                     dropped += 1
         cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
         _replace_table(doc, t, _unmask(t, tb.to_xml()))
-        now_n = len([1 for x in re.findall(r"<hp:p\b.*?</hp:p>", body, re.S) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
+        now_n = len([1 for x in (m_.group(0) for m_ in _top_ps(body)) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
         return doc.pack(), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 자리에 문단 {len(lines_)}개를 넣었다({len(_text(p_))}자 → {len(text)}자)"
                             + (f", 새 글과 같은 옛 문단 {dropped}개를 걷었다" if dropped else "")
                             + f". 이제 그 칸 문단 {now_n}개. 다른 문단은 그대로.")
@@ -2205,7 +2228,7 @@ def table_view(data: bytes, a: dict) -> str:
             return note_
         cv = tb.covering(r_, c_)
         body = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)
-        paras = [x for x in (_text(p_) for p_ in re.findall(r"<hp:p\b.*?</hp:p>", body, re.S)) if x]
+        paras = [x for x in (_text(p_.group(0)) for p_ in _top_ps(body)) if x]
         return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸 — 문단 {len(paras)}개\n"
                 + "\n".join(f"[{k}] {p_}" for k, p_ in enumerate(paras, 1))[:6000]
                 + "\n(한 문단만 바꾸려면 hwp_table_edit {table, op: set_paragraph, cell: [행, 열], para: 문단 번호, text: 새 문단} — 다른 문단은 그대로)")
@@ -2367,7 +2390,7 @@ def free_form_cells(data: bytes, start_texts) -> list[str]:
                 if cell is None or (cell["r"], cell["c"]) in seen:
                     continue
                 seen.add((cell["r"], cell["c"]))
-                paras = [_text(p).strip() for p in re.findall(r"<hp:p\b.*?</hp:p>", cell["xml"], re.S)]
+                paras = [_text(p.group(0)).strip() for p in _top_ps(cell["xml"])]
                 paras = [p for p in paras if p]
                 if sum(len(p) for p in paras) >= 120 and sum(1 for p in paras if _NUMBERED.match(p)) > 3:
                     out.append(f"표{t['no']}:{cell['r'] + 1},{cell['c'] + 1}")
@@ -3112,7 +3135,10 @@ def drop_blank_rows(data: bytes, max_tables: int = 12, keep_texts: set | None = 
             continue
         if keep_texts is not None and _text(xml) in keep_texts:
             continue                                         # 요청 시작 때와 같은 표 — 이번에 손대지 않았다
-        tb = _Table(xml)
+        try:
+            tb = _Table(xml)
+        except EditError:
+            continue                                         # 칸을 못 읽는 표(안쪽 표를 가린 겉 표 등) 하나 때문에 정리 전체가 멈췄다(12-05 51차 E: 예비 행 6개 남음)
         if tb.nr < 3:
             continue
         def blank(r: int) -> bool:
@@ -3120,18 +3146,22 @@ def drop_blank_rows(data: bytes, max_tables: int = 12, keep_texts: set | None = 
                 cv = tb.covering(r, c)
                 if cv is None:
                     continue
-                if cv["rs"] > 1 or "<hp:pic" in cv["xml"]:
-                    return False                             # 행 합침에 걸린 행은 건드리지 않는다
+                if cv["rs"] > 1 or "<hp:pic" in cv["xml"] or 'name="절:' in cv["xml"]:
+                    return False                             # 행 합침에 걸린 행·절 쓸 자리(제목 칸 아래 빈 행)는 건드리지 않는다
                 if _cell_text(tb, cv["r"], cv["c"]) and cv["r"] == r:
                     return False
             return True
         rows = [r for r in range(1, tb.nr) if blank(r)]
         if not rows or len(rows) >= tb.nr - 1:
             continue                                         # 값이 든 행이 없는 표는 그대로(지울지 채울지는 에이전트가)
-        for r in reversed(rows):
-            tb.delete_rows(r, 1)
-            gone += 1
-        _replace_table(doc, t, _unmask(t, tb.to_xml()))
+        try:
+            for r in reversed(rows):
+                tb.delete_rows(r, 1)
+            new_xml = tb.to_xml()
+        except EditError:
+            continue                                         # 이 표는 행을 지우면 격자가 어긋난다 — 그대로 두고 다른 표는 계속
+        gone += len(rows)
+        _replace_table(doc, t, _unmask(t, new_xml))
     return (doc.pack(), gone) if gone else (data, 0)
 
 
@@ -4583,6 +4613,10 @@ def numbers_from_start(data: bytes, start) -> list[str]:
     return out
 
 
+_BULLETS_ONLY = re.compile(r"[❏❑□■○●◦▪▫◇◆·∙\-\s]+")
+_HEAD_WORD = re.compile(r"^\s*(?:역\s*할|비\s*고|구\s*분|내\s*용|합\s*계|소\s*계)\s*$")
+
+
 def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
     """라벨 바로 오른쪽 값 칸 가운데 작업본을 만들 때와 글자가 그대로인 칸 — 「표2:1,2 「AID 전환 바이브톤 경진대회」(「프로그램명」)」.
     본문을 새로 쓴 뒤에만(새 글 300자 이상) 돌려준다. 양식 예시값인지 이번 자료의 값인지는 27B 가 판단한다.
@@ -4615,6 +4649,16 @@ def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
                 break
         lt = (left or {}).get("text", "")
         if not lt or len(lt) > 14 or re.search(r"\d", lt) or _ukey(lt) not in st:
+            continue
+        if _BULLETS_ONLY.fullmatch(u["text"]):
+            out.append(f"{u['id']} 글머리표만 남은 빈 칸(「{lt}」)")
+            continue
+        # 값 꼴만 — 라벨 옆이라도 머리줄(「소 속 | 직위(직급) | 성 명」)·설문 보기(①②③)·단위 글(「명」「(인)」)까지 올려 51차 E 에서
+        # 68곳이 나와 정작 비어 남은 「목 적」 칸이 묻혔다. 라벨이 양식 라벨(성명·기간·과제명…)이거나 「~명·~기간」 꼴일 때만
+        if not (_FORM_LABEL.match(lt) or re.search(r"(?:명|기\s*간|일\s*시|일\s*자|장\s*소)\s*[:：]?$", lt)):
+            continue
+        if (_FORM_LABEL.match(re.sub(r"\([^)]*\)", "", u["text"])) or _HEAD_WORD.match(u["text"])
+                or not (re.search(r"\d", u["text"]) or len(re.findall(r"[가-힣]", u["text"])) >= 2)):
             continue
         out.append(f"{u['id']} 「{u['text'][:30]}」(「{lt}」)")
     # 라벨 옆 값 칸이 비었으면 그것도 — 12-05 G 50차: 머리 값(프로그램명·기간·학번·성명)을 다 비우고 「기록에 없는 값」 이라 했으나

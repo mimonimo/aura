@@ -672,3 +672,59 @@ def test_kept_form_values_lists_emptied_label_cells_and_free_form_cells():
     got = eo.kept_form_values(d2, st)
     assert any("빈 칸(「기간」)" in x for x in got) and not any("(「성명」)" in x and "홍길동" not in x for x in got if "빈 칸" in x)
     assert eo.free_form_cells(d2, st) == [f"표{t['no']}:3,2"]
+
+
+def test_cell_memo_paragraphs_are_not_cell_paragraphs():
+    # 칸 메모(주석) 속 안내 문단이 칸 문단으로 보이고, 그 반쪽 문단을 바꾸면 파일이 깨졌다(12-05 51차 E: 운영기간 칸 「웰폼드 아님」)
+    d, _ = eo.table_insert(_doc(), {"values": [["운영기간"], ["0000.00.00.~0000.00.00."]], "at": {"after_text": "변경 사유"}})
+    memo = ('<hp:ctrl><hp:fieldBegin id="9" type="MEMO" name="" editable="1" dirty="1" zorder="1" fieldid="9">'
+            '<hp:parameters cnt="1" name=""><hp:stringParam name="ID">memo1</hp:stringParam></hp:parameters>'
+            '<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP">'
+            '<hp:p id="1" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>※ 운영기간을 기재</hp:t></hp:run></hp:p>'
+            '<hp:p id="2" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>ex) 2025.9.1.~2025.12.19.</hp:t></hp:run></hp:p>'
+            '</hp:subList></hp:fieldBegin></hp:ctrl>')
+    end = '<hp:ctrl><hp:fieldEnd beginIDRef="9" fieldid="9"/></hp:ctrl>'
+    z = zipfile.ZipFile(io.BytesIO(d))
+    x = _sec(d).replace("<hp:t>0000.00.00.~0000.00.00.</hp:t>", f"{memo}<hp:t>0000.00.00.~0000.00.00.</hp:t>{end}", 1)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as w:
+        for n in z.namelist():
+            w.writestr(n, x if n == "Contents/section0.xml" else z.read(n))
+    d = _ok(buf.getvalue())
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("운영기간")][0]
+    v = eo.table_view(d, {"table": t["no"], "cell": [2, 1]})
+    assert "문단 1개" in v and "운영기간을 기재" not in v
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 1, "text": "2026. 3. ~ 2026. 11."})
+    _ok(d2)
+    assert "2026. 3. ~ 2026. 11." in _sec(d2) and 'type="MEMO"' in _sec(d2)
+
+
+def test_kept_form_values_skips_header_rows_and_flags_bullet_only_cells():
+    # 12-05 51차 E: 머리줄·설문 보기(①②)·단위 글까지 68곳이 올라 비어 남은 「목 적」(글머리표 ❏❏ 만) 칸이 묻혔다
+    d, _ = eo.table_insert(_doc(), {"values": [["목 적", "❏❏"], ["소 속", "직위(직급)"], ["보기", "①"], ["기간", "2025. 9. 1.~12. 19."],
+                                               ["본문", "사진을 첨부하여 자유롭게 작성"]], "at": {"after_text": "변경 사유"}})
+    st = eo.unit_texts(d)
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("목 적")][0]
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [5, 2], "values": [["봉사활동을 했다. " * 40]], "overwrite": True})
+    got = eo.kept_form_values(d2, st)
+    assert any("글머리표만 남은 빈 칸(「목 적」)" in x for x in got)
+    assert any("2025. 9. 1." in x and "기간" in x for x in got)
+    assert not any("직위" in x or "①" in x for x in got)
+
+
+def test_drop_blank_rows_survives_unreadable_table_and_keeps_section_slots():
+    # 12-05 51차 E: 칸을 못 읽는 표 하나에서 EditError 가 나 정리 전체가 멈춰 팀 구성표의 예비 행 6개가 남았다
+    d, _ = eo.table_insert(_doc(), {"values": [["순번", "성명"], ["1", "이몽룡"], ["", ""], ["", ""]], "at": {"after_text": "변경 사유"}})
+    real = eo._Table
+
+    def flaky(xml):
+        if "이몽룡" not in xml:
+            raise eo.EditError("칸이 없는 표다.")
+        return real(xml)
+    eo._Table = flaky
+    try:
+        d2, n = eo.drop_blank_rows(d, keep_texts=set())
+    finally:
+        eo._Table = real
+    _ok(d2)
+    assert n == 2

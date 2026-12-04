@@ -710,6 +710,16 @@ def split_text_after_tables(xml: str, ids: "_Ids") -> str:
     return "".join(out)
 
 
+def _rezip(zin: zipfile.ZipFile, new: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zout:
+        for info in zin.infolist():
+            body = new[info.filename].encode("utf-8") if info.filename in new else zin.read(info.filename)
+            ct = zipfile.ZIP_STORED if info.filename == "mimetype" else zipfile.ZIP_DEFLATED
+            zout.writestr(_zcopy(info), body, compress_type=ct)
+    return buf.getvalue()
+
+
 def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | None = None) -> tuple[bytes, list[dict]]:
     """hwpx 바이트 → 필드를 박은 hwpx 바이트와 필드 목록. 이미 필드가 있으면 손대지 않는다(그 목록만).
     slots — 만든 쪽이 아는 제목 차례 [(제목 글, 잎 절인가)…](코드로 짠 공통 양식). 주면 그 잎 절에만 절 필드를 박고,
@@ -727,6 +737,15 @@ def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | 
     xmls = {n: zin.read(n).decode("utf-8") for n in secs}
     existing = re.findall(r'<hp:fieldBegin\b[^>]*type="CLICK_HERE"[^>]*name="([^"]*)"', "".join(xmls.values()))
     if existing:
+        # 예전 규칙으로 박힌 절 필드는 지금 규칙으로 바로잡는다(옮김·뺌) — 문서함 양식은 반입 때 박은 필드를 그대로 써서 고친 규칙이 닿지 않았다
+        ids0 = _Ids(list(xmls.values()))
+        fixed = {n: repair_section_fields(xmls[n], ids0)[0] for n in secs if 'name="절:' in xmls[n]}
+        fixed = {n: x for n, x in fixed.items() if x != xmls[n]}
+        if not fixed:
+            return data, [{"name": n, "kind": "기존"} for n in existing]
+        xmls.update(fixed)
+        data = _rezip(zin, fixed)
+        existing = re.findall(r'<hp:fieldBegin\b[^>]*type="CLICK_HERE"[^>]*name="([^"]*)"', "".join(xmls.values()))
         return data, [{"name": n, "kind": "기존"} for n in existing]
     ids, names = _Ids(list(xmls.values())), _Names()
     order = Slots(slots) if slots is not None else None
@@ -734,6 +753,8 @@ def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | 
     new = {}
     for n in sorted(secs, key=lambda s: int(re.search(r"(\d+)", s.rsplit("/", 1)[-1]).group(1))):
         x, f = fieldize_xml(split_text_after_tables(xmls[n], ids), ids, names, order, people, heads)
+        x, gone = repair_section_fields(x, ids)
+        f = [d for d in f if d["name"] not in gone]
         new[n] = strip_lineseg_in(x, lambda p: "fieldBegin" in p)    # 줄 배치 정보는 필드를 박은 문단만 지운다
         fields += f
     buf = io.BytesIO()
@@ -743,6 +764,102 @@ def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | 
             ct = zipfile.ZIP_STORED if info.filename == "mimetype" else zipfile.ZIP_DEFLATED
             zout.writestr(_zcopy(info), body, compress_type=ct)
     return buf.getvalue(), fields
+
+
+_SEC_BEGIN = re.compile(r'<hp:fieldBegin\b[^>]*type="CLICK_HERE"[^>]*name="(절:[^"]*)"')
+
+
+def _cell_at(xml: str, pos: int, tables: list[tuple[int, int]]) -> dict | None:
+    """pos 를 품은 가장 안쪽 표 칸 — {s, e, r, c, rs, cs, tbl:(시작, 끝), cols}. 표 밖이면 None."""
+    inner = [(a, b) for a, b in tables if a <= pos < b]
+    if not inner:
+        return None
+    a, b = max(inner)
+    tc = xml.rfind("<hp:tc ", a, pos)
+    if tc < 0:
+        return None
+    end = xml.find("</hp:tc>", tc)
+    if end < pos:                                            # 칸 안 안쪽 표의 칸이 잡혔다
+        return None
+    seg = xml[tc:end]
+    ad = re.search(r'<hp:cellAddr colAddr="(\d+)" rowAddr="(\d+)"', seg[seg.rfind("<hp:cellAddr"):] if "<hp:cellAddr" in seg else "")
+    sp = re.search(r'colSpan="(\d+)" rowSpan="(\d+)"', seg[seg.rfind("<hp:cellSpan"):] if "<hp:cellSpan" in seg else "")
+    cols = re.search(r'colCnt="(\d+)"', xml[a:a + 600])
+    if not ad or not sp or not cols:
+        return None
+    return {"s": tc, "e": end + len("</hp:tc>"), "c": int(ad.group(1)), "r": int(ad.group(2)), "cs": int(sp.group(1)),
+            "rs": int(sp.group(2)), "tbl": (a, b), "cols": int(cols.group(1))}
+
+
+def _row_cells(xml: str, tbl: tuple[int, int], row: int) -> list[dict]:
+    """표의 한 행(바로 그 표의 칸만 — 안쪽 표 칸은 뺀다)의 칸들."""
+    a, b = tbl
+    out, depth, start = [], 0, None
+    for m in re.finditer(r"<hp:tbl\b|</hp:tbl>|<hp:tc |</hp:tc>", xml[a:b]):
+        g = m.group(0)
+        if g == "<hp:tbl":
+            depth += 1
+        elif g == "</hp:tbl>":
+            depth -= 1
+        elif depth == 1 and g == "<hp:tc ":
+            start = a + m.start()
+        elif depth == 1 and g == "</hp:tc>" and start is not None:
+            seg = xml[start:a + m.end()]
+            tail = seg[seg.rfind("<hp:cellAddr"):]
+            ad = re.search(r'colAddr="(\d+)" rowAddr="(\d+)"', tail)
+            sp = re.search(r'colSpan="(\d+)" rowSpan="(\d+)"', tail)
+            if ad and int(ad.group(2)) == row:
+                out.append({"s": start, "e": a + m.end(), "c": int(ad.group(1)), "cs": int(sp.group(1)) if sp else 1, "xml": seg})
+            start = None
+    return out
+
+
+def repair_section_fields(xml: str, ids: _Ids) -> tuple[str, list[str]]:
+    """예전에 박힌 절 필드 바로잡기(12-05 51차 E, RISE 결과보고서 양식) — 고친 섹션 xml 과 뺀 필드 이름.
+    1) 제목만 든 표 칸 아래 행에 같은 폭의 빈 칸이 있으면 쓸 자리는 그 빈 칸이다(「1. 수행내용」 / 빈 행). 제목 칸에 쓰면 글이 제목 칸에 붙고 아래 행이 비어 남았다.
+    2) 한 행에 번호 글 칸이 둘 넘게 나란한 것(「붙임 | 1. 실적보고서 | 2. CQI보고서」)은 붙임 목록이지 절이 아니다 — 빈 절로 보고 아무 글이나 써 넣었다."""
+    tables = _all_tables(xml)
+    edits, dropped = [], []
+    key = lambda t: re.sub(r"\s+", "", t)
+    for m in _SEC_BEGIN.finditer(xml):
+        name = m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        pm = next((p for p in _LEAF_P.finditer(xml, max(0, xml.rfind("<hp:p ", 0, m.start()) - 1)) if p.start() <= m.start() < p.end()), None)
+        if pm is None or _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", pm.group(0), flags=re.S)):
+            continue                                         # 이미 글을 쓴 절은 그대로
+        cell = _cell_at(xml, m.start(), tables)
+        if cell is None:
+            continue
+        rest = xml[cell["s"]:pm.start()] + xml[pm.end():cell["e"]]
+        if "<hp:tbl" in rest or "<hp:pic" in rest:
+            continue
+        head = key(_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", rest, flags=re.S)))
+        if head != key(name.split(":", 1)[1]):
+            continue                                         # 칸에 제목 말고 다른 글도 있다 — 쓸 자리 판단을 바꾸지 않는다
+        row = _row_cells(xml, cell["tbl"], cell["r"])
+        numbered = [x for x in row if _is_heading(_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)))]
+        if cell["cs"] < cell["cols"] and len(numbered) >= 2:
+            edits.append((pm.start(), pm.end(), ""))
+            dropped.append(name)
+            continue
+        below = [x for x in _row_cells(xml, cell["tbl"], cell["r"] + cell["rs"]) if x["c"] == cell["c"] and x["cs"] == cell["cs"]]
+        if not below:
+            continue
+        bx = below[0]["xml"]
+        if (_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", bx, flags=re.S)) or "fieldBegin" in bx or "<hp:pic" in bx
+                or bx.count("<hp:tbl") or "<hp:ctrl" in bx):
+            continue
+        bp = _LEAF_P.search(bx)
+        if not bp:
+            continue
+        f = re.search(r"<hp:ctrl><hp:fieldBegin\b.*?</hp:fieldBegin></hp:ctrl>.*?<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>", pm.group(0), re.S)
+        if not f:
+            continue
+        s0 = below[0]["s"] + bp.start()
+        edits.append((s0, below[0]["s"] + bp.end(), _inject_into_para(bp.group(0), f.group(0))))
+        edits.append((pm.start(), pm.end(), ""))
+    for a, b, rep in sorted(edits, reverse=True):
+        xml = xml[:a] + rep + xml[b:]
+    return xml, dropped
 
 
 # ── 문서 전체 공동 편집(10-26) — 칸 밖 문단도 이름 없는 칸(「문단:n」)으로 감싼다 ──
