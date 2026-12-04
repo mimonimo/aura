@@ -2045,6 +2045,13 @@ class HwpTools:
         field = self.resolve(field) or (field if field.startswith(("절:", "칸:", "표")) else "절:" + field)
         if not text:
             return "text 가 비었다."
+        if re.fullmatch(r"표\s*\d+\s*[:：]\s*\d+\s*,\s*\d+", field):
+            # 칸 번호는 절 필드가 아니다 — 수치 관문보다 먼저 알린다(12-04 G 43차: 관문에 다섯 번 막히는 동안 칸 쓰기 안내에 닿지 못했다)
+            try:
+                names_ = [x["name"] for x in self._fields() if x["kind"] == "절"]
+            except Exception:
+                names_ = []
+            return missing_section_note(field, names_)
         pick = self.place_check(field, a)                   # 같은 이름 칸(#n) 가운데 요청한 절 아래 것인가, 서식에 없는 소제목인가
         if pick.startswith("쓰지 않았다"):
             return pick

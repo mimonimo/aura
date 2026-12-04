@@ -326,6 +326,9 @@ def _counter_at(text: str, end: int) -> str:
     m = _HANGUL_RUN.match(text, end)
     if m:
         t = _strip_particle(m.group(0))
+        # 개조식·서술 끝말(「112시간임」「28명이었음」)은 단위가 아니다 — 12-04 G 43차: 집계로 근거가 된 112시간이 「시간임」 으로 읽혀 다섯 번 막혔다
+        t2 = re.sub(r"(?:이었음|이었다|였음|였다|임)$", "", t)
+        t = t2 if t2 else t
         return _SAME_COUNTER.get(t, t)
     ls = text.rfind("\n", 0, end) + 1
     if text[ls:end].lstrip().startswith("|") and not re.match(r"[%．.\d]", text[end:end + 1]):

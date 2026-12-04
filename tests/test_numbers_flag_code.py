@@ -32,3 +32,11 @@ def test_semester_is_an_order_unit_not_a_fact_value():
     from zzaimy.verify.numbers import mask_unsupported
     ev = ["봉사 동아리 별빛나눔 2026년 2학기 활동 기록 참여 학생: 28명"]
     assert mask_unsupported("봉사동아리는 2026년 2학기에 요양원에서 봉사했다. 학생 30명이 참여했다.", ev, context=True)[1] == ["30"]
+
+
+def test_bullet_style_ending_is_not_part_of_unit():
+    """「112시간임」 의 「임」 은 단위가 아니다 — 집계로 근거가 된 값이 개조식 끝말 때문에 막혔다(12-04 G 43차)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["전체: 기록 4개, 봉사 시간 112시간 《문서 1개》 참여 학생 28명"]
+    assert mask_unsupported("총 봉사 시간은 112시간임. 참여 학생은 28명이었음.", ev, context=True)[1] == []
+    assert mask_unsupported("총 봉사 시간은 120시간임.", ev, context=True)[1] != []
