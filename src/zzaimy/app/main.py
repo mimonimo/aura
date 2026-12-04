@@ -252,6 +252,23 @@ def _mark_repeated_issues(db, fid: int, text: str) -> str:
 from zzaimy.app.attach_terms import attachment_terms as _attachment_terms, attachment_terms_missing as _attachment_terms_missing  # noqa: E402
 
 
+def _add_review_issue(text: str, issue: str) -> str:
+    """다시 읽기 글의 「코드가 본 문제 후보」 목록 맨 앞에 후보 하나를 더한다(목록이 없으면 만든다)."""
+    head = "코드가 본 문제 후보(참고 — 실제 문제인지는 직접 읽고 판단한다):\n"
+    if head in text:
+        k = text.index(head) + len(head)
+        rest = text[k:]
+        lines = rest.split("\n")
+        n = 0
+        while n < len(lines) and re.match(r"\d+\. ", lines[n]):
+            n += 1
+        items = [issue] + [re.sub(r"^\d+\. ", "", x) for x in lines[:n]]
+        return text[:k] + "\n".join(f"{i}. {x}" for i, x in enumerate(items, 1)) + ("\n" + "\n".join(lines[n:]) if n < len(lines) else "")
+    if "코드가 본 문제 후보: 없음" in text:
+        return text.replace("코드가 본 문제 후보: 없음", head + "1. " + issue, 1)
+    return text + "\n\n" + head + "1. " + issue
+
+
 def _doc_review_text(hw, request: str, docs=None) -> str:
     """지금 작업본의 다시 읽기 자료(app/doc_review)."""
     from zzaimy.app import doc_review as _dr
@@ -299,6 +316,19 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
         meta_ = {}
     out_ = _dr.review(raw_, request, ledger=led, known=known, texts=texts, recs=recs, start=meta_.get("past_cells") or meta_.get("start_cells"),
                        past=meta_.get("past_lines"))
+    try:                                                     # 라벨 옆 값 칸·문서 제목이 양식 그대로(예시값일 수 있음) — 판단은 27B(12-04 G 40차)
+        # 문제 후보 목록에 넣는다 — 12-05 G 49차: 끝에 덧붙인 안내는 후보로 다뤄지지 않아(되풀이 표시·까닭 적기 없음) 바로 finish 했다
+        from zzaimy.app import webhwp_edit_ops as _eo_k
+        kept_ = _eo_k.kept_form_values(raw_, meta_.get("start_texts"))
+        if kept_:
+            cand_ = ("양식에 처음부터 적혀 있던 값이 그대로인 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
+                     + " — 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료에서 그 라벨에 꼭 맞는 값으로 바꾸고(학번 칸엔 학번, 기간 칸엔 날짜만 — "
+                     "인원·장소처럼 다른 내용을 끼워 넣지 않는다), 자료에 없으면 「확인 필요」 로 둔다"
+                     "(hwp_table_edit set_cells — 행·열은 번호 그대로, 칸마다 따로 start: [행, 열]·values: [[값]]. 떨어진 칸을 한 줄 값으로 이어 넣으면 "
+                     "사이의 라벨 칸이 덮인다). 문서 제목이 다른 행사·사업 이름이면 이번 문서에 맞는 제목으로 바꾼다. 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
+            out_ = _add_review_issue(out_, cand_)
+    except Exception:
+        pass
     out_ = _mark_repeated_issues(hw.db, fid, out_)
     try:                                                     # 이 대화에 올린 첨부 자료의 고유 낱말이 작업본에 빠졌는지 — 판단은 27B
         miss_ = _attachment_terms_missing(hw.db, sid, raw_) if sid is not None else []
@@ -315,17 +345,6 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
             out_ += ("\n\n작업본을 만들 때(지난 문서)와 글자가 그대로인 수 칸 " + str(len(same_)) + "곳: " + ", ".join(same_[:12])
                      + (" …" if len(same_) > 12 else "") + " — 작년 값이 남은 것인지 올해 근거와 대 본다(올해도 같은 값이면 그대로 둔다). "
                      "번호는 hwp_clear {ids} 와 같은 「표N:행,열」 이다.")
-    except Exception:
-        pass
-    try:                                                     # 라벨 옆 값 칸이 양식 그대로(예시값일 수 있음) — 판단은 27B(12-04 G 40차)
-        from zzaimy.app import webhwp_edit_ops as _eo_k
-        kept_ = _eo_k.kept_form_values(raw_, meta_.get("start_texts"))
-        if kept_:
-            out_ += ("\n\n양식에 처음부터 적혀 있던 값이 그대로인 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
-                     + " — 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료에서 그 라벨에 꼭 맞는 값으로 바꾸고(학번 칸엔 학번, 기간 칸엔 날짜만 — "
-                     "인원·장소처럼 다른 내용을 끼워 넣지 않는다), 자료에 없으면 「확인 필요」 로 둔다"
-                     "(hwp_table_edit set_cells — 행·열은 번호 그대로, 칸마다 따로 start: [행, 열]·values: [[값]]. 떨어진 칸을 한 줄 값으로 이어 넣으면 "
-                     "사이의 라벨 칸이 덮인다). 문서 제목이 다른 행사·사업 이름이면 이번 문서에 맞는 제목으로 바꾼다. 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
     except Exception:
         pass
     return out_

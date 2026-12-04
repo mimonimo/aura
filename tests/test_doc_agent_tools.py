@@ -793,3 +793,12 @@ def test_attachment_terms_pick_names_values_and_latin():
     memo = "주제: 동아리 물품 대여를 QR로 기록하는 웹 서비스 「빌림판」.\n첫날: 오리엔테이션(일정·심사 기준 안내) 뒤 역할 분담\n팀: 새벽코더 (홍길동)"
     t = _attachment_terms(memo)
     assert "빌림판" in t and "QR" in t and "오리엔테이션" in t and "새벽코더" in t
+
+
+def test_add_review_issue_puts_candidate_first_in_list():
+    # 양식 값 안내를 다시 읽기 끝에 붙이자 후보로 다뤄지지 않아 바로 finish 했다(12-05 G 49차) — 후보 목록 맨 앞에 넣는다
+    from zzaimy.app.main import _add_review_issue
+    t = "글\n\n코드가 본 문제 후보(참고 — 실제 문제인지는 직접 읽고 판단한다):\n1. 가\n2. 나\n\n담당자가 이 문서를"
+    got = _add_review_issue(t, "양식 값")
+    assert "1. 양식 값\n2. 가\n3. 나\n\n담당자가" in got
+    assert "1. 양식 값" in _add_review_issue("글\n\n코드가 본 문제 후보: 없음\n\n담당자가", "양식 값")
