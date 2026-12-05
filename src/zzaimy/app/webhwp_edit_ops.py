@@ -2585,6 +2585,19 @@ def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
     scope = a.get("scope") or "all"
     if scope == "all":
         return [(n, 0, len(doc.secs[n])) for n in doc.sec_names]
+    cid = re.fullmatch(r"\s*표\s*(\d+)\s*:\s*(\d+)\s*,\s*(\d+)\s*", str(scope.get("field") if isinstance(scope, dict) else scope or ""))
+    if cid:
+        # 표 칸 번호(「표2:4,1」 — hwp_map·hwp_clear 가 쓰는 칸 이름)로 짚은 범위 = 그 칸 안 문단들. 12-06 63차 G: 본문이 큰 칸인 양식에서
+        # 「들여쓰기」 를 {field: 「표2:4,1」} 로 주자 「필드가 없다」 로 막혀, 기안기 대기 명령만 거듭하다 반영되지 않았다
+        no, r, c = (int(x) for x in cid.groups())
+        t = next((x for x in list_tables(doc) if x["no"] == no and not x.get("outer")), None)
+        if not t:
+            raise EditError(f"표{no} 가 없다 — hwp_tables 로 표 번호를 본다.")
+        txml = doc.secs[t["sec"]][t["s"]:t["e"]]
+        for m in re.finditer(r"<hp:tc\b.*?</hp:tc>", txml, re.S):
+            if re.search(rf'<hp:cellAddr colAddr="{c - 1}" rowAddr="{r - 1}"/>', m.group(0)) and "<hp:tbl" not in m.group(0):
+                return [(t["sec"], t["s"] + m.start(), t["s"] + m.end())]
+        raise EditError(f"표{no} 에 {r}행 {c}열 칸이 없다(합친 칸에 덮인 자리면 그 칸의 첫 행·열로) — hwp_table_view 로 칸을 본다.")
     if isinstance(scope, dict) and scope.get("field") or isinstance(scope, str) and scope.startswith(("절:", "칸:")):
         name = scope["field"] if isinstance(scope, dict) else scope
         if _resolve_field(doc, name).startswith("절:"):
@@ -2661,8 +2674,8 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
     sc_ = a.get("scope")
     # 문단 글이나 칸 필드로 집어 준 범위는 표 칸 안이어도 그 문단이다 — 12-04 G 34차: 양식 본문이 큰 칸 하나라
     # 「들여쓰기」 가 {text: 「1. 활동 개요」} 에도 「범위 안에 바꿀 문단이 없다」 로 막혀 끝내 반영되지 않았다
-    tables = a.get("tables") is True or role in ("box", "cell") or (isinstance(sc_, dict) and bool(sc_.get("text") or str(sc_.get("field") or "").startswith("칸:"))) \
-        or (isinstance(sc_, str) and sc_.startswith("칸:"))
+    tables = a.get("tables") is True or role in ("box", "cell") or (isinstance(sc_, dict) and bool(sc_.get("text") or str(sc_.get("field") or "").startswith(("칸:", "표")))) \
+        or (isinstance(sc_, str) and sc_.startswith(("칸:", "표")))
     big_only = False
     if not tables and role in ("", "body", "heading", "caption", "note"):
         # 범위에 표 밖 본문 문단이 없고 본문이 큰 칸(문단 5개 넘는 칸) 안에 있는 양식 — 그 큰 칸의 문단을 본문으로 본다
@@ -4936,7 +4949,7 @@ TOOLS: list[dict] = [
      "desc": "그 문단 앞에서 새 쪽으로(절 필드면 그 절 제목 앞). args {field | text: 문단 글, on: true|false}",
      "args": {"field": "str", "text": "str", "on": "bool"}},
     {"name": "hwp_text_style", "writes": True, "label": "글자·문단 모양",
-     "desc": "글꼴·글자 크기·굵게·줄 간격·정렬·들여쓰기를 범위에 한꺼번에. args {scope: all | {field: 절·칸 필드} | {text: 문단 글}, "
+     "desc": "글꼴·글자 크기·굵게·줄 간격·정렬·들여쓰기를 범위에 한꺼번에. args {scope: all | {field: 절·칸 필드·표2:4,1 꼴 칸} | {text: 문단 글}, "
              "role?: 제목|본문|표 제목|주석|상자|표 칸(범위 안에서 그 갈래 글만 — 「표 제목은 가운데」「주석은 9pt」), "
              "font: 글꼴 이름, pt, bold: true|false, line_spacing: %, align: 가운데|왼쪽|오른쪽|양쪽, left_mm, indent_mm(내어쓰기는 음수), "
              "tables: true(표 칸 글도)}",
@@ -4946,7 +4959,7 @@ TOOLS: list[dict] = [
      "desc": "각주 달기 — 근거·출처를 밝힐 때. args {field: 필드(그 값 끝에) | after_text: 이 글 뒤에, text: 각주 글}",
      "args": {"field": "str", "after_text": "str", "text": "str"}},
     {"name": "hwp_picture", "writes": True, "label": "그림 넣기",
-     "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에) | 격자(활동 사진처럼 cols 장씩 줄 맞춰, 테두리 없는 표), cols(격자 한 줄 장수, 기본 2), captions(격자 그림마다 아래 설명 한 줄 — 담당자가 준 설명이나 그림 내용대로, 모르면 빼기), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
+     "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에) | 격자(활동 사진처럼 cols 장씩 줄 맞춰, 테두리 없는 표), cols(격자 한 줄 장수, 기본 2), captions(그림마다 아래 설명 한 줄 — 담당자가 준 설명이나 그림 내용대로, 모르면 빼기), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
              "align: 가운데|왼쪽|오른쪽, " + _AT + "}",
      "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict", "layout": "str", "cols": "int", "captions": "list"}},
     {"name": "hwp_picture_remove", "writes": True, "label": "그림 빼기",

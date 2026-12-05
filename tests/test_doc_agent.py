@@ -293,3 +293,22 @@ def test_review_short_form_falls_back_to_last_full_text():
     assert "4.7점" in doc_agent._review_text(review, last)
     assert "처음부터 적혀" in doc_agent._review_text(review, last)
     assert doc_agent._review_text(review, {}).startswith("작업본이 앞서")   # 다른 실행의 글은 쓰지 않는다
+
+
+def test_ask_after_bounced_finish_keeps_work_summary_as_lead():
+    """고친 뒤 끝맺음이 돌려보내지고 묻기로 끝나도 한 일이 답에 남는다(12-06 63차 G: 「학번과 성명을 알려 주세요」 만 나감)."""
+    asked, tries = [], []
+
+    def fin(a):
+        if not tries:
+            tries.append(1)
+            raise doc_agent.Retry("다시 읽어 본다")
+        return a.get("message", "")
+    tools = [doc_agent.Tool("write_section", "쓰기", lambda a: "썼다", writes=True),
+             doc_agent.Tool("ask_user", "묻기", lambda a: asked.append(a["message"]) or "물었다.", final=True),
+             doc_agent.Tool("finish", "끝", fin, final=True)]
+    replies = [_step("write_section", section="본문"),
+               _step("finish", message="본문 칸에 봉사활동 기록을 서술형으로 채웠습니다.\n확인 필요로 둔 값: 학번 — 알려 주세요."),
+               _step("ask_user", message="학번을 알려 주세요.", items=[{"name": "학번", "why": "자료에 없음"}])]
+    doc_agent.run(_client(replies), "보고서 써 줘", lambda: "s", tools)
+    assert asked and asked[0].startswith("본문 칸에 봉사활동 기록을 서술형으로 채웠습니다.") and asked[0].count("학번") == 1

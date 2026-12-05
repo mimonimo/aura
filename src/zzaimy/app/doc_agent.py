@@ -533,6 +533,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     changed: list[str] = []                                 # 이번 요청에서 실제로 바뀐 것(쓰기 도구가 거절 글이 아닌 결과를 낸 걸음) — 끝맺음 대조용
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
+    said_finish = ""                                    # 이 요청에서 마지막으로 낸 끝맺음 글(묻기로 끝날 때 머리말로)
     fix_checked = 0
     meta_checked = False                                 # 끝맺음이 내부 점검 알림에 답하는 말 — 한 번 돌려보냄(12-05 58차 A)
     kept_checked = False                                 # 자료에 없는 양식 예시값이 남은 채 끝맺음 — 한 번 돌려보냄(12-05 57차 G)
@@ -677,6 +678,16 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         # 요청에 없는 글을 바꿔 가며 찾는 맴돌기(11-09 대화 165)는 예전대로 막는다
         blocked = (not duplicate and tool.writes and noop_run.get(name, 0) >= NOOP_LIMIT
                    and not _fresh_target(_noop_target(args), noop_args.get(name, []), request or ""))
+        if name == "finish" and str(args.get("message") or "").strip():
+            said_finish = str(args["message"])                         # 점검에 돌려보내져도 이 요청에서 한 일을 적은 끝맺음
+        if name == "ask_user" and said_finish and changed and isinstance(args.get("items"), list):
+            # 고친 뒤 묻기로 끝나면 묻는 글만 남아 한 일(본문·표를 채움)이 답에서 사라졌다(12-06 63차 G: 「학번과 성명을 알려 주세요」 만).
+            # 앞서 쓴 끝맺음을 머리말로 — 묻는 값을 다룬 문단은 빼고(아래 묻는 줄과 겹친다)
+            names_ = [str(x.get("name") or "") for x in args["items"] if isinstance(x, dict) and x.get("name")]
+            keep_ = [p_ for p_ in re.split(r"\n\s*\n|\n", said_finish) if p_.strip() and not any(n_ and n_ in p_ for n_ in names_)]
+            lead_ = "\n".join(keep_).strip()
+            if lead_ and lead_[:40] not in str(args.get("message") or ""):
+                args = dict(args, message=(lead_ + "\n\n" + str(args.get("message") or "")).strip())
         if duplicate:
             repeats += 1
             dup_tool = name

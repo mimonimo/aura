@@ -192,6 +192,27 @@ def test_text_style_text_scope_reaches_table_cell():
     assert "문단 1개" in msg and out != data
 
 
+
+def test_text_style_scope_by_table_cell_id():
+    """표 칸 번호(「표2:4,1」)로 짚은 범위도 그 칸 문단을 바꾼다 — 12-06 63차 G: 「필드가 없다」 로 막혀 들여쓰기가 반영되지 않음."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_templates as wt
+    from zzaimy.app import webhwp_write as ww
+    data = wt.build(wt.GRANT["budget_change"])
+    body = "| 비목 | 산출 근거 |\n|---|---|\n| 인건비 | 연구원 2명 인건비 |\n| 운영비 | 회의비 |"
+    data, _ = ww.write_section(data, "절:1. 변경 사유", ww.parse_body(body))
+    doc = eo._Doc(data)
+    hit = next((t["no"], r, c) for t in eo.list_tables(doc) if not t.get("outer")
+               for tb in [eo._Table(eo._table_xml(doc, t))] for r in range(tb.nr) for c in range(tb.nc)
+               if eo._cell_text(tb, r, c) == "연구원 2명 인건비")
+    out, msg = eo.text_style(data, {"scope": {"field": f"표{hit[0]}:{hit[1] + 1},{hit[2] + 1}"}, "left_mm": 5})
+    assert "문단 1개" in msg and out != data and eo.check_bytes(out) == []
+    try:
+        eo.text_style(data, {"scope": {"field": f"표{hit[0]}:99,1"}, "left_mm": 5})
+        assert False
+    except eo.EditError as e:
+        assert "칸이 없다" in str(e)
+
 def test_twin_note_names_plan_and_ratio_columns_only():
     """계획=집행 열 알림은 바꿀 열(계획·비율)과 둘 열(집행)을 열 번호로 — 12-04 D 35차: 집행 금액까지 지웠다."""
     from zzaimy.app import webhwp_edit_ops as eo
