@@ -824,8 +824,8 @@ def test_mark_absent_values_flags_form_sample_not_in_materials():
     texts = [("참가메모 시험", "바이브톤 참가 메모 (홍길동, 팀 새벽코더) 대회: 2026.11.26(목) 13시 ~ 11.27(금) 12시"),
              ("보고서양식 시험", "학번 2400000 성명 홍길동")]
     got = main._mark_absent_values(kept, texts, HW())
-    assert "자료 글에 없는 값" in got[0] and "없는 값" not in got[1] and got[2] == kept[2]
-    assert "없는 값" not in got[3]                       # 날짜 꼴만 다른 같은 값(12-05 54차 C)
+    # 자료에 있는 값(성명 홍길동, 날짜 꼴만 다른 기간)은 후보에서 빠진다(12-06 64차 B) — 학번 예시와 빈 칸만 남는다
+    assert len(got) == 2 and "자료 글에 없는 값" in got[0] and got[1] == kept[2]
     assert "사람마다 다른 값" in got[0]                  # 번호 칸 예시(12-05 55차 C)
 
 
@@ -892,6 +892,7 @@ def test_meta_talk_flags_finish_answering_internal_checks():
     from zzaimy.app import doc_agent as da
     assert da.meta_talk("본문에 메모 내용이 이미 들어 있어 빠진 것이 아닙니다. 보고서가 완성됐습니다.")
     assert da.meta_talk("다시 읽기에서 짚은 두 칸은 그대로 두었습니다.")
+    assert da.meta_talk("다시 읽은 결과, 표2의 성명 칸은 메모 값과 일치하여 그대로 두었습니다(양식 예시값이 아닙니다).")   # 64차 B
     assert not da.meta_talk("참가 메모 내용으로 보고서를 썼습니다. 학번 칸은 양식 예시 「2400000」 이 남아 확인이 필요합니다.")
 
 
@@ -913,7 +914,7 @@ def test_mark_absent_values_marks_title_only_when_event_name_missing():
     kept = ["표1:2,1 「2026학년도 AID 전환 바이브톤 경진대회프로그램 보고서」(문서 제목)"]
     a = main._mark_absent_values(kept, [("참가메모 시험", "대회: 2026학년도 AID 전환 바이브톤 경진대회, 2026.11.26(목)")], HW())
     g = main._mark_absent_values(kept, [("봉사활동기록 시험", "별빛나눔 2026학년도 2학기 해바라기 요양원 봉사활동 기록")], HW())
-    assert "없는 값" not in a[0] and "첨부 자료 글에 없는 값" in g[0]
+    assert a == [] and "첨부 자료 글에 없는 값" in g[0]          # 메모에 있는 대회 이름이면 후보가 아니다
 
 
 def test_mark_absent_values_counts_memo_pasted_in_chat():
@@ -926,4 +927,4 @@ def test_mark_absent_values_counts_memo_pasted_in_chat():
     kept = ["표2:1,2 「AID 전환 바이브톤 경진대회」(「프로그램명」)", "표2:3,5 「홍길동」(「성명」)", "표2:3,3 「2400000」(「학번」)"]
     said = [("담당자 대화", "양식에 내용 채워줘\n바이브톤 참가 메모 (홍길동, 팀 새벽코더)\n대회: 2026학년도 AID 전환 바이브톤 경진대회")]
     got = main._mark_absent_values(kept, said, HW())
-    assert "없는 값" not in got[0] and "없는 값" not in got[1] and "없는 값" in got[2]
+    assert len(got) == 1 and got[0].startswith("표2:3,3") and "없는 값" in got[0]

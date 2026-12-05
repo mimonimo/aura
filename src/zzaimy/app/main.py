@@ -285,11 +285,17 @@ def _mark_absent_values(kept: list[str], texts: list, hw) -> list[str]:
         if mt:
             # 문서 제목 — 「보고서·계획서·프로그램」 같은 갈래 말은 빼고 행사·사업 이름만 견준다(12-05 58차 A: 메모의 대회 이름과 같은 제목을 예시값으로 짚음)
             core = _re.sub(r"(?:결과\s*)?보고서|계획서|신청서|프로그램|운영|결과", " ", mt.group(2))
-            if core.strip() and not present(core):
+            if core.strip() and present(core):
+                continue                                 # 자료(첨부·대화)에 있는 이름 — 이번 자료의 값이다, 후보가 아니다
+            if core.strip():
                 k += " — 첨부 자료 글에 없는 값(양식 예시일 수 있다)"
             out.append(k)
             continue
         m = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(「([^」]*)」\)", k)
+        if m and present(m.group(2)):
+            # 자료(첨부·대화로 준 메모)에 그대로 있는 값은 후보에서 뺀다 — 코드가 셀 수 있는 것을 27B 에 물으면 「다시 읽은 결과 메모 값과
+            # 일치하여 그대로 두었습니다(양식 예시값이 아닙니다)」 같은 점검 대꾸가 담당자 답에 섞였다(12-06 64차 B 3·4단계)
+            continue
         if m and not present(m.group(2)):
             if _ID_LABEL.match(m.group(3)):
                 # 12-05 55차 C: 학번 칸 양식 예시 「2400000」 에 「자료에 없는 값」 이 붙어도 「양식 값 그대로 두었다」 로 끝냈다
