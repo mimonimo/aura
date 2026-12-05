@@ -1392,7 +1392,15 @@ def drop_guides(data: bytes, names) -> tuple[bytes, dict[str, str]]:
             changed = True
         if changed:
             new[n] = xml
-    return (_pack(zin, new) if new else data), got
+    if not new:
+        return data, got
+    out = _pack(zin, new)
+    try:                                                     # 상자를 떼면 뒤 표 번호가 당겨진다 — 표 칸 필드 이름 번호도 지금 번호로(12-05 53차 D)
+        from zzaimy.app.webhwp_edit_ops import renumber_table_fields
+        out, _ = renumber_table_fields(out)
+    except Exception:
+        pass
+    return out, got
 
 
 _DUP_MARK = re.compile(r"(?m)^(\s*)((?:\d{1,2}|[가-하])[.)]|\((?:\d{1,2}|[가-하])\)|[①-⑳])\s+\2(?=\s)")

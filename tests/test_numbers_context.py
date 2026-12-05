@@ -227,3 +227,11 @@ def test_stream_stops_long_thinking():
         except R.ThinkTooLong:
             raised = True
     assert raised and any(x.startswith("생각하는 중") for x in seen)
+
+
+def test_duration_suffix_gan_reads_as_same_unit():
+    # 12-05 53차 D: 자료의 「3일」 을 「3일간」 으로 쓰자 근거에 없는 수치로 막혔다
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["일시: 2026. 8. 4.(화) ~ 8. 6.(목), 3일, 매일 10:00~16:00, 강의 12시간"]
+    assert mask_unsupported("3일간 체계적 교육 운영", ev, context=True)[1] == []
+    assert mask_unsupported("15시간 운영", ev, context=True)[1]          # 없는 수는 여전히 막힌다

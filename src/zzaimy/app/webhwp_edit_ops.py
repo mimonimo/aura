@@ -3776,6 +3776,39 @@ def structure_problems(data: bytes) -> list[str]:
     return probs
 
 
+def renumber_table_fields(data: bytes) -> tuple[bytes, int]:
+    """표 칸 필드 이름의 번호(「표21:연번」)를 지금 표 번호로 — (새 바이트, 바꾼 필드 수). 작성방법 상자를 떼거나 표를 넣고 빼면 표 번호가
+    밀리는데 필드 이름은 만들 때 번호로 남아, 에이전트가 「표12:성과지표」 를 보고 hwp_table_edit table 12(다른 절의 운영 사진 표)에
+    성과 값을 넣었다(12-05 53차 D). 이름의 번호를 쓰는 코드는 없고(표\\d+: 꼴만 본다) 옛 이름은 resolve 가 열 이름으로 찾는다."""
+    try:
+        doc = _Doc(data)
+        tabs = list_tables(doc)
+    except EditError:
+        return data, 0
+    edits: dict[str, list] = {}
+    for t in tabs:
+        if t.get("outer"):
+            continue
+        seg = doc.secs[t["sec"]][t["s"]:t["e"]]
+        if seg.count("<hp:tbl") != 1:
+            continue
+        if not any((m := re.match(r"표(\d+):", f)) and int(m.group(1)) != t["no"] for f in t.get("fields") or []):
+            continue
+        new = re.sub(r'(<hp:fieldBegin\b[^>]*\bname=")표\d+:', lambda m: f"{m.group(1)}표{t['no']}:", seg)
+        if new != seg:
+            edits.setdefault(t["sec"], []).append((t["s"], t["e"], new))
+    if not edits:
+        return data, 0
+    n = 0
+    for sec, es in edits.items():
+        x = doc.secs[sec]
+        for a, b, new in sorted(es, reverse=True):
+            n += new.count('name="표')
+            x = x[:a] + new + x[b:]
+        doc.secs[sec] = x
+    return doc.pack(), n
+
+
 def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None = None) -> str:
     """연산 하나를 파일에 — 고치기 전 판을 남기고, 점검을 통과할 때만 저장한다. 실패면 까닭 글(파일 그대로)."""
     f = webhwp.get(db, fid)
@@ -3800,6 +3833,7 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None =
             # 행을 늘리거나 긴 글을 채운 표가 쪽 아래로 넘치지 않게 — 다음 쪽으로 이어지는 표로(webhwp_write.split_tables, 11-15)
             from zzaimy.app import webhwp_write as _ww
             new, _flowed = _ww.split_tables(new)
+            new, _renum = renumber_table_fields(new)          # 표 수가 바뀌었으면 표 칸 필드 이름 번호도 지금 번호로
             try:                                      # 이 대화 자료의 고유 낱말이 아직 작업본에 없으면 쓰는 때 바로 알린다(다시 읽기 후보만으로는 넘어갔다, 12-03 C·E)
                 sid_t = sid
                 if sid_t is not None and len(_text(" ".join(_Doc(new).secs.values()))) > 300:

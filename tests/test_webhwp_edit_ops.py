@@ -745,3 +745,17 @@ def test_role_value_problem_refuses_org_name_in_person_cell():
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("담당교수")][0]
     with pytest.raises(eo.EditError, match="사람 이름 칸"):
         eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["컴퓨터정보과"]]})
+
+
+def test_table_field_names_follow_current_table_numbers():
+    # 12-05 53차 D: 작성방법 상자를 떼 표 번호가 당겨졌는데 필드 이름은 「표12:성과지표」 로 남아, table 12(운영 사진 표)에 성과 값을 넣었다
+    from zzaimy.app import webhwp_fields as wf
+    from zzaimy.app import webhwp_write as ww
+    d, f = wf.fieldize(wt.build(wt.GRANT["budget_change"]))
+    assert any(x["name"].startswith("표4:") for x in f)
+    secs = [x["name"] for x in f if x["name"].startswith("절:")]
+    d2, got = ww.drop_guides(d, secs)                      # 다 쓴 절로 보고 상자를 뗀다
+    tabs = eo.list_tables(eo._Doc(_ok(d2)))
+    t = [x for x in tabs if x["head"].startswith("비목")][0]
+    assert got and t["no"] < 4 and all(fn.startswith(f"표{t['no']}:") for fn in t["fields"] if fn.startswith("표"))
+    assert eo.renumber_table_fields(d2) == (d2, 0)
