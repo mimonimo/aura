@@ -630,6 +630,34 @@ def missing_section_note(field: str, names: list[str]) -> str:
             "이 작업본에는 절 필드가 없다 — hwp_tables 로 본문 칸을 찾아 hwp_table_edit set_cells 로 쓴다.")
 
 
+def _same_box(data: bytes, section: str, field: str) -> bool:
+    """칸 값이 그 절을 채운 것인가 — 절 쓸 자리가 표 칸 안(제목 칸 아래 빈 행 같은 글 상자)이면 그 칸 값은 같은 표 안에 있을 때만.
+    12-05 53차 E: 「4. 기대 효과」 절(표7 빈 행)이 비었는데 뒤 표8 의 「결과물명」 칸을 채운 것이 그 절을 채운 것으로 적혀 빈 절 되짚기가 나오지 않았다."""
+    import zipfile as _zf
+    import io as _io
+    from xml.sax.saxutils import escape
+    from zzaimy.app.webhwp_fields import _all_tables
+    try:
+        z = _zf.ZipFile(_io.BytesIO(data))
+        for n in z.namelist():
+            if not re.match(r"Contents/section\d+\.xml$", n):
+                continue
+            x = z.read(n).decode("utf-8")
+            a = x.find(f'name="{escape(section, {chr(34): "&quot;"})}"')
+            if a < 0:
+                continue
+            b = x.find(f'name="{escape(field, {chr(34): "&quot;"})}"')
+            tabs = _all_tables(x)
+            inner = [t for t in tabs if t[0] <= a < t[1]]
+            if not inner:
+                return True                                  # 절 자리가 본문 문단 — 예전대로(절 뒤 서식 표의 칸 값이면 채운 것)
+            t = max(inner)
+            return b >= 0 and t[0] <= b < t[1]
+    except Exception:
+        return True
+    return True
+
+
 class HwpTools:
     def __init__(self, db, base: Path, session_id: int, owner: str, dept: str, project: dict | None, project_docs):
         self.db, self.base, self.sid, self.owner = db, Path(base), int(session_id), owner
@@ -1939,7 +1967,7 @@ class HwpTools:
                 raw_ = Path(webhwp.get(self.db, fid)["path"]).read_bytes()
                 for k in done:
                     sec_ = ww.section_of_field(raw_, k)
-                    if sec_:
+                    if sec_ and _same_box(raw_, sec_, k):
                         self.note_filled(fid, sec_)
             except Exception:
                 pass

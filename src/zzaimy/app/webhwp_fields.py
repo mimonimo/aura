@@ -710,6 +710,62 @@ def split_text_after_tables(xml: str, ids: "_Ids") -> str:
     return "".join(out)
 
 
+_BULLET_ONLY = re.compile(r"[❏❑□■○●◦▪▫◇◆·∙\-\s]+")
+_PUA_ONLY = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd]+[-\\d\\s]*")   # 양식 자리표시 글자(「󰊱」「󰊱-1」) — 12-05 53차 E: 「스마트 출석-1」
+
+
+def bullet_slots(xml: str, ids: _Ids, taken: set) -> tuple[str, list[str]]:
+    """글머리표(❏)만 든 내용 칸을 쓸 칸으로 — 라벨 칸(「목 적」「활용방안」) 오른쪽 칸의 글이 글머리표뿐이면 첫 문단의 글머리표 뒤에
+    「칸:<라벨>」 필드를 박고 나머지 글머리표만 든 문단은 걷는다. (새 xml, 새 필드 이름). 12-05 51·53차 E(RISE 결과보고서 양식):
+    칸에 ❏ 두 개만 있어 빈 칸 목록에 안 나오고, 다시 읽기 후보로 두 번 알려도 채우지 않고 끝났다."""
+    tables = [t for t in _all_tables(xml) if xml[t[0]:t[1]].count("<hp:tbl") == 1]
+    edits, names = [], []
+    for a, b in tables:
+        seg = xml[a:b]
+        for tr in _TR.finditer(seg):
+            cells = list(_TC.finditer(tr.group(0)))
+            for i in range(1, len(cells)):
+                cx = cells[i].group(0)
+                if "fieldBegin" in cx or "<hp:pic" in cx:
+                    continue
+                body = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cx, flags=re.S))
+                pua = bool(_PUA_ONLY.fullmatch(body.strip()))
+                if not body.strip() or not (_BULLET_ONLY.fullmatch(body) or pua):
+                    continue
+                lab = _text(cells[i - 1].group(0)).strip()
+                if not (2 <= len(re.sub(r"\s+", "", lab)) <= 14) or re.search(r"\d", lab) or _BULLET_ONLY.fullmatch(lab):
+                    continue
+                ps = list(_LEAF_P.finditer(cx))
+                first = next((p for p in ps if _text(p.group(0)).strip()), None)
+                if first is None:
+                    continue
+                name = f"칸:{lab}"
+                k = 2
+                while name in taken:
+                    name, k = f"칸:{lab}#{k}", k + 1
+                taken.add(name)
+                p0 = first.group(0)
+                tm = re.search(r"<hp:t>([^<]*)</hp:t>", p0)
+                if not tm:
+                    continue
+                glyph = "" if pua else (tm.group(1).strip()[:1] or "❏")
+                newp = p0[:tm.start()] + (f"<hp:t>{glyph} </hp:t>" if glyph else "") + field_xml(name, "내용 입력", ids) + p0[tm.end():]
+                newp = re.sub(r"(<hp:ctrl><hp:fieldEnd\b[^>]*/></hp:ctrl>)(.*?)(</hp:run>)",
+                              lambda m: m.group(1) + re.sub(r"<hp:t>[^<]*</hp:t>", "", m.group(2)) + m.group(3), newp, count=1, flags=re.S)
+                cell_new = cx
+                for p in reversed(ps):
+                    if p is first:
+                        cell_new = cell_new[:p.start()] + newp + cell_new[p.end():]
+                    elif _BULLET_ONLY.fullmatch(_text(p.group(0)) or " ") and _text(p.group(0)).strip():
+                        cell_new = cell_new[:p.start()] + cell_new[p.end():]
+                base = a + tr.start() + cells[i].start()
+                edits.append((base, base + len(cx), cell_new))
+                names.append(name)
+    for s0, e0, rep in sorted(edits, reverse=True):
+        xml = xml[:s0] + rep + xml[e0:]
+    return xml, names
+
+
 def _rezip(zin: zipfile.ZipFile, new: dict) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zout:
@@ -739,8 +795,13 @@ def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | 
     if existing:
         # 예전 규칙으로 박힌 절 필드는 지금 규칙으로 바로잡는다(옮김·뺌) — 문서함 양식은 반입 때 박은 필드를 그대로 써서 고친 규칙이 닿지 않았다
         ids0 = _Ids(list(xmls.values()))
-        fixed = {n: repair_section_fields(xmls[n], ids0)[0] for n in secs if 'name="절:' in xmls[n]}
-        fixed = {n: x for n, x in fixed.items() if x != xmls[n]}
+        taken0 = set(existing)
+        fixed = {}
+        for n in secs:
+            x0 = repair_section_fields(xmls[n], ids0)[0] if 'name="절:' in xmls[n] else xmls[n]
+            x0 = bullet_slots(x0, ids0, taken0)[0]
+            if x0 != xmls[n]:
+                fixed[n] = x0
         if not fixed:
             return data, [{"name": n, "kind": "기존"} for n in existing]
         xmls.update(fixed)
@@ -755,6 +816,8 @@ def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | 
         x, f = fieldize_xml(split_text_after_tables(xmls[n], ids), ids, names, order, people, heads)
         x, gone = repair_section_fields(x, ids)
         f = [d for d in f if d["name"] not in gone]
+        x, extra = bullet_slots(x, ids, {d["name"] for d in fields + f})
+        f += [{"name": nm, "kind": "칸"} for nm in extra]
         new[n] = strip_lineseg_in(x, lambda p: "fieldBegin" in p)    # 줄 배치 정보는 필드를 박은 문단만 지운다
         fields += f
     buf = io.BytesIO()

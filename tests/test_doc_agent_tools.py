@@ -838,3 +838,20 @@ def test_review_text_asks_full_text_when_only_same_notice():
     t = da._review_text(review, last)
     assert "4,200,000" in t and calls == [False, True]
     assert da.unbacked_figures("총 4,200,000원을 채웠습니다.", t) == []
+
+
+def test_same_box_cell_value_in_other_table_does_not_fill_boxed_section():
+    # 12-05 53차 E: 「4. 기대 효과」 절(표 빈 행 칸)이 비었는데 뒤 표의 「결과물명」 칸 값이 그 절을 채운 것으로 적혔다
+    import io
+    import zipfile
+    from zzaimy.app import webhwp_agent as wa
+    fb = lambda n: f'<hp:fieldBegin type="CLICK_HERE" name="{n}"/>'
+    x = ("<hp:tbl><hp:tc>" + fb("절:4. 기대 효과") + "</hp:tc></hp:tbl>"
+         "<hp:tbl><hp:tc>" + fb("칸:결과물명#2") + "</hp:tc></hp:tbl>"
+         "<hp:p>" + fb("절:5. 개요") + "</hp:p><hp:tbl><hp:tc>" + fb("칸:행사명") + "</hp:tc></hp:tbl>")
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("Contents/section0.xml", x)
+    d = b.getvalue()
+    assert not wa._same_box(d, "절:4. 기대 효과", "칸:결과물명#2")
+    assert wa._same_box(d, "절:5. 개요", "칸:행사명")                # 본문 문단 절 뒤 서식 표 칸은 예전대로

@@ -144,3 +144,23 @@ def test_repair_section_fields_moves_to_empty_row_and_drops_list_items():
     assert out.count("<hp:fieldBegin") == 1 and out.count("<hp:tc ") == 7
     # 다시 돌려도 바뀌지 않는다(이미 옮긴 필드는 제목 칸에 없다)
     assert wf.repair_section_fields(out, ids)[0] == out
+
+
+def test_bullet_only_cell_becomes_field():
+    # 12-05 51·53차 E: 「목 적 | ❏❏」 칸이 빈 칸 목록에 안 나와 채우지 않고 끝났다 — 라벨 옆 글머리표만 든 칸을 「칸:목 적」 으로
+    from zzaimy.app import webhwp_fields as wf
+    ids = wf._Ids([""])
+    t = ('<hp:tbl id="5" rowCnt="2" colCnt="2"><hp:tr>' + _tc(0, 0, 1, _pp("목 적")) + _tc(0, 1, 1, _pp("❏") + _pp("❏")) + "</hp:tr><hp:tr>"
+         + _tc(1, 0, 1, _pp("운영기간")) + _tc(1, 1, 1, _pp("2026. 3.")) + "</hp:tr></hp:tbl>")
+    out, names = wf.bullet_slots(f'<hs:sec><hp:p id="0"><hp:run charPrIDRef="0">{t}</hp:run></hp:p></hs:sec>', ids, {"칸:목 적"})
+    assert names == ["칸:목 적#2"] and out.count("<hp:fieldBegin") == 1 and out.count(">❏") == 1 and "❏ </hp:t>" in out
+    assert "2026. 3." in out
+
+
+def test_pua_placeholder_cell_becomes_field():
+    # 12-05 53차 E: 「단위과제명 | 󰊱-1」 의 글자만 바꿔 「스마트 출석-1」 이 되었다 — 자리표시 글자뿐인 칸은 통째로 쓸 칸으로
+    from zzaimy.app import webhwp_fields as wf
+    ids = wf._Ids([""])
+    t = ('<hp:tbl id="5" rowCnt="1" colCnt="2"><hp:tr>' + _tc(0, 0, 1, _pp("단위과제명")) + _tc(0, 1, 1, _pp("\U000f02b1-1")) + "</hp:tr></hp:tbl>")
+    out, names = wf.bullet_slots(f'<hs:sec><hp:p id="0"><hp:run charPrIDRef="0">{t}</hp:run></hp:p></hs:sec>', ids, set())
+    assert names == ["칸:단위과제명"] and "\U000f02b1" not in out and "-1" not in wf._text(out)
