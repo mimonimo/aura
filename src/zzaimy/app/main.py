@@ -278,11 +278,16 @@ def _mark_absent_values(kept: list[str], texts: list, hw) -> list[str]:
         if ws and sum(1 for w in ws if w in flat) * 10 < len(ws) * 6:
             return False
         return bool(ds or ws)
+    from zzaimy.app.webhwp_edit_ops import _ID_LABEL
     out = []
     for k in kept:
-        m = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(", k)
+        m = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(「([^」]*)」\)", k)
         if m and not present(m.group(2)):
-            k += " — 첨부 자료 글에 없는 값(양식 예시일 수 있다)"
+            if _ID_LABEL.match(m.group(3)):
+                # 12-05 55차 C: 학번 칸 양식 예시 「2400000」 에 「자료에 없는 값」 이 붙어도 「양식 값 그대로 두었다」 로 끝냈다
+                k += " — 첨부 자료 글에 없는 값이다. 학번·사번·연락처는 사람마다 다른 값이라 양식에 미리 적힌 번호는 예시다 — 담당자가 준 번호가 아니면 「확인 필요」 로"
+            else:
+                k += " — 첨부 자료 글에 없는 값(양식 예시일 수 있다)"
         out.append(k)
     return out
 

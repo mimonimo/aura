@@ -826,6 +826,7 @@ def test_mark_absent_values_flags_form_sample_not_in_materials():
     got = main._mark_absent_values(kept, texts, HW())
     assert "자료 글에 없는 값" in got[0] and "없는 값" not in got[1] and got[2] == kept[2]
     assert "없는 값" not in got[3]                       # 날짜 꼴만 다른 같은 값(12-05 54차 C)
+    assert "사람마다 다른 값" in got[0]                  # 번호 칸 예시(12-05 55차 C)
 
 
 def test_review_text_asks_full_text_when_only_same_notice():
