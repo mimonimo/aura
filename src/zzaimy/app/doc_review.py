@@ -578,7 +578,22 @@ def orphan_rates(tables: list, limit: int = 3) -> list[str]:
                        "(바탕 값을 모르면 비율도 「확인 필요」 로)")
         if len(out) >= limit:
             break
-    return out
+    # 합계 행만 수 — 항목 칸이 모두 「확인 필요」 인 열의 합계가 수로 남았다(12-05 53차 F: 계획 금액 항목은 다 「확인 필요」, 합계만 3,770 = 집행 합계 베낌)
+    for label, tno, rows in tables:
+        if len(out) >= limit or len(rows) < 3:
+            continue
+        tot = [r for r, row in enumerate(rows) if r and row and re.fullmatch(r"\s*(?:합\s*계|총\s*계|계|소\s*계)\s*", row[0] or "")]
+        if not tot:
+            continue
+        t = tot[-1]
+        items = [row for r, row in enumerate(rows[1:], 1) if r != t]
+        for c in range(1, len(rows[0])):
+            vals = [row[c] if c < len(row) else "" for row in items]
+            tv = rows[t][c] if c < len(rows[t]) else ""
+            if vals and all("확인" in (v or "") for v in vals) and re.search(r"\d", tv or ""):
+                out.append(f"표{tno} 합계 행 「{rows[0][c]}」 {tv} — 그 열의 항목 칸이 모두 「확인 필요」 인데 합계만 수로 남았다(항목을 모르면 합계도 「확인 필요」 로)")
+                break
+    return out[:limit]
 
 
 def label_value_mismatches(tables: list, texts: list[tuple[str, str]] | None, limit: int = 4) -> list[str]:

@@ -28,3 +28,12 @@ def test_orphan_rates_flags_rate_left_after_base_unknown():
     assert len(got) == 1 and "표10 2행" in got[0] and "집행률" in got[0]
     t[0][2].append(["재료비", "확인 필요", "1", "50"])
     assert "표10 2·4행" in dr.orphan_rates(t)[0]
+
+
+def test_orphan_rates_flags_total_left_when_items_unknown():
+    # 12-05 53차 F: 계획 금액 항목은 다 「확인 필요」 인데 합계만 3,770(집행 합계 베낌)
+    from zzaimy.app import doc_review as dr
+    t = [("예산", 10, [["비목", "계획 금액", "집행 금액", "집행률(%)"], ["특강", "확인 필요", "900", "확인 필요"],
+                        ["워크숍", "확인 필요", "1,250", "확인 필요"], ["합계", "3,770", "3,770", ""]])]
+    got = dr.orphan_rates(t)
+    assert any("합계 행 「계획 금액」 3,770" in x for x in got) and not any("집행 금액」" in x for x in got)
