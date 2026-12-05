@@ -262,6 +262,12 @@ def test_stale_table_number_after_table_count_changes(tmp_path, monkeypatch):
     # 그 번호를 다시 본 뒤에는 지금 번호로 받아들인다
     et.run("hwp_table_view", {"table": c_no})
     assert "넣었다" in et.run("hwp_table_edit", {"table": c_no, "op": "add_rows", "row": 1})
+    # 표 수가 바뀐 뒤 지금 번호 표의 첫 행(머리 글)을 고치고 같은 번호를 다시 불러도 막지 않는다(12-05 54차 G: 여섯 번 막힘)
+    et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "start"}, "values": [["사", "아"], ["7", "8"]]})
+    out = et.run("hwp_table_edit", {"table": 1, "op": "set_cells", "start": [1, 2], "values": [["확인 필요"]], "overwrite": True})
+    assert not out.startswith("넣지 않았다"), out
+    out = et.run("hwp_table_edit", {"table": 1, "op": "set_cells", "start": [2, 2], "values": [["확인 필요"]], "overwrite": True})
+    assert "번호가 밀렸다" not in out, out
 
 
 def test_set_cells_keeps_header_row_when_start_left_at_top():

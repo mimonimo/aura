@@ -5225,6 +5225,9 @@ class EditTools:
             old = self._stale[k - 1]
             if k <= len(cur) and cur[k - 1] == old:
                 continue
+            if k <= len(cur) and not any(h == old for h in cur):
+                continue                                     # 옛 머리가 어디에도 없다 — 밀린 것이 아니라 그 표의 머리 글을 고쳤다(12-05 54차 G: 표2 첫 행을
+                                                             # 「확인 필요」 로 고친 뒤 같은 표2 를 부르자 「번호가 밀렸다」 로 여섯 번 막힘)
             return self._stale_msg(k, old, cur)
         return ""
 
@@ -5383,6 +5386,8 @@ class EditTools:
             except Exception:
                 pass
         if name == "hwp_table_edit" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
+            if self._stale is not None and str(a.get("table") or "").isdigit():
+                self._fresh.add(int(a["table"]))              # 지금 번호로 고친 표 — 다음 부름도 지금 번호다
             out += self._ledger_hint(fid, a)
             out += self._cross_total(fid, a)
         placed_, self._placed = getattr(self, "_placed", None), None
