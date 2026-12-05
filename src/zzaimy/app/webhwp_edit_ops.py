@@ -3004,6 +3004,23 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
             pe = x.find("</hp:p>", t1) + len("</hp:p>")
             if not _text(re.sub(r"<hp:tbl\b.*?</hp:tbl>", "", x[ps:pe], flags=re.S)).strip():
                 x = x[:ps] + x[pe:]
+        elif x[t0:t1].count("<hp:tbl") == 1:
+            # 그림이 남은 격자 — 통째로 빈 열·행은 걷는다. 12-05 52차 B: 두 장 격자에서 한 장을 빼자 사진 한 장 옆에 빈 칸이 남았다
+            try:
+                tb = _Table(x[t0:t1])
+                empty = lambda cv: cv is None or ("<hp:pic" not in cv["xml"] and not _text(cv["xml"]).strip())
+                cols = [c for c in range(tb.nc) if all(empty(tb.covering(r, c)) and (tb.covering(r, c) or {}).get("cs", 1) == 1
+                                                       for r in range(tb.nr))]
+                for c in reversed(cols[: tb.nc - 1]):
+                    tb.delete_cols(c, 1)
+                rows = [r for r in range(tb.nr) if all(empty(tb.covering(r, c)) and (tb.covering(r, c) or {}).get("rs", 1) == 1
+                                                       for c in range(tb.nc))]
+                for r in reversed(rows[: tb.nr - 1]):
+                    tb.delete_rows(r, 1)
+                if cols or rows:
+                    x = x[:t0] + tb.to_xml() + x[t1:]
+            except EditError:
+                pass
         what = "격자 칸의 그림과 설명을 뺐다"
     else:
         x = x[:a0] + x[a1:]

@@ -413,6 +413,9 @@ def test_picture_remove_from_grid_by_caption_and_number():
     _ok(d2)
     x = _sec(d2)
     assert x.count("<hp:pic ") == 1 and "최종 발표" not in x and "오리엔테이션" in x and "남은 그림 1장" in msg
+    t2 = [t for t in eo.list_tables(eo._Doc(d2)) if "오리엔테이션" in t["head"]][0]
+    assert t2["cols"] * t2["rows"] == 1 or "<hp:pic" in x                     # 한 장 남은 격자에 빈 칸이 남지 않는다(12-05 52차 B)
+    assert (t2["rows"], t2["cols"]) != (1, 2)
     d3, msg3 = eo.picture_remove(d2, {"which": 1})
     _ok(d3)
     assert "<hp:pic " not in _sec(d3) and "오리엔테이션" not in _sec(d3)          # 빈 격자 표는 표째 빠진다
