@@ -291,3 +291,14 @@ def test_live_failure_on_cell_id_points_to_text_style():
     assert "hwp_text_style" in got and '"표2:4,1"' in got
     assert _live_fail_hint({"status": "done", "result": "필드 「표2:4,1」"}) == ""
     assert _live_fail_hint({"status": "error", "result": "필드 「본문」 을 찾지 못했습니다."}) == ""
+
+
+def test_cell_width_skips_nested_table_cells():
+    """절 본문에 표가 든 칸 — 안쪽 표 첫 칸 폭(48mm)이 아니라 바깥 칸 폭을 읽는다(12-06 66차 E: 본문 절을 짧은 값 칸으로 막음)."""
+    from zzaimy.app.webhwp_write import _cell_width
+    inner = ('<hp:tbl><hp:tr><hp:tc><hp:subList><hp:p>a</hp:p></hp:subList><hp:cellSz width="14200" height="1"/></hp:tc>'
+             '<hp:tc><hp:subList><hp:p>b</hp:p></hp:subList><hp:cellSz width="9000" height="1"/></hp:tc></hp:tr></hp:tbl>')
+    xml = ('<hp:tbl><hp:tr><hp:tc><hp:subList><hp:p>FIELD 제목</hp:p>' + inner + '<hp:p>뒤</hp:p></hp:subList>'
+           '<hp:cellSz width="47600" height="1"/></hp:tc></hp:tr></hp:tbl>')
+    assert _cell_width(xml, xml.index("FIELD")) == 47000
+    assert _cell_width(xml, xml.index(">a<")) == 13600

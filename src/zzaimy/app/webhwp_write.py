@@ -633,7 +633,28 @@ def _cell_width(xml: str, at: int) -> int | None:
     end = xml.rfind("</hp:tc>", 0, at)
     if tc == -1 or end > tc:
         return None
-    m = re.search(r'<hp:cellSz width="(\d+)"', xml[tc:xml.find("</hp:tc>", at) + 8])
+    # 칸 끝은 겹친 표를 세어 찾고, 칸 폭은 그 칸 바로 밑(겹친 표 밖) 것을 읽는다 — 12-06 66차 E: 절 본문에 표가 든 칸에서 안쪽 표 첫 칸 폭(48mm)을
+    # 읽어 본문 절을 「짧은 값 칸」 으로 막았다
+    depth, close = 0, -1
+    for t in re.finditer(r"<hp:tc\b|</hp:tc>", xml[tc:]):
+        depth += 1 if t.group(0) != "</hp:tc>" else -1
+        if depth == 0:
+            close = tc + t.end()
+            break
+    cell = xml[tc:close if close > 0 else xml.find("</hp:tc>", at) + 8]
+    pieces, k, last = [], 0, 0
+    for t in re.finditer(r"<hp:tbl\b|</hp:tbl>", cell):          # 겹친 표를 빼낸 바깥 칸 글
+        if t.group(0) != "</hp:tbl>":
+            if k == 0:
+                pieces.append(cell[last:t.start()])
+            k += 1
+        else:
+            k -= 1
+            if k == 0:
+                last = t.end()
+    if k <= 0:
+        pieces.append(cell[last:])
+    m = re.search(r'<hp:cellSz width="(\d+)"', "".join(pieces))
     return int(m.group(1)) - 600 if m else None
 
 
