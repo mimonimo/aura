@@ -748,10 +748,18 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
               and (_left := kept_absent_left(_review_text(review, review_last)))):
             # 한 번 — 12-05 57차 G: 자료에 없는 양식 예시값(다른 행사 이름)을 짚어 줬는데 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다
             kept_checked = True
+            calls_ = []
+            for x_ in _left[:6]:
+                mm_ = re.match(r"표(\d+):(\d+),(\d+) 「([^」]*)」", x_)
+                if mm_:
+                    v_ = "확인 필요" if re.fullmatch(r"[\d\-]{5,}", mm_.group(4).strip()) else "<자료의 값, 없으면 확인 필요>"
+                    calls_.append(f'{{table: {mm_.group(1)}, op: "set_cells", start: [{mm_.group(2)}, {mm_.group(3)}], values: [["{v_}"]]}}')
+            # 59차 G: 「첨부 양식에 적힌 값 그대로 두었다」 — 양식 파일의 글을 담당자가 준 값으로 여겼다. 무엇이 담당자 값인지 밝히고 바로 부를 꼴을 준다
             note = ("다시 읽기에서 자료에 없는 양식 예시값이라 짚은 칸이 아직 그대로다: " + ", ".join(_left[:6])
-                    + " — 담당자에게 바꿀지 묻지 않는다. 이번 자료에 그 라벨 값(행사·사업 이름, 기간)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) "
-                    "「확인 필요」 로 바꾼다(hwp_table_edit set_cells 칸마다 start: [행, 열], 문서 제목은 그 칸 글을 이번 문서 제목으로). "
-                    "담당자가 준 값이라 그대로 둘 것이면 끝맺음에 그 칸에 무엇이 남았는지 담당자에게 알리는 말로 적는다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
+                    + " — 양식 파일에 미리 적힌 값은 담당자가 준 값이 아니다(양식을 만든 사람이 넣은 예시). 담당자가 준 값은 대화로 말했거나 첨부 자료에 있는 값뿐이다. "
+                    "담당자에게 바꿀지 묻지 않고 지금 바꾼다 — 이번 자료에 그 라벨 값(행사·사업 이름, 기간, 문서 제목)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) 「확인 필요」 로. "
+                    "hwp_table_edit 를 칸마다: " + " / ".join(calls_)
+                    + ". 끝맺음에는 바꾼 칸과 「확인 필요」 로 둔 칸을 담당자에게 알린다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
         elif name == "finish" and not meta_checked and meta_talk(str(args.get("message") or "")):
             # 한 번 — 12-05 58차 A: 끝맺음이 「본문에 … 이미 들어 있어 빠진 것이 아닙니다」 처럼 내부 점검 알림에 답하는 말로 시작했다
             meta_checked = True
