@@ -3776,6 +3776,27 @@ def structure_problems(data: bytes) -> list[str]:
     return probs
 
 
+def caption_note(images, captions) -> str:
+    """사진 설명이 사진 파일 이름과 낱말 하나 겹치지 않으면 알린다 — 12-05 55차 G: 파일 「멘토링」「최종발표」 에 설명 「스마트폰 교실」
+    「생신 잔치」 를 달았다(사진 내용과 다른 설명일 수 있다). 맞는지는 27B 가 판단한다."""
+    ims = images if isinstance(images, list) else [images]
+    caps = captions if isinstance(captions, list) else ([captions] if captions else [])
+    bad = []
+    for im, cap in zip(ims, caps):
+        stem = re.sub(r"\.[A-Za-z0-9]+$", "", Path(str(im or "")).name)
+        stem = re.sub(r"[_\-\d]+|시험|사진|이미지|image|img|photo", " ", stem, flags=re.I).strip()
+        cap = str(cap or "")
+        if len(re.sub(r"\s+", "", stem)) < 2 or not cap.strip():
+            continue
+        bg = lambda t: {t[i:i + 2] for i in range(len(t) - 1)}
+        if not (bg(re.sub(r"\s+", "", stem)) & bg(re.sub(r"\s+", "", cap))):
+            bad.append(f"「{stem}」 사진 → 설명 「{cap[:20]}」")
+    if not bad:
+        return ""
+    return (" [사진 설명이 파일 이름과 다르다: " + ", ".join(bad[:4]) + " — 사진에 실제로 담긴 장면을 모르면 파일 이름에 맞는 설명으로 고치거나"
+            " 담당자에게 어떤 장면인지 묻는다]")
+
+
 def renumber_table_fields(data: bytes) -> tuple[bytes, int]:
     """표 칸 필드 이름의 번호(「표21:연번」)를 지금 표 번호로 — (새 바이트, 바꾼 필드 수). 작성방법 상자를 떼거나 표를 넣고 빼면 표 번호가
     밀리는데 필드 이름은 만들 때 번호로 남아, 에이전트가 「표12:성과지표」 를 보고 hwp_table_edit table 12(다른 절의 운영 사진 표)에
@@ -5390,6 +5411,8 @@ class EditTools:
                 self._fresh.add(int(a["table"]))              # 지금 번호로 고친 표 — 다음 부름도 지금 번호다
             out += self._ledger_hint(fid, a)
             out += self._cross_total(fid, a)
+        if name == "hwp_picture" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
+            out += caption_note(a.get("image"), a.get("captions"))
         placed_, self._placed = getattr(self, "_placed", None), None
         if placed_ and name in ("hwp_table_edit", "hwp_table_insert") and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += self._misplaced(*placed_) or ""

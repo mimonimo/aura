@@ -765,3 +765,10 @@ def test_table_field_names_follow_current_table_numbers():
     t = [x for x in tabs if x["head"].startswith("비목")][0]
     assert got and t["no"] < 4 and all(fn.startswith(f"표{t['no']}:") for fn in t["fields"] if fn.startswith("표"))
     assert eo.renumber_table_fields(d2) == (d2, 0)
+
+
+def test_caption_note_flags_caption_unrelated_to_file_name():
+    # 12-05 55차 G: 파일 「멘토링」「최종발표」 에 설명 「스마트폰 교실」「생신 잔치」
+    assert "멘토링" in eo.caption_note(["멘토링.png", "최종발표.png"], ["스마트폰 교실", "생신 잔치"])
+    assert eo.caption_note(["멘토링.png", "최종발표.png"], ["저녁 멘토링", "최종 발표"]) == ""
+    assert eo.caption_note(["IMG_2031.jpg"], ["오리엔테이션"]) == ""
