@@ -914,3 +914,16 @@ def test_mark_absent_values_marks_title_only_when_event_name_missing():
     a = main._mark_absent_values(kept, [("참가메모 시험", "대회: 2026학년도 AID 전환 바이브톤 경진대회, 2026.11.26(목)")], HW())
     g = main._mark_absent_values(kept, [("봉사활동기록 시험", "별빛나눔 2026학년도 2학기 해바라기 요양원 봉사활동 기록")], HW())
     assert "없는 값" not in a[0] and "첨부 자료 글에 없는 값" in g[0]
+
+
+def test_mark_absent_values_counts_memo_pasted_in_chat():
+    # 12-05 60차 B: 메모를 대화창에 붙여 넣었는데 첨부만 견줘 대회 이름·기간·성명을 자료에 없는 값으로 짚었다
+    from zzaimy.app import main
+
+    class HW:
+        def form_source_titles(self):
+            return ["보고서양식 시험"]
+    kept = ["표2:1,2 「AID 전환 바이브톤 경진대회」(「프로그램명」)", "표2:3,5 「홍길동」(「성명」)", "표2:3,3 「2400000」(「학번」)"]
+    said = [("담당자 대화", "양식에 내용 채워줘\n바이브톤 참가 메모 (홍길동, 팀 새벽코더)\n대회: 2026학년도 AID 전환 바이브톤 경진대회")]
+    got = main._mark_absent_values(kept, said, HW())
+    assert "없는 값" not in got[0] and "없는 값" not in got[1] and "없는 값" in got[2]

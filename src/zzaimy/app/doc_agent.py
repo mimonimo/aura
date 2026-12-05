@@ -745,6 +745,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                     "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
                     + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
         elif (name == "finish" and review is not None and not kept_checked and changed and review_last.get("full")
+              and re.search(r"써|쓰|작성|채워|채우|만들", request or "")          # 문서를 쓰는 요청만 — 사진 빼기 같은 좁은 요청에서 머리 값을 건드리지 않게(60차 B)
               and (_left := kept_absent_left(_review_text(review, review_last)))):
             # 한 번 — 12-05 57차 G: 자료에 없는 양식 예시값(다른 행사 이름)을 짚어 줬는데 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다
             kept_checked = True

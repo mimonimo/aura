@@ -368,8 +368,16 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         # 문제 후보 목록에 넣는다 — 12-05 G 49차: 끝에 덧붙인 안내는 후보로 다뤄지지 않아(되풀이 표시·까닭 적기 없음) 바로 finish 했다
         from zzaimy.app import webhwp_edit_ops as _eo_k
         kept_ = _eo_k.kept_form_values(raw_, meta_.get("start_texts"))
-        if kept_ and texts:
-            kept_ = _mark_absent_values(kept_, texts, hw)
+        # 담당자가 대화창에 붙여 넣은 자료(메모)도 자료다 — 12-05 60차 B: 메모를 대화로 줬는데 첨부만 견줘 대회 이름·기간·성명을 「자료에 없는 값」 으로
+        # 짚었고, 사진 빼기 요청에서 제목을 바꿨다
+        said_ = [("담당자 대화", str(request or ""))]
+        try:
+            if sid is not None:
+                said_ += [("담당자 대화", str(m_.get("content") or "")) for m_ in (hw.db.list_chats(int(sid), limit=60) or []) if m_.get("role") == "user"]
+        except Exception:
+            pass
+        if kept_ and (texts or any(t_ for _, t_ in said_)):
+            kept_ = _mark_absent_values(kept_, list(texts or []) + said_, hw)
         if kept_:
             cand_ = ("양식에 처음부터 적혀 있던 값이 그대로이거나 라벨 옆이 빈 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
                      + " — 빈 칸은 자료에 그 라벨의 값이 있으면 채우고(기간·장소·행사명은 자료에 있는 경우가 많다) 없으면 「확인 필요」 로 둔다. "
