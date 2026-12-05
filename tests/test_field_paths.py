@@ -482,3 +482,20 @@ def test_table_clone_copies_shape_without_fields():
     assert eo.check_bytes(new) == []
     v = eo.table_view(new, {"table": t + 1})
     assert "가" not in v
+
+
+def test_side_by_side_and_single_pictures_keep_captions():
+    """나란히 넣으며 단 설명이 빠지지 않는다(12-06 G 62차: 설명 「스마트폰 교실」「생신 잔치」 가 통째로 빠짐) — 한 장도 마찬가지."""
+    import base64
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_templates as wt
+    import zipfile as _zf
+    import io as _io
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+    base = wt.build(wt.GRANT["budget_change"])
+    for imgs, caps in (([png, png], ["스마트폰 교실", "생신 잔치"]), (png, ["말벗 활동"])):
+        new, msg = eo.picture(base, imgs, {"layout": "나란히", "captions": caps})
+        sec = _zf.ZipFile(_io.BytesIO(new)).read("Contents/section0.xml").decode()
+        assert all(c in sec for c in caps) and "설명" in msg and eo.check_bytes(new) == []
+    assert eo.caption_note(["file:15010"], ["스마트폰 교실"]) == ""
+    assert eo.caption_note(["멘토링.png"], ["스마트폰 교실"]) != ""

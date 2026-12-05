@@ -2861,6 +2861,12 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
     except (TypeError, ValueError):
         raise EditError("cols 는 1~4 숫자다.")
     caps = [str(x or "").strip() for x in a.get("captions")] if isinstance(a.get("captions"), list) else []
+    if isinstance(a.get("captions"), str) and a["captions"].strip():
+        caps = [a["captions"].strip()]
+    if row and any(caps) and not in_cell and len(imgs) <= 4:
+        # 설명을 단 나란히는 한 줄 격자(테두리 없는 표 한 행, 칸마다 그림 + 아래 설명) — 글자처럼 이은 그림 문단에는 설명 자리가 없어
+        # 설명이 통째로 빠졌는데 답은 「설명을 달았다」 고 했다(12-06 시나리오 G 62차)
+        row, grid, gcols = False, True, len(imgs)
     gap = hu(4)
     slot = int((width - gap * (len(imgs) - 1)) / len(imgs)) if row else width   # 나란히면 한 줄에 n장 — 장마다 쓸 폭
     if grid:                                                  # 격자 — 한 줄에 cols 장, 칸 안 여백을 뺀 폭
@@ -2934,6 +2940,14 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
         head = re.match(r"<hp:p\b[^>]*><hp:run\b[^>]*>", parts[0]).group(0)
         parts = [head + f'<hp:t> </hp:t>'.join(pics).replace("<hp:t> </hp:t>", "</hp:run><hp:run charPrIDRef=\"" + cp + "\"><hp:t>  </hp:t></hp:run><hp:run charPrIDRef=\"" + cp + "\">")
                  + f'</hp:run><hp:run charPrIDRef="{cp}"><hp:t/></hp:run></hp:p>']
+    if any(caps) and not grid:
+        # 격자가 아닌 배치(한 장·세로로 쌓기·표 칸 안 나란히)도 설명을 버리지 않는다 — 그림 아래 가운데 한 줄
+        cpp_ = doc.hdr.para(pp, "CENTER")
+        cap_p = lambda t: re.sub(r'<hp:p id="0"', lambda _m: f'<hp:p id="{doc.ids.new()}"', hf.paragraph_xml(t, cpp_, cp))
+        if row:
+            parts = parts + [cap_p("　　".join(c for c in caps if c))]
+        else:
+            parts = [x + (cap_p(caps[k]) if k < len(caps) and caps[k] else "") for k, x in enumerate(parts)]
     if in_cell:
         t_, tb_, cell_ = in_cell
         x = cell_["xml"]
@@ -2952,6 +2966,8 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
             replaced += _next_table_note(doc, n, pos + len("".join(parts)))
     what = (f"그림 {len(widths)}장을 {'한 줄에 나란히 ' if row else f'{gcols}열 격자로 ' if grid else ''}넣었다(폭 {', '.join(str(x) for x in widths)}mm)" if len(widths) > 1
             else f"그림을 넣었다(폭 {widths[0]}mm)")
+    if any(caps):
+        what += f" — 그림 아래 설명 {sum(1 for c in caps[:len(widths)] if c)}개를 달았다"
     return doc.pack(), f"{what}.{replaced}"
 
 
@@ -3783,6 +3799,8 @@ def caption_note(images, captions) -> str:
     caps = captions if isinstance(captions, list) else ([captions] if captions else [])
     bad = []
     for im, cap in zip(ims, caps):
+        if re.fullmatch(r"\s*[a-z]+\s*:\s*\d+\s*", str(im or ""), re.I):
+            continue                                     # 「file:15010」 같은 번호 짚기는 파일 이름이 아니다(62차 G: 「file:」 사진으로 알림)
         stem = re.sub(r"\.[A-Za-z0-9]+$", "", Path(str(im or "")).name)
         stem = re.sub(r"[_\-\d]+|시험|사진|이미지|image|img|photo", " ", stem, flags=re.I).strip()
         cap = str(cap or "")
