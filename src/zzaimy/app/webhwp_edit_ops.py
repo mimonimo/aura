@@ -2581,8 +2581,35 @@ def page_break(data: bytes, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"「{_text(p)[:30]}」 앞에서 쪽을 {'나눴다' if on else '나누지 않게 했다'}."
 
 
+def _live_fail_hint(st: dict) -> str:
+    """기안기 명령이 표 칸 번호(「표2:4,1」)를 필드로 찾다 실패했으면 그 칸을 바꾸는 파일 도구를 알린다 — 12-06 65차 A: 칸 들여쓰기를 기안기
+    동작으로만 거듭하다 「표 칸에는 들여쓰기 도구가 없다」 고 답했다."""
+    if (st or {}).get("status") != "error":
+        return ""
+    m = re.search(r"표\s*\d+\s*:\s*\d+\s*,\s*\d+", str(st.get("result") or ""))
+    if not m:
+        return ""
+    cid = re.sub(r"\s+", "", m.group(0))
+    return (f" 「{cid}」 은 기안기 필드가 아니라 표 칸 번호다 — 그 칸 문단 모양(첫 줄 들여쓰기·정렬·왼쪽 여백)은 "
+            f"hwp_text_style {{scope: {{field: \"{cid}\"}}, indent_mm: …}} 로, 칸 글은 hwp_table_edit 로 바꾼다(파일에 바로 반영).")
+
+
+def _norm_scope(scope):
+    """칸을 다른 이름으로 짚은 범위를 {field: 「표N:r,c」} 로 — {cell: 「표2:4,1」}, {table: 2, cell: [4, 1]}. 12-06 65차 A: {cell: 「표2:4,1」} 을
+    「scope 는 …」 로 막자 기안기 동작만 거듭하다 「표 칸에는 들여쓰기 도구가 없다」 고 답했다."""
+    if isinstance(scope, dict) and not scope.get("field") and not scope.get("text"):
+        cell = scope.get("cell", scope.get("칸", scope.get("id")))
+        tno = str(scope.get("table") or scope.get("표") or "").lstrip("표").strip()
+        if isinstance(cell, (list, tuple)) and len(cell) == 2 and tno:
+            return {"field": f"표{tno}:{cell[0]},{cell[1]}"}
+        if isinstance(cell, str) and cell.strip():
+            return {"field": cell.strip()}
+    return scope
+
+
 def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
     scope = a.get("scope") or "all"
+    scope = _norm_scope(scope)
     if scope == "all":
         return [(n, 0, len(doc.secs[n])) for n in doc.sec_names]
     cid = re.fullmatch(r"\s*표\s*(\d+)\s*:\s*(\d+)\s*,\s*(\d+)\s*", str(scope.get("field") if isinstance(scope, dict) else scope or ""))
@@ -2607,7 +2634,7 @@ def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
         return [(n, me[0], me[1])]
     if isinstance(scope, dict) and scope.get("text"):
         return [_find_text(doc, scope["text"])]
-    raise EditError("scope 는 all | {field: 절·칸 필드 이름} | {text: 문단 글} 이다.")
+    raise EditError("scope 는 all | {field: 절·칸 필드 이름 또는 「표2:4,1」 꼴 표 칸} | {text: 문단 글} 이다.")
 
 
 def _in_table(xml: str, pos: int) -> bool:
@@ -2671,6 +2698,8 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
     if role not in (None, "") and str(role) not in TEXT_ROLES:
         raise EditError("role 은 제목|본문|표 제목|주석|상자|표 칸 이다.")
     role = TEXT_ROLES.get(str(role), "") if role not in (None, "") else ""
+    if isinstance(a.get("scope"), dict):
+        a = {**a, "scope": _norm_scope(a["scope"])}
     sc_ = a.get("scope")
     # 문단 글이나 칸 필드로 집어 준 범위는 표 칸 안이어도 그 문단이다 — 12-04 G 34차: 양식 본문이 큰 칸 하나라
     # 「들여쓰기」 가 {text: 「1. 활동 개요」} 에도 「범위 안에 바꿀 문단이 없다」 로 막혀 끝내 반영되지 않았다
@@ -3095,6 +3124,42 @@ def _verified_totals(grid: dict, a: dict, r0: int, c0: int, vals) -> set:
             if len(parts) >= 2 and abs(sum(parts) - want) < 1e-6:
                 out.add(full[(tr, c)].strip())
     return out
+
+
+def _sum_in_wrong_row(grid: dict, r0: int, c0: int, vals, bad: list, table: str) -> str:
+    """걸린 값이 합계 행이 아닌 행에 들어가는데 그 값이 같은 열의 합(그 칸은 지금 값대로)과 꼭 맞으면 합계 행에 따로 넣는 인자를 알려 준다.
+    12-06 65차 F: 6월 45 와 합계 180 을 values [[45],[180]] 한 번에 넣어 180 이 바로 아래 7월 행에 들어가 막혔고, 같은 쓰기를 되풀이하다
+    「시스템이 막아 직접 고쳐 달라」 고 넘겼다 — values 의 줄은 start 행부터 아래로 이어진 행이다."""
+    full = dict(grid)
+    cells = []
+    for i, r in enumerate(vals if isinstance(vals, list) else []):
+        for j, v in enumerate(r if isinstance(r, list) else [r]):
+            if v is not None and str(v) != "":
+                full[(r0 - 1 + i, c0 - 1 + j)] = str(v)
+                cells.append((r0 - 1 + i, c0 - 1 + j, str(v)))
+    if not full:
+        return ""
+    nr = max(r for r, _ in full) + 1
+    totals = [r for r in range(nr) if _TOTAL_ROW.match(full.get((r, 0), "") or "")]
+    if not totals:
+        return ""
+    out = []
+    for rr, cc, v in cells:
+        if rr in totals or not any(re.search(rf"(?<![\d.,]){re.escape(b)}(?![\d])", v) for b in bad):
+            continue
+        want = _num(v)
+        if want is None:
+            continue
+        col = dict(full)
+        col[(rr, cc)] = grid.get((rr, cc), "")
+        parts = [_num(col.get((r, cc), "")) for r in range(1, nr) if r not in totals]
+        parts = [x for x in parts if x is not None]
+        if len(parts) >= 2 and abs(sum(parts) - want) < 1e-6:
+            tr = totals[-1]
+            out.append(f"「{v}」 은 이 열을 더한 합계인데 「{(full.get((rr, 0)) or str(rr + 1) + '행')[:12]}」 행({rr + 1}행)에 들어간다 — values 의 줄은 "
+                       f"start 행부터 아래로 이어진 행이다. 합계는 합계 행에 따로 넣는다: hwp_table_edit {{table: {table.lstrip('표') or '?'}, op: set_cells, "
+                       f"start: [{tr + 1}, {cc + 1}], values: [[\"{v}\"]]}}")
+    return (" " + " ".join(dict.fromkeys(out[:2]))) if out else ""
 
 
 def _column_sums(grid: dict, r0: int, c0: int, vals) -> dict:
@@ -5149,6 +5214,8 @@ class EditTools:
                 bad_cols = sorted({j for r in rows for j, c in enumerate(r) if any(re.search(rf"(?<![\d.,]){re.escape(b)}", c) for b in bad)})
                 why += self._ledger_table([r[0] for r in rows if r], [head[j] for j in bad_cols if j < len(head)], head[0] if head else "")
                 why += self._unit_column_fix(head, rows, bad)
+            if name == "hwp_table_edit" and grid:
+                why += _sum_in_wrong_row(grid, r0, c0, vals, bad, str(a.get("table") or ""))
             if name == "hwp_table_edit" and grid and any(_TOTAL_ROW.match(r[0] or "") for r in rows if r):
                 # 합계 행이 걸렸으면 같은 열을 지금 값대로 더한 값을 알려 준다 — 손셈 169(42+58+45, 실제 145)를 되풀이하다
                 # 「합계를 확정해 달라」 고 넘겼다(12-03 31차 F). 셈은 코드가 하고, 그 값으로 넣으면 관문이 셈을 확인해 통과시킨다
@@ -5660,7 +5727,7 @@ class EditTools:
             if st.get("status") in ("done", "error"):
                 self.hw.writes += 1
                 return (f"기안기에서 「{c['label']}」 을 했다" if st["status"] == "done" else f"바꾸지 않았다 — 기안기에서 「{c['label']}」 이 안 됐다") + \
-                    (f" — {st.get('result')}" if st.get("result") else "") + "."
+                    (f" — {st.get('result')}" if st.get("result") else "") + "." + _live_fail_hint(st)
             time.sleep(0.5)
         return f"기안기에 「{c['label']}」 명령을 보냈다 — 아직 결과가 오지 않았다(화면이 바쁘면 곧 실행된다)."
 
@@ -5707,7 +5774,7 @@ class EditTools:
             return f"기안기에 「{label}」 명령을 보냈다 — 아직 결과가 오지 않았다(화면이 바쁘면 곧 실행된다)."
         self.hw.writes += 1
         return (f"기안기에서 「{label}」 을 했다" if st["status"] == "done" else f"바꾸지 않았다 — 기안기에서 「{label}」 이 안 됐다") + \
-            (f" — {st.get('result')}" if st.get("result") else "") + "."
+            (f" — {st.get('result')}" if st.get("result") else "") + "." + _live_fail_hint(st)
 
     def action(self, fid: int, a: dict) -> str:
         name = str(a.get("action") or "")

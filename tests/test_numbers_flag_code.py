@@ -40,3 +40,13 @@ def test_bullet_style_ending_is_not_part_of_unit():
     ev = ["전체: 기록 4개, 봉사 시간 112시간 《문서 1개》 참여 학생 28명"]
     assert mask_unsupported("총 봉사 시간은 112시간임. 참여 학생은 28명이었음.", ev, context=True)[1] == []
     assert mask_unsupported("총 봉사 시간은 120시간임.", ev, context=True)[1] != []
+
+
+def test_connective_endings_after_counter_are_not_units():
+    """「112시간이었으며」「45명입니다」 의 끝말을 단위로 읽어 자료의 「112시간」 이 근거가 못 됐다(12-06 65차 G)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["총 봉사 시간: 112시간\n참여 학생: 28명"]
+    for s in ("총 봉사 시간은 112시간이었으며, 만족도가 높았다.", "총 봉사 시간은 112시간이었습니다.",
+              "참여 학생은 28명이었고 모두 수료했다.", "참여 학생은 28명입니다."):
+        assert mask_unsupported(s, ev, context=True)[1] == [], s
+    assert mask_unsupported("총 봉사 시간은 120시간이었으며", ev, context=True)[1] != []

@@ -207,6 +207,9 @@ def test_text_style_scope_by_table_cell_id():
                if eo._cell_text(tb, r, c) == "연구원 2명 인건비")
     out, msg = eo.text_style(data, {"scope": {"field": f"표{hit[0]}:{hit[1] + 1},{hit[2] + 1}"}, "left_mm": 5})
     assert "문단 1개" in msg and out != data and eo.check_bytes(out) == []
+    # 칸을 다른 이름으로 짚어도 같다 — 12-06 65차 A: {cell: 「표2:4,1」} 이 막혀 「들여쓰기 도구가 없다」 고 답함
+    for sc in ({"cell": f"표{hit[0]}:{hit[1] + 1},{hit[2] + 1}"}, {"table": hit[0], "cell": [hit[1] + 1, hit[2] + 1]}):
+        assert eo.text_style(data, {"scope": sc, "left_mm": 5})[0] == out
     try:
         eo.text_style(data, {"scope": {"field": f"표{hit[0]}:99,1"}, "left_mm": 5})
         assert False
@@ -269,3 +272,22 @@ def test_derive_counts_bulleted_list_items_but_not_loose_lines():
     from zzaimy.verify.numbers import mask_unsupported, context_check_on
     assert not mask_unsupported("봉사활동은 총 4회 진행하였다.", [src, got], context=context_check_on())[1]
     assert mask_unsupported("봉사활동은 총 5회 진행하였다.", [src, got], context=context_check_on())[1] == ["5회"]
+
+
+def test_sum_put_one_row_below_points_to_total_row():
+    """6월 45 와 합계 180 을 values [[45],[180]] 로 한 번에 넣으면 180 이 7월 행에 든다 — 합계 행에 따로 넣는 인자를 알린다(12-06 65차 F)."""
+    from zzaimy.app.webhwp_edit_ops import _sum_in_wrong_row
+    rows = [["월", "참여 인원(명)"], ["3월", "24"], ["4월", "31"], ["5월", "18"], ["6월", "42"], ["7월", "27"], ["9월", "35"], ["합계", "177"]]
+    grid = {(r, c): v for r, row in enumerate(rows) for c, v in enumerate(row)}
+    got = _sum_in_wrong_row(grid, 5, 2, [["45"], ["180"]], ["180"], "2")
+    assert "start: [8, 2]" in got and "7월" in got
+    assert _sum_in_wrong_row(grid, 5, 2, [["45"], ["99"]], ["99"], "2") == ""
+
+
+def test_live_failure_on_cell_id_points_to_text_style():
+    """기안기 명령이 「표2:4,1」 을 필드로 못 찾으면 hwp_text_style 칸 범위를 알린다(12-06 65차 A)."""
+    from zzaimy.app.webhwp_edit_ops import _live_fail_hint
+    got = _live_fail_hint({"status": "error", "result": "필드 「표2:4,1」 을 찾지 못했습니다."})
+    assert "hwp_text_style" in got and '"표2:4,1"' in got
+    assert _live_fail_hint({"status": "done", "result": "필드 「표2:4,1」"}) == ""
+    assert _live_fail_hint({"status": "error", "result": "필드 「본문」 을 찾지 못했습니다."}) == ""
