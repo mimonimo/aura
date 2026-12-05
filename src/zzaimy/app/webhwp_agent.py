@@ -2372,6 +2372,7 @@ class HwpTools:
         gist[field] = re.sub(r"\s+", " ", text)[:300]       # 절 요지 — 다음 절을 맡길 때 「앞 절 요지」 로 쓴다
         m["gist"] = gist
         bodies = m.get("body") if isinstance(m.get("body"), dict) else {}
+        prev_body = str(bodies.get(field) or "")
         bodies[field] = text[:20000]                         # 쓴 본문 그대로(마크다운 표·도식) — 고쳐 쓰기(hwp_revise)의 「지금 글」
         m["body"] = bodies
         need = needs_of(guide_of(self.section_ctx(field, data)))
@@ -2383,6 +2384,16 @@ class HwpTools:
         self.db.set_setting(f"webhwp_meta:{fid}", json.dumps(m, ensure_ascii=False))
         self.writes += 1
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
+        # 앞 글과 견주기 — 12-05 52차 E: 「결과 부분 늘려 줘」 에 앞 글과 글자 하나 다르지 않은 글을 다시 넣고 「다시 정리했다」 고 답했다
+        if prev_body:
+            k_ = lambda t: re.sub(r"\s+", "", t)
+            n0, n1 = len(k_(prev_body)), len(k_(text))
+            if k_(prev_body) == k_(text):
+                msg = (f"「{field[2:]}」 에 앞 글과 똑같은 글을 다시 넣었다 — 바뀐 것이 없다({n0}자). 요청대로 고치려면 글을 실제로 바꿔 다시 쓴다. "
+                       "근거에 더 넣을 사실이 정말 없으면 끝맺음에 「바꾸지 않았다」 고 그대로 알린다(「다시 정리했다」 처럼 바꾼 듯 쓰지 않는다).")
+            elif re.search(r"늘려|늘리|자세히|길게|보강|풍부", self.request or "") and n1 <= n0:
+                msg += (f" 다만 요청은 늘리기인데 {n0}자 → {n1}자로 늘지 않았다 — 근거의 사실마다 무엇을·어떻게·왜를 풀어 쓰거나 "
+                        "근거에 있으나 아직 안 쓴 사실(구성 요소·과정·한계·다음 계획)을 더해 다시 쓴다.")
         if shape["missing"] and self.need_notes.get(field, 0) < 1:
             self.need_notes[field] = self.need_notes.get(field, 0) + 1
             msg += (f" 다만 작성방법이 요구한 {'·'.join(shape['missing'])} 이(가) 본문에 없다 — 근거가 있으면 같은 field 로 한 번 고쳐 쓴다"

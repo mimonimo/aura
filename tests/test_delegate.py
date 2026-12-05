@@ -439,3 +439,29 @@ def test_sub_evidence_carries_fact_ledger(tmp_path, monkeypatch):
     text, info, raw = d._evidence(secs[0], "월별 실적", 20000)
     assert text.startswith("[모은 실적 장부") and "학생 42명" in text and "4월: 참여 인원 42" in text
     assert info.get("ledger_chars") and any("학생 42명" in r for r in raw)
+
+
+def test_write_same_text_again_says_nothing_changed(tmp_path, monkeypatch):
+    # 12-05 52차 E: 「결과 부분 늘려 줘」 에 앞 글과 같은 글을 다시 넣고 「다시 정리했다」 고 답했다 — 도구가 같은 글·안 늘어남을 알린다
+    monkeypatch.delenv("ZZAIMY_RERANK_URL", raising=False)
+    app, db, hw, secs = _work(tmp_path, monkeypatch)
+    body = "1) 출석 확인 시간을 7분에서 25초로 줄였음\n2) 만족도 4.3점을 받았음"
+    assert "썼다" in hw.write({"field": secs[0], "text": body})
+    hw.request = "결과 부분 좀 더 자세히 늘려 줘"
+    out = hw.write({"field": secs[0], "text": body})
+    assert "똑같은 글" in out and "바뀐 것이 없다" in out
+    out2 = hw.write({"field": secs[0], "text": "1) 출석 확인 시간을 줄였음"})
+    assert "늘지 않았다" in out2
+
+
+def test_revise_does_not_write_backwards_length(tmp_path, monkeypatch):
+    # 12-05 52차 E: 「늘려 줘」 에 두 번 다 줄인 글(376→325자)을 넣어 절이 더 짧아졌다 — 반대 방향 글은 넣지 않는다
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=101)
+    long_ = "1) 출석 확인 시간을 7분에서 25초로 줄였음\n2) 3개 강의 120명이 시범 운영에 참여했음\n3) 만족도 4.3점을 받았음"
+    hw.evidence = lambda: [long_]
+    hw.write({"field": secs[0], "text": long_})
+    client = FakeClient(['{"길이": "늘림"}'] + ["[본문]\n1) 출석 확인 시간을 25초로 줄였음\n[확인 필요]\n- 없음"] * 2)
+    hw.client = client
+    out = delegate.Reviser(client, db, hw.sid, hw, "더 자세히 늘려 줘").run({"field": secs[0], "instruction": "더 자세히 늘려 줘"})
+    assert "고쳐 쓰지 못했다" in out and "반대로" in out
+    assert "3개 강의" in {x["name"]: x["text"] for x in hw._fields()}[secs[0]]

@@ -1031,11 +1031,19 @@ class Reviser:
                                        {"role": "user", "content": "점검에서 걸린 것:\n- " + "\n- ".join(probs)
                                         + "\n이것을 고쳐 절 전체를 같은 꼴([본문] … [확인 필요] …)로 다시 낸다."}]
         hard = bool(body) and _wa.check_body(body, ev_all, limit) is None and not (probs and probs[0].startswith("지금 글과 같다"))
+        # 거꾸로 간 길이는 넣지 않는다 — 12-05 52차 E: 「늘려 줘」 에 두 번 다 줄인 글(376→325자)을 넣어 절이 더 짧아졌다
+        nb_, na_ = _plain_chars(current), _plain_chars(body)
+        backwards = ((any(x.startswith("길이를 늘려야") for x in probs) and na_ < nb_)
+                     or (any(x.startswith("길이를 줄여야") for x in probs) and na_ > nb_))
+        if hard and backwards:
+            hard = False
+            probs = probs + [f"지시와 반대로 {nb_}자 → {na_}자가 되어 넣지 않았다(지금 글 그대로) — 늘리기면 근거의 사실마다 무엇을·어떻게·왜를 "
+                             "풀어 쓰거나 근거에 있으나 아직 안 쓴 사실을 더해 hwp_write 로 직접 쓴다"]
         rec["sec"] = round(time.monotonic() - t0, 1)
         if not hard:
             rec["written"] = False
             self._dlg._note(rec)
-            return (f"「{field[2:]}」 을 고쳐 쓰지 못했다 — " + ("; ".join(probs[:3]) or rec.get("error") or "빈 답")
+            return (f"「{field[2:]}」 을 고쳐 쓰지 못했다 — " + ("; ".join(probs[-3:]) or rec.get("error") or "빈 답")
                     + ". 지시를 더 구체적으로 주어 한 번 더 hwp_revise 하거나, 모르는 값은 ask_user 로 묻는다.")
         saved = self.hw.evidence
         if saved is not None:

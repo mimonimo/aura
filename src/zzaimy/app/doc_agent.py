@@ -881,6 +881,17 @@ def plain_reply(text: str) -> bool:
     return bool(t) and len(t) <= 1500 and not _FACT_NUM.search(t)
 
 
+def _date_keys(doc: str) -> set[str]:
+    """문서의 날짜를 「월.일」 꼴로도 — 끝맺음의 「9.13 스마트폰 교실」 을 표의 「9월 13일(토)」·「9. 13.」 과 같은 값으로 본다.
+    12-05 52차 G: 날짜를 줄여 적었다고 「작업본에 없다」 로 돌려보내 한 번(1분) 헛돌았다."""
+    out = set()
+    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일|(?<![\d.])(\d{1,2})\.\s*(\d{1,2})\.(?!\d)", doc or ""):
+        mo, d = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        out.add(f"{int(mo)}.{int(d)}")
+        out.add(f"{int(mo)}.{int(d):02d}")
+    return out
+
+
 def unbacked_fixes(message: str, review_txt: str) -> list[str]:
     """끝맺음이 「…6곳·75.0%로 바로잡았습니다」 처럼 고쳤다고 적은 값 가운데 지금 작업본 글에 없는 것.
     review_txt: 다시 읽기 자료(「문서 전체다:」 뒤 ~ 「절별 모습:」 앞이 작업본 글). 11-25 36차 B: 점검 요청에서 다른 칸은 고치고
@@ -891,7 +902,7 @@ def unbacked_fixes(message: str, review_txt: str) -> list[str]:
         doc = review_txt.split("문서 전체다:", 1)[-1].split("절별 모습:", 1)[0]
     if not doc.strip():
         return []
-    have = {re.sub(r"[,\s]", "", x) for x in re.findall(r"\d[\d,.]*", doc)}
+    have = {re.sub(r"[,\s]", "", x) for x in re.findall(r"\d[\d,.]*", doc)} | _date_keys(doc)
     out = []
     for m in _FIXED_TO.finditer((message or "")[:3000]):
         for v in re.findall(r"\d[\d,.]*", m.group(1)):
@@ -915,7 +926,7 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
     doc = _doc_part(review_txt)
     if not doc.strip() or not _CLAIM.search(message or ""):
         return []
-    have = {re.sub(r"[,\s]", "", x).rstrip(".") for x in re.findall(r"\d[\d,.]*", doc)}
+    have = {re.sub(r"[,\s]", "", x).rstrip(".") for x in re.findall(r"\d[\d,.]*", doc)} | _date_keys(doc)
     out = []
     for seg in re.split(r"[\n·(]|,\s|\s-\s|(?<=[다요])\.\s", (message or "")[:3000]):
         if re.search(r"확인 필요|알려|물|모르|없어|없다|못", seg):

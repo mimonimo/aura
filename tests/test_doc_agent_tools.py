@@ -802,3 +802,12 @@ def test_add_review_issue_puts_candidate_first_in_list():
     got = _add_review_issue(t, "양식 값")
     assert "1. 양식 값\n2. 가\n3. 나\n\n담당자가" in got
     assert "1. 양식 값" in _add_review_issue("글\n\n코드가 본 문제 후보: 없음\n\n담당자가", "양식 값")
+
+
+def test_unbacked_figures_reads_short_dates_as_document_dates():
+    # 12-05 52차 G: 끝맺음의 「9.13 스마트폰 교실 1회차」 를 표의 「9월 13일(토)」 이 있는데도 「작업본에 없다」 로 돌려보냈다
+    from zzaimy.app import doc_agent as da
+    rv = "다시 읽기\n지금 문서 전체:\n| 9월 13일(토) | 스마트폰 교실 1회차 | 12명 |\n| 11. 8. | 말벗 | 9명 |"
+    msg = "날짜별 표를 넣었습니다. 9.13 스마트폰 교실 1회차, 11.8 말벗 활동을 채웠습니다."
+    assert da.unbacked_figures(msg, rv) == []
+    assert da.unbacked_figures("합계 51,600천원을 채웠습니다.", rv)
