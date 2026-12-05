@@ -1567,6 +1567,9 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | Non
                     lk_ = (left_["r"], left_["c"])
                     lt_ = plan.get(lk_) or _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", left_["xml"], flags=re.S)).strip()
                     _id_value_check(lt_, v)
+                    why_r = role_value_problem(lt_, v)
+                    if why_r:
+                        raise EditError("넣지 않았다 — " + why_r)
             plan[key] = v
     for key, cell in blanks.items():
         if key not in plan and _sample_text(_text(cell["xml"]).strip()):
@@ -1590,6 +1593,21 @@ def _id_value_check(label: str, value: str) -> None:
         return
     raise EditError(f"넣지 않았다 — 「{label.strip()}」 칸에는 번호가 들어간다(넣으려던 값 「{str(value)[:40]}」 은 번호가 아니다). "
                     "자료에 그 사람의 번호가 없으면 「확인 필요」 로 두고, 다른 내용(인원·소속 등)은 그 내용에 맞는 칸이나 본문에 쓴다.")
+
+
+_ROLE_LABEL = re.compile(r"^\s*[^:：]{0,20}?(?:장|교수|담당자|책임자|위원|성\s*명|이\s*름)\s*(?:\([^)]*\))?\s*[:：]?\s*$")
+_ORG_VALUE = re.compile(r"^[가-힣A-Za-z0-9·\s]{1,30}(?:학과|학부|팀|처|센터|대학|대학교|계열|사업단|본부|연구소|과)$")
+
+
+def role_value_problem(label: str, value: str) -> str:
+    """사람 칸(「학과(계열)장 :」「담당교수」「성명」)에 소속 이름(「컴퓨터정보과」)을 넣으려 하면 까닭 글, 아니면 빈 글.
+    12-05 52차 E: 결재 칸 「학과(계열)장 :」 에 학과장 이름 대신 「컴퓨터정보과」 가 들어갔다(라벨의 「학과」 낱말에 끌림)."""
+    lab = re.sub(r"#\d+$", "", re.sub(r"^(칸|입력):", "", str(label or ""))).strip()
+    v = str(value or "").strip()
+    if not lab or not v or "확인" in v or not _ROLE_LABEL.match(lab) or not _ORG_VALUE.match(v):
+        return ""
+    return (f"「{lab}」 은 사람 이름 칸인데 넣으려던 값 「{v[:30]}」 은 소속(학과·부서) 이름이다 — 자료에 그 사람 이름이 없으면 "
+            "「확인 필요」 로 두고, 소속은 소속 칸이나 본문에 쓴다.")
 
 
 _COUNT_U = r"명|건|개|곳|회|과목|개사|팀|기"

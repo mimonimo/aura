@@ -1787,6 +1787,9 @@ class HwpTools:
                 values.pop(k)
                 continue
             why_ = self.room_problem(k, v, rooms)
+            if not why_:
+                from zzaimy.app.webhwp_edit_ops import role_value_problem
+                why_ = role_value_problem(k, v)                 # 사람 칸에 소속 이름(12-05 52차 E: 「학과(계열)장」 칸에 「컴퓨터정보과」)
             if why_:                                        # 안내 상자·짧은 값 칸에 긴 글 — 넣지 않고 까닭을 알린다
                 misfit.append(why_)
                 values.pop(k)

@@ -728,3 +728,17 @@ def test_drop_blank_rows_survives_unreadable_table_and_keeps_section_slots():
         eo._Table = real
     _ok(d2)
     assert n == 2
+
+
+def test_role_value_problem_refuses_org_name_in_person_cell():
+    # 12-05 52차 E: 결재 칸 「학과(계열)장 :」 에 학과장 이름 대신 「컴퓨터정보과」
+    assert eo.role_value_problem("칸:학과(계열)장 :#2", "컴퓨터정보과")
+    assert eo.role_value_problem("담당교수", "컴퓨터정보과")
+    assert not eo.role_value_problem("학과(계열)장 :", "홍길동")
+    assert not eo.role_value_problem("학과(계열)장 :", "확인 필요")
+    assert not eo.role_value_problem("소 속", "컴퓨터정보과")
+    assert not eo.role_value_problem("성명", "김지원")
+    d, _ = eo.table_insert(_doc(), {"values": [["담당교수 :", "홍길동"], ["학과(계열)장 :", ""]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("담당교수")][0]
+    with pytest.raises(eo.EditError, match="사람 이름 칸"):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["컴퓨터정보과"]]})
