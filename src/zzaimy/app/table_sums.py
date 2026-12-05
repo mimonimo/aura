@@ -62,6 +62,14 @@ def _tables(text: str) -> list[list[list[str]]]:
     return out
 
 
+def _count_line(n: int, words: str = "") -> str:
+    """목록 줄·표 행의 개수 — 「총 4회」「4건」 처럼 항목 수를 센 값. 12-06 시나리오 G 61차: PDF 날짜별 활동 4줄을 「총 4회」 로 쓰자
+    「근거에 없는 수치」 로 막혀, 같은 쓰기를 되풀이하다 걸음 한도에 걸려 본문을 비웠다. 셈은 코드가 한다(줄 수)."""
+    # 따로 한 줄 「이름: 값」 꼴 — 수치 맥락 대조가 줄 머리 이름(목록 제목·항목 이름)을 값의 대상으로 본다(작은 수는 둘레 낱말이 겹쳐야 통과)
+    w = re.sub(r"\s+", " ", re.sub(r"[\d:：|]", " ", words or "")).strip()[:24]
+    return f"{w} 항목 수: {n}개 {n}회 {n}건 {n}차례 {n}번 {n}가지".strip()
+
+
 _PAIR = re.compile(r"(?:([가-힣]{1,6})\s*:?\s*)?(\d[\d,]*(?:\.\d+)?)\s*([가-힣%]{1,2})(?![가-힣])")
 _ORDER_UNITS = ("월", "일", "년", "차", "회차", "시", "분", "학년", "호", "층", "번")
 
@@ -71,6 +79,8 @@ def _list_sums(text: str) -> list[str]:
     12-04 시나리오 G 34차: PDF 활동 기록의 날짜별 줄을 표로 옮기며 넣은 합계 45명이 「근거에 없는 수치」 로 막혔다(표 꼴만 셈했다)."""
     out: list[str] = []
     block: list[dict] = []
+    bullets = [0]
+    heading = [""]
 
     def flush():
         if len(block) >= 2:
@@ -82,7 +92,11 @@ def _list_sums(text: str) -> list[str]:
                 if len(vs) >= 2:
                     tot = sum(vs)
                     out.append(f"{lab + ' ' if lab else ''}" + "+".join(_fmt(v)[-1] for v in vs) + "=" + " ".join(f"{x}{unit}" for x in _fmt(tot)))
+            if bullets[0] == len(block):                 # 줄마다 목록 표시(-·•·1.)가 있는 덩어리만 항목으로 센다
+                labs = " ".join(dict.fromkeys(k_[0] for d in block for k_ in d if k_[0]))
+                out.append(_count_line(len(block), (heading[0] + " " + labs).strip()))
         block.clear()
+        bullets[0] = 0
 
     for ln in (text or "").splitlines():
         if re.match(r"\s*[-·•*]?\s*(?:총|합\s*계|소\s*계|누\s*계|계\s*[:：])", ln):
@@ -98,8 +112,11 @@ def _list_sums(text: str) -> list[str]:
             except ValueError:
                 continue
             d.setdefault((m.group(1) or "", unit), v)
+        if not d and not block and ln.strip() and len(ln.strip()) <= 30:
+            heading[0] = ln.strip()                      # 목록 바로 위 제목 줄(「날짜별 활동」)
         if d:
             block.append(d)
+            bullets[0] += bool(re.match(r"\s*(?:[-·•*▪○●□]|\d{1,2}[.)])\s", ln))
         else:
             flush()
     flush()
@@ -166,11 +183,15 @@ def derive(texts: list[str], limit: int = 40) -> str:
                                                 for name, v in groups.items() if count[name] >= 2))
             if parts:
                 lines.append("[셈] " + " · ".join(parts))
+                lines.append("[셈] " + _count_line(len(body), " ".join(head[j] for j in txt_cols if j < len(head))))
     for t in texts:
         if len(lines) >= limit:
             break
         got = [x for x in _list_sums(t if isinstance(t, str) else "") if x not in seen]
         seen.update(got)
+        cnt = [x for x in got if " 항목 수: " in x or x.startswith("항목 수: ")]
+        got = [x for x in got if x not in cnt]
         if got:
             lines.append("[셈] " + " · ".join(got[:12]))
+        lines += ["[셈] " + x for x in cnt[:4]]
     return "\n".join(lines[:limit])

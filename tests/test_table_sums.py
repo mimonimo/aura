@@ -60,4 +60,4 @@ def test_derive_keeps_edited_work_table_beside_same_shape_source():
     out = derive([src, work])
     assert "멘토링 참여 인원(명) 77" in out and "멘토링 참여 인원(명) 80" in out
     assert "참여 인원(명) 합계 131" in out
-    assert derive([src, src]).count("[셈]") == 1
+    assert derive([src, src]).count("합계 128") == 1          # 같은 표는 한 번만(항목 수 줄은 따로)

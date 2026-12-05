@@ -234,3 +234,17 @@ def test_free_form_note_on_bullet_body_in_free_form_template():
     prose = "별빛나눔은 2학기 동안 해바라기 요양원에서 봉사했다. " * 6
     assert eo.free_form_note({"values": [[prose]]}, st) == ""
     assert eo.free_form_note({"values": [[body]]}, ["1. 개요 작성방법"]) == ""
+
+
+def test_derive_counts_bulleted_list_items_but_not_loose_lines():
+    """61차 G: PDF 날짜별 활동 4줄을 「총 4회」 로 쓰면 근거가 된다 — 틀린 횟수는 여전히 근거 밖."""
+    from zzaimy.app.table_sums import derive
+    src = ("날짜별 활동\n- 9월 13일(토) 교실, 참여 12명, 봉사 24시간\n- 10월 11일(토) 말벗, 참여 9명, 봉사 27시간\n"
+           "- 11월 8일(토) 교실, 참여 10명, 봉사 30시간\n- 11월 29일(토) 잔치, 참여 14명, 봉사 31시간\n총 봉사 시간: 112시간\n"
+           "만족도: 21명 응답, 평균 4.7점\n성과: 어르신 8명이 혼자 함\n")
+    got = derive([src])
+    assert "4회" in got and "4건" in got
+    assert "2회" not in got                      # 목록 표시 없는 두 줄(만족도·성과)은 항목으로 세지 않는다
+    from zzaimy.verify.numbers import mask_unsupported, context_check_on
+    assert not mask_unsupported("봉사활동은 총 4회 진행하였다.", [src, got], context=context_check_on())[1]
+    assert mask_unsupported("봉사활동은 총 5회 진행하였다.", [src, got], context=context_check_on())[1] == ["5회"]
