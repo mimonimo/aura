@@ -867,3 +867,22 @@ def test_absent_claims_catches_matching_claim_for_value_not_in_materials():
     msg = "본문을 썼습니다.\n- 양식에 적힌 학번(2400000)·성명(홍길동)은 참가 메모와 일치하므로 그대로 두었습니다."
     assert da.absent_claims(msg, rv) == ["2400000"]
     assert da.absent_claims("학번(2400000)은 양식 예시값이 남았습니다.", rv) == []
+
+
+def test_kept_absent_left_lists_flagged_form_values_still_in_doc():
+    # 12-05 57차 G: 자료에 없는 프로그램명·제목을 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다 — 남은 칸만 센다
+    from zzaimy.app import doc_agent as da
+    rv = ("코드가 본 문제 후보:\n1. 양식 값 5곳: 표1:2,1 「2026학년도 AID 전환 바이브톤 경진대회프로그램 보고서」(문서 제목), "
+          "표2:1,2 「AID 전환 바이브톤 경진대회」(「프로그램명」) — 첨부 자료 글에 없는 값(양식 예시일 수 있다), "
+          "표2:3,3 「2400000」(「학번」) — 첨부 자료 글에 없는 값이다, 표2:3,5 「홍길동」(「성명」)\n"
+          "지금 문서 전체:\n2026학년도 AID 전환 바이브톤 경진대회 프로그램 보고서 프로그램명 AID 전환 바이브톤 경진대회 학번 확인 필요 성명 홍길동")
+    left = da.kept_absent_left(rv)
+    assert [x.split(" ")[0] for x in left] == ["표1:2,1", "표2:1,2"]
+    assert da.kept_absent_left(rv.split("지금 문서 전체:")[0] + "지금 문서 전체:\n별빛나눔 봉사활동 결과보고서 학번 확인 필요") == []
+
+
+def test_unbacked_checks_skip_formatting_measures():
+    from zzaimy.app import doc_agent as da
+    rv = "후보\n지금 문서 전체:\n봉사 동아리 별빛나눔은 28명이 참여하였다."
+    assert da.unbacked_fixes("본문 문단 전체에 첫 줄 들여쓰기(5.6mm)를 반영해 정리했습니다.", rv) == []
+    assert da.unbacked_figures("첫 줄 들여쓰기 5.6mm, 글자 10.5pt 로 맞췄습니다.", rv) == []

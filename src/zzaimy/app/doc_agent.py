@@ -534,6 +534,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
     fix_checked = 0
+    kept_checked = False                                 # 자료에 없는 양식 예시값이 남은 채 끝맺음 — 한 번 돌려보냄(12-05 57차 G)
     absent_checked = False                               # 자료에 없는 값을 「자료와 일치」 라 적은 끝맺음 한 번 돌려보냄(12-05 56차 C)
     review_last: dict = {}                               # 이번 실행에서 받은 마지막 다시 읽기 전체 글(_review_text) — 실행마다 새로
     handoff_checked = False                              # 끝맺음이 문서 손질을 담당자에게 넘길 때 한 번 돌려보냄(12-04 G 37차)
@@ -742,6 +743,14 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
                     "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
                     + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
+        elif (name == "finish" and review is not None and not kept_checked and changed and review_last.get("full")
+              and (_left := kept_absent_left(_review_text(review, review_last)))):
+            # 한 번 — 12-05 57차 G: 자료에 없는 양식 예시값(다른 행사 이름)을 짚어 줬는데 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다
+            kept_checked = True
+            note = ("다시 읽기에서 자료에 없는 양식 예시값이라 짚은 칸이 아직 그대로다: " + ", ".join(_left[:6])
+                    + " — 담당자에게 바꿀지 묻지 않는다. 이번 자료에 그 라벨 값(행사·사업 이름, 기간)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) "
+                    "「확인 필요」 로 바꾼다(hwp_table_edit set_cells 칸마다 start: [행, 열], 문서 제목은 그 칸 글을 이번 문서 제목으로). "
+                    "담당자가 준 값이라 그대로 둘 것이면 그 까닭을 끝맺음에 적고 마친다.")
         elif (name == "finish" and review is not None and not absent_checked and review_last.get("full")
               and (_abs := absent_claims(str(args.get("message") or ""), review_last["full"]))):
             # 한 번 — 12-05 56차 C: 다시 읽기가 학번 「2400000」 에 「첨부 자료 글에 없는 값」 을 붙였는데 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다.
@@ -925,6 +934,24 @@ def absent_claims(message: str, review_txt: str) -> list[str]:
     return out
 
 
+def kept_absent_left(review_txt: str) -> list[str]:
+    """다시 읽기가 「첨부 자료 글에 없는 값」 으로 짚은 양식 값과 양식 그대로인 문서 제목 가운데 지금 작업본 글에 아직 남은 것 — 「표2:1,2 「…」」.
+    12-05 57차 G: 봉사활동 보고서 본문을 다 쓰고 머리 표 프로그램명 「AID 전환 바이브톤 경진대회」(자료에 없는 값)를 그대로 둔 채
+    「이 값도 바꿔야 하면 알려 주세요」 로 마쳤다. 무엇으로 바꿀지·그대로 둘지는 27B 가 정한다 — 코드는 남은 칸만 센다."""
+    doc = re.sub(r"\s+", "", _doc_part(review_txt or ""))
+    if not doc:
+        return []
+    out = []
+    for m in re.finditer(r"(표\d+:\d+,\d+) 「([^」]{2,60})」\((?:문서 제목|「[^」]*」\) — 첨부 자료 글에 없는)", review_txt or ""):
+        v = re.sub(r"\s+", "", m.group(2))
+        if v and v in doc:
+            out.append(f"{m.group(1)} 「{m.group(2)[:30]}」")
+    return list(dict.fromkeys(out))
+
+
+_FORMAT_NUM = re.compile(r"\d[\d.,]*\s*(?:mm|㎜|cm|pt|포인트|px)(?![A-Za-z])")
+
+
 def unbacked_fixes(message: str, review_txt: str) -> list[str]:
     """끝맺음이 「…6곳·75.0%로 바로잡았습니다」 처럼 고쳤다고 적은 값 가운데 지금 작업본 글에 없는 것.
     review_txt: 다시 읽기 자료(「문서 전체다:」 뒤 ~ 「절별 모습:」 앞이 작업본 글). 11-25 36차 B: 점검 요청에서 다른 칸은 고치고
@@ -937,6 +964,7 @@ def unbacked_fixes(message: str, review_txt: str) -> list[str]:
         return []
     have = {re.sub(r"[,\s]", "", x) for x in re.findall(r"\d[\d,.]*", doc)} | _date_keys(doc)
     out = []
+    message = _FORMAT_NUM.sub("", message or "")      # 들여쓰기 5.6mm 같은 모양 값은 글에 없다(12-05 57차 G: 「첫 줄 들여쓰기(5.6mm)를 반영」 을 없는 값으로 돌려보냄)
     for m in _FIXED_TO.finditer((message or "")[:3000]):
         for v in re.findall(r"\d[\d,.]*", m.group(1)):
             key = re.sub(r"[,\s]", "", v).rstrip(".")
@@ -961,6 +989,7 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
         return []
     have = {re.sub(r"[,\s]", "", x).rstrip(".") for x in re.findall(r"\d[\d,.]*", doc)} | _date_keys(doc)
     out = []
+    message = _FORMAT_NUM.sub("", message or "")
     for seg in re.split(r"[\n·(]|,\s|\s-\s|(?<=[다요])\.\s", (message or "")[:3000]):
         if re.search(r"확인 필요|알려|물|모르|없어|없다|못", seg):
             continue
