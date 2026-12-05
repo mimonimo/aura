@@ -110,3 +110,24 @@ def test_common_skeleton_for_draft_request():
     assert "기안문" in name and "1. 관련" in txt and "붙임" in txt and "끝." in txt
     assert common_skeleton("2026 결과보고서 양식 만들어 줘") == ("", "")
     assert "출장" in common_skeleton("출장 다녀온 결과 보고 양식")[0]
+
+
+def test_cut_short_answer_names_written_sections():
+    """걸음 한도로 끊긴 요청의 답에 쓴 절 이름·채운 칸·고친 표를 적는다 — 「절·칸 4곳을 썼습니다」 한 줄뿐이었다(12-06 67차 D)."""
+    from zzaimy.app.main import _cut_short_summary
+    steps = [{"action": "hwp_fill", "observation": "채웠다: 칸:프로그램명, 칸:사업명 · 넣은 자리"},
+             {"action": "delegate_section", "observation": "서브가 쓴 「2. 추진 경과」 — 표 값은 …"},
+             {"action": "hwp_write", "observation": "「6. 성과 목표 달성」 을 썼다(문단·표 2개)."},
+             {"action": "hwp_table_edit", "observation": "표15: 칸 14개에 값을 넣었다"}]
+    got = _cut_short_summary(steps, steps[:3])
+    assert "「2. 추진 경과」" in got and "「6. 성과 목표 달성」" in got and "칸 2개" in got and "표15" in got
+
+
+def test_repeated_placeholder_ask_detected():
+    """앞 답에서 알린 학번 칸 「확인 필요」 를 다시 묻는 문장을 찾는다 — 요청이 그 칸을 말하면 빼지 않는다(12-06 67차 A)."""
+    from zzaimy.app.main import _repeated_asks
+    prev = ["… 학번 칸은 양식 예시값이라 「확인 필요」 로 두었습니다 — 실제 학번을 알려 주시면 채워 드리겠습니다."]
+    msg = "문단 정리를 마쳤습니다. 참고로 표2의 학번 칸은 아직 「확인 필요」 상태입니다 — 실제 학번을 알려 주시면 채워 드리겠습니다."
+    assert _repeated_asks(msg, prev, "문단 첫 줄은 들여쓰기 해 줘") and not _repeated_asks(msg, prev, "학번 칸 어떻게 됐어?")
+    assert _repeated_asks(msg, [], "들여쓰기") == []
+    assert _repeated_asks("성명 칸은 「확인 필요」 — 알려 주세요.", prev, "사진 넣어 줘") == []

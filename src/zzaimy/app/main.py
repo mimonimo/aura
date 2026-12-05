@@ -215,6 +215,52 @@ def _review_scope(a: dict, request: str) -> str:
     return f"{sec}절" if sec.isdigit() else (sec if re.match(r"\d{1,2}\.", sec) else f"「{sec}」")
 
 
+def _repeated_asks(msg: str, prev_answers: list, q: str) -> list:
+    """끝맺음 글에서 앞 답이 이미 「확인 필요」 로 알린 칸(「학번 칸」)을 다시 묻는 문장 — 이번 요청 글에 그 칸 이름이 있으면 뺀다."""
+    told = " ".join(a for a in prev_answers if "확인 필요" in a)
+    if not told:
+        return []
+    out = []
+    for sent in re.split(r"(?<=[다요])\.\s*|\n+", msg or ""):
+        if "확인 필요" not in sent or not re.search(r"알려|주시면|주세요", sent):
+            continue
+        labels = [w for g in re.findall(r"([가-힣·]{2,20})\s*칸", sent) for w in g.split("·") if len(w) >= 2]
+        labels = [re.sub(r"^(?:표\d+의|상단 표의|표의)", "", w) for w in labels]
+        if labels and all(w in told for w in labels) and not any(w in (q or "") for w in labels):
+            out.append(sent.strip()[:120])
+    return out
+
+
+def _cut_short_summary(steps: list, ok_: list) -> str:
+    """끝맺음 없이 걸음 한도로 끊긴 작업본 요청의 답 — 쓴 절 이름·채운 칸·고친 표를 적는다. 12-06 67차 D: 절 넷을 쓰고 표를 고치다 끊겼는데
+    답이 「이번 요청에서 절·칸 4곳을 썼습니다.」 한 줄뿐이었다."""
+    secs, cells, tables = [], 0, set()
+    for s_ in steps:
+        if s_.get("action") not in ("hwp_write", "hwp_fill", "delegate_section", "hwp_revise"):
+            continue
+        o_ = str(s_.get("observation") or "")
+        m_ = re.match(r"(?:서브가 쓴 )?「([^」]{1,40})」", o_)
+        if m_ and s_.get("action") != "hwp_fill":
+            if m_.group(1) not in secs:
+                secs.append(m_.group(1))
+        elif o_.startswith("채웠다"):
+            cells += len(re.findall(r"칸:", o_.split("·")[0]))
+    for s_ in steps:
+        if s_.get("action") == "hwp_table_edit" and re.match(r"표\d+: ", str(s_.get("observation") or "")):
+            tables.add(str(s_.get("observation"))[:4].split(":")[0])
+    parts = []
+    if secs:
+        parts.append(", ".join(f"「{x}」" for x in secs[:8]) + " 절을 썼")
+    if cells:
+        parts.append(f"칸 {cells}개를 채웠")
+    if tables:
+        parts.append((", ".join(sorted(tables, key=lambda t: int(t[1:] or 0))) if len(tables) <= 3 else f"표 {len(tables)}개") + "를 고쳤")
+    if not parts:
+        return f"이번 요청에서 절·칸 {len(ok_)}곳을 썼습니다."
+    return ("이번 요청에서 " + "고, ".join(parts) + "습니다. 작업이 길어 한 번에 다 마치지 못하고 여기서 멈췄습니다 — "
+            "오른쪽 작업본에서 확인해 주세요.")
+
+
 def _mark_repeated_issues(db, fid: int, text: str, told: bool = False) -> str:
     """문제 후보 가운데 앞 다시 읽기(앞 요청 포함)에도 같은 글로 나온 것에 표시를 붙인다 — 고치지도 까닭을 적지도 않고 넘어간 후보다.
     45차 B 한번에·짧게(11-29): 「두 표 참석자 합 300·315」 후보를 두 요청 내내 보고도 다른 후보만 고치고 마쳤다. 고칠지·둘 다 맞다고
@@ -3987,8 +4033,20 @@ def create_app(
         rowreq_checked: list = []
         twin_checked: list = []
         whole_checked: list = []
+        nag_checked: list = []
 
         def t_finish(a: dict) -> str:
+            if not nag_checked and str(a.get("message") or "").strip():
+                # 앞 답에서 이미 알린 「확인 필요」 칸을 이번 요청과 관계없이 다시 묻는다 — 매 답 끝에 「학번 알려 주세요」(12-06 65~67차 A·G). 한 번 돌려보낸다
+                nag_checked.append(1)
+                try:
+                    prev_a = [str(m_.get("content") or "") for m_ in (db.list_chats(session_id, limit=60) or []) if m_.get("role") == "assistant"]
+                except Exception:
+                    prev_a = []
+                rep_ = _repeated_asks(str(a.get("message") or ""), prev_a, q)
+                if rep_:
+                    raise doc_agent.Retry("끝내기 전에: 앞 답에서 이미 담당자에게 알린 「확인 필요」 칸을 이번 요청과 관계없이 다시 적었다 — 그 문장은 빼고 "
+                                          "이번 요청에서 한 일만 finish 글에 쓴다(담당자가 그 값을 주면 그때 채운다).", data="다시 적은 문장: " + " / ".join(rep_[:3]))
             if a.get("alternatives") and not alt_box:
                 # 먼저 반영한 뒤 붙이는 「바꾸기」 후보 — 꼴이 틀리면 끝내기 전에 한 번 돌려준다
                 alt_box.append(_choice_card(a.get("alternatives"), "change"))
@@ -4449,7 +4507,7 @@ def create_app(
             fl_ = hw._fields()
             left_s = [x["name"][2:] for x in fl_ if x["kind"] == "절" and not x["text"]]
             left_c = [re.sub(r"^(칸|표\d+):", "", x["name"]) for x in fl_ if x["kind"] != "절" and not x["text"]]
-            msg = f"이번 요청에서 절·칸 {len(ok_)}곳을 썼습니다."
+            msg = _cut_short_summary(ep.steps, ok_)
             # 쓰기 말고 서식·쪽 설정·표 고치기만 하고 끊긴 요청 — 「0곳을 썼습니다」 대신 바꾼 것을 적는다
             # (11-28 시나리오 202: 머리줄 색을 입힌 뒤 선택지 답이 형식 오류 세 번 → 「절·칸 0곳을 썼습니다」 와 빈 칸 안내만 남음)
             other_ = [s_ for s_ in ep.steps if s_.get("changed") and s_ not in ok_]
@@ -4473,6 +4531,8 @@ def create_app(
                 left_s = left_c = []
             if left_s:
                 msg += f" 남은 빈 절은 {len(left_s)}개이고, 다음은 「{left_s[0]}」입니다. 「계속 써 줘」라고 하면 이어 씁니다."
+            elif msg.endswith("여기서 멈췄습니다 — 오른쪽 작업본에서 확인해 주세요."):
+                msg += " 「계속해 줘」 라고 하면 남은 부분을 이어 마무리합니다."
             if left_c:
                 msg += (f" 자료에 없어 비워 둔 칸 {len(left_c)}개(" + ", ".join(f"「{c_}」" for c_ in left_c[:6])
                         + (" 등" if len(left_c) > 6 else "") + ")는 값을 알려 주시면 채웁니다.")
