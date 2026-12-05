@@ -261,14 +261,27 @@ def _mark_absent_values(kept: list[str], texts: list, hw) -> list[str]:
         forms = {_re.sub(r"\s+", "", t) for t in (hw.form_source_titles() or [])}
     except Exception:
         forms = set()
-    key = lambda t: _re.sub(r"[\s,.]", "", str(t or ""))
-    body = " ".join(key(tx) for ti, tx in texts if not any(f and (f in _re.sub(r"\s+", "", ti or "") or _re.sub(r"\s+", "", ti or "") in f) for f in forms))
-    if not body:
+    src = " ".join(str(tx or "") for ti, tx in texts
+                   if not any(f and (f in _re.sub(r"\s+", "", ti or "") or _re.sub(r"\s+", "", ti or "") in f) for f in forms))
+    if not src.strip():
         return kept
+    nums = {n.lstrip("0") or "0" for n in _re.findall(r"\d+", src.replace(",", ""))}
+    flat = _re.sub(r"\s+", "", src)
+
+    def present(v: str) -> bool:
+        # 숫자 덩이는 다 있어야, 한글 낱말은 열에 여섯 넘게 — 날짜·이름의 띄어쓰기·꼴이 달라도 같은 값(12-05 54차 C: 메모의 「2026.11.26(목) ~ 11.27(금)」
+        # 을 「2026. 11. 26.(목) ~ 11. 27.(금)」 과 다른 값으로 표시해 표시를 통째로 믿지 않았다)
+        ds = [n.lstrip("0") or "0" for n in _re.findall(r"\d+", v.replace(",", ""))]
+        ws = [w for w in _re.findall(r"[가-힣A-Za-z]{2,}", v)]
+        if ds and not all(d in nums for d in ds):
+            return False
+        if ws and sum(1 for w in ws if w in flat) * 10 < len(ws) * 6:
+            return False
+        return bool(ds or ws)
     out = []
     for k in kept:
         m = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(", k)
-        if m and key(m.group(2)) and key(m.group(2)) not in body:
+        if m and not present(m.group(2)):
             k += " — 첨부 자료 글에 없는 값(양식 예시일 수 있다)"
         out.append(k)
     return out

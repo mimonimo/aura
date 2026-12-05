@@ -820,10 +820,12 @@ def test_mark_absent_values_flags_form_sample_not_in_materials():
     class HW:
         def form_source_titles(self):
             return ["보고서양식 시험"]
-    kept = ["표2:3,3 「2400000」(「학번」)", "표2:3,5 「홍길동」(「성명」)", "표2:3,1 빈 칸(「기간」)"]
-    texts = [("참가메모 시험", "바이브톤 참가 메모 (홍길동, 팀 새벽코더)"), ("보고서양식 시험", "학번 2400000 성명 홍길동")]
+    kept = ["표2:3,3 「2400000」(「학번」)", "표2:3,5 「홍길동」(「성명」)", "표2:3,1 빈 칸(「기간」)", "표2:2,2 「2026. 11. 26.(목) ~ 11. 27.(금)」(「기간」)"]
+    texts = [("참가메모 시험", "바이브톤 참가 메모 (홍길동, 팀 새벽코더) 대회: 2026.11.26(목) 13시 ~ 11.27(금) 12시"),
+             ("보고서양식 시험", "학번 2400000 성명 홍길동")]
     got = main._mark_absent_values(kept, texts, HW())
     assert "자료 글에 없는 값" in got[0] and "없는 값" not in got[1] and got[2] == kept[2]
+    assert "없는 값" not in got[3]                       # 날짜 꼴만 다른 같은 값(12-05 54차 C)
 
 
 def test_review_text_asks_full_text_when_only_same_notice():
