@@ -411,7 +411,20 @@ def _review_text(review: Callable[[], str], last: dict | None = None) -> str:
     if last is None:
         return t
     if t.startswith(_REVIEW_SAME):
-        return last.get("full") or t
+        if last.get("full"):
+            return last["full"]
+        # 앞선 전체 글이 hwp_review 도구 쪽에서 나와 여기엔 없다 — 짧은 안내로 대조하면 문서의 수가 모두 「없다」 가 된다
+        # (12-05 52차 D: 표에 있는 4,200,000·2,400,000·4.5 를 두 번 「작업본에 없다」 로 돌려보냄). 전체 글을 다시 청한다
+        try:
+            t2 = str(review(full=True) or "")
+        except TypeError:
+            t2 = ""
+        except Exception:
+            t2 = ""
+        if t2 and not t2.startswith(_REVIEW_SAME):
+            last["full"] = t2
+            return t2
+        return t
     if t:
         last["full"] = t
     return t

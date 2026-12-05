@@ -252,6 +252,27 @@ def _mark_repeated_issues(db, fid: int, text: str) -> str:
 from zzaimy.app.attach_terms import attachment_terms as _attachment_terms, attachment_terms_missing as _attachment_terms_missing  # noqa: E402
 
 
+
+def _mark_absent_values(kept: list[str], texts: list, hw) -> list[str]:
+    """양식 값 후보 「표2:3,3 「2400000」(「학번」)」 마다 그 값이 첨부·근거 자료 글(양식 문서 자체는 빼고)에 없으면 「 — 자료에 없는 값」 을 붙인다.
+    12-05 52차 C: 학번 칸이 양식 예시 「2400000」 그대로인데 「메모와 일치」 라 답했다(메모엔 학번이 없다). 있는지 없는지는 코드가 센다."""
+    import re as _re
+    try:
+        forms = {_re.sub(r"\s+", "", t) for t in (hw.form_source_titles() or [])}
+    except Exception:
+        forms = set()
+    key = lambda t: _re.sub(r"[\s,.]", "", str(t or ""))
+    body = " ".join(key(tx) for ti, tx in texts if not any(f and (f in _re.sub(r"\s+", "", ti or "") or _re.sub(r"\s+", "", ti or "") in f) for f in forms))
+    if not body:
+        return kept
+    out = []
+    for k in kept:
+        m = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(", k)
+        if m and key(m.group(2)) and key(m.group(2)) not in body:
+            k += " — 첨부 자료 글에 없는 값(양식 예시일 수 있다)"
+        out.append(k)
+    return out
+
 def _add_review_issue(text: str, issue: str) -> str:
     """다시 읽기 글의 「코드가 본 문제 후보」 목록 맨 앞에 후보 하나를 더한다(목록이 없으면 만든다)."""
     head = "코드가 본 문제 후보(참고 — 실제 문제인지는 직접 읽고 판단한다):\n"
@@ -269,8 +290,8 @@ def _add_review_issue(text: str, issue: str) -> str:
     return text + "\n\n" + head + "1. " + issue
 
 
-def _doc_review_text(hw, request: str, docs=None) -> str:
-    """지금 작업본의 다시 읽기 자료(app/doc_review)."""
+def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
+    """지금 작업본의 다시 읽기 자료(app/doc_review). force: 앞서 읽은 뒤 그대로여도 전체 글로(끝맺음 값 대조용)."""
     from zzaimy.app import doc_review as _dr
     from zzaimy.app import webhwp as _wh
     fid = hw.fid()
@@ -283,12 +304,13 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
     raw_ = Path(f["path"]).read_bytes()
     key_ = (fid, _hl.sha1(raw_).hexdigest(), request)
     seen_ = getattr(hw, "_review_seen", None)
-    if seen_ and seen_[0] == key_:
+    if seen_ and seen_[0] == key_ and not force:
         n_ = seen_[1] + 1
         hw._review_seen = (key_, n_)
         return (f"작업본이 앞서 다시 읽은 뒤로 바뀌지 않았다({n_}번째 다시 읽기) — 위에 보인 글과 문제 후보로 판단한다. "
                 "고칠 곳이 있으면 그 도구(hwp_table_edit·hwp_write·hwp_replace 등)로 바로 고치고, 고칠 것이 없거나 담당자 값이 필요하면 finish 한다.")
-    hw._review_seen = (key_, 1)
+    if not force:
+        hw._review_seen = (key_, 1)
     sid = getattr(hw, "sid", None)
     led = None
     if sid is not None:
@@ -320,13 +342,15 @@ def _doc_review_text(hw, request: str, docs=None) -> str:
         # 문제 후보 목록에 넣는다 — 12-05 G 49차: 끝에 덧붙인 안내는 후보로 다뤄지지 않아(되풀이 표시·까닭 적기 없음) 바로 finish 했다
         from zzaimy.app import webhwp_edit_ops as _eo_k
         kept_ = _eo_k.kept_form_values(raw_, meta_.get("start_texts"))
+        if kept_ and texts:
+            kept_ = _mark_absent_values(kept_, texts, hw)
         if kept_:
             cand_ = ("양식에 처음부터 적혀 있던 값이 그대로이거나 라벨 옆이 빈 칸 " + str(len(kept_)) + "곳: " + ", ".join(kept_[:10])
                      + " — 빈 칸은 자료에 그 라벨의 값이 있으면 채우고(기간·장소·행사명은 자료에 있는 경우가 많다) 없으면 「확인 필요」 로 둔다. "
                      "글머리표(❏)만 남은 칸은 그 라벨(목적·활용방안 같은 내용 칸)에 맞는 글을 자료에서 짧게 쓴다(그 칸 hwp_table_edit set_cells, 글머리표는 줄마다 앞에). 양식의 예시값(다른 행사·사람 이름, 지난 날짜)이면 이번 자료에서 그 라벨에 꼭 맞는 값으로 바꾸고(학번 칸엔 학번, 기간 칸엔 날짜만 — "
                      "인원·장소처럼 다른 내용을 끼워 넣지 않는다), 자료에 없으면 「확인 필요」 로 둔다"
                      "(hwp_table_edit set_cells — 행·열은 번호 그대로, 칸마다 따로 start: [행, 열]·values: [[값]]. 떨어진 칸을 한 줄 값으로 이어 넣으면 "
-                     "사이의 라벨 칸이 덮인다). 문서 제목이 다른 행사·사업 이름이면 이번 문서에 맞는 제목으로 바꾼다. 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다.")
+                     "사이의 라벨 칸이 덮인다). 문서 제목이 다른 행사·사업 이름이면 이번 문서에 맞는 제목으로 바꾼다. 이번 자료와 같은 값이거나 담당자 값이면 그대로 둔다. 「첨부 자료 글에 없는 값」 이 붙은 칸은 자료와 같은 값이 아니다 — 담당자가 준 값이 아니면 「확인 필요」 로 바꾼다.")
             out_ = _add_review_issue(out_, cand_)
         ff_ = _eo_k.free_form_cells(raw_, meta_.get("start_texts"))
         if ff_:
@@ -4307,7 +4331,7 @@ def create_app(
                            max_writes=(30 if hw is not None else doc_agent.MAX_WRITES),
                            scope=((lambda: str(hw.fid() or "")) if hw is not None else None),
                            # 문서를 쓴 요청은 마치기 전에 작업본을 다시 읽는다(요청한 절, 짚지 않았으면 전체) — 27B 가 읽고 고친다(doc_review)
-                           review=((lambda: _doc_review_text(hw, q, docs=lambda: _fact_docs(None))) if hw is not None else None),
+                           review=((lambda full=False: _doc_review_text(hw, q, docs=lambda: _fact_docs(None), force=full)) if hw is not None else None),
                            **({"max_steps": hw.step_budget()} if hw is not None else {}))
         if hw is not None and ep.writes:
             if hw.fid():

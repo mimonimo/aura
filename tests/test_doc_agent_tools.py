@@ -811,3 +811,30 @@ def test_unbacked_figures_reads_short_dates_as_document_dates():
     msg = "날짜별 표를 넣었습니다. 9.13 스마트폰 교실 1회차, 11.8 말벗 활동을 채웠습니다."
     assert da.unbacked_figures(msg, rv) == []
     assert da.unbacked_figures("합계 51,600천원을 채웠습니다.", rv)
+
+
+def test_mark_absent_values_flags_form_sample_not_in_materials():
+    # 12-05 52차 C: 학번 칸이 양식 예시 「2400000」 그대로인데 「메모와 일치」 라 답했다 — 자료에 없는 값은 코드가 표시한다
+    from zzaimy.app import main
+
+    class HW:
+        def form_source_titles(self):
+            return ["보고서양식 시험"]
+    kept = ["표2:3,3 「2400000」(「학번」)", "표2:3,5 「홍길동」(「성명」)", "표2:3,1 빈 칸(「기간」)"]
+    texts = [("참가메모 시험", "바이브톤 참가 메모 (홍길동, 팀 새벽코더)"), ("보고서양식 시험", "학번 2400000 성명 홍길동")]
+    got = main._mark_absent_values(kept, texts, HW())
+    assert "자료 글에 없는 값" in got[0] and "없는 값" not in got[1] and got[2] == kept[2]
+
+
+def test_review_text_asks_full_text_when_only_same_notice():
+    # 12-05 52차 D: hwp_review 직후 끝맺음 대조가 「바뀌지 않았다」 짧은 글만 받아 문서의 금액을 모두 「없다」 로 짚었다
+    from zzaimy.app import doc_agent as da
+    calls = []
+
+    def review(full=False):
+        calls.append(full)
+        return "마치기 전에 작업본을 처음부터 다시 읽는다.\n\n지금 문서 전체:\n| 합계 | 4,200,000 |" if full else da._REVIEW_SAME + "(2번째 다시 읽기)"
+    last: dict = {}
+    t = da._review_text(review, last)
+    assert "4,200,000" in t and calls == [False, True]
+    assert da.unbacked_figures("총 4,200,000원을 채웠습니다.", t) == []
