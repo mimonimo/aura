@@ -534,6 +534,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
     fix_checked = 0
+    absent_checked = False                               # 자료에 없는 값을 「자료와 일치」 라 적은 끝맺음 한 번 돌려보냄(12-05 56차 C)
     review_last: dict = {}                               # 이번 실행에서 받은 마지막 다시 읽기 전체 글(_review_text) — 실행마다 새로
     handoff_checked = False                              # 끝맺음이 문서 손질을 담당자에게 넘길 때 한 번 돌려보냄(12-04 G 37차)
     after_write_told = False                             # 고친 뒤 답하기 도구로 끝맺으려 할 때 한 번 알림
@@ -741,6 +742,13 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
                     "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
                     + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
+        elif (name == "finish" and review is not None and not absent_checked and review_last.get("full")
+              and (_abs := absent_claims(str(args.get("message") or ""), review_last["full"]))):
+            # 한 번 — 12-05 56차 C: 다시 읽기가 학번 「2400000」 에 「첨부 자료 글에 없는 값」 을 붙였는데 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다.
+            # 그대로 둘지는 27B 가 정하되, 자료에 없는 값을 자료와 같다고 적지는 않게 한다
+            absent_checked = True
+            note = ("끝맺음이 " + ", ".join(f"「{x}」" for x in _abs[:3]) + " 을(를) 자료와 같다(일치)고 적었지만 다시 읽기에서 그 값은 첨부 자료 글에 없었다 — "
+                    "자료와 같다고 쓰지 않는다. 담당자가 준 값이 아니면 그 칸을 「확인 필요」 로 바꾸거나, 그대로 둘 거면 양식에 적혀 있던 예시값이 남았다고 사실대로 알린다.")
         elif name == "finish" and review is not None and changed and not reviewed and (_rv := _review_text(review, review_last)):
             reviewed = True                                            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review)
             held_finish = (str(args.get("message") or ""), ep.writes)  # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다
@@ -902,6 +910,18 @@ def _date_keys(doc: str) -> set[str]:
         mo, d = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
         out.add(f"{int(mo)}.{int(d)}")
         out.add(f"{int(mo)}.{int(d):02d}")
+    return out
+
+
+def absent_claims(message: str, review_txt: str) -> list[str]:
+    """다시 읽기가 「첨부 자료 글에 없는 값」 이라 표시한 값을 끝맺음이 자료와 같다(일치·같은·맞아)고 적은 것."""
+    vals = [m.group(1) for m in re.finditer(r"「([^」]{2,40})」\(「[^」]*」\) — 첨부 자료 글에 없는 값", review_txt or "")]
+    out = []
+    for v in dict.fromkeys(vals):
+        for seg in re.split(r"(?<=[다요])\.\s|\n", message or ""):
+            if v in seg and re.search(r"일치|같은 값|같으므로|같아|같아서|맞으므로|맞아|동일", seg):
+                out.append(v)
+                break
     return out
 
 

@@ -33,11 +33,18 @@ _TYPE_RULES = (
     ("period", re.compile(r"기간$")),
     ("date", re.compile(r"(?:일자|날짜|일시|기한|마감일|시작일|종료일|협약일|개최일)$")),
     ("year", re.compile(r"(?:연도|년도|학년도)$")),
-    ("amount", re.compile(r"(?:예산|금액|사업비|비용|경비|총액|지원금|단가|대응자금|국고보조금)(?:\s*\(?원\)?)?$")),
+    ("amount", re.compile(r"(?:예산|금액|사업비|비용|경비|총액|지원금|단가|대응자금|국고보조금)(?:\s*\(?원\)?)?$"
+                          r"|[가-힣]{1,8}비(?:\s*[(（]\s*(?:원|천원|만원|백만원)\s*[)）])?$|[(（]\s*(?:원|천원|만원|백만원)\s*[)）]$")),   # 운영비·인건비, 「(천원)」 단위 붙은 이름(12-05)
     ("person", re.compile(r"(?:성명|책임자|담당자|사업단장|단장|위원장|총장|학과장|부서장|이름)$")),
     ("number", re.compile(r"(?:인원|정원|학생\s*수|교원\s*수|명수|건수|개수|비율|율|점수|횟수|\(명\)|\(%\))$")),
     ("long", re.compile(r"(?:목표|계획|전략|방안|비전|개요|내용|방향|설명|사유|필요성|요약)$")),
 )
+
+
+def amount_unit(name: str) -> str:
+    """금액 칸의 단위 — 이름에 「(천원)」「(만원)」 이 붙으면 그것, 아니면 원. 12-05: 「운영비(천원)」 에 「원」 칸을 보여 단위가 어긋났다."""
+    m = re.search(r"[(（]\s*(원|천원|만원|백만원)\s*[)）]", str(name or ""))
+    return m.group(1) if m else "원"
 
 
 def value_type(name: str, kind: str = "") -> str:
@@ -436,7 +443,7 @@ def form_option(asks: list[dict], suggested: dict | None = None) -> dict:
         fields.append({"name": a["name"], "label": clean_name(a["name"]), "placeholder": "" if found else hint, "required": False, "value": "",
                        "chip": str(s.get("value") or "") if found else "",
                        "hint": a.get("hint") or "", "source": str(s.get("title") or "") if found else "", "suggested": found,
-                       "kind": norm_kind(a.get("kind")), "type": value_type(a["name"], a.get("kind") or ""),
+                       "kind": norm_kind(a.get("kind")), "type": value_type(a["name"], a.get("kind") or ""), "unit": amount_unit(a["name"]),
                        "why": (why[:38] + "…") if len(why) > 40 else why})
     return {"kind": "form", "text": "필요한 값 입력", "fields": fields, "more": len(asks) - len(shown),
             "later": sum(1 for a in asks if a.get(LATER) and a not in shown),

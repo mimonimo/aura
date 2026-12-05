@@ -338,7 +338,7 @@ body #chatForm .chat-dock-footer.is-flash > :not(.chat-dock-flash) { visibility:
 #chatScroll .cc-values .chat-form-hint.is-open { white-space:normal; overflow-wrap:anywhere; }
 #chatScroll .cc-values .chat-form-input { min-width:0; display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
 #chatScroll .cc-values .chat-form-field textarea { display:block; width:100%; min-width:0; box-sizing:border-box; min-height:36px; max-height:180px; padding:7px 10px;
-  border:1px solid #DCE3EC; border-radius:8px; background:#FBFCFE; font:inherit; font-size:13px; line-height:1.5; resize:vertical; }
+  border:1px solid #DCE3EC; border-radius:8px; background:#FBFCFE; font:inherit; font-size:13px; line-height:1.5; resize:none; overflow-y:hidden; }
 #chatScroll .cc-values .chat-form-field textarea:focus, #chatScroll .cc-values .chat-form-typed:focus { outline:2px solid #497BFB; outline-offset:0; border-color:#497BFB; background:#fff; }
 #chatScroll .cc-values .chat-form-field textarea:disabled, #chatScroll .cc-values .chat-form-typed:disabled { background:#F1F4F8; color:#8995A6; border-style:dashed; }
 #chatScroll .cc-values .chat-form-typed { box-sizing:border-box; min-height:36px; padding:6px 10px; border:1px solid #DCE3EC; border-radius:8px; background:#FBFCFE; font:inherit; font-size:13px; }
@@ -353,9 +353,11 @@ body #chatForm .chat-dock-footer.is-flash > :not(.chat-dock-flash) { visibility:
 #chatScroll .cc-values .is-left textarea { background:#F1F4F8; }
 #chatScroll .cc-values .is-suggested textarea:placeholder-shown { border-color:#E0B54B; }
 @container cc (max-width: 620px) {
-  #chatScroll .cc-values .chat-form-field { grid-template-columns:minmax(0,1fr); }
-  #chatScroll .cc-values .chat-form-name { padding-top:0; }
-  #chatScroll .cc-values .chat-form-state { justify-content:flex-start; min-height:0; }
+  /* 좁은 화면(문서 칸을 연 채팅) — 이름·안내는 위 한 줄, 입력칸과 모름·나중에는 한 줄에(단추가 칸 아래로 떨어져 카드가 길어졌다, 12-05) */
+  #chatScroll .cc-values .chat-form-field { grid-template-columns:minmax(0,1fr) auto; gap:6px 8px; }
+  #chatScroll .cc-values .chat-form-name { grid-column:1 / -1; padding-top:0; }
+  #chatScroll .cc-values .chat-form-state { justify-content:flex-end; min-height:36px; gap:4px; }
+  #chatScroll .cc-values .chat-form-state .cc-toggle { padding:0 8px; }
 }
 /* 보낸 뒤 — 카드는 접히고 보낸 것만 남는다 */
 #chatScroll .cc.is-sent > :not(.chat-form-sent) { display:none; }

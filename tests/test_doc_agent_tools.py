@@ -858,3 +858,12 @@ def test_same_box_cell_value_in_other_table_does_not_fill_boxed_section():
     d = b.getvalue()
     assert not wa._same_box(d, "절:4. 기대 효과", "칸:결과물명#2")
     assert wa._same_box(d, "절:5. 개요", "칸:행사명")                # 본문 문단 절 뒤 서식 표 칸은 예전대로
+
+
+def test_absent_claims_catches_matching_claim_for_value_not_in_materials():
+    # 12-05 56차 C: 「첨부 자료 글에 없는 값」 표시가 붙은 학번을 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다
+    from zzaimy.app import doc_agent as da
+    rv = "1. 양식 값 … 표2:3,3 「2400000」(「학번」) — 첨부 자료 글에 없는 값이다. 학번…, 표2:3,5 「홍길동」(「성명」)"
+    msg = "본문을 썼습니다.\n- 양식에 적힌 학번(2400000)·성명(홍길동)은 참가 메모와 일치하므로 그대로 두었습니다."
+    assert da.absent_claims(msg, rv) == ["2400000"]
+    assert da.absent_claims("학번(2400000)은 양식 예시값이 남았습니다.", rv) == []

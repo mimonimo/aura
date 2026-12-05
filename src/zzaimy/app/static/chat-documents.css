@@ -281,4 +281,5 @@ body .doc-title-row .doc-full-btn[aria-pressed=true]{background:#edf3fb;color:#2
 .ctx-card-meta{margin:0;color:#7a8698;line-height:1.55}
 .ctx-card-hint{margin:6px 0 0;color:#a3adba;font-size:11px}
 
-.chat-doc-loading{position:absolute;left:0;right:0;bottom:0;top:56px;display:flex;align-items:center;justify-content:center;gap:10px;background:#f6f7f9;color:var(--muted);font-size:13px;z-index:3}
+/* 문서 처음 여는 동안 덮개 — 위 작은 알림 규칙의 알약 모양(둥근 모서리 999px·가운데로 밀기)을 물려받아 패널 크기 반원이 왼쪽으로 밀려 보였다(12-05) */
+.chat-doc-loading{position:absolute;left:0;right:0;bottom:0;top:56px;transform:none;max-width:none;padding:0;border:0;border-radius:0;box-shadow:none;display:flex;align-items:center;justify-content:center;gap:10px;background:#f6f7f9;color:var(--muted);font-size:13px;z-index:3}

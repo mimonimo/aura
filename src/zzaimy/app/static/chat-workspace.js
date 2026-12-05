@@ -349,7 +349,7 @@
       const a = toKoDate(get('period-from').value), b = toKoDate(get('period-to').value);
       return a || b ? (a || '') + ' ~ ' + (b || '') : '';
     }
-    if (type === 'amount') { const d = get('amount').value.replace(/[^\d]/g, ''); return d ? commas(d) + '원' : ''; }
+    if (type === 'amount') { const el = get('amount'), d = el.value.replace(/[^\d]/g, ''); return d ? commas(d) + (el.dataset.unit || '원') : ''; }
     if (type === 'number') return get('number').value.trim();
     return null;
   }
@@ -402,6 +402,8 @@
       if (row.dataset.typedReady) return;
       row.dataset.typedReady = '1';
       fillTyped(row);
+      const ta = row.querySelector('textarea');
+      if (ta) growArea(ta);
     });
     if (window.PeoplePicker) PeoplePicker.mountAll(scope || scroller);
     (scope || scroller).querySelectorAll('[data-font-check]').forEach(note => {              // 이 컴퓨터에 없는 글꼴은 비슷한 글꼴로 보인다고 알린다
@@ -411,6 +413,12 @@
       if (!hasFont(font)) note.textContent += ' · 이 컴퓨터에 없어 비슷한 글꼴로 보임';
     });
   }
+  // 값 칸은 글 길이만큼 저절로 늘어난다 — 손잡이를 끌어 늘리던 것(12-05 사용자: 「칸 늘리는 것도 개선」)
+  function growArea(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 240) + 'px'; ta.style.overflowY = ta.scrollHeight > 238 ? 'auto' : 'hidden'; }
+  scroller.addEventListener('input', event => {
+    const ta = event.target.closest('form.chat-suggestion-form .chat-form-field textarea');
+    if (ta) growArea(ta);
+  });
   scroller.addEventListener('input', event => {
     const el = event.target.closest('form.chat-suggestion-form [data-typed]');
     if (!el) return;
