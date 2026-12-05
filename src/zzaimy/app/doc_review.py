@@ -549,6 +549,38 @@ def table_total_issues(data: bytes, tno: int, recs: list[dict] | None = None, st
 _SRC_LABEL = re.compile(r"(?<![가-힣])([가-힣]{1,6})\s*[:：]\s*")
 
 
+_RATE_HEAD = re.compile(r"률|율|비율|%")
+_BASE_HEAD = re.compile(r"계획|목표|신청|예산|배정|당초")
+
+
+def orphan_rates(tables: list, limit: int = 3) -> list[str]:
+    """비율 칸이 셈 바탕 칸(계획·목표·예산)이 「확인 필요」 인데도 수로 남은 행 — 12-05 53차 D: 계획 금액은 「확인 필요」 로 고치고
+    그 값으로 셈한 집행률 100 은 그대로 두었다(표 보기 검사가 두 칸을 알렸는데 한 칸만 고침)."""
+    out = []
+    for label, tno, rows in tables:
+        if len(rows) < 2:
+            continue
+        head = rows[0]
+        rate_c = [i for i, h in enumerate(head) if _RATE_HEAD.search(h or "")]
+        base_c = [i for i, h in enumerate(head) if _BASE_HEAD.search(h or "") and not _RATE_HEAD.search(h or "")]
+        if not rate_c or not base_c:
+            continue
+        hit, col = [], None
+        for r, row in enumerate(rows[1:], 2):
+            if any(i < len(row) and "확인" in (row[i] or "") for i in base_c):
+                for i in rate_c:
+                    if i < len(row) and re.search(r"\d", row[i] or "") and "확인" not in row[i]:
+                        hit.append(str(r))
+                        col = i
+                        break
+        if hit:
+            out.append(f"표{tno} {'·'.join(hit[:6])}행 「{head[col]}」 — 셈 바탕인 「{head[base_c[0]]}」 이 「확인 필요」 인데 비율만 수로 남았다"
+                       "(바탕 값을 모르면 비율도 「확인 필요」 로)")
+        if len(out) >= limit:
+            break
+    return out
+
+
 def label_value_mismatches(tables: list, texts: list[tuple[str, str]] | None, limit: int = 4) -> list[str]:
     """자료에 「라벨: 값」 으로 적힌 값이 작업본 표에서 뜻이 다른 라벨 옆에 들어간 칸 — 12-05 E 49차: 발표 자료의 「팀: 코드온」 이
     캡스톤 양식 「목 적」 칸에 들어갔다. 두 라벨이 낱말 조각(두 글자)도 겹치지 않을 때만 후보로 — 지도교수·담당교수 같은 비슷한 말은 넘긴다.
@@ -739,7 +771,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     if only:
         gone_ = [x for x in gone_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
     issues = issues + gone_
-    issues = label_value_mismatches(all_tables, texts) + issues
+    issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)

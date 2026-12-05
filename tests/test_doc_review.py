@@ -18,3 +18,13 @@ def test_tables_reads_nested_and_unterminated_tables():
     assert got == ["<hp:tbl a>AC</hp:tbl>", "<hp:tbl b>B</hp:tbl>", "<hp:tbl c>D"]
     assert _TBL.sub("", x) == "<p/>"
     assert [(m.start(), m.end()) for m in _TBL.finditer(x)] == [(4, 45), (45, 45), (45, 56)]
+
+
+def test_orphan_rates_flags_rate_left_after_base_unknown():
+    # 12-05 53차 D: 계획 금액은 「확인 필요」 로 고치고 집행률 100 은 남았다
+    from zzaimy.app import doc_review as dr
+    t = [("예산", 10, [["비목(단위: 천원)", "계획 금액", "집행 금액", "집행률(%)"], ["강사비", "확인 필요", "2,400", "100"], ["다과비", "1,800", "1,800", "100"]])]
+    got = dr.orphan_rates(t)
+    assert len(got) == 1 and "표10 2행" in got[0] and "집행률" in got[0]
+    t[0][2].append(["재료비", "확인 필요", "1", "50"])
+    assert "표10 2·4행" in dr.orphan_rates(t)[0]
