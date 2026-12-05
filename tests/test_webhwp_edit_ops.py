@@ -772,3 +772,16 @@ def test_caption_note_flags_caption_unrelated_to_file_name():
     assert "멘토링" in eo.caption_note(["멘토링.png", "최종발표.png"], ["스마트폰 교실", "생신 잔치"])
     assert eo.caption_note(["멘토링.png", "최종발표.png"], ["저녁 멘토링", "최종 발표"]) == ""
     assert eo.caption_note(["IMG_2031.jpg"], ["오리엔테이션"]) == ""
+
+
+def test_kept_form_values_skips_list_table_header_but_keeps_person_rows():
+    # 12-05 58차 F: 목록표 머리줄 「결과물명 | 형태 | 활용처」 의 「형태」 를 「결과물명」 의 예시값으로 짚었다
+    d, _ = eo.table_insert(_doc(), {"values": [["결과물명", "형태", "활용처"], ["", "", ""]], "at": {"after_text": "변경 사유"}})
+    d, _ = eo.table_insert(d, {"values": [["성명", "홍길동", "소속", "컴퓨터정보과"], ["학과", "컴퓨터정보과", "직위", "교수"], ["본문", "", "", ""]],
+                               "at": {"after_text": "변경 사유"}})
+    st = eo.unit_texts(d)
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("성명")][0]
+    d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [3, 2], "values": [["봉사활동을 했다. " * 40]], "overwrite": True})
+    got = eo.kept_form_values(d2, st)
+    assert not any("형태" in x for x in got)
+    assert any("홍길동" in x for x in got)
