@@ -93,6 +93,16 @@ def test_repeated_review_issue_is_marked(tmp_path, monkeypatch):
     assert second.rstrip().endswith("1. 사업 개요")
 
 
+
+def test_placeholder_already_told_is_not_asked_again(tmp_path, monkeypatch):
+    """앞 답에서 이미 알린 「확인 필요」 후보는 다시 적지 말라고 표시한다 — 매 답 끝에 학번을 되물었다(12-06 65차 A·G)."""
+    from zzaimy.app import main as m
+    hw = _hw(tmp_path, monkeypatch)
+    t = ("마치기 전에.\n\n코드가 본 문제 후보(참고):\n1. 「머리」 표2 칸에 「확인 필요」 이 남았다: 「확인 필요」.\n\n담당자가…")
+    assert "다시 적지 않는다" not in m._mark_repeated_issues(hw.db, 7, t)
+    got = m._mark_repeated_issues(hw.db, 7, t, told=True)
+    assert "다시 적지 않는다" in got and "앞 다시 읽기에도" not in got
+
 def test_common_skeleton_for_draft_request():
     """11-28 양식 시나리오: 기안문 설계에 관련·붙임이 빠졌다 — 설계 재료에 공통 기안문 뼈대(관련 → 추진 내용 → 붙임·끝)를 참고로 준다."""
     from zzaimy.app.webhwp_form_create import common_skeleton

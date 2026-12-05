@@ -215,7 +215,7 @@ def _review_scope(a: dict, request: str) -> str:
     return f"{sec}절" if sec.isdigit() else (sec if re.match(r"\d{1,2}\.", sec) else f"「{sec}」")
 
 
-def _mark_repeated_issues(db, fid: int, text: str) -> str:
+def _mark_repeated_issues(db, fid: int, text: str, told: bool = False) -> str:
     """문제 후보 가운데 앞 다시 읽기(앞 요청 포함)에도 같은 글로 나온 것에 표시를 붙인다 — 고치지도 까닭을 적지도 않고 넘어간 후보다.
     45차 B 한번에·짧게(11-29): 「두 표 참석자 합 300·315」 후보를 두 요청 내내 보고도 다른 후보만 고치고 마쳤다. 고칠지·둘 다 맞다고
     볼지는 모델이 정한다 — 둘 다 맞다고 보면 담당자가 알 수 있게 finish 글에 그 까닭을 적게 한다."""
@@ -239,7 +239,11 @@ def _mark_repeated_issues(db, fid: int, text: str) -> str:
         body = m.group(2)
         k_ = re.sub(r"\s+", " ", body)[:200]
         now.append(k_)
-        if k_ in prev:
+        if told and "「확인 필요」 이 남았다" in body:
+            # 앞 요청의 답에서 이미 담당자에게 알린 빈 값 — 매 답 끝에 「학번을 알려 주세요」 가 되풀이됐다(12-06 65차 A·G). 이번에 값을 받지 않았으면
+            # 그대로 두고 다시 묻지 않는다
+            lines[i] = ln + " [앞 답에서 이미 담당자에게 알린 「확인 필요」 다 — 이번 요청에서 그 값을 받지 않았으면 그대로 두고 finish 글에 다시 적지 않는다]"
+        elif k_ in prev:
             lines[i] = (ln + " [앞 다시 읽기에도 같은 후보였고 그대로다 — 고치거나, 그대로가 맞다고 보면 finish 글에 이 후보와 그대로 둔 까닭을 "
                         "담당자에게 적는다]")
     try:
@@ -399,7 +403,14 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
                                      "그 칸을 다시 쓴다(hwp_table_edit set_cells overwrite: true). 담당자가 개조식을 바랐으면 그대로 둔다.")
     except Exception:
         pass
-    out_ = _mark_repeated_issues(hw.db, fid, out_)
+    told_ = False
+    try:                                                     # 앞 답에서 「확인 필요」 를 이미 알렸는지 — 같은 빈 값을 매 답 다시 묻지 않게
+        if sid is not None:
+            told_ = any(m_.get("role") == "assistant" and "확인 필요" in str(m_.get("content") or "")
+                        for m_ in (hw.db.list_chats(int(sid), limit=60) or []))
+    except Exception:
+        told_ = False
+    out_ = _mark_repeated_issues(hw.db, fid, out_, told=told_)
     try:                                                     # 이 대화에 올린 첨부 자료의 고유 낱말이 작업본에 빠졌는지 — 판단은 27B
         miss_ = _attachment_terms_missing(hw.db, sid, raw_) if sid is not None else []
         if miss_:
