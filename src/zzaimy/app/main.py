@@ -281,6 +281,14 @@ def _mark_absent_values(kept: list[str], texts: list, hw) -> list[str]:
     from zzaimy.app.webhwp_edit_ops import _ID_LABEL
     out = []
     for k in kept:
+        mt = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(문서 제목\)$", k)
+        if mt:
+            # 문서 제목 — 「보고서·계획서·프로그램」 같은 갈래 말은 빼고 행사·사업 이름만 견준다(12-05 58차 A: 메모의 대회 이름과 같은 제목을 예시값으로 짚음)
+            core = _re.sub(r"(?:결과\s*)?보고서|계획서|신청서|프로그램|운영|결과", " ", mt.group(2))
+            if core.strip() and not present(core):
+                k += " — 첨부 자료 글에 없는 값(양식 예시일 수 있다)"
+            out.append(k)
+            continue
         m = _re.match(r"(표\d+:\d+,\d+) 「([^」]+)」\(「([^」]*)」\)", k)
         if m and not present(m.group(2)):
             if _ID_LABEL.match(m.group(3)):

@@ -534,6 +534,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     claim_checked = 0
     held_finish: tuple[str, int] | None = None
     fix_checked = 0
+    meta_checked = False                                 # 끝맺음이 내부 점검 알림에 답하는 말 — 한 번 돌려보냄(12-05 58차 A)
     kept_checked = False                                 # 자료에 없는 양식 예시값이 남은 채 끝맺음 — 한 번 돌려보냄(12-05 57차 G)
     absent_checked = False                               # 자료에 없는 값을 「자료와 일치」 라 적은 끝맺음 한 번 돌려보냄(12-05 56차 C)
     review_last: dict = {}                               # 이번 실행에서 받은 마지막 다시 읽기 전체 글(_review_text) — 실행마다 새로
@@ -750,7 +751,12 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("다시 읽기에서 자료에 없는 양식 예시값이라 짚은 칸이 아직 그대로다: " + ", ".join(_left[:6])
                     + " — 담당자에게 바꿀지 묻지 않는다. 이번 자료에 그 라벨 값(행사·사업 이름, 기간)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) "
                     "「확인 필요」 로 바꾼다(hwp_table_edit set_cells 칸마다 start: [행, 열], 문서 제목은 그 칸 글을 이번 문서 제목으로). "
-                    "담당자가 준 값이라 그대로 둘 것이면 그 까닭을 끝맺음에 적고 마친다.")
+                    "담당자가 준 값이라 그대로 둘 것이면 끝맺음에 그 칸에 무엇이 남았는지 담당자에게 알리는 말로 적는다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
+        elif name == "finish" and not meta_checked and meta_talk(str(args.get("message") or "")):
+            # 한 번 — 12-05 58차 A: 끝맺음이 「본문에 … 이미 들어 있어 빠진 것이 아닙니다」 처럼 내부 점검 알림에 답하는 말로 시작했다
+            meta_checked = True
+            note = ("끝맺음은 담당자에게 보이는 글이다 — 「다시 읽기에서 짚은」「빠진 것이 아닙니다」 처럼 점검 알림에 답하는 말은 빼고, "
+                    "무엇을 썼고 무엇이 남았는지(확인 필요 칸·양식 값)만 담당자에게 알리는 말로 다시 적어 마친다.")
         elif (name == "finish" and review is not None and not absent_checked and review_last.get("full")
               and (_abs := absent_claims(str(args.get("message") or ""), review_last["full"]))):
             # 한 번 — 12-05 56차 C: 다시 읽기가 학번 「2400000」 에 「첨부 자료 글에 없는 값」 을 붙였는데 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다.
@@ -934,6 +940,15 @@ def absent_claims(message: str, review_txt: str) -> list[str]:
     return out
 
 
+_META = re.compile(r"다시 읽기(?:에서|가|로)|코드가 (?:본|짚)|짚(?:은|어 준|어준) (?:칸|값|두|세|것|곳|부분)|빠진 것이 아닙|빠지지 않았습|"
+                   r"(?:점검|알림|관문)(?:에서|이|으로) (?:짚|알린|말한)")
+
+
+def meta_talk(message: str) -> bool:
+    """끝맺음 글이 담당자 대신 내부 점검 알림(다시 읽기·자료 낱말 대조)에 답하는가 — 「다시 읽기에서 짚은 두 칸은」「빠진 것이 아닙니다」."""
+    return bool(_META.search(message or ""))
+
+
 def kept_absent_left(review_txt: str) -> list[str]:
     """다시 읽기가 「첨부 자료 글에 없는 값」 으로 짚은 양식 값과 양식 그대로인 문서 제목 가운데 지금 작업본 글에 아직 남은 것 — 「표2:1,2 「…」」.
     12-05 57차 G: 봉사활동 보고서 본문을 다 쓰고 머리 표 프로그램명 「AID 전환 바이브톤 경진대회」(자료에 없는 값)를 그대로 둔 채
@@ -942,7 +957,7 @@ def kept_absent_left(review_txt: str) -> list[str]:
     if not doc:
         return []
     out = []
-    for m in re.finditer(r"(표\d+:\d+,\d+) 「([^」]{2,60})」\((?:문서 제목|「[^」]*」\) — 첨부 자료 글에 없는)", review_txt or ""):
+    for m in re.finditer(r"(표\d+:\d+,\d+) 「([^」]{2,60})」\((?:문서 제목|「[^」]*」)\) — 첨부 자료 글에 없는", review_txt or ""):
         v = re.sub(r"\s+", "", m.group(2))
         if v and v in doc:
             out.append(f"{m.group(1)} 「{m.group(2)[:30]}」")

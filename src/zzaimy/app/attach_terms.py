@@ -14,7 +14,9 @@ def attachment_terms(text: str) -> list[str]:
     for ln in text.splitlines():
         m = re.match(r"\s*[-•·*]?\s*[가-힣A-Za-z ]{1,8}\s*[:：]\s*([가-힣A-Za-z][가-힣A-Za-z0-9]{1,15})", ln)
         if m:
-            out.append(m.group(1))
+            # 값 첫 낱말에 붙은 조사는 뗀다 — 12-05 58차 A: 「느낀 점: AI로 코드를…」 의 「AI로」 를 본문(「AI를 이용하면」)에 없다고 짚었다
+            w = re.sub(r"(?<=[A-Za-z0-9가-힣])(?:으로|에서|로|를|을|이|가|은|는|와|과|의|에|도)$", "", m.group(1)) if len(m.group(1)) > 2 else m.group(1)
+            out.append(w)
     stop = {"없음", "있음", "확인", "기타", "합계", "내용", "비고"}
     return [x for x in dict.fromkeys(out) if x not in stop and len(x) >= 2]
 

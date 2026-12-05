@@ -872,7 +872,7 @@ def test_absent_claims_catches_matching_claim_for_value_not_in_materials():
 def test_kept_absent_left_lists_flagged_form_values_still_in_doc():
     # 12-05 57차 G: 자료에 없는 프로그램명·제목을 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다 — 남은 칸만 센다
     from zzaimy.app import doc_agent as da
-    rv = ("코드가 본 문제 후보:\n1. 양식 값 5곳: 표1:2,1 「2026학년도 AID 전환 바이브톤 경진대회프로그램 보고서」(문서 제목), "
+    rv = ("코드가 본 문제 후보:\n1. 양식 값 5곳: 표1:2,1 「2026학년도 AID 전환 바이브톤 경진대회프로그램 보고서」(문서 제목) — 첨부 자료 글에 없는 값(양식 예시일 수 있다), "
           "표2:1,2 「AID 전환 바이브톤 경진대회」(「프로그램명」) — 첨부 자료 글에 없는 값(양식 예시일 수 있다), "
           "표2:3,3 「2400000」(「학번」) — 첨부 자료 글에 없는 값이다, 표2:3,5 「홍길동」(「성명」)\n"
           "지금 문서 전체:\n2026학년도 AID 전환 바이브톤 경진대회 프로그램 보고서 프로그램명 AID 전환 바이브톤 경진대회 학번 확인 필요 성명 홍길동")
@@ -886,3 +886,31 @@ def test_unbacked_checks_skip_formatting_measures():
     rv = "후보\n지금 문서 전체:\n봉사 동아리 별빛나눔은 28명이 참여하였다."
     assert da.unbacked_fixes("본문 문단 전체에 첫 줄 들여쓰기(5.6mm)를 반영해 정리했습니다.", rv) == []
     assert da.unbacked_figures("첫 줄 들여쓰기 5.6mm, 글자 10.5pt 로 맞췄습니다.", rv) == []
+
+
+def test_meta_talk_flags_finish_answering_internal_checks():
+    from zzaimy.app import doc_agent as da
+    assert da.meta_talk("본문에 메모 내용이 이미 들어 있어 빠진 것이 아닙니다. 보고서가 완성됐습니다.")
+    assert da.meta_talk("다시 읽기에서 짚은 두 칸은 그대로 두었습니다.")
+    assert not da.meta_talk("참가 메모 내용으로 보고서를 썼습니다. 학번 칸은 양식 예시 「2400000」 이 남아 확인이 필요합니다.")
+
+
+def test_kept_absent_left_ignores_title_without_absent_mark():
+    # 12-05 58차 A: 메모의 대회 이름과 같은 제목을 「자료에 없는 예시값」 으로 돌려보냄 — 제목도 표시가 붙은 것만
+    from zzaimy.app import doc_agent as da
+    rv = ("후보: 표1:2,1 「2026학년도 AID 전환 바이브톤 경진대회프로그램 보고서」(문서 제목), 표2:3,3 「2400000」(「학번」) — 첨부 자료 글에 없는 값이다\n"
+          "지금 문서 전체:\n2026학년도 AID 전환 바이브톤 경진대회 프로그램 보고서 학번 2400000")
+    assert da.kept_absent_left(rv) == ["표2:3,3 「2400000」"]
+
+
+def test_mark_absent_values_marks_title_only_when_event_name_missing():
+    # 12-05 58차: 제목은 갈래 말(보고서·프로그램)을 빼고 행사 이름으로 견준다 — A(대회 메모)는 그대로, G(봉사 기록)는 표시
+    from zzaimy.app import main
+
+    class HW:
+        def form_source_titles(self):
+            return ["보고서양식 시험"]
+    kept = ["표1:2,1 「2026학년도 AID 전환 바이브톤 경진대회프로그램 보고서」(문서 제목)"]
+    a = main._mark_absent_values(kept, [("참가메모 시험", "대회: 2026학년도 AID 전환 바이브톤 경진대회, 2026.11.26(목)")], HW())
+    g = main._mark_absent_values(kept, [("봉사활동기록 시험", "별빛나눔 2026학년도 2학기 해바라기 요양원 봉사활동 기록")], HW())
+    assert "없는 값" not in a[0] and "첨부 자료 글에 없는 값" in g[0]
