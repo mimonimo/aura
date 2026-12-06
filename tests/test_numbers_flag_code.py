@@ -141,3 +141,13 @@ def test_two_letter_noun_not_cut_as_particle():
     ev = ["| 월 | 프로그램 | 참여 인원(명) | 운영 횟수(회) |\n|---|---|---|---|\n| 3월 | 코딩 기초 특강 | 24 | 2 |\n| 6월 | 진로 멘토링 | 42 | 3 |"]
     assert _bad("월별 운영: 3월 코딩기초특강 2회, 6월 진로멘토링 3회", ev) == []
     assert _bad("6월 진로멘토링 4회", ev) == ["4회"]
+
+
+def test_unpiped_evidence_table_rows_give_row_context():
+    """특성화 v3 5번: 읽은 자료의 표 줄(「공학계열 | … | 10명 | 26명」, 앞 「|」 없음)이 표 행으로 안 보여 교원 수 10명·5명이 막혔다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["표2\n계열명 | 참여학과명 | 학과 / 정원 | 전임 | 비전임\n"
+          "공학계열 | 스마트융합기계계열 | 138명 | 10명 | 26명\n공학계열 | ICT반도체전자계열 | 104명 | 9명 | 2명"]
+    d = "| 계열명 | 참여학과명 | 정원 | 전임 | 비전임 |\n|---|---|---|---|---|\n| 공학계열 | 스마트융합기계계열 | 138명 | 10명 | 26명 |\n| 공학계열 | ICT반도체전자계열 | 104명 | 9명 | 2명 |"
+    assert mask_unsupported(d, ev, context=True)[1] == []
+    assert mask_unsupported(d.replace("| 9명 |", "| 8명 |"), ev, context=True)[1] == ["8명"]
