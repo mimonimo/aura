@@ -4850,6 +4850,13 @@ def repeat_block(data: bytes, a: dict) -> tuple[bytes, str]:
         raise EditError("field(늘릴 블록의 맨 위 절 필드 이름)와 names(블록마다 이름 또는 {name, children}, 원래 블록 것부터)를 준다.")
     if len(names) > 20 or sum(len(x.get("children") or []) for x in names if isinstance(x, dict)) > 60:
         raise EditError("한 번에 블록 20개·아래 블록 60개까지 늘린다.")
+    # 견본 블록이 번호(1.1.·1))를 스스로 붙인다 — 이름 앞의 번호(「1. 」「① 」「(1) 」「가. 」)는 떼어 「1.1. 1. 정원감축」「1) ① 규정」 처럼
+    # 겹치지 않게 한다(12-06 특성화 v3 1번 요청)
+    _lead = re.compile(r"^\s*(?:\d{1,2}[.)]\s*(?!\d)|[①-⑳]\s*|\(\d{1,2}\)\s*|[가-하][.)]\s+)")
+    def _clean(v):
+        return _lead.sub("", str(v)).strip() or str(v).strip()
+    names = [({**x, "name": _clean(x.get("name")), "children": [(_clean(c) if not isinstance(c, dict) else {**c, "name": _clean(c.get("name"))})
+                                                               for c in (x.get("children") or [])]} if isinstance(x, dict) else _clean(x)) for x in names]
     doc = _Doc(data)
     taken = {f["name"] for f in ww.fields(data)}
     for n, x in doc.secs.items():

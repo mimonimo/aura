@@ -186,3 +186,20 @@ def test_asked_length_and_new_text_chars():
     assert eo.new_text_chars(d2, st) == 7
     src = (__import__("pathlib").Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
     assert "length_checked.append(True)" in src and "want_ * 0.6" in src
+
+
+def test_repeat_block_strips_leading_numbers_from_names(monkeypatch):
+    """특성화 v3 1번 요청: 이름에 번호를 붙여 넘겨 「1.1. 1. 정원감축」「1) ① 규정」 처럼 번호가 겹쳤다 — 이름 앞 번호를 뗀다."""
+    from zzaimy.app import webhwp_edit_ops as eo, webhwp_blocks as wb
+    from tests.test_webhwp_edit_ops import _doc
+    got = {}
+
+    def fake(x, head, names, ids, taken):
+        got["names"] = names
+        return x, ["ok"]
+    monkeypatch.setattr(wb, "repeat_tree", fake)
+    eo.repeat_block(_doc(), {"field": "1. 변경 사유", "names": [
+        {"name": "1. 정원감축 및 학과 개편", "children": ["① 규정 정비", "(2) 학과 지원", "[과제1] 그대로"]}, "2) 의견수렴", "2026 계획"]})
+    n = got["names"]
+    assert n[0]["name"] == "정원감축 및 학과 개편" and n[0]["children"] == ["규정 정비", "학과 지원", "[과제1] 그대로"]
+    assert n[1] == "의견수렴" and n[2] == "2026 계획"
