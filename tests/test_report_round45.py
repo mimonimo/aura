@@ -101,7 +101,11 @@ def test_placeholder_already_told_is_not_asked_again(tmp_path, monkeypatch):
     t = ("마치기 전에.\n\n코드가 본 문제 후보(참고):\n1. 「머리」 표2 칸에 「확인 필요」 이 남았다: 「확인 필요」.\n\n담당자가…")
     assert "다시 적지 않는다" not in m._mark_repeated_issues(hw.db, 7, t)
     got = m._mark_repeated_issues(hw.db, 7, t, told=True)
-    assert "다시 적지 않는다" in got and "앞 다시 읽기에도" not in got
+    # 이미 알린 후보는 목록에서 뺀다(표시만으론 다시 묻느라 걸음을 썼다) — 남은 후보가 없으면 「없음」
+    assert "확인 필요」 이 남았다" not in got and "코드가 본 문제 후보: 없음" in got and "담당자가" in got
+    t2 = t.replace("\n\n담당자가", "\n2. 「1. 개요」 본문에 한자 「本」 가 섞였다.\n\n담당자가")
+    got2 = m._mark_repeated_issues(hw.db, 8, t2, told=True)
+    assert "1. 「1. 개요」 본문에 한자" in got2 and "확인 필요」 이 남았다" not in got2
 
 def test_common_skeleton_for_draft_request():
     """11-28 양식 시나리오: 기안문 설계에 관련·붙임이 빠졌다 — 설계 재료에 공통 기안문 뼈대(관련 → 추진 내용 → 붙임·끝)를 참고로 준다."""

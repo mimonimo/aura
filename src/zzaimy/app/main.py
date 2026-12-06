@@ -300,7 +300,8 @@ def _mark_repeated_issues(db, fid: int, text: str, told: bool = False) -> str:
         if told and "「확인 필요」 이 남았다" in body:
             # 앞 요청의 답에서 이미 담당자에게 알린 빈 값 — 매 답 끝에 「학번을 알려 주세요」 가 되풀이됐다(12-06 65차 A·G). 이번에 값을 받지 않았으면
             # 그대로 두고 다시 묻지 않는다
-            lines[i] = ln + " [앞 답에서 이미 담당자에게 알린 「확인 필요」 다 — 이번 요청에서 그 값을 받지 않았으면 그대로 두고 finish 글에 다시 적지 않는다]"
+            # 표시를 붙여도 다시 묻거나 그 칸을 만지느라 걸음을 썼다(최근 300요청에 220번 다시 나옴, 12-06 헛걸음 분석) — 후보에서 뺀다
+            lines[i] = None
         elif k_ in prev:
             lines[i] = (ln + " [앞 다시 읽기에도 같은 후보였고 그대로다 — 고치거나, 그대로가 맞다고 보면 finish 글에 이 후보와 그대로 둔 까닭을 "
                         "담당자에게 적는다]")
@@ -308,6 +309,25 @@ def _mark_repeated_issues(db, fid: int, text: str, told: bool = False) -> str:
         db.set_setting(key, _json.dumps(now[:40], ensure_ascii=False))
     except Exception:
         pass
+    if any(x is None for x in lines):
+        out, n_, head_i = [], 0, None
+        for ln in lines:
+            if ln is None:
+                continue
+            m = re.match(r"^(\d{1,2})\. (.+)$", ln)
+            if head_i is not None and m and n_ >= 0:
+                n_ += 1
+                ln = f"{n_}. {m.group(2)}"
+            elif head_i is not None and n_ >= 0 and not m:
+                if n_ == 0:
+                    out[head_i] = "코드가 본 문제 후보: 없음"
+                n_ = -1                                        # 후보 목록 끝
+            if ln.startswith("코드가 본 문제 후보("):
+                head_i = len(out)
+            out.append(ln)
+        if head_i is not None and n_ == 0:
+            out[head_i] = "코드가 본 문제 후보: 없음"
+        lines = out
     return "\n".join(lines)
 
 
