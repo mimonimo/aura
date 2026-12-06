@@ -485,9 +485,17 @@ def test_set_paragraph_on_covered_merge_spot_points_to_real_cells():
     d, _ = eo.table_insert(_doc(), {"values": [["학번", "", "2400000", "성명"], ["본문", "", "", ""]], "at": {"after_text": "변경 사유"}})
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("학번")][0]
     d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [1, 1, 1, 2]})
-    with pytest.raises(eo.EditError, match="덮인 자리"):
-        eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [1, 2], "para": 1, "text": "2400123"})
+    # 12-06: 라벨 다음 칸(보이는 칸 차례로도 2번째)이 분명하면 그 값 칸으로 고쳐 넣고 알린다 — 라벨은 그대로
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [1, 2], "para": 1, "text": "2400123"})
+    tb = eo._Table(eo._table_xml(eo._Doc(d2), [x for x in eo.list_tables(eo._Doc(d2)) if x["no"] == t["no"]][0]))
+    assert [eo._cell_text(tb, 0, c) for c in (0, 2)] == ["학번", "2400123"] and "1행 3열에 넣었다" in msg
     assert "덮인 자리" in eo.table_view(d, {"table": t["no"], "cell": [1, 2]})
+    # 라벨 셋째 열(보이는 칸 차례와 실제 열이 다른 칸)은 지금처럼 멈춘다
+    d3, _ = eo.table_insert(_doc(), {"values": [["학번", "", "", "2400000", "성명"]], "at": {"after_text": "변경 사유"}})
+    t3 = [x for x in eo.list_tables(eo._Doc(d3)) if x["head"].startswith("학번")][0]
+    d3, _ = eo.table_edit(d3, {"table": t3["no"], "op": "merge", "cells": [1, 1, 1, 3]})
+    with pytest.raises(eo.EditError, match="덮인 자리"):
+        eo.table_edit(d3, {"table": t3["no"], "op": "set_paragraph", "cell": [1, 3], "para": 1, "text": "2400123"})
 
 
 def test_set_cells_row_starting_inside_merged_label_writes_nothing():
@@ -496,11 +504,17 @@ def test_set_cells_row_starting_inside_merged_label_writes_nothing():
                                     "at": {"after_text": "변경 사유"}})
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("프로그램명")][0]
     d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [2, 1, 2, 2]})
-    with pytest.raises(eo.EditError, match="덮인 자리"):
-        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["확인 필요", "성명", "확인 필요"]]})
+    # 12-06 운영 828번 인자: 보이는 칸 차례로 센 2번째 칸(=라벨 다음 칸)부터 넣는다 — 라벨은 그대로, 값 열 순서도 그대로
+    d1, msg1 = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["확인 필요", "성명", "확인 필요"]]})
+    tb1 = eo._Table(eo._table_xml(eo._Doc(d1), [x for x in eo.list_tables(eo._Doc(d1)) if x["no"] == t["no"]][0]))
+    assert [eo._cell_text(tb1, 1, c) for c in range(5)] == ["학번", "", "확인 필요", "성명", "확인 필요"]
+    assert "start: [2, 3]" in msg1
     d2, _ = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 3], "values": [["확인 필요", None, "확인 필요"]]})
     tb = eo._Table(eo._table_xml(eo._Doc(d2), [x for x in eo.list_tables(eo._Doc(d2)) if x["no"] == t["no"]][0]))
     assert [eo._cell_text(tb, 1, c) for c in range(5)] == ["학번", "", "확인 필요", "성명", "확인 필요"]
+    # 여러 행(850번 인자)은 쓰지 않고 줄을 나눈 호출을 그대로 적는다
+    with pytest.raises(eo.EditError, match=r'"start": \[2, 3\], "values": \[\["2400000", "홍길동"\]\]'):
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [1, 2], "values": [["가나"], ["2400000", "홍길동"]]})
 
 
 def test_set_paragraph_refuses_stale_index_but_allows_expanding_same_paragraph():
@@ -790,3 +804,54 @@ def test_kept_form_values_skips_list_table_header_but_keeps_person_rows():
     got = eo.kept_form_values(d2, st)
     assert not any("형태" in x for x in got)
     assert any("홍길동" in x for x in got)
+
+
+def test_set_cells_single_long_text_on_covered_spot_of_wide_body_cell():
+    # 12-06 운영 837번: 본문 칸(1×5 합침)의 덮인 3열을 짚어 막혔다 — 행에 그 칸 하나뿐이고 글이면 그 칸으로
+    d, _ = eo.table_insert(_doc(), {"values": [["학번", "2400000", "성명", "홍길동"], ["본문 안내", "", "", ""]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("학번")][0]
+    d, _ = eo.table_edit(d, {"table": t["no"], "op": "merge", "cells": [2, 1, 2, 4]})
+    body = "다음 날 아침 8시, 시연 링크와 발표 자료를 제출하고 오전에 최종 발표를 진행하였다."
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 3], "para": 1, "text": body})
+    assert "2행 1열에 넣었다" in msg and "최종 발표" in eo.table_view(d2, {"table": t["no"], "cell": [2, 1]})
+    with pytest.raises(eo.EditError, match="덮인 자리"):     # 짧은 값은 뜻이 분명하지 않다 — 지금처럼 멈춘다
+        eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 3], "values": [["확인 필요"]]})
+
+
+def test_set_paragraph_empty_text_deletes_paragraph_or_clears_last():
+    # 12-06 운영 829번: set_paragraph 빈 글 → 「hwp_replace 로」 → 「set_cells 로」 → 바뀐 것 없음, 걸음 한도까지 맴돌았다
+    d, _ = eo.table_insert(_doc(), {"values": [["본문"], ["2026학년도 바이브톤 경진대회 프로그램 보고서\n프로그램 보고서"]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 2, "text": ""})
+    _ok(d2)
+    v = eo.table_view(d2, {"table": t["no"], "cell": [2, 1]})
+    assert "문단 1개" in v and "[1] 2026학년도" in v and "을 지웠다" in msg
+    d3, msg3 = eo.table_edit(d2, {"table": t["no"], "op": "set_paragraph", "cell": [2, 1], "para": 1, "text": ""})
+    _ok(d3)
+    assert "문단 자리는 둠" in msg3 and "2026학년도" not in eo.table_view(d3, {"table": t["no"], "cell": [2, 1]})
+    assert eo.list_tables(eo._Doc(d3))[t["no"] - 1]["rows"] == 2
+
+
+def test_replace_delete_refuses_when_it_breaks_other_sentences():
+    # 71차 G(12-06): 표 칸 글을 지운다며 scope 없이 지워 본문이 「(토)에는 를 열어」·「13.() ~ 29.()」 로 깨졌다 — 되돌리고 칸 비우기를 알린다
+    d, _ = eo.replace_text(_doc(), {"find": "변경 사유", "replace": "변경 사유 9월 13일(토)에는 말벗 활동을 열어 함께 지냈다"})
+    d, _ = eo.table_insert(d, {"values": [["날짜", "활동 내용"], ["9월 13일", "말벗 활동"]], "at": {"after_text": "함께 지냈다"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("날짜")][0]
+    with pytest.raises(eo.EditError, match=f'hwp_clear {{"ids": \\["표{t["no"]}:2,2"\\]}}'):
+        eo.replace_text(d, {"find": "말벗 활동", "replace": ""})
+    # 실제 사례 꼴(items·scope 가 찾을 글 그대로) — 깨지는 항목만 못 바꾸고 나머지는 바꾼다
+    d2, msg = eo.replace_text(d, {"items": [{"find": "말벗 활동", "replace": "", "scope": {"text": "말벗 활동"}},
+                                            {"find": "활동 내용", "replace": "", "scope": {"text": "활동 내용"}}]})
+    assert "못 바꿈" in msg and "말벗 활동을 열어" in eo._text(" ".join(eo._Doc(d2).secs.values()))
+    # 문장을 깨지 않는 지우기(출처 괄호 여러 곳)는 그대로
+    d3, _ = eo.replace_text(_doc(), {"find": "변경 사유", "replace": "변경 사유 (출처: 메모)"})
+    d3, msg3 = eo.replace_text(d3, {"find": "(출처: 메모)", "replace": ""})
+    assert "곳을 바꿨다" in msg3
+
+
+def test_replace_miss_across_paragraphs_points_to_set_paragraph():
+    # 12-06 운영 829번: 칸 문단 경계를 넘는 찾기 → set_cells(문단마다 누름틀이라 「바뀐 것이 없다」) → 맴돎. 문단 고치기를 가리킨다
+    d, _ = eo.table_insert(_doc(), {"values": [["본문"], ["2026학년도 바이브톤 경진대회 프로그램 보고서\n프로그램 보고서"]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
+    with pytest.raises(eo.EditError, match="set_paragraph, cell: \\[2, 1\\]"):
+        eo.replace_text(d, {"find": "프로그램 보고서 프로그램 보고서", "replace": "프로그램 보고서"})

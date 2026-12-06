@@ -2105,7 +2105,20 @@ class HwpTools:
         if not text:
             return "text 가 비었다."
         if re.fullmatch(r"표\s*\d+\s*[:：]\s*\d+\s*,\s*\d+", field):
-            # 칸 번호는 절 필드가 아니다 — 수치 관문보다 먼저 알린다(12-04 G 43차: 관문에 다섯 번 막히는 동안 칸 쓰기 안내에 닿지 못했다)
+            # 칸 번호는 절 필드가 아니다 — 그 칸 쓰기(hwp_table_edit set_cells)로 그대로 넘긴다. 12-06 운영 300요청: 거절 글이 맞는 호출을
+            # 적어 주는데도 54요청이 한 걸음씩 더 썼다. 넘기는 길은 표 고치기 도구 실행부(EditTools.run) 그대로라 수치 관문·서술형 안내
+            # (free_form_note)·표 검사가 모두 돈다. 칸 글에는 마크다운 표가 들어가지 않으니 표가 섞인 글은 지금처럼 안내만 한다
+            from zzaimy.app.delegate import strip_reasoning
+            text_c = strip_reasoning(text).strip()
+            if text_c and not any(k_ == "table" for k_, _v in ww.parse_body(text_c)):
+                from zzaimy.app import webhwp_edit_ops as _eo_c
+                t_c, r_c, c_c = re.findall(r"\d+", field)
+                et_ = getattr(self, "edit_tools", None) or _eo_c.EditTools(self)
+                res_c = et_.run("hwp_table_edit", {"table": int(t_c), "op": "set_cells", "start": [int(r_c), int(c_c)],
+                                                   "values": [[text_c]], "overwrite": True})
+                if res_c.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다", "쓰지 않았다", "이 대화에", "모르는", "작업본 파일", "공통 양식")):
+                    return res_c + f" (「{field}」 은 절 필드가 아니라 표 칸이라 hwp_table_edit set_cells 로 넣으려 했다)"
+                return f"「{field}」 은 절 필드가 아니라 표 칸이라 그 칸에 hwp_table_edit set_cells 로 넣었다 — 결과: " + res_c
             try:
                 names_ = [x["name"] for x in self._fields() if x["kind"] == "절"]
             except Exception:

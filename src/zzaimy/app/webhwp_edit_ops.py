@@ -1542,7 +1542,19 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | Non
                 # start 2열로 넣어 「학번」 이 「확인 필요」, 2400000 자리가 「성명」 이 됐다. 글이 든 칸이면 아무것도 쓰지 않고 그 행의 칸을 보인다
                 old_ = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
                 if old_ and not _sample_text(old_):
-                    raise EditError("아무것도 쓰지 않았다 — " + _covered_note(tb, r0 + i, c0))
+                    # 고친 start 를 그대로 적는다 — 850번: 같은 인자를 되풀이하다 멈췄다(12-06 운영). 이 줄만 따로, 앞뒤 줄은 지금 열 그대로
+                    row_ = row if isinstance(row, list) else [row]
+                    fix_ = _covered_target(tb, r0 + i, c0, str(row_[0] if row_ else ""))
+                    calls_ = []
+                    if fix_:
+                        if i:
+                            calls_.append({"start": [r0 + 1, c0 + 1], "values": values[:i]})
+                        calls_.append({"start": [fix_[0] + 1, fix_[1] + 1], "values": [row_]})
+                        if i + 1 < len(values):
+                            calls_.append({"start": [r0 + i + 2, c0 + 1], "values": values[i + 1:]})
+                    raise EditError("아무것도 쓰지 않았다 — " + _covered_note(tb, r0 + i, c0)
+                                    + (f" 이 줄은 {fix_[2]}({fix_[0] + 1}행 {fix_[1] + 1}열) 값이면 줄을 나눠 set_cells 를 "
+                                       + " · ".join(json.dumps(x, ensure_ascii=False)[:300] for x in calls_) + " 로 따로 부른다." if fix_ else ""))
             key = (cell["r"], cell["c"])
             v = str(v)
             if _LEFT.match(v):
@@ -1750,6 +1762,37 @@ def _covered_note(tb: "_Table", r: int, c: int) -> str:
         k = x["c"] + x["cs"]
     return (f"{r + 1}행 {c + 1}열은 {cv['r'] + 1}행 {cv['c'] + 1}열 칸(합침 {cv['rs']}×{cv['cs']})에 덮인 자리다 — 그 행의 칸: " + " · ".join(cells)
             + ". 값을 넣을 칸의 열 번호로 다시 짚는다.")
+
+
+def _covered_target(tb: "_Table", r: int, c: int, value: str = "") -> tuple[int, int, str] | None:
+    """덮인 자리 (r, c)를 짚었을 때 뜻이 분명한 실제 칸 — (행, 열, 칸 이름) 또는 None(분명하지 않으면 지금처럼 멈춘다).
+    12-06 운영 300요청: 덮인 자리를 짚어 20번 막히고 850번은 같은 인자를 되풀이하다 멈췄다. 두 꼴만 고쳐 짚는다.
+    ① 라벨(짧은 글)이 합친 칸의 덮인 자리 — 표 보기(hwp_table_view)의 칸 차례로 센 c번째 칸이 바로 그 라벨 다음 칸일 때만
+      (「학번」 1~2열 합침 행의 2열 → 3열 값 칸). 두 셈(실제 열·보이는 칸 차례)이 같은 칸을 가리키니 어느 뜻으로 짚었어도 맞다.
+    ② 행 끝까지 덮은 넓은 칸(본문 칸) — 그 행에 그 칸 하나뿐이고 넣을 값이 글(20자 넘음)이거나 칸이 비었을 때 그 칸 첫 자리."""
+    cv = tb.covering(r, c)
+    if cv is None or (cv["r"] == r and cv["c"] == c):
+        return None
+    old = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip()
+    seen, k = [], 0
+    while k < tb.nc:
+        x = tb.covering(r, k)
+        if x is None:
+            return None
+        seen.append(x)
+        k = x["c"] + x["cs"]
+    nxt_c = cv["c"] + cv["cs"]
+    if nxt_c >= tb.nc:
+        # ② 넓은 칸이 행 끝까지 — 그 행의 오른쪽에 다른 칸이 없다
+        if cv["c"] <= c and (not old or _sample_text(old) or len(str(value).strip()) > 20):
+            return (cv["r"], cv["c"], "그 자리를 덮은 합친 칸")
+        return None
+    if cv["r"] != r or cv["rs"] != 1 or not old or _sample_text(old) or len(old) > 20 or "확인 필요" in old:
+        return None
+    nx = tb.covering(r, nxt_c)
+    if nx is None or nx["r"] != r or c >= len(seen) or seen[c] is not nx:
+        return None
+    return (r, nxt_c, f"「{old[:12]}」 라벨 다음 값 칸")
 
 
 def _check_column_count(tb: "_Table", r0: int, c0: int, values: list) -> None:
@@ -1988,8 +2031,13 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         r_, c_ = _idx(cell[0], "행"), _idx(cell[1], "열")
         tb._check_rc(r_, c_)
         note_ = _covered_note(tb, r_, c_)
+        moved_ = ""
         if note_:
-            raise EditError(note_)
+            fix_ = _covered_target(tb, r_, c_, str(a.get("text") or ""))
+            if not fix_:
+                raise EditError(note_)
+            moved_ = f" (짚은 {r_ + 1}행 {c_ + 1}열은 합친 칸에 덮인 자리라 {fix_[2]} {fix_[0] + 1}행 {fix_[1] + 1}열에 넣었다 — 다음부터 cell: [{fix_[0] + 1}, {fix_[1] + 1}])"
+            r_, c_ = fix_[0], fix_[1]
         cv = tb.covering(r_, c_)
         sub = re.search(r"(<hp:subList\b[^>]*>)(.*)(</hp:subList>)", cv["xml"], re.S)
         if not sub:
@@ -2006,7 +2054,31 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             raise EditError(f"그 칸의 문단은 {len(filled)}개다 — para 는 1~{len(filled)}.")
         text = str(a.get("text") or "").strip()
         if not text:
-            raise EditError("text 가 비었다(문단을 지우려면 text 에 빈 글 대신 hwp_replace 로).")
+            # 빈 글은 그 문단 지우기 — 「hwp_replace 로」 돌려보내면 hwp_replace(여러 문단에 걸친 글)는 다시 set_cells 로 돌려보내
+            # 829번 요청이 걸음 한도까지 맴돌았다(12-06 운영 300요청). 칸의 마지막 남은 문단이거나 그림·표·이름 있는 칸 필드가 든
+            # 문단이면 문단 자리는 두고 글만 비운다
+            m = filled[k - 1]
+            p_ = m.group(0)
+            old_k = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p_, flags=re.S)).strip()
+            if not old_k:
+                raise EditError(f"{k}번째 문단은 이미 비었다 — 바뀐 것이 없다.")
+            if "<hp:subList" in p_:
+                raise EditError(f"{k}번째 문단에는 메모·글 상자가 들어 있어 문단만 지우지 않는다 — 칸 글 전체를 비우려면 "
+                                f"hwp_clear {{ids: [\"표{t['no']}:{r_ + 1},{c_ + 1}\"]}}.")
+            named_ = [n_ for n_ in re.findall(r'<hp:fieldBegin\b[^>]*\bname="([^"]*)"', p_) if n_ and not n_.startswith("문단:")]
+            hard_ = bool(re.search(r"<hp:(?:pic|tbl|equation|ole|container|rect|line)\b", p_)) or bool(named_)
+            body = sub.group(2)
+            if hard_ or len(ps) <= 1:
+                newp = _strip_ls(re.sub(r"<hp:t>(?:(?!</hp:t>).)*</hp:t>|<hp:t\s*/>", "", p_, flags=re.S))
+                what_ = "의 글을 비웠다(문단 자리는 둠" + (" — 칸의 마지막 문단" if len(ps) <= 1 else " — 그림·표·칸 필드가 든 문단") + ")"
+            else:
+                newp, what_ = "", "을 지웠다"
+            body = body[:m.start()] + newp + body[m.end():]
+            cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
+            _replace_table(doc, t, _unmask(t, tb.to_xml()))
+            now_n = len([1 for x in (m_.group(0) for m_ in _top_ps(body)) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
+            return doc.pack(), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 「{old_k[:30]}」{what_}. 이제 그 칸 문단 {now_n}개"
+                                "(뒤 문단 번호가 하나씩 당겨진다). 다른 문단은 그대로." + moved_)
         m = filled[k - 1]
         p_ = m.group(0)
         po = re.match(r"<hp:p\b[^>]*>", p_).group(0)
@@ -2057,7 +2129,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         now_n = len([1 for x in (m_.group(0) for m_ in _top_ps(body)) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
         return doc.pack(), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 자리에 문단 {len(lines_)}개를 넣었다({len(_text(p_))}자 → {len(text)}자)"
                             + (f", 새 글과 같은 옛 문단 {dropped}개를 걷었다" if dropped else "")
-                            + f". 이제 그 칸 문단 {now_n}개. 다른 문단은 그대로.")
+                            + f". 이제 그 칸 문단 {now_n}개. 다른 문단은 그대로." + moved_)
     elif op == "set_cells":
         cl_ = a.get("cells")
         if isinstance(cl_, list) and cl_ and all(isinstance(x, list) and len(x) == 3 for x in cl_):
@@ -2076,6 +2148,15 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                 if isinstance(v, (list, dict)):
                     raise EditError(f"값 줄 안에 목록 {json.dumps(v, ensure_ascii=False)[:40]} 이 들었다 — values 는 [[행1 칸1, 칸2, …], [행2 …]] 꼴로, 칸 하나에 글 하나다. "
                                     "다른 행 값이면 그 행 줄로 옮긴다.")
+        shiftnote = ""
+        if len(values) == 1 and 0 <= r0 < tb.nr and 0 <= c0 < tb.nc:
+            # 한 행 값의 start 가 합친 칸에 덮인 자리 — 뜻이 분명할 때만(_covered_target) 그 칸으로 고쳐 짚는다(12-06 운영: 20번 막힘)
+            row0_ = values[0] if isinstance(values[0], list) else [values[0]]
+            fix_ = _covered_target(tb, r0, c0, str(row0_[0] if row0_ and row0_[0] is not None else ""))
+            if fix_ and (fix_[1] + len(row0_) <= tb.nc) and (fix_[0] == r0 or len(row0_) == 1):
+                shiftnote = (f" · 짚은 {r0 + 1}행 {c0 + 1}열은 합친 칸에 덮인 자리라 {fix_[2]} {fix_[0] + 1}행 {fix_[1] + 1}열부터 넣었다"
+                             f"(다음부터 start: [{fix_[0] + 1}, {fix_[1] + 1}])")
+                r0, c0 = fix_[0], fix_[1]
         r0, values, headnote = _skip_head(tb, r0, values, bool(a.get("overwrite")))   # 머리줄 위에 값을 넣으려 했으면 그 아래부터
         values, c0, realigned = _realign_row(tb, r0, c0, values)   # 행 칸 수와 꼭 맞는 값 줄을 한 칸 밀려 짚었으면 첫 칸부터
         if not a.get("overwrite"):
@@ -2088,7 +2169,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             raise EditError(f"값 줄 길이가 행마다 달라 긴 줄{ragged.split('긴 값 줄', 1)[-1].split(')')[0]}) 이 표({tb.nr}행×{tb.nc}열) 밖으로 나간다. "
                             f"긴 줄이 왼쪽 빈 칸부터 채울 값이면 start: [{r0 + 1}, {c0_ + 1}], values: {json.dumps(fixed, ensure_ascii=False)[:900]} 로 다시 부른다"
                             "(null 자리는 그 칸을 그대로 둔다). 아니면 줄마다 넣을 열을 맞춘다.")
-        realigned = headnote + realigned
+        realigned = shiftnote + headnote + realigned
         _check_table_choice(doc, t, values)                 # 값의 라벨이 다른 서식 표와 훨씬 잘 맞으면 그 표를 알려 주고 넣지 않는다
         if not a.get("overwrite"):
             _check_column_count(tb, r0, c0, values)         # 채워진 행에 한 열만 넣는데 값 수가 행 수와 다르면 — 한 칸씩 밀린다
@@ -3728,8 +3809,10 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     rep = str(a.get("replace") if a.get("replace") is not None else "")[:2000]
     if len(find.strip()) == 1 and not str(a.get("all") or "") and len(re.findall(re.escape(find.strip()), "".join(m.group(2) for n in doc.sec_names for m in _RUN_T.finditer(doc.secs[n])))) > 1:
         # 한 글자 찾기는 다른 낱말 속 같은 글자까지 바꾼다 — 71차 G 2단계: 표 칸 「토」 를 비운다며 본문 「9월 13일(토)」 의 「토」 까지 지움
+        ids_ = _whole_cell_ids(doc, find)
         raise EditError(f"바꾸지 않았다 — 한 글자 「{find.strip()}」 는 문서 여러 곳(다른 낱말 속 포함)에 있다. 앞뒤 글을 붙여 찾거나, "
-                        "표 칸이면 hwp_table_edit set_cells 로 그 칸만 고친다.")
+                        + (f"그 글뿐인 표 칸을 비우려면 hwp_clear {json.dumps({'ids': ids_[:12]}, ensure_ascii=False)} 로 그 칸만 비운다."
+                           if ids_ and not rep.strip() else "표 칸이면 hwp_table_edit set_cells 로 그 칸만 고친다."))
     if len([x for x in rep.split("\n") if x.strip()]) >= 3:
         # 여러 문단 글을 찾아 바꾸기로 넣으면 줄바꿈이 빠져 한 문단으로 뭉친다 — 12-04 A 41차: 본문 810자가 문단 하나로 들어가
         # 쪽 넘김용으로 나뉘지도 않았다. 문단 단위로 쓰는 도구로 돌려보낸다
@@ -3760,6 +3843,7 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
             pass
     want = escape(find)
     total = 0
+    broke_: list[str] = []
     for n, s, e in _scope_spans(doc, a):
         xml = doc.secs[n]
         out, pos, covered = [], 0, 0
@@ -3768,6 +3852,8 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                 continue
             covered = pe
             q, c = _replace_in_para(xml[ps:pe], want, escape(rep))
+            if c and not rep.strip():
+                broke_ += _broken_by_delete(xml[ps:pe], q)
             if c:
                 out.append(xml[pos:ps])
                 out.append(q)
@@ -3802,12 +3888,65 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                     break
             if hit_:
                 cur_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", tb_.covering(*hit_)["xml"], flags=re.S))
+                sub_h = re.search(r"<hp:subList\b[^>]*>(.*)</hp:subList>", tb_.covering(*hit_)["xml"], re.S)
+                paras_h = [x for x in (_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p_.group(0), flags=re.S)).strip()
+                                       for p_ in _top_ps(sub_h.group(1) if sub_h else "")) if x]
+                if len(paras_h) >= 2 and not any(nk in re.sub(r"\s+", "", x) for x in paras_h) and nk != re.sub(r"\s+", "", "".join(paras_h)):
+                    # 찾는 글이 칸의 문단 경계를 넘는다 — 칸 통째 바꾸기(set_cells)는 문단마다 누름틀이 든 칸에서 첫 문단만 바꿔 「바뀐 것이 없다」 로
+                    # 끝나 829번이 맴돌았다(12-06 운영). 문단 하나씩 고치는 호출 하나를 가리킨다
+                    raise EditError(f"「{find[:30]}」 은 표{t_['no']} {hit_[0] + 1}행 {hit_[1] + 1}열 칸의 문단 경계를 넘는다 — 칸 문단: "
+                                    + " / ".join(f"[{k_}] {x[:40]}" for k_, x in enumerate(paras_h[:8], 1))
+                                    + f". 문단마다 hwp_table_edit {{table: {t_['no']}, op: set_paragraph, cell: [{hit_[0] + 1}, {hit_[1] + 1}], "
+                                    "para: 문단 번호, text: 새 문단 글} 로 고친다(문단을 지우려면 text: \"\"). 칸 글 전체를 바꾸는 것이면 "
+                                    f"hwp_table_edit {{table: {t_['no']}, op: set_cells, start: [{hit_[0] + 1}, {hit_[1] + 1}], values: [[칸에 둘 글 전체]]}}.")
                 raise EditError(f"「{find[:30]}」 은 표{t_['no']} {hit_[0] + 1}행 {hit_[1] + 1}열 칸 글에 있다(칸 글: 「{cur_[:60]}」) — 찾아 바꾸기 대신 "
                                 f"hwp_table_edit {{table: {t_['no']}, op: set_cells, start: [{hit_[0] + 1}, {hit_[1] + 1}], values: [[칸에 둘 글 전체]]}} 로 칸을 통째로 바꾼다.")
         raise EditError(f"「{find[:30]}」 을 찾지 못했다(0곳)." + (
             " 문서에는 있지만 글자 모양 경계로 쪼개져 있다 — 더 짧은 조각(연도·낱말 하나)으로 나눠 바꾸거나, 기안기가 열려 있으면 "
             "hwp_action AllReplace 로 바꾼다." if split else ""))
+    if broke_:
+        # 지우기(빈 글로 바꾸기)가 다른 문장 속 같은 글까지 지워 빈 괄호·조사만 남는 곳이 생겼다 — 바꾸지 않는다(일반 규칙).
+        # 71차 G: scope 없이 지운 「토」·행사 이름이 본문에서도 빠져 「(토)에는 를 열어」·「13.() ~ 29.()」 가 남았다
+        ids_ = _whole_cell_ids(_Doc(data), find)
+        raise EditError(f"바꾸지 않았다 — 「{find[:30]}」 지우기는 {total}곳에 걸려 문장이 깨지는 곳이 생긴다: "
+                        + " / ".join(f"「…{x}…」" for x in dict.fromkeys(broke_[:4]))
+                        + (f". 그 글뿐인 표 칸을 비우려는 것이면 hwp_clear {json.dumps({'ids': ids_[:12]}, ensure_ascii=False)} 로 그 칸만 비운다."
+                           if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다."))
     return doc.pack(), f"「{find[:30]}」 → 「{rep[:30]}」 {total}곳을 바꿨다."
+
+
+_EMPTY_PAREN = re.compile(r"[(（\[]\s*[)）\]]")
+_LONE_JOSA = re.compile(r"(?:^|(?<=[\s(（]))(?:을|를|은|는|의|에는|에서|에게|으로|와|과)(?=[\s.,·)）]|$)")
+
+
+def _broken_by_delete(old_p: str, new_p: str) -> list[str]:
+    """지우기 전후 문단 글을 견줘 새로 생긴 빈 괄호(「()」)·홀로 남은 조사(「에는 를 열어」)가 있으면 그 자리 글 조각들."""
+    flat = lambda x: _text(re.sub(r"</hp:p>|</hp:tc>", " ", x))
+    o, n = flat(old_p), flat(new_p)
+    out = []
+    for rx in (_EMPTY_PAREN, _LONE_JOSA):
+        if len(rx.findall(n)) > len(rx.findall(o)):
+            for m in rx.finditer(n):
+                out.append(n[max(0, m.start() - 14):m.end() + 10].strip())
+    return out[:4]
+
+
+def _whole_cell_ids(doc: "_Doc", find: str) -> list[str]:
+    """찾는 글이 칸 글 전체인 표 칸 — hwp_clear 의 「표N:행,열」 번호(1부터)."""
+    key = re.sub(r"\s+", "", find or "")
+    out: list[str] = []
+    if not key:
+        return out
+    try:
+        for t_ in list_tables(doc)[:80]:
+            tb_ = _Table(_table_xml(doc, t_))
+            for r_ in range(tb_.nr):
+                for c_ in range(tb_.nc):
+                    if re.sub(r"\s+", "", _cell_text(tb_, r_, c_)) == key:
+                        out.append(f"표{t_['no']}:{r_ + 1},{c_ + 1}")
+    except Exception:
+        return out
+    return out
 
 
 def count_text(data: bytes, find: str) -> int:
@@ -5579,6 +5718,7 @@ class EditTools:
                 self._fresh.add(int(a["table"]))              # 지금 번호로 고친 표 — 다음 부름도 지금 번호다
             out += self._ledger_hint(fid, a)
             out += self._cross_total(fid, a)
+            out += self._one_cell_streak(a)
         if name == "hwp_table_insert" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += body_cell_note(getattr(self, "_data0", None) or b"", a)
         if name == "hwp_picture" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
@@ -5615,6 +5755,24 @@ class EditTools:
             if name == "hwp_replace":
                 self._sync_fields(fid)
         return out
+
+    def _one_cell_streak(self, a: dict) -> str:
+        """같은 표에 칸 하나만 넣는 set_cells 가 잇달아 셋째가 되면 한 번에 여러 행·칸을 넣는 꼴을 한 번 알린다.
+        12-06 운영 819·889·875: 결과보고서 표 칸을 하나씩 채우다 걸음 한도에 닿았다(set_cells 는 여러 행을 한 번에 받는다)."""
+        vals = a.get("values") if isinstance(a.get("values"), list) else []
+        one = str(a.get("op") or "") == "set_cells" and len(vals) == 1 and (not isinstance(vals[0], list) or len(vals[0]) == 1)
+        key = str(a.get("table") or "").lstrip("표")
+        last = getattr(self, "_streak", ("", 0))
+        n = last[1] + 1 if one and last[0] == key else (1 if one else 0)
+        self._streak = (key, n)
+        told = getattr(self, "_streak_told", set())
+        if n < 3 or key in told:
+            return ""
+        told.add(key)
+        self._streak_told = told
+        return (f" · [한 번에 넣기] 표{key}에 칸 하나씩 넣는 부름이 {n}번 이어졌다 — 남은 칸은 한 번에 넣는다: "
+                f"hwp_table_edit {{table: {key}, op: set_cells, start: [첫 행, 첫 열], values: [[행1 칸1, 행1 칸2], [행2 칸1, 행2 칸2], …]}}"
+                "(그대로 둘 칸은 null, 떨어진 칸 덩어리만 따로 부른다).")
 
     def _sync_fields(self, fid: int) -> None:
         """파일에서 글을 바꾼 뒤 공동 편집 칸 글 표를 파일에 맞춘다 — 표에 옛 글이 남아 있으면 다음 문서 저장의 덮어 쓰기(overlay)가
@@ -5897,6 +6055,10 @@ class EditTools:
 def doc_tools(hw, Tool) -> list:
     """main.py 의 문서 에이전트 도구 목록에 붙일 Tool 들 — Tool 은 doc_agent.Tool."""
     et = EditTools(hw)
+    try:
+        hw.edit_tools = et                       # hwp_write 가 표 칸 번호(「표2:4,1」)를 받으면 같은 실행부로 넘긴다(옛 번호 차례 상태를 함께 쓰게)
+    except Exception:
+        pass
     return [Tool(t["name"], t["desc"], (lambda n: lambda a: et.run(n, a))(t["name"]), writes=t["writes"]) for t in TOOLS]
 
 

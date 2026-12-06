@@ -342,3 +342,40 @@ def test_amount_lines_convert_korean_units():
     assert out[0] == "「1억 2천만 원」 = 120,000,000원 = 120,000천원 = 120백만원"
     assert any(x.startswith("「3억 원」 = 300,000,000원") for x in out) and any("「5천만 원」 = 50,000,000원" in x for x in out)
     assert wa.amount_lines("집행률 43.0%, 12명") == []
+
+
+def test_write_with_cell_address_goes_to_set_cells_with_gates(tmp_path, monkeypatch):
+    # hwp_write 에 「표2:4,1」 을 field 로 준 것이 54요청(12-06 운영 300요청) — 거절 대신 그 칸 쓰기로 넘기고 수치 관문은 그대로 돈다
+    from zzaimy.app import webhwp_edit_ops as eo
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 78, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "참가 보고서"})
+    fid = wa.bound(db, 78)
+    f = webhwp.get(db, fid)
+    d, _ = eo.table_insert(Path(f["path"]).read_bytes(), {"values": [["본문"], ["사진을 첨부하여 자유롭게 작성"]], "at": {"after_text": "변경 사유"}})
+    Path(f["path"]).write_bytes(d)
+    no = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]["no"]
+    eo.doc_tools(hw, lambda *a, **k: None)
+    body = "대회에 팀 새벽코더로 참가하였다.\n\n첫날에는 오리엔테이션 뒤 역할을 나누어 개발을 시작하였다."
+    out = hw.write({"field": f"표{no}:2,1", "text": body})
+    assert "set_cells 로 넣었다" in out and "칸 1개에 값을 넣었다" in out
+    assert "새벽코더" in eo.table_view(Path(f["path"]).read_bytes(), {"table": no, "cell": [2, 1]})
+    # 수치 관문 — 근거에 없는 수는 넣지 않는다(칸 쓰기 길 그대로)
+    hw.evidence = lambda: ["대회에 팀 새벽코더로 참가"]
+    out2 = hw.write({"field": f"표{no}:2,1", "text": "참가자는 모두 37명이었다. 첫날 일정을 마쳤다."})
+    assert out2.startswith("넣지 않았다") and "37" in out2
+    # 마크다운 표가 섞이면 지금처럼 안내만
+    hw.evidence = None
+    out3 = hw.write({"field": f"표{no}:2,1", "text": "개요\n| 날짜 | 활동 |\n|---|---|\n| 9월 | 교실 |"})
+    assert out3.startswith("쓰지 않았다") and "hwp_table_insert" in out3
+    # 칸 하나씩 넣는 set_cells 가 잇달면 셋째에 한 번 「한 번에 넣기」 꼴을 알린다(12-06 운영 819·889·875)
+    d, _ = eo.table_insert(Path(f["path"]).read_bytes(), {"values": [["구분", "인원"], ["가", ""], ["나", ""], ["다", ""], ["라", ""]],
+                                                          "at": {"after_text": "변경 사유"}})
+    Path(f["path"]).write_bytes(d)
+    no2 = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]["no"]
+    hw.edit_tools._streak, hw.edit_tools._streak_told = ("", 0), set()
+    outs = [hw.edit_tools.run("hwp_table_edit", {"table": no2, "op": "set_cells", "start": [r, 2], "values": [["확인 필요"]]}) for r in (2, 3, 4, 5)]
+    assert "[한 번에 넣기]" not in outs[1] and "[한 번에 넣기]" in outs[2] and "[한 번에 넣기]" not in outs[3]
