@@ -808,6 +808,7 @@ def _char_hu(hdr: _Header, x: str) -> int:
 
 def _lines(text: str, avail: float, char: int) -> int:
     """칸 글이 폭 avail(HWPUNIT)에서 몇 줄로 꺾이나 — 낱말 단위로 채워 본다(문단마다)."""
+    avail = max(float(avail), float(max(char, 1)))           # 아주 좁은 열(폭 ≤ 안쪽 여백)에서 아래 while 이 끝나지 않던 것 — 한 글자 폭은 둔다
     n = 0
     for para in [p for p in text.split("\n")] or [""]:
         line, cnt = 0.0, 1
