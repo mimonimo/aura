@@ -61,12 +61,17 @@ def _top_paras(xml: str) -> list[tuple[int, int]]:
     return out
 
 
-def _field_paras(xml: str, paras: list[tuple[int, int]]) -> set[int]:
-    """필드(누름틀) 안에 든 문단 번호 — 본문 글은 제목으로 보지 않는다."""
+def _field_paras(xml: str, paras: list[tuple[int, int]], boxed: dict[int, str] | None = None) -> set[int]:
+    """필드(누름틀) 안에 든 문단 번호 — 본문 글은 제목으로 보지 않는다.
+    boxed 를 주면 글상자 안에 제목 글이 먼저 오고 그 뒤에 필드가 든 문단(앞 필드가 열려 있지 않은 것)의 제목 글을 담는다."""
     inside, open_ = set(), False
     for i, (a, b) in enumerate(paras):
         p = xml[a:b]
         nb, ne = p.count("<hp:fieldBegin"), p.count("<hp:fieldEnd")
+        if boxed is not None and nb and not open_:
+            pre = p[:p.find("<hp:fieldBegin")]
+            if "<hp:drawText" in pre and (t := _text(pre)):
+                boxed[i] = t
         if open_ or nb:
             inside.add(i)
         if nb > ne:
@@ -79,15 +84,22 @@ def _field_paras(xml: str, paras: list[tuple[int, int]]) -> set[int]:
 def _heading_paras(xml: str) -> list[tuple[int, int, int, str, tuple]]:
     """(문단 번호, 시작, 끝, 글, 단계) — 필드 밖 본문 문단 가운데 번호 제목만."""
     paras = _top_paras(xml)
-    infield = _field_paras(xml, paras)
+    boxed: dict[int, str] = {}
+    infield = _field_paras(xml, paras, boxed)
     out = []
     for i, (a, b) in enumerate(paras):
-        if i in infield:
-            continue
         p = xml[a:b]
-        if "<hp:tbl" in p:
+        if i in infield:
+            # 장 제목 글상자 안에 그 장의 절 필드가 함께 들면(hwp_start 가 상자 안 제목 뒤에 붙인다) 필드 문단으로만 보여 경계에서 빠졌다 —
+            # 장의 마지막 과제 블록이 다음 장 제목 상자까지 품어, 프로그램을 늘릴 때마다 장 제목이 복사돼 끼었다(12-06 특성화 v3).
+            # 상자 안 필드 앞 글이 제목이면 그 글로 경계를 잡는다
+            if i not in boxed or "<hp:tbl" in p:
+                continue
+            t = boxed[i]
+        elif "<hp:tbl" in p:
             continue
-        t = _text(p)
+        else:
+            t = _text(p)
         lv = level(t) if t and len(t) <= 120 else None
         if lv is None and t and len(t) <= 60 and _CHAPTER.match(t):
             # 장 제목(「Ⅲ. 성과관리 계획」 — 글상자에 든 것도)은 맨 위 경계다. 번호 제목만 보던 때는 Ⅱ장 끝 견본 블록이

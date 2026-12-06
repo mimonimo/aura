@@ -175,3 +175,31 @@ def test_block_stops_before_next_chapter_title_box():
     assert tops == ["3.1. 진로설계", "3.2. 채용매칭"]
     assert x2.count("Ⅲ. 성과관리 계획") == 1
     assert x2.index("3.2. 채용매칭") < x2.index("Ⅲ. 성과관리 계획")
+
+
+def _chapter_box_with_field(pid, fid, title):
+    """장 제목 글상자 안에 그 장의 절 필드가 함께 든 꼴(hwp_start 가 붙인 작업본) — 특성화 2026 서식의 「Ⅲ.」 상자."""
+    return (f'<hp:p id="{pid}" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:rect id="{pid}1"><hp:drawText><hp:subList>'
+            f'<hp:p id="{pid}2"><hp:run><hp:t>{title}</hp:t></hp:run></hp:p>'
+            + _fp(f"{pid}3", fid, f"절:{title}") + '</hp:subList></hp:drawText></hp:rect></hp:run></hp:p>')
+
+
+def test_last_block_programs_stop_before_chapter_box_holding_field():
+    """장의 마지막 과제 블록 안 프로그램을 늘려도 다음 장 제목 상자(안에 절 필드가 든 것)는 복사되지 않는다 — 다시 늘려도 같다(12-06 특성화 v3)."""
+    parts = [_p(1, "3. 취업 지원 계획"), _fp(2, 100, "절:3. 취업 지원 계획"),
+             _p(3, "3.1. OOO(과제명)"), _fp(4, 101, "절:3.1. OOO(과제명)"),
+             _p(5, "1) OOO(프로그램명)"), _fp(6, 102, "절:1) OOO(프로그램명)"),
+             _p(7, "(1) 5개년 추진계획"), _fp(8, 103, "절:(1) 5개년 추진계획"),
+             _chapter_box_with_field(9, 104, "Ⅲ. 성과관리 계획"),
+             _p(10, "1. 사업추진체계"), _fp(11, 105, "절:1. 사업추진체계")]
+    xml = '<hs:sec xmlns:hs="s" xmlns:hp="p">' + "".join(parts) + "</hs:sec>"
+    ids = wf._Ids([xml])
+    x2, made = wb.repeat_tree(xml, "절:3.1. OOO(과제명)", [{"name": "진로설계", "children": ["기반 구축", "진단", "경력개발"]},
+                                                           {"name": "채용매칭", "children": ["수요 DB", "유지취업"]}], ids, set(_names(xml)))
+    names = _names(x2)
+    assert names.count("절:Ⅲ. 성과관리 계획") == 1 and x2.count("Ⅲ. 성과관리 계획</hp:t>") == 1
+    assert names.index("절:Ⅲ. 성과관리 계획") > names.index("절:2) 유지취업")
+    # 이미 늘린 문서를 다시 늘려도(마지막 과제의 프로그램을 셋으로) 장 제목은 하나
+    x3, _ = wb.repeat_tree(x2, "절:3.2. 채용매칭", [{"name": "채용매칭", "children": ["수요 DB", "유지취업", "사후관리"]}], ids, set(names))
+    n3 = _names(x3)
+    assert n3.count("절:Ⅲ. 성과관리 계획") == 1 and n3.index("절:Ⅲ. 성과관리 계획") > n3.index("절:3) 사후관리")
