@@ -163,3 +163,10 @@ def test_table_inserted_after_body_cell_table_gets_placement_note():
     note = eo.body_cell_note(d, {"at": {"table": no, "where": "after"}})
     assert "본문 글" in note and "after_text" in note
     assert eo.body_cell_note(d, {"at": {"field": "1. 변경 사유"}}) == ""
+
+
+def test_meta_talk_catches_defending_against_review_candidate():
+    """72차 E 2단계: 끝맺음 끝에 다시 읽기 후보에 대꾸한 「…여러 행에 걸쳐 있는 것이 정상입니다」."""
+    from zzaimy.app.doc_agent import meta_talk
+    assert meta_talk("참고로 표3은 흐름도 형태라 같은 이름이 여러 행에 걸쳐 있는 것이 정상입니다.")
+    assert not meta_talk("「4. 예산 집행 내역」 절을 표로 정리했습니다. 합계 4,200,000원이 맞습니다.")
