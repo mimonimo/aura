@@ -264,6 +264,24 @@ def _cut_short_summary(steps: list, ok_: list) -> str:
             "오른쪽 작업본에서 확인해 주세요.")
 
 
+def _workbook_mentions(data: bytes, q: str) -> list[str]:
+    """요청 글에 그대로 든 작업본 안 짧은 제목 글(4~40자, 절·표 제목 꼴) — 「사업계획 요약본 써 줘」 의 「사업계획 요약본」."""
+    import zipfile as _zf
+    from io import BytesIO as _BIO
+    try:
+        z = _zf.ZipFile(_BIO(data))
+        xml = "".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n))
+    except Exception:
+        return []
+    qn = re.sub(r"\s+", "", q or "")
+    out = []
+    for t in dict.fromkeys(re.findall(r"<hp:t>([^<]{4,40})</hp:t>", xml)):
+        k = re.sub(r"\s+", "", re.sub(r"^[\s\dⅠ-Ⅹ.()①-⑳□○\-]+", "", t))
+        if len(k) >= 4 and k in qn and not re.fullmatch(r"[\d.,%\s]+", k):
+            out.append(t.strip())
+    return sorted(out, key=len, reverse=True)[:5]
+
+
 def _asked_length(q: str) -> int:
     """담당자 요청이 말한 분량(글자 수) — 「한 페이지(쪽) 이상·넘게」 는 1000, 「N쪽」 은 N×1000, 「N자」 는 N. 없으면 0."""
     q = q or ""
@@ -4405,14 +4423,31 @@ def create_app(
             from zzaimy.app import webhwp_form_create as _wfc       # 맞는 양식이 없을 때 양식 설계·만들기
             _docs_only = {"read_section", "create_document", "write_section", "open_project_document", "rewrite_section",
                           "review_section", "edit_document", "remove_guide_boxes", "export_hwp", "new_work_copy"}
+            new_doc_told: list[bool] = []
+
+            def _guard_new_doc(fn):
+                """작업본이 있는데 요청이 짚은 이름이 그 작업본 안 글(절·표 제목)이면 새 문서를 만들기 전에 한 번 돌려보낸다 — 특성화 v3 4번:
+                「사업계획 요약본 써 줘」 에 사업계획서 작업본 안의 「사업계획 요약본」 자리를 두고 새 요약본 문서를 둘 만듦."""
+                def run_(a):
+                    if (not new_doc_told and hw.fid() and not (isinstance(a, dict) and a.get("new"))
+                            and not re.search(r"새\s*(?:문서|파일|작업본)|따로|별도|새로\s*만들", q)):
+                        hit_ = _workbook_mentions(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes(), q)
+                        if hit_:
+                            new_doc_told.append(True)
+                            raise doc_agent.Retry(f"새 문서를 만들기 전에: 지금 작업본 「{storage.clip((_webhwp.get(db, hw.fid()) or {}).get('title') or '', 50)}」 안에 "
+                                                  + ", ".join(f"「{h_}」" for h_ in hit_[:3]) + " 이(가) 있다 — 요청은 그 자리를 채우라는 것이다. hwp_map·hwp_fields 로 그 자리(절·칸·표)를 찾아 "
+                                                  "이 작업본에 쓴다. 담당자가 정말 별도 문서를 원한 것이면 같은 도구를 new: true 로 다시 부른다.")
+                    return fn(a)
+                return run_
+
             tools = [t_ for t_ in tools if t_.name not in _docs_only] + [
                 doc_agent.Tool("hwp_forms", "쓸 한글 양식 찾기 — 이 프로젝트·대화에 올린 양식과 작년 계획서·보고서가 먼저(있으면 그것을 살려 쓴다), 공통 양식·지난 사업 문서는 맞춤 양식이 없을 때 출발점. args {query: 문서 갈래 낱말}", hw.forms),
                 doc_agent.Tool("hwp_start", "고른 양식으로 한글 작업본을 만들어 이 대화에 잇기(담당자가 새 문서를 쓰자고 했을 때 — 이미 있는 작업본을 고치는 요청이면 hwp_switch). "
                                "args {form: hwp_forms 의 id, title: 문서 제목, new: 같은 이름 작업본이 있는데도 담당자가 새 문서를 원할 때만 true, carry: 담당자가 새 양식으로 옮겨 담자고 했을 때 true — 지금 작업본의 같은 이름 절·칸 글을 옮긴다}",
-                               hw.start, writes=True),
+                               _guard_new_doc(hw.start), writes=True),
                 doc_agent.Tool("hwp_switch", "이 대화·프로젝트에 이미 있는 다른 한글 작업본으로 바꿔 잇기 — 요청이 그 문서(이름이나 계획서·기안문 같은 갈래)를 짚을 때. "
                                "상태의 「다른 작업본」 목록에서 고른다. args {doc: 작업본 이름(일부여도 됨) 또는 번호}", hw.switch),
-                doc_agent.Tool("hwp_form_create", _wfc.TOOL_DESC, hw.form_create, writes=True),
+                doc_agent.Tool("hwp_form_create", _wfc.TOOL_DESC, _guard_new_doc(hw.form_create), writes=True),
                 doc_agent.Tool("hwp_fields", "작업본의 필드(절·칸·표)와 채움 상태를 문서 차례로, 위 제목(장 › 절 › 프로그램)마다 묶어 보기. "
                                "같은 이름 필드(「(1) 5개년 추진계획#3」 처럼 #n)는 묶음 머리의 위 제목으로 어느 과제·프로그램 것인지 가린다. "
                                "필드가 많으면 under 로 좁힌다. args {under?: 장·절 번호나 제목(예: 「Ⅲ」 「3.1.」)}", hw.fields),

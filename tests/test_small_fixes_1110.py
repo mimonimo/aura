@@ -213,3 +213,18 @@ def test_read_found_by_project_title_and_scoped_empty_nudge():
     pick = pick[:pick.index("\n        def ", 10)]
     assert "past_docs(forms=True)" in pick and "found_docs.setdefault(ex_[0][0]" in pick
     assert "scoped_ = len(empty_) > 15" in src and "not scoped_ and not empty_checked" in src
+
+
+def test_workbook_mentions_guard_new_doc():
+    """특성화 v3 4번: 「사업계획 요약본 써 줘」 에 작업본 안 「사업계획 요약본」 자리를 두고 새 문서를 만들었다 — 요청이 짚은 작업본 안 제목 글을 찾는다."""
+    import io, zipfile
+    from zzaimy.app.main import _workbook_mentions
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Contents/section0.xml", "<hp:t>사업계획 요약본</hp:t><hp:t>1. 대학 현황</hp:t><hp:t>2026</hp:t>")
+    d = buf.getvalue()
+    assert _workbook_mentions(d, "사업계획 요약본 써 줘") == ["사업계획 요약본"]
+    assert _workbook_mentions(d, "대학 현황 표 채워 줘") == ["1. 대학 현황"]
+    assert _workbook_mentions(d, "공문 기안해 줘") == []
+    src = (__import__("pathlib").Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    assert "_guard_new_doc(hw.start)" in src and "_guard_new_doc(hw.form_create)" in src
