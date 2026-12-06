@@ -228,3 +228,11 @@ def test_workbook_mentions_guard_new_doc():
     assert _workbook_mentions(d, "공문 기안해 줘") == []
     src = (__import__("pathlib").Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
     assert "_guard_new_doc(hw.start)" in src and "_guard_new_doc(hw.form_create)" in src
+
+
+def test_paragraph_holding_nested_table_is_not_deleted():
+    """74차 G 3단계: 칸 안 표를 품은 문단이 「 T0 」 으로 보여 set_paragraph 빈 글로 지워 날짜별 표가 사라졌다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    src = (__import__("pathlib").Path(eo.__file__)).read_text(encoding="utf-8")
+    assert 'bool(re.search(r"\\x00T\\d+\\x00", p_))' in src and "칸 안에 든 표 자리다" in src
+    assert "[칸 안에 든 표 — 글 문단 아님]" in src

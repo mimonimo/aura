@@ -2062,11 +2062,17 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             old_k = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p_, flags=re.S)).strip()
             if not old_k:
                 raise EditError(f"{k}번째 문단은 이미 비었다 — 바뀐 것이 없다.")
+            if not re.sub(r"[\x00\sT\d]", "", old_k) and re.search(r"\x00T\d+\x00", p_):
+                raise EditError(f"{k}번째 문단은 칸 안에 든 표 자리다 — 글 문단이 아니다. 그 표를 지우려면 hwp_tables 로 번호를 보고 "
+                                "hwp_table_edit {table: 그 번호, op: delete_table}.")
             if "<hp:subList" in p_:
                 raise EditError(f"{k}번째 문단에는 메모·글 상자가 들어 있어 문단만 지우지 않는다 — 칸 글 전체를 비우려면 "
                                 f"hwp_clear {{ids: [\"표{t['no']}:{r_ + 1},{c_ + 1}\"]}}.")
             named_ = [n_ for n_ in re.findall(r'<hp:fieldBegin\b[^>]*\bname="([^"]*)"', p_) if n_ and not n_.startswith("문단:")]
-            hard_ = bool(re.search(r"<hp:(?:pic|tbl|equation|ole|container|rect|line)\b", p_)) or bool(named_)
+            # 칸 안의 겹친 표는 가려진 자리표(「\x00T0\x00」)로 들어 있다 — 그것을 못 보고 표를 품은 문단을 지워 날짜별 표(합계 112시간)가
+            # 통째로 사라졌다(12-06 74차 G 3단계, 문단 글이 「 T0 」 으로 보임)
+            hard_ = (bool(re.search(r"<hp:(?:pic|tbl|equation|ole|container|rect|line)\b", p_)) or bool(named_)
+                     or bool(re.search(r"\x00T\d+\x00", p_)))
             body = sub.group(2)
             if hard_ or len(ps) <= 1:
                 newp = _strip_ls(re.sub(r"<hp:t>(?:(?!</hp:t>).)*</hp:t>|<hp:t\s*/>", "", p_, flags=re.S))
@@ -2331,6 +2337,7 @@ def table_view(data: bytes, a: dict) -> str:
         cv = tb.covering(r_, c_)
         body = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)
         paras = [x for x in (_text(p_.group(0)) for p_ in _top_ps(body)) if x]
+        paras = [re.sub(r"\x00T\d+\x00", "[칸 안에 든 표 — 글 문단 아님]", x).strip() for x in paras]   # 「 T0 」 으로 보여 글로 알고 지웠다(74차 G)
         return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸 — 문단 {len(paras)}개\n"
                 + "\n".join(f"[{k}] {p_}" for k, p_ in enumerate(paras, 1))[:6000]
                 + "\n(한 문단만 바꾸려면 hwp_table_edit {table, op: set_paragraph, cell: [행, 열], para: 문단 번호, text: 새 문단} — 다른 문단은 그대로)")
