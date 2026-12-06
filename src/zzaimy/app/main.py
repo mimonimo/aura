@@ -3526,6 +3526,19 @@ def create_app(
                 return hits_[0], ""
             if hits_:
                 return None, "맞는 문서가 여럿이다 — 문서 번호로 고른다: " + ", ".join(f"《{storage.clip(found_docs[k]['title'], 60)}》(문서 {k})" for k in hits_[:8])
+            # 이 프로젝트에 올린 문서를 제목으로 짚으면 검색 결과에 없어도 읽는다 — 특성화 v3 3번: 「자료 현황 1. 대학 현황 …」 을 제목으로 읽으려다
+            # 「결과에 없던 문서」 로 두 번 막혀 걸음을 썼다(제목 짚기는 지어낸 문서가 아니라 상태·자료 목록에서 본 이름)
+            try:
+                pd_ = [d for d in mats().past_docs(forms=True) if (db.get_document(int(d["id"])) or {}).get("status") == "reviewed"]
+            except Exception:
+                pd_ = []
+            tm_ = [(int(d["id"]), storage.title_of(d.get("filename") or "")) for d in pd_]
+            ex_ = [x for x in tm_ if norm(x[1]) == w] or [x for x in tm_ if w and len(w) >= 6 and (w in norm(x[1]) or norm(x[1]) in w)]
+            if len(ex_) == 1:
+                found_docs.setdefault(ex_[0][0], {"title": ex_[0][1], "chunks": [], "src": "project"})
+                return ex_[0][0], ""
+            if len(ex_) > 1:
+                return None, "맞는 프로젝트 문서가 여럿이다 — 문서 번호로 고른다: " + ", ".join(f"《{storage.clip(t, 60)}》(문서 {k})" for k, t in ex_[:8])
             return None, f"「{want}」 은(는) 이번 search 결과에 없던 문서다 — 결과에 나온 문서만 읽는다: {names}"
 
         def t_read_found(a: dict) -> str:
@@ -4298,7 +4311,8 @@ def create_app(
                                               "자료의 사실(일정·활동·인원·결과·소감 등)을 빠짐없이 풀어 써서 본문을 늘린다 — 자료에 없는 장면·생각을 지어내지 않는다. "
                                               "자료를 다 써도 모자라면 그대로 두고 끝맺음에 자료가 모자라 짧다고 알린다(이 안내는 한 번만 나온다).")
                 step_ = doc_agent._STEP.get() or (0, 0)
-                if secs_ and empty_ and not empty_checked["done"] and step_[1] - step_[0] >= 2 and any(getattr(t_, "name", "") == "delegate_section" for t_ in tools):
+                scoped_ = len(empty_) > 15 and not re.search(r"전체|전부|모두|다\s*(?:써|채워|작성)|처음부터|빈\s*절", q)   # 특성화 v3 3번: 「표지 채워 줘」 에 「빈 절 132개를 다 맡겨라」
+                if secs_ and empty_ and not scoped_ and not empty_checked["done"] and step_[1] - step_[0] >= 2 and any(getattr(t_, "name", "") == "delegate_section" for t_ in tools):
                     # 빈 절을 다 남긴 채 「계속 써 줘」를 기다리며 끝내려 한다 — 채워 달라는 요청인데 양식만 만들고 멈추던 일(11-10 대화 182·185, 절 25개 가운데 0개).
                     # 이어 쓸지는 에이전트가 정한다(양식만 청했거나 담당자 답을 기다려야 하면 그대로 끝낸다). 요청마다 한 번
                     empty_checked["done"] = True

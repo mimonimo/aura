@@ -203,3 +203,13 @@ def test_repeat_block_strips_leading_numbers_from_names(monkeypatch):
     n = got["names"]
     assert n[0]["name"] == "정원감축 및 학과 개편" and n[0]["children"] == ["규정 정비", "학과 지원", "[과제1] 그대로"]
     assert n[1] == "의견수렴" and n[2] == "2026 계획"
+
+
+def test_read_found_by_project_title_and_scoped_empty_nudge():
+    """특성화 v3 3번: 프로젝트 문서를 제목으로 읽으려다 「결과에 없던 문서」 로 막힘, 「표지 채워 줘」 에 빈 절 132개를 다 맡기라는 되짚기."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    pick = src[src.index("        def pick_found(want: str)"):]
+    pick = pick[:pick.index("\n        def ", 10)]
+    assert "past_docs(forms=True)" in pick and "found_docs.setdefault(ex_[0][0]" in pick
+    assert "scoped_ = len(empty_) > 15" in src and "not scoped_ and not empty_checked" in src
