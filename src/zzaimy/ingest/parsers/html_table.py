@@ -121,50 +121,51 @@ def parse_html_table(html: str, page_no: int) -> ParsedTable:
 
 # 표를 이루는 태그 — 글 속에 이것이 남으면 판독 모델·MinerU 의 HTML 표가 풀리지 않은 것이다
 TABLE_TAG = re.compile(r"</?\s*(?:table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\b[^>]*>", re.I)
-_OPEN_TABLE = re.compile(r"<\s*table\b[^>]*>", re.I)
+_OPEN_TABLE = re.compile(r"<\s*table\b[^<>]{0,500}>", re.I)
 _CLOSE_TABLE = re.compile(r"<\s*/\s*table\s*>", re.I)
-_ROW_OR_CELL = re.compile(r"<\s*(?:tr|td|th)\b[^>]*>", re.I)
+_ROW_OR_CELL = re.compile(r"<\s*(?:tr|td|th)\b[^<>]{0,500}>", re.I)
+# 한 번 훑기용 — 표 열기·닫기·행/칸·그 밖의 표 태그(보안 검토 12-06: 같은 구간을 되풀이 찾던 이중 훑기를 한 번 훑기로)
+_TOKEN = re.compile(r"<\s*(?P<close>/)?\s*(?P<tag>table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\b[^<>]{0,500}>", re.I)
 
 
 def html_table_spans(text: str) -> list[tuple[int, int]]:
     """글 속 HTML 표 자리(시작, 끝) — <table> 은 짝을 세어 바깥 표 끝까지(칸 안 표까지 한 덩어리), 닫는 태그가 없으면 글 끝까지.
-    <table> 없이 <tr>·<td> 로 시작한 조각은 표 태그가 이어지는 마지막 자리까지."""
+    <table> 없이 <tr>·<td> 로 시작한 조각은 표 태그가 이어지는 마지막 자리까지. 글을 왼쪽에서 오른쪽으로 한 번만 훑는다."""
+    text = text or ""
+    n = len(text)
     spans: list[tuple[int, int]] = []
-    i, n = 0, len(text or "")
-    while i < n:
-        m_open = _OPEN_TABLE.search(text, i)
-        m_row = _ROW_OR_CELL.search(text, i)
-        if not m_open and not m_row:
-            break
-        if m_open and (not m_row or m_open.start() <= m_row.start()):
-            depth, j, start = 0, m_open.start(), m_open.start()
-            end = n
-            while j < n:
-                o = _OPEN_TABLE.search(text, j)
-                c = _CLOSE_TABLE.search(text, j)
-                if c is None:
-                    break
-                if o is not None and o.start() < c.start():
-                    depth += 1
-                    j = o.end()
-                    continue
-                depth -= 1
-                j = c.end()
-                if depth <= 0:
-                    end = j
-                    break
-            spans.append((start, end))
-            i = end
-        else:                                         # <table> 없는 행·칸 조각
-            start, end = m_row.start(), m_row.end()
-            for t in TABLE_TAG.finditer(text, m_row.end()):
-                gap = text[end:t.start()]
-                # 빈 줄이나 칸 밖의 긴 글을 사이에 둔 먼 태그는 다른 조각이다 — 사이 본문까지 표로 삼키지 않는다
-                if _OPEN_TABLE.match(t.group()) or "\n\n" in gap or len(gap.strip()) > 300:
-                    break
-                end = t.end()
-            spans.append((start, end))
-            i = end
+    depth, start = 0, None           # <table> 덩어리
+    frag = None                      # <table> 없는 행·칸 조각 [시작, 끝]
+    for t in _TOKEN.finditer(text):
+        tag, closing = t.group("tag").lower(), bool(t.group("close"))
+        if depth > 0:
+            if tag == "table":
+                depth += -1 if closing else 1
+                if depth == 0:
+                    spans.append((start, t.end()))
+                    start = None
+            continue
+        if tag == "table" and not closing:
+            if frag:
+                spans.append(tuple(frag))
+                frag = None
+            depth, start = 1, t.start()
+            continue
+        if frag is not None:
+            gap = text[frag[1]:t.start()]
+            # 빈 줄이나 칸 밖의 긴 글을 사이에 둔 먼 태그는 다른 조각이다 — 사이 본문까지 표로 삼키지 않는다
+            if "\n\n" in gap or len(gap.strip()) > 300:
+                spans.append(tuple(frag))
+                frag = None
+            else:
+                frag[1] = t.end()
+                continue
+        if frag is None and not closing and tag in ("tr", "td", "th"):
+            frag = [t.start(), t.end()]
+    if depth > 0 and start is not None:
+        spans.append((start, n))
+    if frag:
+        spans.append(tuple(frag))
     return spans
 
 
