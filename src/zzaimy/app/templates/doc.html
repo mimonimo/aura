@@ -186,38 +186,74 @@
     <div class="doc-manage-rows">
       <div class="doc-manage-row"><span class="doc-manage-k">원본 파일</span>
         <span class="doc-manage-v">{{ doc.filename }}{{ original_ext if original_ext and not doc.filename.lower().endswith(original_ext) else '' }}</span></div>
+      {% if origin_project or origin_chat %}
+      <div class="doc-manage-row" data-doc-origin><span class="doc-manage-k">들어온 곳</span>
+        <span class="doc-manage-v doc-manage-origin">
+          {%- if origin_project %}<a href="/project/{{ origin_project.id }}"><iconify-icon icon="solar:folder-with-files-linear" aria-hidden="true"></iconify-icon>{{ origin_project.name }}</a>{% endif %}
+          {%- if origin_chat %}<a href="/chat/{{ origin_chat.id }}"><iconify-icon icon="solar:chat-round-line-linear" aria-hidden="true"></iconify-icon>{{ origin_chat.title }}</a> 대화에서 첨부{% endif -%}
+        </span></div>
+      {% endif %}
       {% if can_edit and made_folders %}
-      <form action="/doc/{{ doc.id }}/folder" method="post" class="doc-manage-row"><label class="doc-manage-k" for="dmFolder">폴더</label>
-        <select id="dmFolder" name="folder"><option value="">폴더 없음</option>{% for f in made_folders %}<option value="{{ f.key }}" {{ 'selected' if f.key == doc_folder }}>{{ f.name }} ({{ '전체 공개' if f.dept == '공통' else f.dept }})</option>{% endfor %}</select>
-        <button type="submit" class="secondary">담기</button>
+      <form action="/doc/{{ doc.id }}/folder" method="post" class="doc-manage-row" data-autosave><label class="doc-manage-k" for="dmFolder">폴더</label>
+        <select id="dmFolder" name="folder"><option value="">{{ origin_label or '폴더 없음' }}</option>{% for f in made_folders %}<option value="{{ f.key }}" {{ 'selected' if f.key == doc_folder }}>{{ f.name }} ({{ '전체 공개' if f.dept == '공통' else f.dept }})</option>{% endfor %}</select>
+        <span class="doc-manage-state" role="status" aria-live="polite"></span>
+        <noscript><button type="submit" class="secondary">저장</button></noscript>
       </form>{% endif %}
       {% if can_edit and (scope_choices | length > 1 or (doc.dept or '공통') != '공통') %}
-      <form action="/doc/{{ doc.id }}/scope" method="post" class="doc-manage-row"><label class="doc-manage-k" for="dmScope">공개 범위</label>
+      <form action="/doc/{{ doc.id }}/scope" method="post" class="doc-manage-row" data-autosave><label class="doc-manage-k" for="dmScope">공개 범위</label>
         <input type="hidden" name="back" value="/doc/{{ doc.id }}">
         <select id="dmScope" name="dept">{% for d in scope_choices %}<option value="{{ d }}" {{ 'selected' if d == (doc.dept or '공통') }}>{{ '전체 공개' if d == '공통' else d }}</option>{% endfor %}</select>
-        <button type="submit" class="secondary">바꾸기</button>
+        <span class="doc-manage-state" role="status" aria-live="polite"></span>
+        <noscript><button type="submit" class="secondary">저장</button></noscript>
       </form>
       {% else %}
       <div class="doc-manage-row"><span class="doc-manage-k">공개 범위</span>
         <span class="doc-manage-v">{{ '전체 공개(모든 교직원)' if (doc.dept or '공통') == '공통' else doc.dept ~ '(부서원과 관리자만)' }}</span></div>
       {% endif %}
     </div>
-    <div class="document-form-actions doc-manage-actions">
+    {# 관리자 도구 — 사업 정보 다시 찾기·반입 결과 보기는 점검용이라 관리자(role=dev)에게만. 일반 교직원 창에서는 뺀다 #}
+    {% if request.state.role == 'dev' %}
+    <div class="doc-manage-actions">
+      <span class="doc-manage-k">관리자</span>
       {% if doc.masked_text and doc.doc_type not in ('regulation', 'ocr') %}
-      <form action="/doc/{{ doc.id }}/identity" method="post" style="margin:0;">
-        <button type="submit" class="secondary" data-busy="찾는 중…" title="본문에서 사업·주체·근거를 다시 찾습니다">사업 정보 다시 찾기</button>
+      <form action="/doc/{{ doc.id }}/identity" method="post">
+        <button type="submit" class="btn-ghost" data-busy="찾는 중…" title="본문에서 사업·주체·근거를 다시 찾습니다">사업 정보 다시 찾기</button>
       </form>
       {% endif %}
-      {% if request.state.role == 'dev' %}
-      <a class="btn secondary" href="/dev/archive/doc/{{ doc.id }}" title="개요·마스킹 기록·조각·검색 색인·그래프 연관(관리자)">반입 결과 보기</a>
-      <button type="button" class="secondary" data-modal-close data-modal-open="#receiptEditModal">접수번호 수정</button>
+      <a class="btn-ghost" href="/dev/archive/doc/{{ doc.id }}" title="개요·마스킹 기록·조각·검색 색인·그래프 연관">반입 결과 보기</a>
+      <button type="button" class="btn-ghost" data-modal-close data-modal-open="#receiptEditModal">접수번호 수정</button>
       <form action="/doc/{{ doc.id }}/delete" method="post" class="doc-manage-danger" data-confirm="이 문서와 조각·검색 색인·그래프·원본 파일을 함께 지웁니다. 되돌릴 수 없습니다.">
         <button type="submit" class="btn-ghost">문서 삭제</button>
       </form>
-      {% endif %}
     </div>
+    {% endif %}
   </div></div>
 </div>
+<script>
+// 문서 관리 창: 폴더·공개 범위는 고르면 바로 저장한다. 폴더를 바꾸면 그 폴더의 검색 범위로 공개 범위도 따라간다
+(() => {
+  const forms = [...document.querySelectorAll('#documentManageModal form[data-autosave]')];
+  const scope = document.getElementById('dmScope');
+  forms.forEach(form => {
+    const select = form.querySelector('select'), state = form.querySelector('.doc-manage-state');
+    let saved = select.value;
+    select.addEventListener('change', async () => {
+      state.textContent = '저장 중…'; state.dataset.kind = '';
+      try {
+        const r = await fetch(form.action, {method: 'POST', body: new FormData(form), headers: {Accept: 'application/json'}});
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.ok) throw new Error(data.detail || '저장하지 못함');
+        saved = select.value;
+        if (scope && select !== scope && data.dept && [...scope.options].some(o => o.value === data.dept)) scope.value = data.dept;
+        state.textContent = '저장됨'; state.dataset.kind = 'ok';
+      } catch (e) {
+        select.value = saved;
+        state.textContent = String(e.message || '저장하지 못함').slice(0, 40); state.dataset.kind = 'err';
+      }
+    });
+  });
+})();
+</script>
 {% if request.state.role == 'dev' %}
 <div id="receiptEditModal" class="modal-back" role="dialog" aria-modal="true" aria-labelledby="receiptEditTitle">
   <div class="card"><div class="card-in">

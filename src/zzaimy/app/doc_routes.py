@@ -27,6 +27,10 @@ from zzaimy.app import storage
 router = APIRouter()
 
 
+def _wants_json(request: Request) -> bool:
+    return "application/json" in (request.headers.get("accept") or "")
+
+
 def make_doc_page_helpers(
     *,
     db, db_path, processor, drafter, templates, ctx,
@@ -42,6 +46,25 @@ def make_doc_page_helpers(
         with db._conn() as conn:
             row = conn.execute("SELECT folder_id FROM doc_folders WHERE doc_id = ?", (doc_id,)).fetchone()
         return {"made_folders": made, "doc_folder": f"{lf.MADE}{row[0]}" if row else ""}
+
+    def _doc_origin_ctx(doc: dict, request: Request) -> dict:
+        """문서가 들어온 곳 — 속한 프로젝트(documents.project_id)와 첨부한 대화(files 장부의 session_id).
+        대화는 이 계정이 읽을 수 있는 것만 이름을 낸다(남의 비공개·업무 상담 대화는 제목도 드러내지 않는다)."""
+        proj = db.get_project(int(doc["project_id"])) if doc.get("project_id") else None
+        chat = None
+        with db._conn() as conn:
+            row = conn.execute("SELECT session_id FROM files WHERE doc_id = ? AND session_id IS NOT NULL"
+                               " ORDER BY id LIMIT 1", (int(doc["id"]),)).fetchone()
+        if row:
+            sess = db.get_chat_session(int(row[0]))
+            can_read = getattr(getattr(request.app.state, "chat", None), "_can_read_chat", None)
+            if sess and can_read and can_read(request, sess):
+                chat = {"id": int(sess["id"]), "title": sess.get("title") or "대화"}
+            if proj is None and sess and sess.get("project_id"):     # 프로젝트 대화의 첨부인데 문서에 프로젝트가 비어 있던 옛 자료
+                proj = db.get_project(int(sess["project_id"]))
+        project = {"id": int(proj["id"]), "name": proj.get("name") or "프로젝트"} if proj else None
+        label = (f"{project['name']} 프로젝트 첨부" if project else f"{chat['title']} 대화 첨부" if chat else "")
+        return {"origin_project": project, "origin_chat": chat, "origin_label": label}
 
     def move_to_folder(request: Request, ids: list[int], folder: str) -> int | None:
         """문서들을 만든 폴더에 담는다(빈 값 = 폴더에서 뺌). 폴더의 검색 범위가 이 계정이 고를 수 없는 부서면 None."""
@@ -79,7 +102,7 @@ def make_doc_page_helpers(
 
     return SimpleNamespace(
         **deps,
-        _doc_folder_ctx=_doc_folder_ctx, move_to_folder=move_to_folder, _box_page_list=_box_page_list,
+        _doc_folder_ctx=_doc_folder_ctx, _doc_origin_ctx=_doc_origin_ctx, move_to_folder=move_to_folder, _box_page_list=_box_page_list,
         _drop_doc=_drop_doc, _RECEIPT_RE=_RECEIPT_RE,
     )
 
@@ -158,6 +181,8 @@ def doc_set_scope(request: Request, doc_id: int, dept: str = Form(""), access_le
         rag_spaces.move_docs(db, [doc_id], d)
     if access_level in LEVELS:
         db.set_document_scope(doc_id, access_level=access_level)
+    if _wants_json(request):                         # 문서 관리 창 — 고르면 바로 저장
+        return {"ok": True, "dept": (db.get_document(doc_id) or {}).get("dept") or "공통"}
     dest = _local_back(back, f"/doc/{doc_id}")
     return RedirectResponse(dest, status_code=303)
 
@@ -268,6 +293,8 @@ def doc_set_folder(request: Request, doc_id: int, folder: str = Form("")):
     n = move_to_folder(request, [doc_id], folder)
     if n is None:
         raise HTTPException(400, "없는 폴더이거나 이 계정이 쓸 수 없는 범위의 폴더입니다")
+    if _wants_json(request):                         # 문서 관리 창 — 폴더의 검색 범위를 따라 바뀐 공개 범위도 함께 돌려준다
+        return {"ok": True, "folder": folder, "dept": (db.get_document(doc_id) or {}).get("dept") or "공통"}
     return RedirectResponse(f"/doc/{doc_id}", status_code=303)
 
 
@@ -484,7 +511,7 @@ def detail(request: Request, doc_id: int):
             # 한글 양식이면 「기안기로 작업」 — 교직원·관리자, 기안기 서버가 떠 있을 때
             "hwp_work": (storage.original_ext(doc) in (".hwp", ".hwpx") and request.state.role in ("dev", "staff", "professor", "head")
                          and __import__("zzaimy.app.webhwp", fromlist=["status"]).status()["ok"]),
-            **_doc_folder_ctx(doc_id, request),
+            **_doc_folder_ctx(doc_id, request), **h._doc_origin_ctx(doc, request),
             "assets": assets,
             "extract_blocks": blocks, "layout_pages": layout,
             "restored_pdf": Path(doc["stored_path"]).suffix.lower()

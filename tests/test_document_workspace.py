@@ -146,3 +146,62 @@ def test_side_by_side_toggle_only_with_original_preview(workspace, tmp_path):
     assert 'aria-controls="documentSource documentWork"' in page
     assert 'hidden>나란히 보기</button>' in page
     assert '원본 미리보기가 없어' not in page
+
+
+def _attached(db, owner):
+    """프로젝트 대화에 첨부해 들어온 문서 — 문서 장부(project_id)와 파일 장부(session_id)만 잇는다."""
+    pid = db.create_project('grant', '첨부 출처 프로젝트', owner=owner)
+    sid = db.create_chat_session('첨부한 대화', project_id=pid, owner=owner)
+    did = db.add_document(filename='첨부.txt', stored_path='absent', doc_type='grant', project_id=pid, owner=owner)
+    db.add_file('attachment', f'/tmp/att-{did}.txt', name='첨부.txt', doc_id=did, session_id=sid)
+    return pid, sid, did
+
+
+def test_manage_modal_shows_where_attachment_came_from_and_autosaves(tmp_path):
+    from tests.test_accounts import _app, _login
+    from zzaimy.app import library_folders as lf
+    app = _app(tmp_path)
+    c = TestClient(app)
+    assert _login(c, 'zzdev', 'devpass')
+    db = app.state.db
+    pid, sid, did = _attached(db, 'zzdev')
+    c.post('/library/folders', data={'name': '사업 서류', 'dept': '공통'})
+    page = c.get(f'/doc/{did}').text
+    modal = page[page.index('id="documentManageModal"'):page.index('id="receiptEditModal"')]
+    assert 'data-doc-origin' in modal
+    assert f'href="/project/{pid}"' in modal and '첨부 출처 프로젝트' in modal
+    assert '<option value="">첨부 출처 프로젝트 프로젝트 첨부</option>' in modal      # 폴더가 비면 들어온 곳을 보인다
+    assert f'href="/chat/{sid}"' in modal and '첨부한 대화' in modal
+    # 따로 누르던 「담기」「바꾸기」 대신 고르면 바로 저장
+    assert '>담기<' not in modal and '>바꾸기<' not in modal and modal.count('data-autosave') >= 2
+    assert '—' not in modal
+    # 관리자에게는 점검 도구가 남는다
+    assert '반입 결과 보기' in modal and '접수번호 수정' in modal and 'data-confirm=' in modal
+    key = next(f['key'] for f in lf.folders(db, tmp_path) if f['name'] == '사업 서류')
+    r = c.post(f'/doc/{did}/folder', data={'folder': key}, headers={'Accept': 'application/json'})
+    assert r.status_code == 200 and r.json() == {'ok': True, 'folder': key, 'dept': '공통'}
+    r = c.post(f'/doc/{did}/scope', data={'dept': '공통'}, headers={'Accept': 'application/json'})
+    assert r.json() == {'ok': True, 'dept': '공통'}
+    assert c.post(f'/doc/{did}/folder', data={'folder': 'f:999'}, headers={'Accept': 'application/json'}).status_code == 400
+    # 폼 제출(자바스크립트 없음)은 예전처럼 문서 화면으로 돌아간다
+    assert c.post(f'/doc/{did}/folder', data={'folder': ''}, follow_redirects=False).status_code == 303
+
+
+def test_manage_modal_hides_dev_tools_and_other_peoples_chat_for_staff(tmp_path):
+    from tests.test_accounts import _app, _login
+    app = _app(tmp_path)
+    c = TestClient(app)
+    assert _login(c, 'zzaimy', 'boot-pass-1')
+    db = app.state.db
+    _, _, mine = _attached(db, 'zzaimy')
+    db.update_document(mine, masked_text='본문', status='reviewed')
+    page = c.get(f'/doc/{mine}').text
+    modal = page[page.index('id="documentManageModal"'):]
+    modal = modal[:modal.index('<script>')]
+    assert '사업 정보 다시 찾기' not in modal and '반입 결과 보기' not in modal and '/dev/archive/doc/' not in modal
+    assert '첨부한 대화' in modal                                   # 자기 대화의 첨부는 출처가 보인다
+    sid = db.create_chat_session('남의 비공개 대화', owner='other')
+    other = db.add_document(filename='남.txt', stored_path='absent', doc_type='grant', owner='zzaimy')
+    db.add_file('attachment', f'/tmp/att-{other}.txt', name='남.txt', doc_id=other, session_id=sid)
+    page = c.get(f'/doc/{other}').text
+    assert '남의 비공개 대화' not in page and f'href="/chat/{sid}"' not in page
