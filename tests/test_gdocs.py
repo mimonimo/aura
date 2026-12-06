@@ -1218,7 +1218,7 @@ def test_bundle_intake_defers_review(tmp_path, monkeypatch):
     seen = {}
 
     class P(pipeline.DocumentProcessor):
-        def _review_with_retry(self, doc_id, text, doc_type, tries=3):
+        def _review_with_retry(self, doc_id, text, doc_type, tries=3, image=False):
             _t.sleep(0.2)
             return "검토 끝"
     db = __import__("zzaimy.app.db", fromlist=["Database"]).Database(tmp_path / "t.db")

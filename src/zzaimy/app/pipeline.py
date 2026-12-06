@@ -188,13 +188,40 @@ _ADMISSION_PROMPT = """다음은 입학 관련 접수 서류에서 추출한 본
 {text}"""
 
 
-def pick_review_prompt(doc_type: str) -> str:
-    """문서 유형별 검토 프롬프트 — 행정 일반 / 채용 / 입학."""
+# 그림 원본(사진·도식·차트·스크린샷)의 검토 — 그림은 서식 문서가 아니다. 형식 점검·누락 지적·표 구조 점검을 하면
+# 「수치·기한 누락」「표 태그 노출」 같은 그림에 맞지 않는 의견이 나온다. 무엇을 그린 그림인지 풀어 적게 한다.
+_IMAGE_PROMPT = """다음은 그림 파일(사진·도식·차트·스크린샷)을 판독한 글이다(개인정보는 마스킹됨).
+이 그림은 서식을 갖춘 문서가 아니다. 형식 점검, 누락된 수치·기한·과업 지적, 표 구조나 태그에 대한 지적은 하지 않는다.
+판독 글은 그림 속 글자를 읽기 순서대로 옮긴 것이고, 「a | b」 줄은 나란히 놓인 칸이다.
+담당자가 그림을 보지 않고도 내용을 알 수 있게 아래 형식으로 설명하라. 판독 글에 없는 내용은 지어내지 않는다.
+
+그림 갈래: (흐름도·순환도(PDCA 등)·조직도·체계도·개념도·차트·표 그림·사진·포스터 가운데 무엇인지와 그렇게 본 까닭 한 문장)
+제목: (그림의 맨 위 제목이나 중심 문구. 없으면 '제목 없음')
+구성과 관계: (칸·단계가 몇 개이고 어떤 차례·위계로 이어지는지, 화살표·순환·포함 관계를 판독 글에서 확인되는 만큼)
+칸별 내용: (칸·단계 제목마다 그 아래 글 항목을 짧게. 그림 속 수치는 보이는 그대로)
+쓰임: (이 그림이 어떤 문서·절을 설명하는 데 쓰일 만한지 한두 문장. 판독이 불확실한 글자가 있으면 그것만 짚는다)
+
+판독 글:
+{text}"""
+
+
+def pick_review_prompt(doc_type: str, image: bool = False) -> str:
+    """문서 유형별 검토 프롬프트 — 행정 일반 / 채용 / 입학, 원본이 그림이면 그림 설명.
+    채용·입학 서류는 사진으로 찍어 내도 제출 서류라 그 갈래 프롬프트를 그대로 쓴다."""
     if doc_type == "recruit":
         return _RECRUIT_PROMPT
     if doc_type == "admission":
         return _ADMISSION_PROMPT
+    if image:
+        return _IMAGE_PROMPT
     return _GRANT_PROMPT
+
+
+def doc_is_image(doc: dict | None, file_path: Path | str | None = None) -> bool:
+    """문서 원본이 그림인가 — 확장자·MIME·파일 머리·서류 갈래로만 본다(판단은 doc_formats.is_image_doc 한 곳)."""
+    from zzaimy.doc_formats import is_image_doc
+
+    return is_image_doc(doc, file_path)
 
 
 # 문서 한 건의 조각 상한 — 400 으로 두면 73쪽 사업계획서(표 112개)가 중간에서 잘린다.
@@ -204,7 +231,10 @@ MAX_CHUNKS = int(os.environ.get("ZZAIMY_MAX_CHUNKS", "2000"))
 
 def _split_chunks(text: str, max_chunks: int = MAX_CHUNKS) -> list[dict]:
     """마스킹본을 문단 단위 조각으로 나눈다. ' | ' 줄이 과반이면 표 조각으로 표시."""
+    from zzaimy.ingest.parsers.html_table import flatten_html_tables
+
     chunks: list[dict] = []
+    text = flatten_html_tables(text or "")      # 판독 글에 남은 HTML 표는 행 줄(「a | b」)로 — 표 조각으로 잡히고 태그가 보이지 않게
     for para in text.split("\n\n"):
         p = para.strip()
         if len(p) < 40:
@@ -225,9 +255,9 @@ _CAPTION_RE = re.compile(
     r"\s*[\dⅠ-Ⅻ]{1,3}(?:[-.]\d{1,2})?\s*[\]>)〉》」】]?(?:[.:\s]|$)",
     re.IGNORECASE,
 )
-# 각주·단위: '※ …', '주) …', '출처: …', '자료: …', '(단위: 천원)'
+# 각주·단위: '※ …', '* …', '주) …', '출처: …', '자료: …', '(단위: 천원)' — 「**굵은 줄**」(판독 모델의 굵게 표시)은 각주가 아니다
 _NOTE_RE = re.compile(
-    r"^\s*(?:※|＊|\*|주\s*[\d):：]|출처\s*[:：]|자료\s*[:：]|[\(（]?\s*단위\s*[:：])"
+    r"^\s*(?:※|＊|\*(?!\*)|주\s*[\d):：]|출처\s*[:：]|자료\s*[:：]|[\(（]?\s*단위\s*[:：])"
 )
 
 
@@ -872,7 +902,19 @@ class DocumentProcessor:
     @staticmethod
     def _md_to_chunks(md: str, mk, page_no: int = 1) -> list[dict]:
         """비전 판독 마크다운을 조각으로 — '## ' 제목, 파이프 표, 문단."""
+        from zzaimy.ingest.parsers.html_table import TABLE_TAG, html_table_spans
+
         out: list[dict] = []
+        md = md or ""
+        # HTML 표는 한 줄에 홀로 두고 읽는다 — 판독 모델은 표를 글 뒤에 이어 쓰거나(「제목 <table>…」), 칸 안에 표를 또 넣거나(도식 칸),
+        # <table> 없이 <tr> 부터 내기도 한다. 줄머리 「<table」 만 보면 그런 표가 태그째 본문 조각으로 남는다
+        if TABLE_TAG.search(md):
+            pieces, last = [], 0
+            for s_, e_ in html_table_spans(md):
+                # 칸 안의 줄 바꿈은 <br> 로 남긴다(칸 제목과 그 아래 항목을 가르는 줄) — 칸 밖의 <br> 은 파서가 버린다
+                pieces += [md[last:s_], "\n", re.sub(r"[ \t]*\r?\n[ \t]*", "<br>", md[s_:e_].strip()), "\n"]
+                last = e_
+            md = "".join(pieces + [md[last:]])
         lines = md.splitlines()
         i = 0
         para: list[str] = []
@@ -880,6 +922,8 @@ class DocumentProcessor:
         def flush_para() -> None:
             if para:
                 blk = "\n".join(para).strip()
+                if TABLE_TAG.search(blk):                  # 표로 못 푼 태그 찌꺼기는 걷는다
+                    blk = "\n".join(" ".join(TABLE_TAG.sub(" ", x).split()) for x in blk.splitlines()).strip()
                 if len(blk) >= 2:
                     out.append(
                         {"kind": "text", "page_no": page_no, "content": mk(blk)[:2000]}
@@ -888,19 +932,16 @@ class DocumentProcessor:
 
         while i < len(lines):
             ln = lines[i].strip()
-            if ln.lower().startswith("<table"):
+            if TABLE_TAG.match(ln):
                 flush_para()
-                html_lines = []
-                while i < len(lines):
-                    html_lines.append(lines[i])
-                    if "</table>" in lines[i].lower():
-                        i += 1
-                        break
-                    i += 1
+                html = ln
+                i += 1
                 try:
                     from zzaimy.ingest.parsers.html_table import parse_html_table
 
-                    t = parse_html_table("\n".join(html_lines), page_no=page_no)
+                    t = parse_html_table(html, page_no=page_no)
+                    if not t.cells:
+                        raise ValueError("빈 표")
                     out.append({
                         "kind": "table", "page_no": page_no,
                         "content": DocumentProcessor._finish_table_payload(
@@ -908,10 +949,9 @@ class DocumentProcessor:
                         ),
                     })
                 except Exception:
-                    out.append({
-                        "kind": "text", "page_no": page_no,
-                        "content": mk("\n".join(html_lines))[:2000],
-                    })
+                    flat = " ".join(TABLE_TAG.sub(" ", html).split())
+                    if len(flat) >= 2:
+                        out.append({"kind": "text", "page_no": page_no, "content": mk(flat)[:2000]})
                 continue
             if ln.startswith("|") and ln.count("|") >= 2:
                 flush_para()
@@ -941,10 +981,9 @@ class DocumentProcessor:
                 continue
             if ln.startswith("#"):
                 flush_para()
-                out.append({
-                    "kind": "heading", "page_no": page_no,
-                    "content": mk(ln.lstrip("# ").strip())[:300],
-                })
+                head = " ".join(TABLE_TAG.sub(" ", ln.lstrip("# ")).split())
+                if head:
+                    out.append({"kind": "heading", "page_no": page_no, "content": mk(head)[:300]})
             elif not ln:
                 flush_para()
             else:
@@ -2278,7 +2317,9 @@ class DocumentProcessor:
                 if use_vision and not _vision_state["off"]:
                     fig = self._vlm_figure(p)
                     if fig:
-                        out[p.name] = fig[:2000]
+                        from zzaimy.ingest.parsers.html_table import flatten_html_tables
+
+                        out[p.name] = flatten_html_tables(fig)[:2000]      # 그림 글에 HTML 표가 섞여 나오면 행 줄로
                         continue
                 if self._tesseract_cmd() is None:
                     continue
@@ -2430,7 +2471,7 @@ class DocumentProcessor:
                     parts.append(re.sub(r"\n{2,}", "\n", text).strip())
         return "\n\n".join(parts)
 
-    def _review_with_retry(self, doc_id: int, text: str, doc_type: str, tries: int = 3) -> str:
+    def _review_with_retry(self, doc_id: int, text: str, doc_type: str, tries: int = 3, image: bool = False) -> str:
         """검토 의견 — 한 번 실패했다고 포기하지 않는다.
 
         서빙 장비는 용도마다 다른 모델을 쓰므로(판독용·검토용) 요청 사이에 모델이 오르내린다.
@@ -2441,7 +2482,7 @@ class DocumentProcessor:
         last = ""
         for i in range(tries):
             try:
-                return self._review(text, doc_type)
+                return self._review(text, doc_type, image=image)
             except Exception as e:                      # 모델 적재 대기·일시 오류
                 last = f"{type(e).__name__}"
                 if i + 1 < tries:
@@ -2467,10 +2508,13 @@ class DocumentProcessor:
     REVIEW_MAX_TOKENS = 2048
     REVIEW_CUT_NOTE = "(검토 의견이 길이 상한에서 끊겼습니다)"
 
-    def _review(self, masked_text: str, doc_type: str) -> str:
+    def _review(self, masked_text: str, doc_type: str, image: bool = False) -> str:
         from zzaimy.generate.client import VllmClient
+        from zzaimy.ingest.parsers.html_table import flatten_html_tables
 
-        prompt = pick_review_prompt(doc_type)
+        prompt = pick_review_prompt(doc_type, image=image)
+        # 예전에 저장된 판독 글에는 HTML 표 태그가 남아 있을 수 있다 — 검토 모델이 태그를 「표 구조 불완전」으로 짚지 않게 행 줄로
+        masked_text = flatten_html_tables(masked_text or "")
         # 반입 검토는 문서를 들일 때마다 도는 일이라 가벼운 모델이 맞다(대화·초안과 성격이 다르다).
         # 지정이 없으면 문서 작업 모델을 쓴다.
         client = VllmClient(role="review")
@@ -2808,7 +2852,8 @@ class DocumentProcessor:
             from zzaimy.app.privacy_policy import load as load_privacy
             if load_privacy(db)["enabled"]:
                 record_mask_events(db, doc_id, masked.text, events)
-            self._assign_kind(db, doc_id, (doc or {}).get("filename") or "", masked.text, doc_type)
+            kind = self._assign_kind(db, doc_id, (doc or {}).get("filename") or "", masked.text, doc_type)
+            is_image = doc_is_image({**(doc or {}), "kind": kind or (doc or {}).get("kind")}, file_path)
 
             # 파싱 결과 DB화 — 구조(페이지·표) 보존 조각, 없으면 문단 분할 (연관성·작성 재료)
             db.replace_doc_chunks(
@@ -2879,15 +2924,15 @@ class DocumentProcessor:
             elif defer_review:
                 ai_review = REVIEW_PENDING
 
-                def _later(db_=db, did=doc_id, inp=review_input, dt=doc_type):
+                def _later(db_=db, did=doc_id, inp=review_input, dt=doc_type, img=is_image):
                     try:
-                        db_.update_document(did, ai_review=self._review_with_retry(did, inp, dt))
+                        db_.update_document(did, ai_review=self._review_with_retry(did, inp, dt, image=img))
                     except Exception:
                         log.exception("미룬 검토 의견 실패 doc=%s", did)
                         db_.update_document(did, ai_review="")
                 _REVIEW_QUEUE.submit(_later)
             else:
-                ai_review = self._review_with_retry(doc_id, review_input, doc_type)
+                ai_review = self._review_with_retry(doc_id, review_input, doc_type, image=is_image)
 
             db.update_document(
                 doc_id,
@@ -2985,10 +3030,13 @@ class DocumentProcessor:
                 text = "[분석 범위: 문서 앞부분 발췌. 뒤쪽 내용은 제공되지 않음. 요약에 이 범위를 명시할 것.]\n" + text
 
             from zzaimy.generate.client import VllmClient
+            from zzaimy.ingest.parsers.html_table import flatten_html_tables
 
+            text = flatten_html_tables(text)
             prompt = (
                 self._SUMMARY_PROMPT
                 if doc.get("doc_type") == "regulation"
+                else _IMAGE_PROMPT if doc_is_image(doc)          # 그림은 서식 분석이 아니라 무엇을 그렸는지
                 else self._ANALYZE_PROMPT
             )
             client = VllmClient(role="review")
@@ -3024,7 +3072,7 @@ class DocumentProcessor:
                 db.get_project(int(doc["project_id"])) if doc.get("project_id") else None
             )
             text += _guidance_block(db, project)
-            ai_review = self._review(text, doc.get("doc_type", "auto"))
+            ai_review = self._review(text, doc.get("doc_type", "auto"), image=doc_is_image(doc))
             # 재검토 완료 → 다시 판정 대기 상태로
             db.update_document(doc_id, status="reviewed", ai_review=ai_review, decision="pending")
         except Exception as e:

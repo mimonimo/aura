@@ -123,3 +123,58 @@ def sniff_suffix(file_path: Path) -> str | None:
 def sniff_doc_ext(file_path: Path) -> str:
     """확장자로 알 수 없는 파일의 실제 문서 형식(원본 장부의 형식 값) — 문서가 아니면 빈 값."""
     return SNIFF_DOC.get(sniff_suffix(file_path) or "", "")
+
+
+# 그림 파일 머리 — PNG·JPEG·GIF·TIFF(두 바이트 순서)·BMP·WEBP(RIFF....WEBP)
+_IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM")
+
+
+def is_image_source(*names: str, mime: str | None = None, path: Path | str | None = None) -> bool:
+    """원본이 그림(사진·도식·스크린샷)인가 — 이름들의 확장자(IMAGE_EXT), MIME(image/…), 파일 머리 가운데 하나라도 그림이면 참.
+    문서함 이름은 본문 제목으로 바뀌어 확장자가 없을 수 있어 원래 이름·저장 경로를 함께 넘긴다. 특정 파일 이름은 보지 않는다."""
+    import mimetypes
+
+    if (mime or "").lower().startswith("image/"):
+        return True
+    for n in names:
+        n = str(n or "").strip()
+        if not n:
+            continue
+        if file_ext(n.rsplit("/", 1)[-1]) in IMAGE_EXT:
+            return True
+        guess = mimetypes.guess_type(n)[0] or ""
+        if guess.startswith("image/"):
+            return True
+    if path:
+        try:
+            with Path(path).open("rb") as fh:
+                head = fh.read(16)
+        except (OSError, ValueError):
+            return False
+        if head.startswith(_IMAGE_MAGIC) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
+            return True
+    return False
+
+
+# 그림처럼 읽는 서류 갈래(app/doc_routing.KINDS 의 값) — 도면은 서식 문서가 아니라 그림이다
+FIGURE_KINDS = frozenset({"drawing"})
+
+
+def is_image_doc(doc: dict | None, file_path: Path | str | None = None, sniff: bool = True) -> bool:
+    """문서함 문서(documents 행) 원본이 그림인가 — 서류 갈래, 올린 이름(identity.original_filename)·저장 경로·화면 이름의 확장자,
+    MIME, sniff 면 파일 머리까지. 문서함 이름은 본문 제목으로 바뀌어 확장자가 없을 수 있어 여러 이름을 함께 본다."""
+    import json
+
+    doc = doc or {}
+    if (doc.get("kind") or "") in FIGURE_KINDS:
+        return True
+    ident = doc.get("identity")
+    try:
+        ident = json.loads(ident) if isinstance(ident, str) else (ident or {})
+        original = str((ident or {}).get("original_filename") or "")
+    except (ValueError, TypeError, AttributeError):
+        original = ""
+    stored = str(doc.get("stored_path") or "")
+    local = file_path or (stored if sniff and stored and not stored.startswith("dgx://") else None)
+    return is_image_source(str(file_path or ""), stored, original, str(doc.get("filename") or ""),
+                           mime=doc.get("mime") or doc.get("content_type"), path=local)

@@ -229,8 +229,123 @@ def _toc_seqs(ordered: list[dict]) -> set[int]:
     return out
 
 
-def build(chunks: list[dict]) -> list[Section]:
-    """chunks = doc_chunks. 제목 조각이 없으면 빈 목록."""
+def build(chunks: list[dict], figure: bool = False) -> list[Section]:
+    """chunks = doc_chunks. 제목 조각이 없으면 빈 목록.
+
+    figure — 원본이 그림(도식·사진)인 문서. 그림 판독 글에는 번호 붙은 제목이 거의 없어 맨 위 제목 하나만 절이 되고,
+    그림 속 칸 제목(「추진체계」「실행 프로세스」…)은 본문에 묻힌다. 번호 제목으로 절이 둘 이상 서지 않으면 칸 제목을 절로 세운다."""
+    secs = _build_outline(chunks)
+    if figure and len(secs) <= 1:
+        fig = figure_sections(chunks)
+        if len(fig) > len(secs):
+            return fig
+    return secs
+
+
+# 그림 칸 제목 — 칸 아래 항목 줄(글머리표·번호·「-」)이 바로 이어지는 짧은 줄, 통째로 굵게 쓴 줄
+_ITEM_LINE = re.compile(r"^\s*(?:[-–•·∙◦○●□■▪▶▷►→※✓✔]|\d{1,2}[.)]\s|[①-⑳])")
+_BOLD_LINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*:?\s*$")
+FIGURE_TITLE_MAX = 40
+FIGURE_MAX_SECTIONS = 24
+
+
+def _figure_title(line: str) -> str | None:
+    """그림 칸 제목으로 쓸 만한 줄 — 짧고, 문장으로 끝나지 않고, 숫자·기호만이 아닌 것."""
+    t = " ".join(re.sub(r"[*#`]+", " ", _PUA.sub("", line or "")).split()).strip(" :：-–|/")
+    if not (2 <= len(t) <= FIGURE_TITLE_MAX) or _SENTENCE_END.search(t) or _CUT_END.search(t):
+        return None
+    if not re.search(r"[가-힣A-Za-z]{2}", t) or placeholder_title(t):
+        return None
+    return t
+
+
+def _figure_candidates(c: dict) -> list[str]:
+    """조각 하나에서 그림 칸 제목 후보들 — 제목 조각, 표 머리 칸·여러 줄 칸의 첫 줄(없으면 첫 열), 글 조각의 「제목 + 항목 줄」·굵은 줄."""
+    kind = c.get("kind")
+    content = str(c.get("content") or "")
+    out: list[str] = []
+    if kind == "heading":
+        t = _figure_title(content)
+        return [t] if t else []
+    if kind == "table":
+        try:
+            data = json.loads(content)
+            cells = [x for x in data.get("cells") or [] if isinstance(x, list) and len(x) >= 6]
+        except (ValueError, AttributeError):
+            return []
+        picked = []
+        for x in cells:
+            lines = [ln for ln in str(x[5]).splitlines() if ln.strip()]
+            if not lines:
+                continue
+            if x[4] or len(lines) > 1:                     # 머리 칸, 칸 제목 아래 항목이 이어지는 칸
+                picked.append(lines[0])
+        if not picked and int(data.get("n_cols") or 0) >= 2:
+            picked = [str(x[5]).splitlines()[0] for x in cells if x[1] == 0 and str(x[5]).strip()]
+        return [t for t in (_figure_title(ln) for ln in picked) if t]
+    if kind == "text":
+        from zzaimy.ingest.parsers.html_table import TABLE_TAG, html_table_spans, parse_html_table
+
+        if TABLE_TAG.search(content):
+            # 예전 판독 글 — HTML 표가 태그째 글 조각에 남아 있다. 표 자리는 표처럼 칸 제목을 보고, 나머지 글은 아래에서 본다
+            rest, last = [], 0
+            for a, b in html_table_spans(content):
+                rest.append(content[last:a])
+                t = parse_html_table(re.sub(r"[ \t]*\r?\n[ \t]*", "<br>", content[a:b].strip()), page_no=1)
+                cells = [[x.row, x.col, x.row_span, x.col_span, 1 if x.is_header else 0, x.text] for x in t.cells]
+                out += _figure_candidates({"kind": "table", "content": json.dumps(
+                    {"n_rows": t.n_rows, "n_cols": t.n_cols, "cells": cells}, ensure_ascii=False)})
+                last = b
+            rest.append(content[last:])
+            content = TABLE_TAG.sub(" ", "\n".join(rest))
+        lines = [ln for ln in content.splitlines() if ln.strip()]
+        for i, ln in enumerate(lines):
+            if _ITEM_LINE.match(ln):
+                continue
+            bold = _BOLD_LINE.match(ln)
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if bold or (ln.lstrip().startswith("#")) or (nxt and _ITEM_LINE.match(nxt)) or (len(lines) == 1 and _line_heading(ln)):
+                t = _figure_title(bold.group(1) if bold else ln)
+                if t:
+                    out.append(t)
+    return out
+
+
+def figure_sections(chunks: list[dict]) -> list[Section]:
+    """그림 문서의 절 — 맨 위 제목(첫 제목 조각, 없으면 첫 후보)을 뿌리로, 그림 속 칸 제목들을 그 아래 절로 세운다.
+    조각은 그 안에서 처음 찾은 칸 제목 절에, 칸 제목이 없는 조각은 뿌리에 매단다. 같은 제목(번호·기호를 뗀 키)은 한 번만."""
+    ordered = _ordered(chunks)
+    root: Section | None = None
+    kids: list[Section] = []
+    seen: set[str] = set()
+    loose: list[int] = []
+    for c in ordered:
+        seq = int(c["seq"])
+        cands = _figure_candidates(c)
+        if root is None and cands:
+            first = cands.pop(0)
+            root = Section(path="1", title=first, level=1, seq=seq)
+            seen.add(title_key(first))
+        owner: Section | None = None
+        for t in cands:
+            k = title_key(t)
+            if len(k) < 2 or k in seen or len(kids) >= FIGURE_MAX_SECTIONS:
+                continue
+            seen.add(k)
+            sec = Section(path=f"1.{len(kids) + 1}", title=t, level=2, seq=seq, parent="1")
+            if owner is None and c.get("kind") != "heading":
+                sec.chunks.append(seq)
+                owner = sec
+            kids.append(sec)
+        if owner is None and c.get("kind") != "heading":
+            loose.append(seq)
+    if root is None:
+        return []
+    root.chunks = loose
+    return [root] + kids
+
+
+def _build_outline(chunks: list[dict]) -> list[Section]:
     sections: list[Section] = []
     stack: list[Section] = []
     counters: dict[str, int] = {}

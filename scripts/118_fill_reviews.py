@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from zzaimy.app.db import Database  # noqa: E402
-from zzaimy.app.pipeline import looks_cut, DocumentProcessor  # noqa: E402
+from zzaimy.app.pipeline import looks_cut, DocumentProcessor, doc_is_image  # noqa: E402
 
 WAITING = "검토 의견 생성 대기"
 
@@ -49,7 +49,7 @@ def main() -> int:
     t0 = time.time()
     for i, d in enumerate(todo, 1):
         text = d.get("masked_text") or ""
-        review = proc._review_with_retry(d["id"], text, d.get("doc_type") or "auto")
+        review = proc._review_with_retry(d["id"], text, d.get("doc_type") or "auto", image=doc_is_image(d))
         if WAITING in review:
             fail += 1
         else:

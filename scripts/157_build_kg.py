@@ -28,6 +28,7 @@ from zzaimy.graph import indicators, kg_store, programs, sections, units  # noqa
 
 # 갈래 이름은 반입 분류기(doc_routing.KINDS)를 따르고, 사업 문서에서 쓰는 말만 덮어쓴다 — 따로 두면 빠진 갈래가 영어로 남는다
 from zzaimy.app.doc_routing import KINDS as _KINDS  # noqa: E402
+from zzaimy.doc_formats import is_image_doc  # noqa: E402
 
 KIND_LABEL = {**_KINDS, "report": "실적보고서", "evaluation": "평가 결과", "criteria": "평가 기준"}
 
@@ -102,12 +103,13 @@ def main() -> int:
     with db._conn() as conn:
         for i in range(0, len(want_ids), 1000):
             part = want_ids[i:i + 1000]
-            for r in conn.execute(f"SELECT id, filename, stored_path, project_id, kind FROM documents WHERE id IN ({','.join('?' * len(part))})",
+            for r in conn.execute(f"SELECT id, filename, stored_path, project_id, kind, identity FROM documents WHERE id IN ({','.join('?' * len(part))})",
                                   part).fetchall():
                 if (r[4] or "") in EXCLUDED:                 # 범위 밖 갈래(지출·계약 증빙, 규칙 11) — 그래프에 넣지 않는다
                     dropped.append(int(r[0]))
                     continue
-                doc_rows[int(r[0])] = {"filename": r[1], "stored_path": r[2], "project_id": r[3], "kind": r[4] or ""}
+                doc_rows[int(r[0])] = {"filename": r[1], "stored_path": r[2], "project_id": r[3], "kind": r[4] or "",
+                                       "image": is_image_doc({"filename": r[1], "stored_path": r[2], "kind": r[4], "identity": r[5]}, sniff=False)}
             for r in conn.execute(f"SELECT * FROM doc_chunks WHERE doc_id IN ({','.join('?' * len(part))}) ORDER BY doc_id, seq",
                                   part).fetchall():
                 r = dict(r)
@@ -124,7 +126,8 @@ def main() -> int:
         origin = origins.get(did, "")
         path = str(Path(origin).parent) if origin else (proj or {}).get("name", "")
         docs.append({"id": did, "filename": d["filename"], "head": head, "path": path, "origin": origin,
-                     "light": str(d.get("stored_path") or "").startswith("dgx://"), "kind": d.get("kind") or ""})
+                     "light": str(d.get("stored_path") or "").startswith("dgx://"), "kind": d.get("kind") or "",
+                     "image": bool(d.get("image"))})
     cards = programs.build_cards(docs)
     # 외부 확인 장부의 「이름 바뀜」 사실(출처 있는 것만)은 사업 카드의 다른 이름으로 — 문서만으로 약칭이 서지 않을 때(VM 뼈대 문서에 「앵커사업」 꼴이 없음)
     ext_path = ROOT / "data" / "platform" / "kg_external.json"
@@ -307,7 +310,7 @@ def main() -> int:
                 by_year[ynode].append(d["id"])
             else:
                 edges.append((a.program, dnode, "contains", "분류", a.evidence[:3] or ["분류"]))
-        secs = sections.build(chunk_map[d["id"]])
+        secs = sections.build(chunk_map[d["id"]], figure=d.get("image", False))   # 그림 문서는 그림 속 칸 제목도 절로
         d["sections"] = secs
         for s in secs:
             snode = f"{dnode}:sec:{s.path}"
