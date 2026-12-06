@@ -78,8 +78,13 @@ def _indent(s: str) -> int:
     return len(s.replace("\t", "    "))
 
 
+MAX_SPEC, MAX_LINE, MAX_H = 6000, 300, 6000
+
+
 def parse(text: str) -> dict | None:
     """```도식 글 → spec. 갈래 낱말 줄(제목·열·순환·단계·위계·흐름)이 하나도 없으면 None(옛 「상자 → 상자」 표 도식으로)."""
+    text = str(text or "")[:MAX_SPEC]
+    text = "\n".join(ln[:MAX_LINE] for ln in text.split("\n"))   # 줄·전체 길이 상한(보안 검토)
     src = re.sub(r"^```\S*\s*|```\s*$", "", str(text or "").strip()).strip("\n")
     spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
     cur: dict | None = None
@@ -283,9 +288,14 @@ class _Pen:
                 else:
                     cur = word.lstrip()
                 while self.d.textlength(cur, font=fnt) > width and len(cur) > 1:    # 한 낱말이 폭보다 길면 글자 단위로
-                    k = len(cur)
-                    while k > 1 and self.d.textlength(cur[:k], font=fnt) > width:
-                        k -= 1
+                    lo, hi = 1, len(cur)                      # 폭에 드는 가장 긴 앞부분 — 둘로 나눠 찾기(보안 검토 12-06)
+                    while lo < hi:
+                        mid = (lo + hi + 1) // 2
+                        if self.d.textlength(cur[:mid], font=fnt) <= width:
+                            lo = mid
+                        else:
+                            hi = mid - 1
+                    k = max(1, lo)
                     out.append(cur[:k])
                     cur = cur[k:]
             if cur.strip() or not out:
@@ -796,6 +806,7 @@ def render(text_or_spec, width: int = W) -> bytes:
     ff = pen.f(25, True)
     foot_h = pen.text_h(foot, ff, inner - 40) + 2 * 12 if foot else 0
     total = M + title_h(pen, 0) + sum(h_ + GAP for *_, h_ in layout) + (foot_h + 6 if foot else 0) + M - (GAP if layout and not foot else 0)
+    total = min(int(total), MAX_H)                    # 그림 높이 상한 — 터무니없이 긴 도식 글이 큰 그림을 만들지 않게
     img = Image.new("RGB", (width, int(total) + 2), (255, 255, 255))
     pen.d = ImageDraw.Draw(img)
     y = M
