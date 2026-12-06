@@ -376,6 +376,8 @@ _THING_COUNTERS = {"개", "회", "건", "번", "차례", "곳", "종", "가지"}
 def _same_counter(a: str, b: str) -> bool:
     if "개" in (a, b) and a in _THING_COUNTERS and b in _THING_COUNTERS:
         return True
+    if {a, b} == {"회", "회차"}:                                   # 「4회차에 걸쳐」 = 「4회」(12-06 운영 기록 744·794·913: 근거 셈 「4회」)
+        return True
     return a == b or a + "간" == b or b + "간" == a              # 「2주」 = 「2주간」
 
 
@@ -385,7 +387,24 @@ def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, af
     ls = text.rfind("\n", 0, start) + 1
     le = text.find("\n", end)
     le = len(text) if le < 0 else le
-    seg = text[max(ls, start - before):start] + " " + text[end + len(unit):min(le, end + len(unit) + after)]
+    a0 = end + len(unit)
+    tail = text[a0:le]
+    pm = re.match(r"\s*[(（]", tail)
+    if pm:
+        # 숫자 바로 뒤 괄호 덧말(「2일차(2026. 8. 5.(수) 10:00~16:00): 데이터 분석 실습」)은 건너뛰고 그 뒤 낱말을 둘레로 본다 —
+        # 날짜 괄호가 뒤 몇 글자를 다 차지해 대상 낱말(데이터 분석)이 둘레에서 빠졌다(12-06 운영 기록 812·854)
+        depth, k = 0, pm.end() - 1
+        while k < len(tail):
+            if tail[k] in "(（":
+                depth += 1
+            elif tail[k] in ")）":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if depth == 0 and k < min(len(tail), 40):
+            a0 += k + 1 + re.match(r"[\s:：\-—–]*", tail[k + 1:]).end()
+    seg = text[max(ls, start - before):start] + " " + text[end + len(unit):a0] + " " + text[a0:min(le, a0 + after)]
     line = text[ls:le]
     if line.lstrip().startswith("|"):
         # 표 한 행은 한 대상이다 — 행 이름 칸의 「2일차」 는 같은 행의 「데이터 분석 실습」 이 둘레다(12-06 68차 D: 자료 「2일차 데이터
@@ -398,10 +417,13 @@ def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, af
         if 0 < colon <= 30 and ls + colon < start and not re.search(r"\d", line[:colon]):
             seg += " " + line[:colon]
     out = set()
-    for w in _WORD.findall(seg):
-        w = _strip_particle(w)
+    for raw in _WORD.findall(seg):
+        w = _strip_particle(raw)
         if w and w not in _GENERIC_WORDS and w != unit:            # 한 글자 낱말(팀·반·조)도 내용 낱말로
             out.add(w[:2])
+            if len(w) == 1 and len(raw) >= 2 and raw[:2] not in _GENERIC_WORDS:
+                # 조사로 읽은 끝 글자가 낱말의 일부일 수 있다 — 「진로」 의 로·「경로」 를 떼면 「진」 만 남아 「진로멘토링」 과 겹치지 않았다(12-06 736)
+                out.add(raw[:2])
     return out
 
 
@@ -412,6 +434,22 @@ class _Occ:
     words: frozenset
     given: bool
     cell: bool
+    date: str = ""            # 숫자 앞 가까운 월·일(「10월 11일(토) 말벗 활동, 참여 9명」 의 10.11)
+    count_line: bool = False  # 코드가 센 목록 항목 수 줄(「[셈] … 항목 수: 4개 4회」)
+
+
+# 월·일 날짜 — 「10월 11일」「10. 11.」「2026.10.11」
+_DATE_ANCHOR = re.compile(r"(?<![\d.])(0?[1-9]|1[0-2])\s*(?:월\s*(0?[1-9]|[12]\d|3[01])\s*일|\.\s*(0?[1-9]|[12]\d|3[01])\s*\.(?!\d))")
+
+
+def _date_before(text: str, start: int, window: int) -> str:
+    """숫자 앞 같은 줄 window 글자 안의 가장 가까운 월·일 — 날짜별 기록 줄(「10월 11일 … 참여 9명」)은 그 날짜가 대상이다."""
+    ls = text.rfind("\n", 0, start) + 1
+    seg = text[max(ls, start - window):start]
+    last = None
+    for m in _DATE_ANCHOR.finditer(seg):
+        last = m
+    return f"{int(last.group(1))}.{int(last.group(2) or last.group(3))}" if last else ""
 
 
 def _occurrences(evidence_texts: list[str]) -> dict[str, list[_Occ]]:
@@ -425,9 +463,11 @@ def _occurrences(evidence_texts: list[str]) -> dict[str, list[_Occ]]:
                 continue
             ls = src.rfind("\n", 0, m.start()) + 1
             unit = _counter_at(src, m.end())
+            head = src[ls:m.start()].lstrip()
             occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit)),
                        is_given or src[ls:].lstrip().startswith("◇ 집계"),
-                       src[ls:m.start()].lstrip().startswith("|"))
+                       head.startswith("|"), _date_before(src, m.start(), 40),
+                       head.startswith("[셈]") and "항목 수" in head)
             idx.setdefault(occ.value, []).append(occ)
     return idx
 
@@ -444,9 +484,19 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
     found = occ.get(surface, [])
     if small:
         words = _near_words(src, m.start(), m.end(), unit)
+        date = _date_before(src, m.start(), 40)
+        wide = None
         for o in found:
-            if o.unit and _same_counter(o.unit, unit) and (o.given or (words & o.words)):
+            if date and o.date and date != o.date and not o.given:
+                continue                                             # 다른 날짜의 기록 값(「9월 13일 9명」 ← 근거 「10월 11일 … 참여 9명」)
+            if o.unit and _same_counter(o.unit, unit) and (o.given or (words & o.words) or (date and date == o.date)):
                 return None
+            if o.unit and o.count_line and _same_counter(o.unit, unit):
+                # 목록 항목 수(코드가 센 값)는 쓴 줄 전체를 둘레로 — 「…까지 총 4회 실시함」 의 대상 낱말(봉사활동)은 줄 앞쪽에 있다(12-06 828)
+                if wide is None:
+                    wide = _near_words(src, m.start(), m.end(), unit, before=200, after=200)
+                if wide & o.words:
+                    return None
             if not o.unit and (o.cell or o.given) and (words & o.words):   # 단위 없는 표 칸·집계 줄은 행·열·항목 이름이 겹칠 때만
                 return None
         return label
@@ -693,6 +743,80 @@ def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
     return spans, vals
 
 
+# 기간 — 「2026. 3. ~ 2026. 11.」「2026.03.01.(일)~2026.11.30.(월)」「2026년 3월 ~ 11월」. 앞 날짜는 연도가 있어야 하고 뒤는 연도를 줄여도 된다
+_DSPAN_D = (r"(?:\s*(\d{1,2})(?!\s*(?:개월|개|명|회|시간))\s*(?:일|\.)?)?\.?\s*(?:[(（]\s*[월화수목금토일]\s*[)）])?")
+_DSPAN = re.compile(r"((?:19|20)\d{2})\s*(?:년|\.)\s*(\d{1,2})\s*(?:월|\.)" + _DSPAN_D
+                    + r"\s*(?:~|∼|〜|–|-|부터)\s*(?:((?:19|20)\d{2})\s*(?:년|\.)\s*)?(\d{1,2})\s*(?:월|\.)" + _DSPAN_D)
+
+
+def span_months(evidence_texts: list[str]) -> set[int]:
+    """근거에 적힌 기간의 개월 수 — 「2026. 3. ~ 2026. 11.」 은 8·9개월(그 달을 넣는 셈과 빼는 셈 둘 다).
+    12-06 운영 기록 25곳: 자료의 「기간: 2026. 3. ~ 2026. 11.」 을 양식 칸 「(9개월)」 로 옮기자 「근거에 없는 수치」 로 막혀 같은 칸을 되풀이했다."""
+    out: set[int] = set()
+    for ev in evidence_texts:
+        for m in _DSPAN.finditer(str(ev or "")):
+            y1, m1, m2 = int(m.group(1)), int(m.group(2)), int(m.group(5))
+            y2 = int(m.group(4)) if m.group(4) else y1
+            if not (1 <= m1 <= 12 and 1 <= m2 <= 12):
+                continue
+            diff = (y2 - y1) * 12 + (m2 - m1)
+            if 0 <= diff <= 120:
+                out |= {diff, diff + 1} - {0}
+    return out
+
+
+# 열거 셈 — 「이몽룡, 성춘향 2명」「총 2명(이몽룡, 성춘향)」「3종(코딩 기초 특강·AI 활용 워크숍·진로 멘토링)」: 바로 붙은 열거의
+# 항목이 모두 근거에 있고 그 수가 셈 숫자와 같으면 근거 있는 값이다(12-06 운영 기록 735·739·771·788·877 — 팀원 둘·프로그램 셋을 센 값이 막혔다)
+_ENUM_UNITS = {"명", "인", "개", "곳", "종", "팀", "건", "가지", "개사", "개교", "기관", "과목", "개국"}
+_ENUM_SPLIT = re.compile(r"\s*[,，·、/]\s*|(?<=[가-힣])(?:과|와|및|하고)\s+|\s+및\s+")
+_ENUM_TRIM = re.compile(r"(?:\s*(?:총|모두|등|전체|합계|계|모두\s*합쳐))+\s*$")
+_SELF = {"저", "나", "본인"}
+
+
+def _in_evidence(item: str, ev_join: str) -> bool:
+    item = item.strip(" '\"「」『』‘’“”[]")
+    core = re.sub(r"\s+", "", item)
+    if len(core) < 2:
+        return False
+    pat = r"(?<![가-힣])" + r"\s*".join(re.escape(c) for c in core) + r"(?![가-힣])"
+    return re.search(pat, ev_join) is not None
+
+
+def _enum_count_ok(src: str, m: re.Match, unit: str, ev_join: str) -> bool:
+    try:
+        n = int(m.group(1))
+    except ValueError:
+        return False
+    if unit not in _ENUM_UNITS or not 2 <= n <= 20 or not ev_join:
+        return False
+    # 뒤 괄호 열거 「2명 (이몽룡, 성춘향)」
+    run = _COUNTER_RUN.match(src, m.end())
+    pm = re.match(r"\s*[(（]([^()（）\n]{1,120})[)）]", src[run.end() if run else m.end():])
+    if pm:
+        items = [x for x in _ENUM_SPLIT.split(pm.group(1)) if x and x.strip()]
+        if len(items) == n and all(_in_evidence(x, ev_join) for x in items):
+            return True
+    # 앞 열거 「팀원은 이몽룡, 성춘향 2명」「홍길동과 김철수 2명」 — 끝에서부터 근거에 있는 항목을 센다. 앞말이 붙은 항목(「팀원은 이몽룡」)이
+    # 나오면 거기서 멈춘다. 첫머리 항목은 말하는 사람(저·본인)이어도 된다
+    ls = max(src.rfind(ch, 0, m.start()) for ch in "\n.!?:;(（「『|") + 1
+    seg = _ENUM_TRIM.sub("", src[max(ls, m.start() - 120):m.start()].rstrip())
+    pieces = [x for x in _ENUM_SPLIT.split(seg) if x is not None]
+    count = 0
+    for p in reversed(pieces):
+        words = p.strip(" '\"「」『』‘’“”").split()
+        if not words:
+            break
+        hit = next((k for k in range(len(words)) if _in_evidence(" ".join(words[k:]), ev_join)), None)
+        if hit is None:
+            if count and words[-1] in _SELF:
+                count += 1
+            break
+        count += 1
+        if hit > 0:
+            break
+    return count == n and count >= 2
+
+
 def _won_text(v, like: str) -> str:
     """셈 결과를 모델이 쓴 꼴(억·만·맨숫자)로 — 4500만 → 「4,500만」, 1.08억 → 「1억 800만」."""
     from fractions import Fraction
@@ -838,6 +962,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     # 맥락 대조로 막아 「2. 추진 실적」 절이 두 번 거절당했다)
     ev_dates = evidence_dates(evidence_texts)            # 근거에 있는 날짜를 「11.10.」 처럼 줄여 쓴 것은 날짜다(11-23 21차 B)
     sec_nos = {m_.group(2) for ev in evidence_texts for m_ in _SEC_HEAD.finditer(ev or "")}
+    months_ok = span_months(evidence_texts)               # 근거 기간의 개월 수(「2026. 3. ~ 2026. 11.」 → 8·9)
+    ev_join = re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)) if context else ""
     for m in _NUM_UNIT.finditer(src):
         if any(a <= m.start() < b for a, b in spans):
             continue
@@ -870,6 +996,10 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 or re.match(r"\.\d", after1):
             continue                                          # 전화번호·날짜·코드(010-1234-5678, 2026.4.3, 3/4)는 수치가 아니다
         tail = src[m.end():m.end() + 1]
+        if not unit and "." not in surface and int(surface) in months_ok and _counter_at(src, m.end()) == "개월":
+            continue                                          # 근거 기간을 개월 수로 셈한 값
+        if context and not unit and "." not in surface and _enum_count_ok(src, m, _counter_at(src, m.end()), ev_join):
+            continue                                          # 바로 붙은 열거(근거의 항목들)를 센 값
         try:
             small = Decimal(surface) <= 10 and not unit and tail != "%"
         except Exception:
