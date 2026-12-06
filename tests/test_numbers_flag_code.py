@@ -60,3 +60,12 @@ def test_table_row_label_counter_uses_row_cells_as_context():
     d = ("| 구분 | 일시 | 프로그램 |\n|---|---|---|\n| 2일차 | 2026. 8. 5.(수) | 데이터 분석 실습 |\n"
          "| 3일차 | 2026. 8. 6.(목) | 미니 프로젝트 발표 |\n| 4일차 | 2026. 8. 7. | 데이터 분석 |\n| 조교 | 3명 |")
     assert mask_unsupported(d, ev, context=True)[1] == ["4일차", "3명"]
+
+
+def test_quoting_copula_after_counter_is_not_unit():
+    """69차 C: 자료 「무박 2일」 을 「무박 2일이라는 짧은 시간」 으로 쓰자 단위를 「일이라」 로 읽어 본문 전체가 막혔다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["대회: 2026.11.26(목) 13시 ~ 11.27(금) 12시, 무박 2일"]
+    for d in ("무박 2일이라는 짧은 시간 동안 개발했다.", "| 무박 2일이라 힘들었다 |", "무박 2일이라고 해서"):
+        assert mask_unsupported(d, ev, context=True)[1] == [], d
+    assert mask_unsupported("참가자 5명이라는 숫자", ev, context=True)[1] == ["5명"]

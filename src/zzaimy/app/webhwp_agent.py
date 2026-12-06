@@ -2581,6 +2581,7 @@ class HwpTools:
             return "이 대화에 한글 작업본이 없다 — hwp_forms → hwp_start."
         f = webhwp.get(self.db, self.fid())
         tl = webhwp_style.tables(Path(f["path"]).read_bytes())
+        self.tables_seen = True        # 지금 표 번호를 다시 봤다 — 편집 도구의 「번호 밀림」 기억을 지운다(12-06 69차 F)
         return "\n".join(f"표{t['no']} — {t['rows']}행×{t['cols']}열 · 첫 행: {t['head'] or '(빈 칸)'}" for t in tl[:80]) or "표가 없다."
 
     def style(self, a: dict) -> str:

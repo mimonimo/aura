@@ -268,6 +268,11 @@ def test_stale_table_number_after_table_count_changes(tmp_path, monkeypatch):
     assert not out.startswith("넣지 않았다"), out
     out = et.run("hwp_table_edit", {"table": 1, "op": "set_cells", "start": [2, 2], "values": [["확인 필요"]], "overwrite": True})
     assert "번호가 밀렸다" not in out, out
+    # hwp_tables 로 지금 번호를 다시 본 뒤에는 그 번호로 부른다(12-06 69차 F: 다시 본 빈 표3 을 못 지워 끝까지 남음)
+    et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "start"}, "values": [["자", "차"], ["9", "0"]]})
+    hw.tables({})
+    out = et.run("hwp_table_edit", {"table": c_no + 1, "op": "add_rows", "row": 1})
+    assert "번호가 밀렸다" not in out, out
 
 
 def test_set_cells_keeps_header_row_when_start_left_at_top():

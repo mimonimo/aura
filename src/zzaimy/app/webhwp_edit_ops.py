@@ -5379,8 +5379,14 @@ class EditTools:
                "hwp_page_number": page_number, "hwp_header_footer": header_footer, "hwp_page_break": page_break,
                "hwp_text_style": text_style, "hwp_footnote": footnote, "hwp_toc_pages": toc_pages,
                "hwp_table_clone": table_clone, "hwp_clear": clear_items, "hwp_picture_remove": picture_remove}
-        if name == "hwp_map":
+        # 지금 번호를 다시 본 뒤(hwp_map·hwp_tables·hwp_clear 목록)의 번호는 지금 번호다 — 69차 F: 표를 지운 뒤 hwp_tables 로 다시 본
+        # 표3(빈 표)을 지우려 하자 옛 차례로 「번호가 밀렸다」 고 막아 빈 표가 끝까지 남음
+        if name == "hwp_map" or getattr(self.hw, "tables_seen", False) or (name == "hwp_clear" and a.get("list")):
             self._stale, self._fresh = None, set()
+            try:
+                self.hw.tables_seen = False
+            except Exception:
+                pass
         if name == "hwp_table_view" and self._stale is not None:
             import re as _re
             m_ = _re.search(r"\d+", str(a.get("table") if not isinstance(a.get("table"), dict) else ""))

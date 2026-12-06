@@ -97,3 +97,15 @@ def test_agent_state_lists_uploaded_pictures_by_upload_name():
     assert "프로젝트에 올린 그림 파일" in src and 'get("original_filename")' in src
     blk = src[src.index("pics_ = []"):src.index("프로젝트에 올린 그림 파일")]
     assert "_viewer_sees(session_id, d)" in blk                     # 열람 범위 밖 문서 이름은 보이지 않는다
+
+
+def test_fact_ask_with_empty_sections_is_sent_back_to_write_first():
+    """보고서를 쓰라는 요청인데 절 하나만 쓰고 학년·학번만 묻고 끝나던 일(12-06 69차 E) — 사실 값만 묻고 빈 절이 남았으면
+    한 번 돌려보내 「확인 필요」 로 두고 빈 절부터 쓰게 한다(결정 값을 묻는 것은 그대로)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    ask = src[src.index("ask_empty: list[bool] = []"):]
+    i = ask.index("if (not ask_empty and hw is not None")
+    blk = ask[i:i + 1500]
+    assert "all(x[\"kind\"] != _asks.DECISION for x in items)" in blk and "delegate_section {sections: [빈 절 전부]}" in blk
+    assert blk.index("ask_empty.append(True)") < blk.index("raise doc_agent.Retry")

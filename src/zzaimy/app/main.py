@@ -3288,6 +3288,7 @@ def create_app(
         own_told: dict[str, bool] = {}                          # 「일반」 으로 보낸 요청에서 문서함·규정 찾기를 한 번 알렸나
         searched_src: set[str] = set()                          # 이번 요청에서 찾아본 곳(project·criteria·library·rules)
         ask_gate: list[bool] = []                               # 묻기 전 지난 자료 찾기 안내 — 한 요청에 한 번
+        ask_empty: list[bool] = []                              # 빈 절을 남긴 채 사실 값을 묻기 — 먼저 쓰라고 한 번 돌려보낸다
 
         def asks_in(query: str) -> list[dict]:
             """이 검색어가 다루는 받지 못한 값 — 값 이름의 낱말이 검색어에 모두 있을 때(값마다 찾기 횟수를 세는 데 쓴다)."""
@@ -3963,6 +3964,21 @@ def create_app(
                 raise doc_agent.Retry("이미 담당자에게 받은 값이다 — 다시 묻지 않고 그 값으로 이어 쓴다: "
                                       + ", ".join(f"{n_}: {str(known_[n_])[:40]}" for n_ in again_[:8]))
             sug_ = _asks.suggestions(db, sess_)
+            # 보고서를 쓰라는 요청인데 빈 절을 남긴 채 사실 값(학년·학번 등)만 묻고 멈추면 담당자는 거의 빈 문서를 받는다(12-06 69차 E:
+            # 절 하나 쓰고 학년·학번·참여도를 물으며 끝남). 그 값은 「확인 필요」 로 두고 빈 절부터 쓴 뒤 끝맺음에 묻는다 — 한 요청에 한 번
+            if (not ask_empty and hw is not None and hw.fid() and any(getattr(t_, "name", "") == "delegate_section" for t_ in tools)
+                    and items and all(x["kind"] != _asks.DECISION for x in items) and re.search(r"작성|써\s*줘|써줘|채워|만들어", q)):
+                ask_empty.append(True)
+                try:
+                    secs_a = [x for x in hw._fields() if x.get("kind") == "절"]
+                except Exception:
+                    secs_a = []
+                empty_a = [x["name"][2:] for x in secs_a if not str(x.get("text") or "").strip()]
+                if empty_a:
+                    raise doc_agent.Retry(f"묻기 전에: 작업본의 절 {len(secs_a)}개 가운데 빈 절이 {len(empty_a)}개다. 물으려는 값("
+                                          + ", ".join(f"「{x['name']}」" for x in items[:6]) + ")은 그 자리에 「확인 필요」 로 두고, "
+                                          "지금 delegate_section {sections: [빈 절 전부]} 로 빈 절부터 쓴 뒤 finish 글에서 그 값을 묻는다(이 안내는 한 번만 나온다).",
+                                          data="빈 절: " + ", ".join(empty_a[:30]))
             # 사실 값(수·비율·지난 실적·이름 등 자료에 있을 수 있는 값)은 묻기 전에 지난 자료(library)부터 — 한 요청에 한 번 안내한다
             facts_ = [x["name"] for x in items if x["kind"] != _asks.DECISION and x["name"] not in gave_up and x["name"] not in sug_]
             if facts_ and "library" not in searched_src and not ask_gate:
