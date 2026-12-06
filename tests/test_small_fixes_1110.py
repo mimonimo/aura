@@ -151,3 +151,15 @@ def test_one_char_replace_in_many_places_is_refused():
     src = (__import__("pathlib").Path(eo.__file__)).read_text(encoding="utf-8")
     assert "한 글자 「{find.strip()}」 는 문서 여러 곳" in src
     assert hasattr(eo, "replace_text") and pytest is not None
+
+
+def test_table_inserted_after_body_cell_table_gets_placement_note():
+    """71차 G 2단계: 날짜별 표를 본문 칸이 든 머리 표 「뒤」 로 넣어 본문 밖에 놓음 — 자리 안내를 붙인다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    long_ = "가" * 320
+    d, _ = eo.table_insert(__import__("tests.test_webhwp_edit_ops", fromlist=["_doc"])._doc(),
+                           {"at": {"field": "1. 변경 사유"}, "values": [["머리"], [long_]]})
+    no = next(t["no"] for t in eo.list_tables(eo._Doc(d)) if t["head"].startswith("머리"))
+    note = eo.body_cell_note(d, {"at": {"table": no, "where": "after"}})
+    assert "본문 글" in note and "after_text" in note
+    assert eo.body_cell_note(d, {"at": {"field": "1. 변경 사유"}}) == ""

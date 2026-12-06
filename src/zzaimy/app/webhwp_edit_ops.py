@@ -2372,6 +2372,27 @@ _FREE_FORM = re.compile(r"자유\s*롭게\s*(?:작성|기술|서술|써)|자유\
 _NUMBERED = re.compile(r"^\s*(?:\d+[.)]|[가-하][.)]|\(\d+\)|[□○●▪◦-])\s")
 
 
+def body_cell_note(data: bytes, a: dict) -> str:
+    """표 하나를 기준(at.table)으로 그 표 앞·뒤에 넣었는데 기준 표가 본문 글(긴 서술)이 든 칸을 품은 머리 표면 한 줄(아니면 빈 글).
+    12-06 71차 G 2단계: 날짜별 표를 「표2 뒤」 로 넣어 본문 칸 밖(양식 끝)에 놓고, 지우다 꼬여 같은 표가 둘 남았다."""
+    at = a.get("at") if isinstance(a.get("at"), dict) else {}
+    if at.get("table") in (None, "") or not data:
+        return ""
+    try:
+        doc = _Doc(data)
+        t = _pick_table(doc, at["table"])
+        tb = _Table(_table_xml(doc, t))
+        for r in range(tb.nr):
+            for c in range(tb.nc):
+                tx = _cell_text(tb, r, c)
+                if len(tx) >= 300:
+                    return (f" [자리] 표{t['no']} 의 {r + 1}행 {c + 1}열은 본문 글({len(tx)}자)이 든 칸이다 — 새 표는 그 칸 밖(표 {'앞' if str(at.get('where')) == 'before' else '뒤'})에 들어갔다. "
+                            "본문 안 어느 문단 뒤에 두려던 것이면 이 표를 delete_table 로 지우고 at: {after_text: 그 문단의 앞부분} 으로 다시 넣는다.")
+    except Exception:
+        return ""
+    return ""
+
+
 def free_form_note(a: dict, start_texts) -> str:
     """양식 안내가 「자유롭게 작성」 인 작업본에서 칸 하나에 개조식 번호 줄 넷 이상을 넣었으면 한 줄(아니면 빈 글).
     12-04 G 37·38차: 본문 칸이 「사진을 첨부하여 자유롭게 작성하여 주세요」 인 양식에 hwp_write 가 없어(절 필드 없음) set_cells 로 쓰면서
@@ -5500,6 +5521,10 @@ class EditTools:
         if why_:
             return "넣지 않았다 — " + why_
         heads0 = self._heads(fid)
+        try:
+            self._data0 = Path(webhwp.get(db, fid)["path"]).read_bytes() if name == "hwp_table_insert" else None
+        except Exception:
+            self._data0 = None
         self.hw._mark(fid, LABELS.get(name, name))
         sec_ = self._target_section(fid, name, a)              # 이 도구가 채우는 절 — 다 쓴 절의 빨간 안내 글을 끝낼 때 지우려고(quiet_hints)
         wrong_ = self._wrong_section(fid, sec_) if name in ("hwp_table_insert", "hwp_table_edit") else ""
@@ -5545,6 +5570,8 @@ class EditTools:
                 self._fresh.add(int(a["table"]))              # 지금 번호로 고친 표 — 다음 부름도 지금 번호다
             out += self._ledger_hint(fid, a)
             out += self._cross_total(fid, a)
+        if name == "hwp_table_insert" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
+            out += body_cell_note(getattr(self, "_data0", None) or b"", a)
         if name == "hwp_picture" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += caption_note(a.get("image"), a.get("captions"))
         placed_, self._placed = getattr(self, "_placed", None), None
