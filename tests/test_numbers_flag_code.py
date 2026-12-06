@@ -50,3 +50,13 @@ def test_connective_endings_after_counter_are_not_units():
               "참여 학생은 28명이었고 모두 수료했다.", "참여 학생은 28명입니다."):
         assert mask_unsupported(s, ev, context=True)[1] == [], s
     assert mask_unsupported("총 봉사 시간은 120시간이었으며", ev, context=True)[1] != []
+
+
+def test_table_row_label_counter_uses_row_cells_as_context():
+    """68차 D: 자료 「2일차 데이터 분석 실습」 을 일정 표 행(| 2일차 | 날짜 | 데이터 분석 실습 |)으로 옮긴 것은 근거가 있다.
+    행에 없는 지어낸 값(4일차·조교 3명)은 여전히 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["내용: 1일차 파이썬 기초, 2일차 데이터 분석 실습, 3일차 미니 프로젝트 발표\n강사: 외부 강사 2명, 조교 4명"]
+    d = ("| 구분 | 일시 | 프로그램 |\n|---|---|---|\n| 2일차 | 2026. 8. 5.(수) | 데이터 분석 실습 |\n"
+         "| 3일차 | 2026. 8. 6.(목) | 미니 프로젝트 발표 |\n| 4일차 | 2026. 8. 7. | 데이터 분석 |\n| 조교 | 3명 |")
+    assert mask_unsupported(d, ev, context=True)[1] == ["4일차", "3명"]

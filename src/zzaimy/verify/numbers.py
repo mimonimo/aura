@@ -388,8 +388,10 @@ def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, af
     seg = text[max(ls, start - before):start] + " " + text[end + len(unit):min(le, end + len(unit) + after)]
     line = text[ls:le]
     if line.lstrip().startswith("|"):
+        # 표 한 행은 한 대상이다 — 행 이름 칸의 「2일차」 는 같은 행의 「데이터 분석 실습」 이 둘레다(12-06 68차 D: 자료 「2일차 데이터
+        # 분석 실습」 을 일정 표 행으로 옮기자 둘레가 단위(일차)와 열 머리(구분)뿐이라 막혀 절을 끝내 못 씀). 단위는 여전히 같아야 한다
         cells = line.strip().strip("|").split("|")
-        seg += " " + (cells[0] if cells else "") + " " + _table_head_cell(text, start)
+        seg += " " + " ".join(cells) + " " + _table_head_cell(text, start)
     else:
         # 「이름: 값, 값」 줄(모으기 결과 「지역 연계 강좌: 기록 14개, 활동 5개」)은 줄 머리 이름이 그 값들의 대상이다
         colon = line.find(":")
