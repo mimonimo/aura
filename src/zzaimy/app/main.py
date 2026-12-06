@@ -225,6 +225,9 @@ def _repeated_asks(msg: str, prev_answers: list, q: str) -> list:
         if "확인 필요" not in sent or not re.search(r"알려|주시면|주세요", sent):
             continue
         labels = [w for g in re.findall(r"([가-힣·]{2,20})\s*칸", sent) for w in g.split("·") if len(w) >= 2]
+        if not labels:
+            # 「표2의 학번·성명은 기록 자료에 없어 「확인 필요」 로…」 — 칸이라는 말 없이 주어로 든 이름(72차 G 2·3단계)
+            labels = [w for g in re.findall(r"([가-힣·]{2,20})(?:은|는)\s", sent)[:1] for w in g.split("·") if len(w) >= 2]
         labels = [re.sub(r"^(?:표\d+의|상단 표의|표의)", "", w) for w in labels]
         if labels and all(w in told for w in labels) and not any(w in (q or "") for w in labels):
             out.append(sent.strip()[:120])
@@ -259,6 +262,20 @@ def _cut_short_summary(steps: list, ok_: list) -> str:
         return f"이번 요청에서 절·칸 {len(ok_)}곳을 썼습니다."
     return ("이번 요청에서 " + "고, ".join(parts) + "습니다. 작업이 길어 한 번에 다 마치지 못하고 여기서 멈췄습니다 — "
             "오른쪽 작업본에서 확인해 주세요.")
+
+
+def _asked_length(q: str) -> int:
+    """담당자 요청이 말한 분량(글자 수) — 「한 페이지(쪽) 이상·넘게」 는 1000, 「N쪽」 은 N×1000, 「N자」 는 N. 없으면 0."""
+    q = q or ""
+    m = re.search(r"(\d{3,5})\s*자\s*(?:이상|넘게|정도|내외|분량)?", q)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d)\s*(?:쪽|페이지)\s*(?:이상|넘게|정도|분량)", q)
+    if m:
+        return int(m.group(1)) * 1000
+    if re.search(r"한\s*(?:페이지|쪽)\s*(?:이상|넘게|넘|가득|분량|정도)", q):
+        return 1000
+    return 0
 
 
 def _friendly_change(obs: str) -> str:
@@ -3281,6 +3298,7 @@ def create_app(
         lead_checked = {"done": False}                         # 끝내기 전 앞부분 자리표시 되짚기 — 요청마다 한 번
         finish_checked = {"done": False}
         held_finish = {"text": ""}                                # 되짚기 전 끝내는 말 — 다시 낸 말이 짧은 덧말이면 앞 말을 살린다
+        length_checked: list[bool] = []                         # 요청 분량(한 쪽·N자)보다 짧게 쓰고 끝내기 — 한 번 되짚는다
         empty_checked = {"done": False}                        # 빈 절을 다 남긴 채 끝내려 할 때 이어 쓰기 되짚기 — 요청마다 한 번                       # 끝내는 말의 절 수가 문서 기록과 다를 때 되돌리기 — 요청마다 한 번
         try:                                                     # 이번 요청에서 문서를 새로 열었거나 고쳤을 때만 되짚는다(지우기만 하다 0곳인 요청까지 막지 않게 — 11-09 대화 165)
             lead_start = {"fid": hw.fid() if hw is not None else None, "writes": int(getattr(hw, "writes", 0) or 0)}
@@ -4265,6 +4283,20 @@ def create_app(
                     raise doc_agent.Retry(f"끝내는 말의 수가 문서 기록과 다르다 — 지금 문서의 절 {len(secs_)}개 가운데 글이 든 절은 {len(filled_)}개, "
                                           f"빈 절은 {len(empty_)}개다. 실제로 쓴 것만 말하고, 빈 절은 남았다고 알려 finish 한다.",
                                           data="빈 절: " + ", ".join(empty_[:12]))
+                want_ = _asked_length(q)
+                if want_ and not length_checked and hw.fid():
+                    length_checked.append(True)
+                    try:
+                        from zzaimy.app import webhwp_edit_ops as _eo_len
+                        got_ = _eo_len.new_text_chars(Path(_webhwp.get(db, hw.fid())["path"]).read_bytes(),
+                                                      (_webhwp.meta(db, hw.fid()) or {}).get("start_texts"))
+                    except Exception:
+                        got_ = -1
+                    if 0 <= got_ < want_ * 0.6:                       # 빈칸 뺀 글자 수 — 빈칸 넣은 분량의 약 0.8
+                        # 72차 G 1단계: 「한 페이지 이상」 요청에 본문 565자로 마침 — 다시 읽기도 분량은 짚지 않았다
+                        raise doc_agent.Retry(f"끝내기 전에: 담당자가 분량(약 {want_}자 넘게)을 말했는데 이 작업본에 새로 쓴 글은 약 {got_}자다. "
+                                              "자료의 사실(일정·활동·인원·결과·소감 등)을 빠짐없이 풀어 써서 본문을 늘린다 — 자료에 없는 장면·생각을 지어내지 않는다. "
+                                              "자료를 다 써도 모자라면 그대로 두고 끝맺음에 자료가 모자라 짧다고 알린다(이 안내는 한 번만 나온다).")
                 step_ = doc_agent._STEP.get() or (0, 0)
                 if secs_ and empty_ and not empty_checked["done"] and step_[1] - step_[0] >= 2 and any(getattr(t_, "name", "") == "delegate_section" for t_ in tools):
                     # 빈 절을 다 남긴 채 「계속 써 줘」를 기다리며 끝내려 한다 — 채워 달라는 요청인데 양식만 만들고 멈추던 일(11-10 대화 182·185, 절 25개 가운데 0개).
@@ -4375,7 +4407,8 @@ def create_app(
                                "여러 줄 글·표가 들어갈 큰 칸은 hwp_write 로. args {values: {필드 이름: 값}}", hw.fill, writes=True),
                 doc_agent.Tool("hwp_write", "절 필드에 본문 쓰기 — 행정 문서(계획서·결과보고서 절)는 개조식 번호 문단으로: 1) → 가) → (1) 단계, 한 줄에 한 항목, 문장 끝은 「~함」「~임」. "
                                "담당자가 줄글·「내가 쓴 것처럼 자연스럽게」·소감문·참가 보고서처럼 요청했거나 양식 칸이 자유 서술(「자유롭게 작성」)이면 "
-                               "번호 없이 서술형 문단(「~했다」「~했습니다」, 한 문단에 한 이야기)으로 쓴다 — 요청한 글꼴을 따른다. 수치·일정·내역은 마크다운 표(| 머리 | … |, 머리글 구분 줄 포함)로, 표 바로 윗줄에 「<표> 표 제목」 을 두면 번호 붙은 표 제목이 된다. "
+                               "번호 없이 서술형 문단(「~했다」「~했습니다」, 한 문단에 한 이야기)으로 쓴다 — 요청한 글꼴을 따른다. "
+                               "수치·일정·내역은 마크다운 표(| 머리 | … |, 머리글 구분 줄 포함)로, 표 바로 윗줄에 「<표> 표 제목」 을 두면 번호 붙은 표 제목이 된다. "
                                "꼭 알릴 참고·유의 사항은 「> 」 로 시작하는 줄로 쓰면 바탕 있는 상자로 들어간다(절마다 한두 개까지). "
                                "추진체계·절차·흐름은 도식 블록으로: ```도식 줄바꿈 후 줄마다 「상자 → 상자」(줄 사이는 아래 화살표로 이어짐, 상자 하나뿐인 줄은 상위 기관) ```. "
                                "예) 표: 「| 구분 | 내용 | 일정 |\\n|---|---|---|\\n| 1단계 | 교육과정 개발 | 3~6월 |」, "

@@ -135,3 +135,12 @@ def test_repeated_placeholder_ask_detected():
     assert _repeated_asks(msg, prev, "문단 첫 줄은 들여쓰기 해 줘") and not _repeated_asks(msg, prev, "학번 칸 어떻게 됐어?")
     assert _repeated_asks(msg, [], "들여쓰기") == []
     assert _repeated_asks("성명 칸은 「확인 필요」 — 알려 주세요.", prev, "사진 넣어 줘") == []
+
+
+def test_repeated_ask_without_kan_word_detected():
+    """72차 G 2·3단계: 「참고로 표2의 학번·성명은 … 「확인 필요」 로 남아 있으니 알려 주시면」 — 칸이라는 말이 없어 되묻기를 못 잡았다."""
+    from zzaimy.app.main import _repeated_asks
+    prev = ["학번·성명은 기록 자료에 없어 「확인 필요」 로 두었으니 알려 주시면 채우겠습니다."]
+    msg = "사진 두 장을 넣었습니다. 참고로 표2의 학번·성명은 기록 자료에 없어 「확인 필요」 로 남아 있으니 알려 주시면 채우겠습니다."
+    assert _repeated_asks(msg, prev, "사진 넣어 줘")
+    assert not _repeated_asks(msg, prev, "학번·성명 알려 줄게")

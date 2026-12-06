@@ -170,3 +170,19 @@ def test_meta_talk_catches_defending_against_review_candidate():
     from zzaimy.app.doc_agent import meta_talk
     assert meta_talk("참고로 표3은 흐름도 형태라 같은 이름이 여러 행에 걸쳐 있는 것이 정상입니다.")
     assert not meta_talk("「4. 예산 집행 내역」 절을 표로 정리했습니다. 합계 4,200,000원이 맞습니다.")
+
+
+def test_asked_length_and_new_text_chars():
+    """72차 G 1단계: 「한 페이지 이상」 요청에 본문 565자로 마침 — 요청 분량을 읽고 새로 쓴 글자 수와 견줘 한 번 되짚는다."""
+    from zzaimy.app.main import _asked_length
+    from zzaimy.app import webhwp_edit_ops as eo
+    from tests.test_webhwp_edit_ops import _doc
+    assert _asked_length("한 페이지 넘게 써 줘") == 1000 and _asked_length("800자 정도로") == 800
+    assert _asked_length("2쪽 분량으로") == 2000 and _asked_length("보고서 써 줘") == 0
+    d = _doc()
+    st = eo.unit_texts(d)
+    assert eo.new_text_chars(d, st) == 0
+    d2, _ = eo.table_insert(d, {"at": {"field": "1. 변경 사유"}, "values": [["가나다"], ["라마 바사"]]})
+    assert eo.new_text_chars(d2, st) == 7
+    src = (__import__("pathlib").Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    assert "length_checked.append(True)" in src and "want_ * 0.6" in src

@@ -4779,6 +4779,15 @@ def new_text_count(data: bytes, start: list[str] | None) -> int:
         return 0
 
 
+def new_text_chars(data: bytes, start: list[str] | None) -> int:
+    """만들 때 글(start)에 없던 글 덩이의 글자 수(빈칸 뺌) — 요청 분량을 채웠는지 견준다. start 가 없으면 문서 전체 글자 수."""
+    st = set(start or [])
+    try:
+        return sum(len(re.sub(r"\s+", "", u["text"])) for u in _units(_Doc(data)) if _ukey(u["text"]) and _ukey(u["text"]) not in st)
+    except EditError:
+        return -1
+
+
 _NUM_CELL = re.compile(r"[\d,]*\d[\d,]*(?:\.\d+)?\s*(?:명|건|개|곳|회|과목|개사|%|원|천원|만원)?")
 
 
