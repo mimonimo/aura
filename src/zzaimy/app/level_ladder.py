@@ -6,6 +6,8 @@
 - AURA 가 만든 양식(「양식 틀」 스타일이 있는 문서)에만 — 학교 원본 서식은 서식 작성자의 뜻이라 손대지 않는다.
 - 바탕 크기 B 는 긴 본문 문단에서 가장 흔한 크기. 1단계 항목(첫 부호) B+1pt 굵게, 2단계 B, 3단계 아래 B-1pt(10pt 아래로는 내리지 않음).
   부호 없는 문단(표 아래 설명 등)은 본문 — 바탕 크기 B, 굵게 하지 않음(3단계 아래에서는 그 크기). 절 제목(「1. 사업 개요」)은 1단계보다 1pt 이상 크게.
+- 깊이는 부호 단계에 고정한다(문서 전체에서 부호마다 가장 흔한 깊이 — 같은 부호는 어느 절에서나 같은 모양).
+  40자 넘는 1단계 줄은 제목 모양이 아니라 본문 크기. 절 필드 이름과 같은 글(「가. 주요 기능 구현」)도 절 제목으로 본다(12-06).
 - 글꼴·색·기울임은 그대로 두고 크기·굵기만 바꾼 글자 모양을 header 에 한 번씩 등록한다. 표·그림 문단, 양식 틀 글은 건드리지 않는다.
 """
 from __future__ import annotations
@@ -87,6 +89,19 @@ def _paras(xml: str):
             yield a, b, t, p
 
 
+def _body_spans(xml: str) -> list[tuple[int, int]]:
+    """절 본문 범위 — 절 필드·이어 쓰기 필드의 여는 자리부터 닫는 자리까지."""
+    out = []
+    for m in ww._BEGIN.finditer(xml):
+        name = ww._unq(m.group(2))
+        if not (name.startswith("절:") or ww.is_cont(name)):
+            continue
+        e = xml.find(f'beginIDRef="{m.group(1)}"', m.end())
+        if e > 0:
+            out.append((m.start(), e))
+    return out
+
+
 def apply(data: bytes) -> bytes:
     """단계별 글자 크기를 맞춘 바이트. 바꿀 것이 없거나 AURA 양식이 아니면 같은 바이트."""
     zin, secs = ww._open(data)
@@ -95,36 +110,63 @@ def apply(data: bytes) -> bytes:
     if sid is None:
         return data
     ch = _Chars(header)
-    plan = []                  # (구역, 시작, 끝, 문단, 단계) — 단계 -1 은 절 제목, 0 은 항목 앞 본문
-    sizes = Counter()
+    # 절 제목 — 「1. 사업 개요」 꼴이거나, 바로 뒤 절 필드의 이름과 같은 글(「가. 주요 기능 구현」 처럼 번호 꼴이 항목과 같은 제목도).
+    # 제목을 항목으로 세면 그 절의 「1)」 이 한 단계 내려가 같은 「1)」 이 절마다 14pt·13pt 로 갈렸다(12-06 E 검토)
+    names = {re.sub(r"\s+", "", ww._unq(m.group(2))[2:]) for m in ww._BEGIN.finditer("".join(secs.values()))
+             if ww._unq(m.group(2)).startswith("절:")}
+    names.discard("")
+    rows = []                  # (구역, 시작, 끝, 문단, 글, 부호 단계 | None, 제목인가)
     for n in ww._sec_order(secs):
-        xml = secs[n]
-        stack: list[int] = []
-        depth = 0
-        for a, b, t, p in _paras(xml):
+        bodies = _body_spans(secs[n])
+        for a, b, t, p in _paras(secs[n]):
             if re.search(rf'<hp:p\b[^>]*\bstyleIDRef="{sid}"', p[:400]):
                 continue                                         # 양식 틀 글(안내·견본)
-            if re.search(r'<hp:fieldBegin\b[^>]*\bname="절:', p) is None and _TITLE.match(t) and len(t) <= 30 and ww.marker_level(t) == 0:
-                plan.append((n, a, b, p, -1))
-                stack, depth = [], 0
-                continue
+            no_field = re.search(r'<hp:fieldBegin\b[^>]*\bname="절:', p) is None
+            # 절 본문(절·이어 쓰기 필드) 밖의 짧은 번호 줄도 양식 제목이다 — 하위 절을 품은 제목(「나. 세부 추진 내용」)은 제 필드가 없다
+            outside = not any(a < e_ and b > s_ for s_, e_ in bodies)
+            title = no_field and ((_TITLE.match(t) and len(t) <= 30 and ww.marker_level(t) == 0)
+                                  or (len(t) <= 40 and re.sub(r"\s+", "", t) in names)
+                                  or (outside and len(t) <= 40 and (ww.marker_level(t) is not None or _TITLE.match(t))))
             lv = ww.marker_level(t)
-            marked = False
-            if lv is not None and lv > 0 and ww._small_number(t):
-                depth = ww._push_depth(stack, lv); marked = True
-            elif lv == 0 and ww._small_number(t) and len(t) > 30:
-                depth = ww._push_depth(stack, lv); marked = True
-            # 부호 없는 문단(표 아래 설명 등)은 본문 — 굵게 하지 않고 바탕 크기(3단계 아래면 그 크기). 앞 항목 「1) …」 의
-            # 굵은 큰 글씨를 물려받아 설명 문단이 통째로 굵게 보였다(11-18 포스터 예시 4절)
-            d_ = depth if marked or depth >= 3 else 0
-            plan.append((n, a, b, p, d_))
-            if len(t) >= LONG:
-                c = _CPREF.search(p)
-                if c:
-                    # 바탕 크기는 단계 차이를 빼고 센다 — 긴 문단이 모두 1단계 항목(「1) …」, B+1pt)인 문서에서 그 크기를 B 로 잡아
-                    # 저장할 때마다 1pt 씩 커졌다(11-28 구구단 문서: 11pt → 20pt). 이렇게 세면 몇 번을 돌려도 같은 크기(고정점)
-                    h_ = ch.height(c.group(2))
-                    sizes[h_ - (STEP if d_ == 1 else -STEP if d_ >= 3 and h_ > FLOOR else 0)] += 1
+            if lv is not None and not ww._small_number(t):
+                lv = None
+            if lv == 0 and len(t) <= 30:
+                lv = None                                        # 짧은 「1.」 줄은 항목이 아니다(제목이 아니면 본문)
+            rows.append((n, a, b, p, t, lv, bool(title)))
+    # 깊이는 부호 단계에 고정 — 문서 전체(절 제목에서 끊은 덩이)에서 부호마다 가장 흔한 깊이(webhwp_write.fixed_depths).
+    # 처음 나온 차례로 깊이를 정하니 같은 「가)」 가 절마다 2단계·3단계로 갈렸다(12-06 검토). 「1.」 긴 줄은 늘 1단계
+    runs: list[list[int]] = [[]]
+    for (_n, _a, _b, _p, _t, lv, title) in rows:
+        if title:
+            runs.append([])
+        elif lv:
+            runs[-1].append(lv)
+    dmap = ww.fixed_depths([r for r in runs if r])
+    plan = []                  # (구역, 시작, 끝, 문단, 단계) — 단계 -1 은 절 제목, 0 은 항목 앞 본문
+    sizes = Counter()
+    depth = 0
+    for n, a, b, p, t, lv, title in rows:
+        if title:
+            plan.append((n, a, b, p, -1))
+            depth = 0
+            continue
+        marked = lv is not None
+        if marked:
+            depth = 1 if lv == 0 else dmap.get(lv, 1)
+        # 부호 없는 문단(표 아래 설명 등)은 본문 — 굵게 하지 않고 바탕 크기(3단계 아래면 그 크기). 앞 항목 「1) …」 의
+        # 굵은 큰 글씨를 물려받아 설명 문단이 통째로 굵게 보였다(11-18 포스터 예시 4절)
+        d_ = depth if marked or depth >= 3 else 0
+        if d_ == 1 and len(t) > LONG:
+            d_ = 2             # 1단계 부호라도 긴 문장 줄은 제목 모양(한 단계 크게·굵게)이 아니라 본문 크기(12-06: 40자 넘는 「1) …」 가 14pt 굵게)
+        plan.append((n, a, b, p, d_))
+        if len(t) >= LONG:
+            c = _CPREF.search(p)
+            if c:
+                # 바탕 크기는 단계 차이를 빼고 센다 — 긴 문단이 모두 1단계 항목인 문서에서 그 크기를 B 로 잡아 저장할 때마다 1pt 씩
+                # 커졌다(11-28 구구단 문서: 11pt → 20pt). 긴 1단계 줄은 이제 본문 크기지만 예전 판(B+1pt 굵게)이 남은 문서도 같은 값으로 센다
+                h_ = ch.height(c.group(2))
+                up = STEP if (d_ == 1 or (marked and depth == 1 and ch.bold(c.group(2)))) else 0
+                sizes[h_ - up + (STEP if d_ >= 3 and h_ > FLOOR else 0)] += 1
     if not sizes:
         return data
     base = sizes.most_common(1)[0][0]

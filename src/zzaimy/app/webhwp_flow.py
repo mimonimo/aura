@@ -375,6 +375,7 @@ def unflow_xml(xml: str, header: str) -> tuple[str, int]:
     return xml, n
 
 
+KEEP_EMPTY_MAX = 2          # 제목과 표 사이 빈 문단이 이보다 많으면 「다음 문단과 함께」 사슬을 잇지 않는다
 _HEADING = re.compile(r"^\s*(?:[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\.|\d{1,2}(?:\.\d{1,2})*\.?|[가-하]\.|\(\d{1,2}\)|[□■])\s*\S")
 
 
@@ -407,8 +408,8 @@ def keep_headings(xml: str, header: str) -> tuple[str, str, int]:
             if _plain(q):
                 break
             between.append(j)                               # 제목과 표 사이의 빈 문단(빈 절 필드 자리) — 이것도 다음과 함께여야 사슬이 이어진다
-        if tbl_at is None:
-            continue
+        if tbl_at is None or len(between) > KEEP_EMPTY_MAX:
+            continue                                        # 빈 문단이 여럿이면 묶지 않는다 — 제목·빈 줄 덩이가 통째로 넘어가 쪽 끝이 비었다(12-06)
         for j in [*reversed(between), i]:                   # 뒤에서부터 바꿔 앞 자리가 밀리지 않게
             q = tops[j].group(0)
             m = re.match(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', q)
@@ -421,3 +422,112 @@ def keep_headings(xml: str, header: str) -> tuple[str, str, int]:
             out = out[:tops[j].start()] + newq + out[tops[j].end():]
             n += 1
     return out, hdr.xml, n
+
+
+# ── 긴 글 칸은 위에서부터 ──
+# 양식 본문 칸은 높이를 고정하고 세로 가운데(vertAlign="CENTER")인 것이 많다. 칸 안에 표가 든 칸은 행으로 나누지 않으니(위 _flow_table)
+# 글이 칸 높이보다 짧으면 가운데로 몰려 칸 위쪽 4~5줄이 비었다(12-06 G 양식 검토). 여러 문단·표가 든 긴 글 칸만 위 맞춤으로 바꾼다 —
+# 이름·값 같은 짧은 칸, 그림 한 장과 설명 한 줄 칸은 양식 맞춤 그대로.
+LONG_CELL_CHARS = 150      # 문단 셋 이상이면서 이만큼 넘는 글
+LONG_CELL_ANY = 500        # 문단 수와 상관없이 이만큼 넘는 글
+_LEAF_P = re.compile(r"<hp:p\b[^>]*>.*?</hp:p>", re.S)
+
+
+def _cell_spans(xml: str) -> list[tuple[int, int]]:
+    """모든 칸 범위(안쪽 표의 칸 포함) — 여는 태그와 짝이 맞는 닫는 태그까지."""
+    out, stack = [], []
+    for m in re.finditer(r"<hp:tc\b|</hp:tc>", xml):
+        if m.group(0) == "</hp:tc>":
+            if stack:
+                out.append((stack.pop(), m.end()))
+        else:
+            stack.append(m.start())
+    return sorted(out)
+
+
+def _strip_tables(s: str) -> str:
+    """안쪽 표를 뺀 글 — 칸 자신의 문단만 세게."""
+    spans = wf._all_tables(s)
+    top = [(a, b) for a, b in spans if not any(x < a and b <= y for x, y in spans if (x, y) != (a, b))]
+    for a, b in sorted(top, reverse=True):
+        s = s[:a] + "<hp:t>☐</hp:t>" + s[b:]          # 표 자리 표시(글자 하나) — 표가 든 문단도 빈 문단으로 세지 않게
+    return s
+
+
+def long_cell(tc: str) -> bool:
+    """칸 하나(<hp:tc>…</hp:tc>)가 긴 글 칸인가 — 여러 문단의 긴 글, 또는 표·그림과 글 문단이 함께 든 칸."""
+    own = _strip_tables(tc)
+    nested = own != tc or "<hp:pic" in own
+    paras = [t for t in (_text(p).strip() for p in _LEAF_P.findall(own)) if t]
+    chars = sum(len(_key(t)) for t in paras)
+    if chars > LONG_CELL_ANY:
+        return True
+    if len(paras) >= 3 and chars >= LONG_CELL_CHARS:
+        return True
+    return nested and len(paras) >= 3 and chars >= 100
+
+
+def top_long_cells(xml: str) -> tuple[str, int]:
+    """긴 글 칸의 세로 맞춤을 위로 — (새 xml, 바꾼 칸 수). 이미 위 맞춤이면 그대로."""
+    hits = []
+    for a, b in _cell_spans(xml):
+        tc = xml[a:b]
+        m = re.search(r'<hp:subList\b[^>]*\bvertAlign="(CENTER|BOTTOM)"', tc)
+        if not m:
+            continue
+        inner = re.search(r"<hp:tbl\b", tc)
+        if inner and inner.start() < m.start():
+            continue                                        # 이 칸 자신의 subList 가 아니라 안쪽 표 칸의 것
+        if long_cell(tc):
+            hits.append((a + m.start(1), a + m.end(1)))
+    for s, e in sorted(hits, reverse=True):
+        xml = xml[:s] + "TOP" + xml[e:]
+    return xml, len(hits)
+
+
+# ── 그림 문단 위 간격 ── 사진(그림·사진 표)이 든 문단이 바로 위 표와 맞닿아 표 아래선에 붙었다(12-06 검토: 위 간격 0).
+# 바로 앞 맨 바깥 문단이 표이고 그 사이 글이 없을 때, 위 간격이 0 인 그림 문단에만 위 간격을 준다.
+PIC_BEFORE_PT = 8
+
+
+def _top_level_paras(xml: str) -> list[tuple[int, int]]:
+    out, depth, start = [], 0, None
+    for m in re.finditer(r"<hp:p\b|</hp:p>", xml):
+        if m.group(0) == "</hp:p>":
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append((start, m.end()))
+                start = None
+        else:
+            if depth == 0:
+                start = m.start()
+            depth += 1
+    return out
+
+
+def space_pictures(xml: str, header: str) -> tuple[str, str, int]:
+    """(새 xml, 새 header, 바꾼 문단 수)."""
+    from zzaimy.app import webhwp_style as ws
+    hdr = ws._Header(header)
+    tops = _top_level_paras(xml)
+    hits = []
+    for k in range(1, len(tops)):
+        a, b = tops[k]
+        p = xml[a:b]
+        if "<hp:pic" not in p or _text(_strip_tables(p) if "<hp:tbl" in p else p).replace("\u2610", "").strip():
+            continue                                        # 글이 든 문단(글 사이 그림)은 둔다
+        prev = xml[tops[k - 1][0]:tops[k - 1][1]]
+        if "<hp:tbl" not in prev or "<hp:pic" in prev:
+            continue
+        m = re.match(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', p)
+        if not m:
+            continue
+        blk = re.search(rf'<hh:paraPr\b[^>]*\bid="{m.group(1)}"[^>]*>.*?</hh:paraPr>', hdr.xml, re.S)
+        if not blk or any(v != "0" for v in re.findall(r'<hc:prev value="(-?\d+)"', blk.group(0))):
+            continue
+        new_pp = hdr.para_style(m.group(1), before=PIC_BEFORE_PT)
+        if new_pp != m.group(1):
+            hits.append((a + m.start(1), a + m.end(1), new_pp))
+    for s_, e_, v in sorted(hits, reverse=True):
+        xml = xml[:s_] + v + xml[e_:]
+    return xml, hdr.xml, len(hits)

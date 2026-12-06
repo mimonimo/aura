@@ -424,11 +424,114 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
             x4, hdr3, k3 = webhwp_flow.keep_headings(x2, hdr_new)     # 표 앞 번호 제목은 표와 같은 쪽에
             if k3:
                 x2, hdr_new, k = x4, hdr3, k + k3
+        x5, k5 = webhwp_flow.top_long_cells(x2)             # 여러 문단·표가 든 긴 글 칸은 위 맞춤(가운데면 칸 위가 비었다, 12-06)
+        if k5:
+            x2, k = x5, k + k5
+        if hdr_new is not None:
+            x7, hdr7, k7 = webhwp_flow.space_pictures(x2, hdr_new)   # 표 바로 아래 사진 문단은 위 간격(표 아래선에 붙었다, 12-06)
+            if k7:
+                x2, hdr_new, k = x7, hdr7, k + k7
+            # 채운 표 다듬기 — 수·금액 열 정렬 하나로, 합계 행 음영, 꺾인 좁은 열에 빈 열 폭 넘기기(webhwp_style.tidy_tables, 12-06)
+            from zzaimy.app import webhwp_style as _ws
+            h_ = _ws._Header(hdr_new)
+            x6, k6 = _ws.tidy_tables(x2, h_)
+            if k6:
+                x2, hdr_new, k = x6, h_.xml, k + k6
         if k:
             new[name], n = x2, n + k
+    if hdr_new is not None:
+        # 본문 표 캡션 번호·정렬 맞추기 — 문서 전체를 한 번에(번호는 문서 차례)
+        cur = {k: new.get(k, v) for k, v in secs.items()}
+        got, hdr4, k4 = tidy_captions(cur, hdr_new)
+        if k4:
+            for k_, v_ in got.items():
+                new[k_] = v_
+            hdr_new, n = hdr4, n + k4
     if hdr_new is not None and new and hdr_new != hdr:
         new["Contents/header.xml"] = hdr_new
     return (_pack(zin, new) if new else data), n
+
+
+# ── 표·그림 캡션 정리 ── 「<표 1>」·「<표>」 가 섞이고 같은 번호가 두 번 나오고 정렬도 갈렸다(12-06 서식 검토 — 양식 표 캡션과
+# 에이전트가 넣은 캡션이 따로 놀았다). 저장 때 문서 전체 캡션을 차례대로 다시 맞춘다. 괄호 꼴은 문서에서 가장 많이 쓴 것(양식 꼴),
+# 번호는 번호 붙은 캡션이 번호 없는 것보다 적지 않으면 1부터 차례로, 적으면 양식처럼 번호 없이. 「<표 3-1>」 같은 장 번호 꼴이
+# 하나라도 있으면 번호는 건드리지 않는다(장마다 매긴 번호). 정렬은 캡션 정렬 가운데 가장 많은 것으로.
+_CAP_OPEN = {"&lt;": "&gt;", "〈": "〉", "《": "》", "[": "]", "［": "］", "(": ")"}
+_CAP_RE = re.compile(r"(&lt;|〈|《|\[|［|\()(\s*)(표|그림)(\s*)(\d{1,3})?(\s*)(&gt;|〉|》|\]|］|\))")
+_CAP_CHAPTER = re.compile(r"(?:&lt;|〈|《|\[|［|\()\s*(?:표|그림)\s*\d+\s*[-.]\s*\d+")
+_LEAF_P = re.compile(r"<hp:p\b[^>]*>(?:(?!<hp:p\b).)*?</hp:p>", re.S)
+CAPTION_MAX = 80
+
+
+def _captions(secs: dict[str, str]) -> list[dict]:
+    out = []
+    for n in _sec_order(secs):
+        for m in _LEAF_P.finditer(secs[n]):
+            p = m.group(0)
+            if "<hp:tbl" in p or "<hp:pic" in p:
+                continue
+            raw = "".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", _PARAMS.sub("", p)))
+            plain = _unq(raw).strip()
+            if not plain or len(plain) > CAPTION_MAX:
+                continue
+            c = _CAP_RE.match(raw.lstrip())
+            if not c or _CAP_OPEN[c.group(1)] != c.group(7):
+                continue
+            t = re.search(r"(<hp:t\b[^>]*>)([^<]*)</hp:t>", p)
+            if not t or not _CAP_RE.match(t.group(2).lstrip()):
+                continue                                    # 캡션 머리가 글 묶음 여럿에 걸치면 건드리지 않는다
+            out.append({"sec": n, "s": m.start(), "e": m.end(), "xml": p, "kind": c.group(3), "open": c.group(1),
+                        "no": c.group(5), "chapter": bool(_CAP_CHAPTER.match(raw.lstrip())),
+                        "pp": (re.match(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', p) or [None, None])[1]})
+    return out
+
+
+def tidy_captions(secs: dict[str, str], header: str) -> tuple[dict[str, str], str, int]:
+    """문서 안 표·그림 캡션의 번호·괄호 꼴·정렬을 맞춘다 — (바뀐 구역 {이름: xml}, 새 header, 바꾼 캡션 수)."""
+    caps = _captions(secs)
+    if len(caps) < 2:
+        return {}, header, 0
+    from collections import Counter
+
+    from zzaimy.app import webhwp_style as ws
+    hdr = ws._Header(header)
+    aligns = {m.group(1): m.group(2) for m in re.finditer(
+        r'<hh:paraPr\b[^>]*\bid="(\d+)".*?<hh:align\b[^>]*\bhorizontal="(\w+)"', header, flags=re.S)}
+    edits: dict[str, list[tuple[int, int, str]]] = {}
+    for kind in ("표", "그림"):
+        group = [c for c in caps if c["kind"] == kind]
+        if len(group) < 2:
+            continue
+        renumber = not any(c["chapter"] for c in group)
+        numbered = sum(1 for c in group if c["no"])
+        use_no = numbered >= len(group) - numbered
+        shape = Counter(c["open"] for c in group).most_common()
+        top_open = shape[0][0] if len(shape) == 1 or shape[0][1] > shape[1][1] else next(c["open"] for c in group if c["no"] or not use_no)
+        al = Counter(aligns.get(c["pp"] or "", "") for c in group).most_common()
+        want_al = al[0][0] if len(al) == 1 or al[0][1] > al[1][1] else aligns.get(group[0]["pp"] or "", "")
+        for i, c in enumerate(group, 1):
+            p = c["xml"]
+            if renumber:
+                head = f"{top_open}{kind} {i}{_CAP_OPEN[top_open]}" if use_no else f"{top_open}{kind}{_CAP_OPEN[top_open]}"
+                t = re.search(r"(<hp:t\b[^>]*>)(\s*)([^<]*)</hp:t>", p)
+                m_ = _CAP_RE.match(t.group(3))
+                body = t.group(3)[m_.end():]
+                body = body if body[:1].isspace() or not body else " " + body
+                p = p[:t.start(3)] + head + body + p[t.end(3):]
+            if want_al and c["pp"] and aligns.get(c["pp"]) != want_al:
+                np_ = hdr.para_style(c["pp"], align=want_al)
+                p = re.sub(r'(<hp:p\b[^>]*\bparaPrIDRef=")\d+', rf"\g<1>{np_}", p, count=1)
+            if p != c["xml"]:
+                edits.setdefault(c["sec"], []).append((c["s"], c["e"], p))
+    out: dict[str, str] = {}
+    n = 0
+    for sec, es in edits.items():
+        x = secs[sec]
+        for s_, e_, p in sorted(es, reverse=True):
+            x = x[:s_] + p + x[e_:]
+            n += 1
+        out[sec] = x
+    return out, hdr.xml, n
 
 
 _FRAG_TOK = re.compile(r"<[^>]+>|[^<]+")
@@ -793,8 +896,8 @@ class _LevelStyles:
         return new_id
 
     def for_lines(self, lines: list[str], base_level: int, rel_min: int | None = None) -> list[tuple[str, str]]:
-        """줄마다 (문단 모양 id, 글). 깊이는 부호가 처음 나온 차례로 정한다(marker_depths) — 「1)」 아래 「가.」 처럼 편람 차례와
-        다르게 써도 아래 항목은 늘 위 항목보다 들여 쓴다. 깊이는 글 덩이(표·도식으로 끊긴)를 건너 이어 센다(같은 부호는 같은 깊이)."""
+        """줄마다 (문단 모양 id, 글). 깊이는 부호 단계에 고정한다 — depth_map(절 전체 줄로 fixed_depths)이 있으면 그것, 없으면 처음 나온 차례.
+        「1)」 아래 「가.」 처럼 편람 차례와 다르게 써도 아래 항목은 늘 위 항목보다 들여 쓰고, 같은 부호는 글 덩이(표·도식으로 끊긴)를 건너 같은 깊이."""
         out, cont_left = [], 0
         stack = getattr(self, "_stack", None)
         if stack is None:
@@ -804,7 +907,8 @@ class _LevelStyles:
             if lv is None:
                 out.append((self.pp(cont_left, 0) if cont_left else self.base, ln.strip()))
                 continue
-            depth = _push_depth(stack, lv)
+            dm = getattr(self, "depth_map", None)
+            depth = dm[lv] if dm and lv in dm else _push_depth(stack, lv)   # 절 전체에서 정한 부호 단계 깊이(fixed_depths)
             mk = re.match(r"^\s*(\S+)", ln).group(1)
             hang = int(self.ch * (len(mk) * 0.55 + 0.5))                 # 부호 폭(대략 반각 글자) + 빈칸
             left = depth * self.ch
@@ -823,14 +927,27 @@ def _push_depth(stack: list[int], lv: int) -> int:
     return len(stack)
 
 
+def fixed_depths(runs: list[list[int]]) -> dict[int, int]:
+    """부호 단계 → 깊이(1부터)를 글 전체에서 하나로. runs 는 부호 단계 줄의 차례(절 제목에서 끊은 덩이마다).
+    덩이마다 처음 나온 차례로 잰 깊이(_push_depth) 가운데 가장 흔한 값(같으면 얕은 쪽)이 그 부호의 깊이다. 처음 나온 차례만 따르니 같은 「가)」 가 어느 덩이에서는 1단계, 다른 덩이에서는 2단계가 돼 글자·들여쓰기가
+    갈렸다(12-06 검토). 「1)」 아래 「가.」 처럼 편람과 다르게 쓴 차례는 글쓴이 차례대로 둔다. 건너뛴 단계는 제 단계 깊이."""
+    from collections import Counter
+    seen: dict[int, Counter] = {}
+    for run in runs:
+        stack: list[int] = []
+        for lv in run:
+            seen.setdefault(lv, Counter())[_push_depth(stack, lv)] += 1
+    return {lv: min(c, key=lambda d: (-c[d], d)) for lv, c in seen.items()}
+
+
 def marker_depths(lines: list[str]) -> list[int]:
-    """줄마다 항목 깊이(부호 없는 줄은 바로 앞 항목의 깊이, 맨 앞이면 0)."""
-    stack: list[int] = []
+    """줄마다 항목 깊이(부호 없는 줄은 바로 앞 항목의 깊이, 맨 앞이면 0) — 깊이는 부호 단계에 고정(fixed_depths)."""
+    dm = fixed_depths([[lv for lv in (marker_level(x) for x in lines) if lv is not None]])
     out, cur = [], 0
     for ln in lines:
         lv = marker_level(ln)
         if lv is not None:
-            cur = _push_depth(stack, lv)
+            cur = dm.get(lv, cur + 1)
         out.append(cur)
     return out
 
@@ -1140,6 +1257,7 @@ def write_section(data: bytes, name: str, items: list[tuple[str, object]], writt
             header, bf = hf._inject_border_fill(header)
             margin = margin or '<hp:cellMargin left="510" right="510" top="141" bottom="141"/>'
         levels = _LevelStyles(header, pp, hangs.char_height(cp))      # 테두리 모양을 넣은 뒤의 header 에서(끝에 levels.header 로 바꿔 담는다)
+        levels.depth_map = fixed_depths([[lv for lv in (marker_level(x) for k_, v_ in segs if k_ == "text" for x in v_) if lv is not None]])
         width = _cell_width(xml, hit.start()) or hf._text_width_hu(xml)
         form_marks = bool(para_styles.pick("1) 예") or para_styles.pick("가) 예"))
         # 양식이 본문 모양을 정했는가 — 부호 문단 견본 가운데 검정 글씨(본문 견본)가 있을 때만. 파랑·빨강 작성방법 안내만 있으면

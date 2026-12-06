@@ -511,7 +511,9 @@ def style_table(tbl: str, hdr: _Header, opts: dict | None = None) -> str:
                 x = re.sub(r'(<hp:cellSz width="\d+" height=")(\d+)"', lambda m: f'{m.group(1)}{max(int(m.group(2)), min_h)}"', x, count=1)
             # 기안기는 「제목 칸」(header="1")의 글자 굵기를 무시한다 — 머리줄 굵게가 보이도록 끈다
             x = re.sub(r'(<hp:tc\b[^>]*\bheader=")1', r"\g<1>0", x, count=1)
-            x = re.sub(r'(<hp:subList\b[^>]*\bvertAlign=")\w+', r"\g<1>CENTER", x, count=1)
+            from zzaimy.app import webhwp_flow as _fl
+            if not _fl.long_cell(x):                        # 긴 글 칸(여러 문단·표)은 세로 맞춤을 두고(위 맞춤) — 가운데로 몰려 칸 위가 비었다(12-06 G)
+                x = re.sub(r'(<hp:subList\b[^>]*\bvertAlign=")\w+', r"\g<1>CENTER", x, count=1)
         if not o.get("keep_borders"):                        # 양식 표 모양을 따른 표는 선·음영을 그대로 두고 글·정렬·여백만
             x = re.sub(r'(<hp:tc\b[^>]*\bborderFillIDRef=")\d+', rf"\g<1>{bf}", x, count=1)
         bold = bool(o["head_bold"]) if role == "head" else (True if total and o.get("total_bold") else
@@ -768,3 +770,183 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
             return diagram_table(lines, hdr, pp, cp, width, tid).replace('<hp:p id="0"', f'<hp:p id="{pid}"', 1)
         return re.sub(r"<hp:p\b[^>]*>(?:(?!<hp:p\b).)*?⟦도식\d+⟧(?:(?!<hp:p\b).)*?</hp:p>", sub, xml, flags=re.S)
     return _rewrite(data, fn)
+
+
+# ── 채운 표 다듬기(저장 때) ── 양식 표를 채운 뒤에도 보이는 어긋남만 고친다(12-06 서식 검토). 선·음영·글꼴 같은 양식 모양은 두고:
+# 1) 수·금액 열은 정렬을 하나로 — 양식 표(모양 보존)는 값 갈래별 정렬을 건너뛰어 같은 열이 왼쪽·양쪽·가운데로 섞였다.
+# 2) 합계 행 구분 — 머리줄에 음영이 있는 표의 마지막 「합계」 행에 음영이 없으면 합계 음영·굵게.
+# 3) 열 폭 — 좁은 열에 긴 글이 세 줄 넘게 꺾이는데 옆 열은 텅 빈 때만, 빈 열의 남는 폭을 넘겨 준다(표 전체 폭은 그대로).
+_NUM_VALUE = re.compile(r"[-+△▲▽]?\s*[\d,]+(?:\.\d+)?\s*(?:%|명|원|천원|백만원|억원|만원|회|건|시간|점|개|일|팀|과목|곳)?")
+_PLACEHOLDER = re.compile(r"[-–—·]|확인\s*필요|\[확인\s*필요\]|해당\s*없음")
+WRAP_LINES = 3            # 이 줄 수부터 「꺾인 열」
+SPARE_SHARE = 0.3         # 열 폭의 이만큼 넘게 비어야 폭을 넘겨 준다
+_PAD = 1020               # 칸 좌우 안 여백 어림(HWPUNIT)
+
+
+def _fill_of(hdr: _Header, bid: str) -> str:
+    m = re.search(rf'<hh:borderFill\b[^>]*\bid="{bid}"[^>]*>.*?</hh:borderFill>', hdr.xml, re.S)
+    f = re.search(r'faceColor="([^"]+)"', m.group(0)) if m else None
+    return f.group(1) if f and f.group(1).lower() not in ("none", "#ffffff") else ""
+
+
+def _with_fill(hdr: _Header, bid: str, color: str) -> str:
+    """테두리 모양 bid 의 선은 두고 음영만 color 로 바꾼 모양 id(같은 것이 있으면 그것)."""
+    m = re.search(rf'<hh:borderFill\b[^>]*\bid="{bid}"[^>]*>.*?</hh:borderFill>', hdr.xml, re.S)
+    if not m:
+        return bid
+    body = re.sub(r"<hc:fillBrush>.*?</hc:fillBrush>", "", m.group(0), flags=re.S)
+    body = body.replace("</hh:borderFill>", f'<hc:fillBrush><hc:winBrush faceColor="{color}" hatchColor="#999999" alpha="0"/></hc:fillBrush></hh:borderFill>')
+    body = re.sub(r'\bid="\d+"', f'id="{hdr._next_id("borderFill")}"', body, count=1)
+    return hdr._append("borderFills", body)
+
+
+def _char_hu(hdr: _Header, x: str) -> int:
+    c = re.search(r'charPrIDRef="(\d+)"', x)
+    m = re.search(rf'<hh:charPr\b[^>]*\bid="{c.group(1)}"[^>]*\bheight="(\d+)"', hdr.xml) if c else None
+    return int(m.group(1)) if m else 1000
+
+
+def _lines(text: str, avail: float, char: int) -> int:
+    """칸 글이 폭 avail(HWPUNIT)에서 몇 줄로 꺾이나 — 낱말 단위로 채워 본다(문단마다)."""
+    n = 0
+    for para in [p for p in text.split("\n")] or [""]:
+        line, cnt = 0.0, 1
+        for w in para.split():
+            u = hs.text_units(w) * char
+            if line and line + 0.55 * char + u > avail:
+                cnt, line = cnt + 1, u
+            else:
+                line = line + (0.55 * char if line else 0) + u
+            while line > avail:                              # 한 낱말이 폭보다 길면 글자 단위로 꺾인다
+                cnt, line = cnt + 1, line - avail
+        n += cnt
+    return n
+
+
+def _cell_text_lines(x: str) -> str:
+    return "\n".join(_text(p) for p in re.findall(r"<hp:p\b[^>]*>.*?</hp:p>", x, re.S))
+
+
+def _rebalance(tbl: str, cells: list[dict], hdr: _Header) -> str:
+    ncols = max(c["c"] + c["cs"] for c in cells)
+    if any(c["cs"] != 1 for c in cells) or ncols < 3:
+        return tbl
+    widths: dict[int, int] = {}
+    for c in cells:
+        w = re.search(r'<hp:cellSz width="(\d+)"', c["xml"])
+        if w:
+            widths.setdefault(c["c"], int(w.group(1)))
+    if len(widths) != ncols:
+        return tbl
+    char = max(_char_hu(hdr, c["xml"]) for c in cells)
+    texts = {k: [_cell_text_lines(c["xml"]) for c in cells if c["c"] == k] for k in range(ncols)}
+
+    def lines(k: int, w: int) -> int:
+        return max([_lines(t, w - _PAD, char) for t in texts[k]] or [1])
+
+    def need(k: int, max_lines: int) -> int:
+        lo, hi = _PAD + char, widths[k] * 4
+        while lo < hi:                                        # 이 줄 수 안에 드는 가장 좁은 폭
+            mid = (lo + hi) // 2
+            if lines(k, mid) <= max_lines:
+                hi = mid
+            else:
+                lo = mid + 1
+        return lo
+    floor = int(hs.TABLE["col_min_mm"] * 283.465)
+    cramped = [k for k in range(ncols) if lines(k, widths[k]) >= WRAP_LINES]
+    if not cramped:
+        return tbl
+    # 넘겨 줄 수 있는 폭 — 한 줄로 다 드는 열이 그 글(머리 낱말 포함)을 한 줄에 두고 남는 폭(하한은 지킨다)
+    spare = {k: widths[k] - max(need(k, 1), floor) for k in range(ncols) if k not in cramped and lines(k, widths[k]) == 1}
+    spare = {k: v for k, v in spare.items() if v >= max(2 * char, SPARE_SHARE * widths[k])}   # 눈에 띄게 빈 열만(조금 남는 열은 양식 폭 그대로)
+    if not spare:
+        return tbl
+    want = {k: max(0, need(k, 2) - widths[k]) for k in cramped}  # 두 줄 안에 들 만큼
+    total_want, total_spare = sum(want.values()), sum(spare.values())
+    if total_want <= 0:
+        return tbl
+    give = min(total_want, total_spare)
+    new = dict(widths)
+    for k, v in want.items():
+        new[k] += int(give * v / total_want)
+    for k, v in spare.items():
+        new[k] -= int(give * v / total_spare)
+    diff = sum(widths.values()) - sum(new.values())          # 반올림 나머지는 가장 넓은 열에
+    new[max(new, key=new.get)] += diff
+    if not any(lines(k, new[k]) < lines(k, widths[k]) for k in cramped):
+        return tbl
+
+    def sub(m: re.Match) -> str:
+        x = m.group(0)
+        a = re.search(r'<hp:cellAddr colAddr="(\d+)"', x)
+        if not a:
+            return x
+        return re.sub(r'(<hp:cellSz width=")\d+', rf"\g<1>{new[int(a.group(1))]}", x, count=1)
+    return _TC.sub(sub, tbl)
+
+
+def _tidy_table(tbl: str, hdr: _Header) -> str:
+    cells = _cells(tbl)
+    if not cells:
+        return tbl
+    nrows = max(c["r"] + c["rs"] for c in cells)
+    ncols = max(c["c"] + c["cs"] for c in cells)
+    if nrows < 2 or ncols < 2:
+        return tbl
+    # 머리줄 — 채운 양식 표는 칸마다 쓸 자리 필드가 들어 있어 필드 칸을 머리줄로 안 보는 짐작(cell_roles)이 빗나간다. 글만 본다
+    rl = hs.cell_roles([{**c, "field": False} for c in cells])
+    head_last = max([c["r"] + c["rs"] for c in cells if rl.get((c["r"], c["c"])) == "head"] or [0])
+    if not head_last:
+        return tbl                                           # 머리줄 없는 표(라벨·값 배치 표)는 둔다
+    heads = _head_texts(cells, rl)
+    body = [c for c in cells if c["r"] >= head_last and c["cs"] == 1]
+    plan: dict[tuple[int, int], dict] = {}
+    # 1) 수·금액 열 정렬
+    for k in range(ncols):
+        vals = [c for c in body if c["c"] == k and c["text"].strip() and not _PLACEHOLDER.fullmatch(c["text"].strip())
+                and not hs.is_total(c["text"])]
+        if len(vals) < 2 or not all(_NUM_VALUE.fullmatch(c["text"].strip()) for c in vals):
+            continue
+        money = hs.money_head(heads.get(k, "")) or any(hs.is_amount(re.sub(r"[^\d,.\-+]", "", c["text"])) for c in vals)
+        want = hs.TABLE["num_align"] if money else "CENTER"
+        for c in body:
+            if c["c"] == k and c["text"].strip():
+                plan.setdefault((c["r"], c["c"]), {})["align"] = want
+    # 2) 합계 행 음영 — 머리줄에 음영이 있고 마지막 행 첫 칸이 합계인데 그 행에 음영이 없을 때
+    head_fill = next((f for c in cells if c["r"] < head_last for f in [_fill_of(hdr, (re.search(r'borderFillIDRef="(\d+)"', c["xml"]) or [0, ""])[1])] if f), "")
+    last = [c for c in cells if c["r"] + c["rs"] == nrows]
+    first = min(last, key=lambda c: c["c"]) if last else None
+    if head_fill and first and first["c"] == 0 and hs.is_total(first["text"]) and nrows > head_last + 1:
+        if not any(_fill_of(hdr, (re.search(r'borderFillIDRef="(\d+)"', c["xml"]) or [0, ""])[1]) for c in last):
+            for c in last:
+                plan.setdefault((c["r"], c["c"]), {})["total"] = True
+    out, pos = [], 0
+    for c in cells:
+        p_ = plan.get((c["r"], c["c"]))
+        x = c["xml"]
+        if p_:
+            if p_.get("align"):
+                x = re.sub(r'(<hp:p\b[^>]*\bparaPrIDRef=")(\d+)(")', lambda m: f"{m.group(1)}{hdr.para_style(m.group(2), align=p_['align'])}{m.group(3)}", x)
+            if p_.get("total"):
+                bid = re.search(r'(<hp:tc\b[^>]*\bborderFillIDRef=")(\d+)', x)
+                if bid:
+                    x = x[:bid.start(2)] + _with_fill(hdr, bid.group(2), hs.TABLE["total_fill"]) + x[bid.end(2):]
+                x = re.sub(r'(<hp:run\b[^>]*\bcharPrIDRef=")(\d+)(")', lambda m: f"{m.group(1)}{hdr.char(m.group(2), bold=True)}{m.group(3)}", x)
+        out.append(tbl[pos:c["s"]] + x)
+        pos = c["e"]
+    out.append(tbl[pos:])
+    t = "".join(out)
+    return _rebalance(t, _cells(t), hdr)
+
+
+def tidy_tables(xml: str, hdr: _Header) -> tuple[str, int]:
+    """구역 xml 의 안쪽(중첩 없는) 표마다 _tidy_table — (새 xml, 바꾼 표 수). 다시 돌려도 그대로(멱등)."""
+    n = [0]
+
+    def sub(m: re.Match) -> str:
+        t = _tidy_table(m.group(0), hdr)
+        if t != m.group(0):
+            n[0] += 1
+        return t
+    return _TBL.sub(sub, xml), n[0]
