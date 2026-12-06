@@ -15,6 +15,9 @@ _TOTAL = re.compile(r"^\s*(?:합\s*계|총\s*계|소\s*계|계|합\s*산|누\s*�
 _UNIT = re.compile(r"[(（]\s*([가-힣%]{1,3})\s*[)）]\s*$")
 
 
+_TIME_HEAD = re.compile(r"(?:19|20)\d{2}|['’‘]\d{2}|\d\s*차\s*년도|\d{2,4}\s*년|기준값|목표값")
+
+
 def _num(v: str) -> tuple[float, str] | None:
     m = _NUM.match(v or "")
     if not m or not re.search(r"\d", m.group(1)):
@@ -181,6 +184,28 @@ def derive(texts: list[str], limit: int = 40) -> str:
                     if 2 <= len(groups) < len(body) and any(c >= 2 for c in count.values()):
                         parts.append(" · ".join(f"{name} {h} " + " ".join(f"{x}{unit}" for x in _fmt(v))
                                                 for name, v in groups.items() if count[name] >= 2))
+            # 해·차년도가 열 머리인 표(2023 | 2024 | 2025, 1차년도 …)는 행마다 처음→끝 증감 — 현황 분석의 추이를 코드가 셈한 값으로
+            # 근거에 둔다(12-06: 분석을 먼저 하게 했더니 증감률을 손셈하다 틀리거나 근거 밖 수치로 막혔다)
+            ts_cols = [j for j in num_cols if j < len(head) and _TIME_HEAD.search(head[j] or "")]
+            lab_col0 = txt_cols[0] if txt_cols else None
+            if len(ts_cols) >= 2 and lab_col0 is not None:
+                a_, z_ = ts_cols[0], ts_cols[-1]
+                trend = []
+                for r in body[:20]:
+                    if max(a_, z_, lab_col0) >= len(r):
+                        continue
+                    va, vz = _num(r[a_]), _num(r[z_])
+                    if not va or not vz:
+                        continue
+                    d_ = vz[0] - va[0]
+                    unit_ = vz[1] or va[1] or ""
+                    item = f"{r[lab_col0].strip()} {head[a_].strip()} {_fmt(va[0])[0]}{unit_} → {head[z_].strip()} {_fmt(vz[0])[0]}{unit_}: 차 {'+' if d_ > 0 else ''}{_fmt(round(d_, 2))[0]}{unit_ if unit_ != '%' else '%p'}"
+                    if va[0]:
+                        pct = d_ / abs(va[0]) * 100
+                        item += f" · 증감률 {'+' if pct > 0 else ''}{round(pct, 1)}%"
+                    trend.append(item)
+                if trend:
+                    parts.append("추이 " + " · ".join(trend))
             if parts:
                 lines.append("[셈] " + " · ".join(parts))
                 lines.append("[셈] " + _count_line(len(body), " ".join(head[j] for j in txt_cols if j < len(head))))

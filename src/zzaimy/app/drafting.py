@@ -253,6 +253,58 @@ class Materials:
         self._sink(out, "프로젝트 문서")
         return out
 
+    def section_docs(self, section: str, max_chars: int = 12000) -> list[dict]:
+        """쓰려는 절과 제목이 맞는 프로젝트 자료의 글 전체 — 사람이 그 절 자료 파일을 열어 두고 쓰듯 조각 검색·압축 없이 통째로.
+        12-06 특성화 원인 분석: 12-01 판은 절마다 검색 조각(500~1500자)만 보고 써 자료 표의 수치 수십 개가 압축에서 빠졌다(정답 수치 재현 40%→18%).
+        제목 맞추기는 _title_hits 와 같은 규칙(절 번호가 둘 다 있으면 겹쳐야 하고, 제목 낱말 절반 넘게)이라 맞는 자료가 없으면 빈 목록."""
+        from zzaimy.app import grant_search
+        if not self.project or (self.scope or {}).get("role") == "student":
+            return []
+        from zzaimy.app import storage as _st0
+        # 「자료_」「메모_」 같은 갈래 머리는 떼고 견준다 — 절 이름에는 그 낱말이 없어 두 낱말 제목이 늘 못 맞았다
+        skey = _st0.match_key(section)
+        snums = set(re.findall(r"\d+(?:\.\d+)+", section))
+        swords = {_st0.match_key(w) for w in (self.extract_nouns(section) or ()) if len(w) >= 2}
+        groups: dict[str, list] = {}
+        for doc in self.past_docs(forms=True):
+            title = _st0.title_of(doc.get("filename") or "")
+            core = re.sub(r"^[^_\s]{1,6}_", "", title)
+            tnums = set(re.findall(r"\d+(?:\.\d+)+", core))
+            if snums and tnums and not (snums & tnums):
+                continue
+            twords = {_st0.match_key(w) for w in (self.extract_nouns(core) or ()) if len(w) >= 2}
+            if not twords:
+                continue
+            hit = sum(1 for w in twords if w in skey)                       # 제목 낱말 가운데 절 이름에 든 것
+            back = sum(1 for w in swords if w in _st0.match_key(core))      # 절 이름 낱말 가운데 제목에 든 것
+            ok_fwd = hit >= 2 and hit * 2 > len(twords)
+            ok_back = len(swords) >= 1 and back >= max(1, len(swords) - 1) and back * 3 >= len(swords) * 2 and (back >= 2 or bool(snums & tnums))
+            if not (ok_fwd or ok_back):
+                continue
+            sc = hit / len(twords) + back / max(1, len(swords)) + (0.5 if snums & tnums else 0)
+            groups.setdefault(_st0.match_key(core), []).append((sc, int(doc["id"])))
+        if not groups:
+            return []
+        # 갈래 머리만 다른 같은 제목(자료_·메모_)은 한 묶음 — 가장 잘 맞는 묶음의 문서를 다
+        best = max(groups.values(), key=lambda g: (max(x[0] for x in g), -min(x[1] for x in g)))
+        picks = [{"doc_id": d} for _sc, d in sorted(best, key=lambda x: x[1])][:3]
+        out = []
+        for p in picks[:3]:
+            d = int(p["doc_id"])
+            texts = []
+            for c in self._chunks_of(d):
+                if c.get("kind") not in grant_search.TEXT_KINDS:
+                    continue
+                t = grant_search._text(c)
+                if len(re.sub(r"\s+", "", t)) >= 4:
+                    texts.append(self.with_figures(t))
+            body = "\n".join(texts).strip()
+            if body:
+                fname = (self.db.get_document(d) or {}).get("filename") or ""
+                from zzaimy.app import storage as _st
+                out.append({"doc_id": d, "title": _st.title_of(fname), "text": body[:max_chars], "cut": len(body) > max_chars})
+        return out
+
     def _title_hits(self, query: str, ids: set[int], k: int) -> list[dict]:
         """제목이 검색어와 가장 잘 맞는 프로젝트 문서의 앞 조각들 — 제목 낱말 절반 넘게·두 개 이상이 검색어에 있고,
         검색어와 제목 둘 다 절 번호(2.3 같은)가 있으면 번호가 겹치는 문서만. 가장 잘 맞는 문서 하나 — 동점인 문서들이 같은 낱말로 맞고
@@ -283,6 +335,8 @@ class Materials:
         top = [b for b in best if b[:2] == best[0][:2]]
         if len(top) > 1 and (len({b[3] for b in top}) > 1 or any(b[4] > 1 for b in top) or len(top) > 3):
             return []
+        if k <= 0:                                           # 고른 문서 번호만(section_docs)
+            return [{"doc_id": b[2]} for b in top]
         out, per = [], max(1, k // len(top))                 # 몫 k 를 나눈다 — 본문 검색 자리도 남게
         for b in top:
             d = b[2]

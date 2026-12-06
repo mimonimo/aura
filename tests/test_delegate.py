@@ -192,16 +192,19 @@ def test_outline_then_write_with_numbered_evidence_and_self_check(tmp_path, monk
         asked.append(q)
         return [{"title": "기본계획", "text": f"{q} 관련 — 지원 대상은 1학년 학생임. 사업 기간은 2027. 3. ~ 2028. 2.임.", "doc_id": None, "chunk_id": None}]
     client = FakeClient(['{"검색어": ["지원 대상", "추진 일정", "평가 지표"]}',
+                         "[요구]\n- 대상·일정\n[분석]\n- 대상 1학년《기본계획》\n[짜임]\n- 1) 대상\n[표·도식]\n- 없음\n[모자람]\n- 없음",
                          "[개요]\n요지: 대상과 일정\n근거: [근거 1]\n표: 필요 없음\n[본문]\n1) 역량 강화함\n[확인 필요]\n- 없음",
                          "[판정] 고침\n[고칠 점]\n- 1 대상이 없음\n[본문]\n1) 1학년 학생 대상 AI 기초 교육 운영함(출처: 기본계획)\n2) 2027. 3. ~ 2028. 2. 운영함\n[확인 필요]\n- 없음"])
     hw.client, hw.evidence, hw.delegating = client, (lambda: ["써 줘"]), True
     dlg = delegate.Delegator(client, db, hw.sid, hw, "써 줘", search=search, quality=True)
     out = dlg.run({"section": secs[0], "gist": "대상과 일정"})
     assert len(asked) == 4 and "지원 대상" in asked and "평가 지표" in asked          # 절 제목+요지 + 27B 검색어 셋
-    write_prompt = client.sent[1]
+    assert "[요구]" in client.sent[1][0]["content"]                                   # 쓰기 전 분석·작성 계획
+    write_prompt = client.sent[2]
     assert "[근거 1]" in write_prompt[1]["content"] and "[근거 4]" in write_prompt[1]["content"]
     assert "[개요]" in write_prompt[0]["content"] and "출처" in write_prompt[0]["content"]
-    assert "기준표" in client.sent[2][0]["content"]
+    assert "먼저 세운 분석·작성 계획" in write_prompt[1]["content"]
+    assert "기준표" in client.sent[3][0]["content"]
     vals = {x["name"]: x["text"] for x in hw._fields()}
     assert vals[secs[0]].startswith("1) 1학년 학생 대상")                             # 자기 점검이 고친 본문
     rec = delegate.load_log(db, hw.sid)[-1]
@@ -211,7 +214,8 @@ def test_outline_then_write_with_numbered_evidence_and_self_check(tmp_path, monk
 
 def test_self_check_rewrite_with_invented_number_keeps_first_body(tmp_path, monkeypatch):
     app, db, hw, secs = _work(tmp_path, monkeypatch, sid=97)
-    client = FakeClient(["[개요]\n요지\n[본문]\n1) 교육 운영함\n[확인 필요]\n- 없음",
+    client = FakeClient(["[요구]\n- 대상·일정\n[분석]\n- 대상 1학년《기본계획》\n[짜임]\n- 1) 대상\n[표·도식]\n- 없음\n[모자람]\n- 없음",
+                         "[개요]\n요지\n[본문]\n1) 교육 운영함\n[확인 필요]\n- 없음",
                          "[판정] 고침\n[고칠 점]\n- 1 수치 없음\n[본문]\n1) 학생 4,500명 교육 운영함\n[확인 필요]\n- 없음"])
     hw.client, hw.evidence, hw.delegating = client, (lambda: ["써 줘"]), True
     dlg = delegate.Delegator(client, db, hw.sid, hw, "써 줘", quality=True)      # 찾기 없음 — 검색어 호출도 없다
@@ -498,6 +502,7 @@ def test_delegate_reports_sources_and_short_note_without_tail(tmp_path, monkeypa
     def search(q):
         return [{"title": "기본계획", "text": "지원 대상은 1학년 학생임.", "doc_id": None, "chunk_id": None}]
     client = FakeClient(['{"검색어": []}',
+                         "[요구]\n- 대상·일정\n[분석]\n- 대상 1학년《기본계획》\n[짜임]\n- 1) 대상\n[표·도식]\n- 없음\n[모자람]\n- 없음",
                          "[개요]\n요지: 대상\n근거: [근거 1]\n[본문]\n1) 1학년 학생 대상 운영함\n[확인 필요]\n- 분량: 자료가 모자라 짧게 씀(운영 결과)",
                          "[판정] 통과"])
     hw.client, hw.evidence, hw.delegating = client, (lambda: ["써 줘"]), True

@@ -3451,7 +3451,10 @@ def create_app(
                 if src == "project":
                     # 이 대화에서 만든·연 한글 작업본 본문도 이 프로젝트의 근거다 — 「이 사업계획서를 바탕으로 공문」 처럼 방금 쓴 문서가 근거인
                     # 요청에서 작업본을 읽을 길이 없어 공고만 되풀이해 읽다 멈췄다(11-09 운영 대화 161). 작업본 글을 앞에 둔다
-                    hits = _work_hits(query) + hits
+                    # 다만 올린 자료보다 앞서면 안 된다 — 12-06 원인 분석: 결과 4개 중 작업본 글이 셋을 차지해 「자료_Ⅲ 2.1 핵심성과지표」 를
+                    # 끝내 열지 않고 썼다(12-01 판 자료 읽기 276→133회). 자료 둘 → 작업본 둘 → 나머지 자료
+                    work_ = _work_hits(query)
+                    hits = hits[:2] + work_[:2] + hits[2:] + work_[2:]
                     # 앞 요청에서 이 대화에 올린 첨부도 근거 — 프로젝트 없는 대화에서는 첨부를 찾을 길이 없었다(12-02: 파일을 올리고 다음 요청에서 「양식에 맞춰 써 줘」)
                     att_ids = {int(f_["doc_id"]) for f_ in db.list_files(kind="attachment", session_id=session_id) if f_.get("doc_id")}
                     att_ids = {d_ for d_ in att_ids if (db.get_document(d_) or {}).get("status") == "reviewed"
@@ -4525,7 +4528,7 @@ def create_app(
 
                 def _dg_search(query_: str) -> list[dict]:
                     # 맡긴 절도 메인 search 와 같은 근거 — 이 대화 작업본 글·첨부까지(12-02 점검: 프로젝트 없는 대화의 메모를 서브가 못 봄)
-                    hits_ = list(_work_hits(query_) or [])[:2] + list(mats().search_project(query_) or [])[:3]
+                    hits_ = list(mats().search_project(query_) or [])[:3] + list(_work_hits(query_) or [])[:2]
                     ids_ = {int(d_["id"]) for d_ in _att_docs()}
                     if ids_:
                         seen_ = {h_.get("chunk_id") for h_ in hits_}
@@ -4550,13 +4553,15 @@ def create_app(
                         _pool = [(client, _dg.conn_cap(client))] if _same else [(_rc, _dg.conn_cap(_rc)), (client, 1)]
                     except Exception:
                         _pool = [(client, _dg.conn_cap(client))]
-                _dlg = _dg.Delegator(client, db, session_id, hw, q, search=_dg_search, notes=lambda: notes[-8:], pool=_pool)
+                _dlg = _dg.Delegator(client, db, session_id, hw, q, search=_dg_search, notes=lambda: notes[-8:], pool=_pool,
+                                     whole=lambda n_, k_: mats().section_docs(n_, k_))
                 hw.delegate_cap = len(_dlg.slots())
                 tools.append(doc_agent.Tool("delegate_section", _dg.TOOL_DESC, _dlg.run, writes=True))
                 if _dg.revise_on():
                     # 고쳐 쓰기(ADR-0068) — 이미 쓴 절을 담당자 지시대로, 서브가 점검표를 만들고 코드가 셀 수 있는 것만 점검
                     hw.revising = True
-                    _rev = _dg.Reviser(client, db, session_id, hw, q, search=_dg_search, notes=lambda: notes[-8:], pool=_pool)
+                    _rev = _dg.Reviser(client, db, session_id, hw, q, search=_dg_search, notes=lambda: notes[-8:], pool=_pool,
+                                      whole=lambda n_, k_: mats().section_docs(n_, k_))
                     tools.append(doc_agent.Tool("hwp_revise", _dg.REVISE_DESC, _rev.run, writes=True))
         if hw is not None:
             # 다시 읽기 도구 — 「전체 점검해 줘」 처럼 쓰지 않고 살피는 요청도 27B 가 작업본을 처음부터 읽고 고칠지 정한다(app/doc_review).
@@ -6295,11 +6300,28 @@ def create_app(
                 rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in lines[i:j]]
                 rows = [r for r in rows if not all(re.fullmatch(r":?-{2,}:?", c or "-") for c in r)]
                 if len(rows) >= 2:
-                    html = "".join("<tr>" + "".join((Markup("<th>%s</th>") if k == 0 else Markup("<td>%s</td>")) % c for c in r) + "</tr>"
-                                   for k, r in enumerate(rows))
+                    # 「←」 는 왼쪽 칸과 합친 칸 — 글자로 늘어놓지 않고 왼쪽 칸을 넓힌다. 「〃」 는 위 칸과 같다는 표시라 옅게(12-06 대화 읽기 화면)
+                    def _row(r, k):
+                        cells = []
+                        for c in r:
+                            if c in ("←", "<-") and cells:
+                                cells[-1][1] += 1
+                            else:
+                                cells.append([c, 1])
+                        tag = "th" if k == 0 else "td"
+                        out_ = []
+                        for c, span in cells:
+                            attr = Markup(' colspan="%d"') % span if span > 1 else Markup("")
+                            val = Markup('<span class="msg-ditto">%s</span>') % c if c in ("〃", "″", "\"") else escape(c)
+                            out_.append(Markup("<%s%s>%s</%s>") % (Markup(tag), attr, val, Markup(tag)))
+                        return Markup("<tr>") + Markup("").join(out_) + Markup("</tr>")
+                    html = "".join(_row(r, k) for k, r in enumerate(rows))
                     parts.append(Markup('<div class="msg-table-wrap"><table class="msg-table">') + Markup(html) + Markup("</table></div>"))
                     i = j
                     continue
+            if lines[i].strip() in ("<<<", ">>>"):         # 붙여 넣은 자료를 감싼 구분 줄은 보이지 않게
+                i += 1
+                continue
             parts.append(escape(lines[i]) + Markup("\n"))
             i += 1
         body = Markup("").join(parts)

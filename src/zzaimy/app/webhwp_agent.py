@@ -2088,6 +2088,14 @@ class HwpTools:
                     msg += " / 표 밖 글: " + self.write({**a, "text": left}, by=by)
                 return msg
             return f"쓰지 않았다 — 머리가 같은 서식 표 표{hit_['no']}에 넣으려 했으나 막혔다: {res[:900]}"
+        if left.strip():
+            # 표 밖 글은 먼저 넣는다 — 머리가 일부만 맞는다고 글까지 통째로 거절하면 맡긴 절의 글이 다 버려졌다
+            # (12-06 원인 분석: 12-01 특성화 판에서 서브 글 16번이 이렇게 막혀 핵심성과지표 1651자→160자)
+            wrote_ = self.write({**a, "text": left}, by=by)
+            if wrote_.startswith("「"):
+                return (f"표 값은 아직 넣지 않았다 — 이 절의 빈 서식 표 표{hit_['no']}(「{hit_['head'][:40]}」)와 머리가 일부만 맞는다. 표 밖 글은 넣었다: {wrote_[:300]} "
+                        f"/ 서식 표는 hwp_table_edit {call[:1800]} 로 채운다(서식 표의 머리·행 이름에 맞춘 자리, 수치 관문은 그대로). "
+                        "서식과 다른 새 표가 맞으면 new_table: true 로 그 표만 다시 쓴다.")
         return (f"쓰지 않았다 — 이 절에 머리가 같은 빈 서식 표 표{hit_['no']}(「{hit_['head'][:40]}」)가 있다. 서식 표를 채우는 것이 맞으면 "
                 f"① hwp_table_edit {call[:1800]} (서식 표의 머리·행 이름에 맞춘 자리, 수치 관문은 그대로) "
                 + (f"② 표를 뺀 글은 hwp_write {{field: {a.get('field')!r}, text: …}} 로 — 글: 「{left[:600]}」 " if left.strip() else "")
@@ -2150,6 +2158,25 @@ class HwpTools:
                             placed = self._place_in_form_table(fid, hit_, val_, text, a, by)
                             if placed:
                                 return placed
+                            # 서식 표 자리를 못 맞췄다 — 그 표만 빼고 글은 넣고, 표는 set_cells 로 채우라고 알린다(통째 거절하면 맡긴 글이 버려졌다, 12-06)
+                            rest_, skip_ = [], [[str(c) for c in r] for r in val_]
+                            for k2_, v2_ in ww.parse_body(text):
+                                if k2_ == "table" and isinstance(v2_, list) and skip_ is not None and [[str(c) for c in r] for r in v2_] == skip_:
+                                    skip_ = None                       # 그 표 하나만 뺀다
+                                    continue
+                                if k2_ == "table" and isinstance(v2_, list) and v2_:
+                                    rest_.append("\n".join("| " + " | ".join(str(c) for c in r) + " |" for r in v2_[:1] + [["---"] * len(v2_[0])] + v2_[1:]))
+                                elif k2_ == "diagram":
+                                    rest_.append("```도식\n" + str(v2_) + "\n```")
+                                else:
+                                    rest_.append(str(v2_))
+                            left_ = "\n\n".join(x for x in rest_ if x.strip())
+                            if left_.strip() and left_.strip() != text.strip():
+                                wrote_ = self.write({**a, "text": left_}, by=by)
+                                if wrote_.startswith("「"):
+                                    return (f"표 값은 아직 넣지 않았다 — 이 절에 머리가 같은 서식 표 표{hit_['no']}(「{hit_['head']}」, 채움 {int(hit_['fill'] * 100)}%)가 비어 있다. "
+                                            f"표 밖 글은 넣었다: {wrote_[:300]} / 표 값은 hwp_table_edit set_cells 로 표{hit_['no']}에 넣는다(행이 모자라면 늘어난다). "
+                                            "서식 표와 다른 새 표가 꼭 필요하면 new_table: true 로 그 표만 다시 쓴다.")
                             return (f"쓰지 않았다 — 이 절에 머리가 같은 서식 표 표{hit_['no']}(「{hit_['head']}」, 채움 {int(hit_['fill'] * 100)}%)가 비어 있다. "
                                     f"표 값은 hwp_table_edit set_cells 로 표{hit_['no']}에 넣고(행이 모자라면 늘어난다), 글만 hwp_write 로 쓴다. "
                                     "서식 표와 다른 새 표가 꼭 필요하면 new_table: true 로 다시 쓴다.")

@@ -238,3 +238,31 @@ def test_search_project_puts_both_material_and_memo_of_the_named_title_first(mon
     assert mats.search_project("메모 사업추진 계획 총괄표")[0]["doc_id"] == 2                # 갈래를 짚으면 그 문서만
     assert {h["doc_id"] for h in mats.search_project("메모 사업추진 계획 총괄표")} == {2, 3}
     assert [h["doc_id"] for h in mats.search_project("계획 총괄표")] == [3]               # 다르게 맞은 동점(2/5·2/…)은 고르지 않는다
+
+
+def test_section_docs_gives_whole_title_matched_material(monkeypatch):
+    # 쓰려는 절과 제목이 맞는 자료는 조각이 아니라 글 전체를 — 12-01 특성화 판은 검색 조각만 보고 써 자료 표 수치가
+    # 압축에서 빠졌다(정답 수치 재현 40%→18%, 12-06 원인 분석). 번호가 다른 절(2.2)·제목이 안 맞는 절은 고르지 않는다
+    docs = {1: "자료_Ⅲ 2.1. 핵심성과지표.xlsx", 2: "메모_Ⅲ 2.1. 핵심성과지표.docx", 3: "자료_Ⅲ 2.2. 자율성과지표.xlsx", 4: "공고문.hwpx"}
+    chunks = {1: ["표1 지표명 | 기준값 | 1차년도", "특성화분야 집중도 | 23.7 | 25.3", "중도탈락률 | 7.1 | 6.8"],
+              2: ["산출식은 비율×0.3 + 입학정원 비율×0.7"], 3: ["자율 지표"], 4: ["공고 본문"]}
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return [{"id": k, "filename": v, "status": "reviewed", "kind": "material"} for k, v in docs.items()]
+
+        def get_document(self, did):
+            return {"id": did, "filename": docs[did], "status": "reviewed"}
+
+        def list_doc_chunks(self, did):
+            return [{"id": did * 10 + i, "kind": "text", "content": c} for i, c in enumerate(chunks[did])]
+
+    nouns = lambda t: frozenset(w for w in t.replace("_", " ").replace("·", " ").replace(".", " ").split() if len(w) >= 2)
+    mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], nouns, [])
+    got = mats.section_docs("2.1. 핵심성과지표")
+    assert sorted(d["doc_id"] for d in got) == [1, 2]
+    whole = next(d for d in got if d["doc_id"] == 1)["text"]
+    assert "23.7" in whole and "7.1" in whole                     # 앞 조각만이 아니라 끝 행까지
+    assert mats.section_docs("1.4. 대외 협력 체계") == []
+    cut = mats.section_docs("2.1. 핵심성과지표", max_chars=20)
+    assert all(len(d["text"]) <= 20 for d in cut) and any(d["cut"] for d in cut)
