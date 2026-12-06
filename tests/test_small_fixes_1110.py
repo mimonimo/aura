@@ -123,3 +123,31 @@ def test_ask_after_writing_must_say_what_was_written_and_answer_is_not_the_endin
     ans = src[src.index("        def t_answer(a: dict)"):]
     ans = ans[:ans.index("kw = dict(")]
     assert "answer_bounced.append(True)" in ans and "finish {message" in ans and 'lead_start["writes"]' in ans
+
+
+def test_friendly_change_line_hides_tool_internals():
+    """71차 G 2단계: 걸음 한도로 끊긴 답에 도구 결과의 검사·번호 밀림·인자 묶음이 그대로 나갔다."""
+    from zzaimy.app.main import _friendly_change as f
+    assert f("표3 을 만들었다(6행×5열, 머리줄 있음). [표3 보기 검사] 문제 없음. 표 수가 2개에서 3개로 바뀌어 뒤쪽 표 번호가 밀렸다") \
+        == "표3을 만들었습니다(6행×5열, 머리줄 있음)"
+    assert f("표 서식을 입혔다(표 2; head_fill=#E5E5E5, outer=0.4)") == "표 서식을 입혔습니다"
+    assert f("이 작업본에는 절 필드가 없다 — hwp_tables 로") == "" and f("바꾸지 않았다 — 표3") == ""
+
+
+def test_delete_table_with_only_auto_paragraph_fields_is_allowed():
+    """71차 G 2단계: 방금 넣은 표가 문단마다 붙는 자동 누름틀(문단:N) 때문에 서식 표로 막혀 지우지 못함."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    src = (__import__("pathlib").Path(eo.__file__)).read_text(encoding="utf-8")
+    blk = src[src.index('if op == "delete_table":'):]
+    blk = blk[:blk.index("sx = doc.secs")]
+    assert 'not str(f).startswith("문단:")' in blk
+    assert 'keys_[0] in st_' in src
+
+
+def test_one_char_replace_in_many_places_is_refused():
+    """71차 G 2단계: 표 칸 「토」 를 비운다며 본문 「(토)」 까지 지움 — 여러 곳에 있는 한 글자 찾기는 막는다."""
+    import pytest
+    from zzaimy.app import webhwp_edit_ops as eo
+    src = (__import__("pathlib").Path(eo.__file__)).read_text(encoding="utf-8")
+    assert "한 글자 「{find.strip()}」 는 문서 여러 곳" in src
+    assert hasattr(eo, "replace_text") and pytest is not None

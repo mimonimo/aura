@@ -1943,8 +1943,11 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
     if op == "delete_table":
         # 표 통째로 지우기 — 서브가 문장 하나를 1칸 표로 넣은 것 같은 잘못 만든 표를 27B 가 지울 길이 없어 「모든 행을 지울 수 없다」 를
         # 되풀이했다(11-23, 25판에 4번). 서식 표(칸 필드가 든 표)는 지우지 않는다 — 비우려면 set_cells. 되돌리기는 hwp_undo
-        if t.get("fields"):
-            raise EditError(f"표{t['no']} 은 서식 표다(필드 {len(t['fields'])}개) — 지우지 않는다. 칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다.")
+        # 문단마다 붙는 자동 누름틀(「문단:N」)은 서식 칸이 아니다 — 에이전트가 방금 넣은 표도 그것이 있어 서식 표로 막혀 같은 표가
+        # 두 개 남고 hwp_replace 로 글을 걷다 본문 글자까지 지움(12-06 71차 G 2단계)
+        form_f = [f for f in (t.get("fields") or []) if not str(f).startswith("문단:")]
+        if form_f:
+            raise EditError(f"표{t['no']} 은 서식 표다(필드 {len(form_f)}개) — 지우지 않는다. 칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다.")
         if t.get("outer"):
             raise EditError(f"표{t['no']} 안에 다른 표가 들었다 — 통째로 지우지 않는다.")
         sx = doc.secs[t["sec"]]
@@ -3702,6 +3705,10 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     if len(find) > 200:
         raise EditError("찾을 글은 200자까지다.")
     rep = str(a.get("replace") if a.get("replace") is not None else "")[:2000]
+    if len(find.strip()) == 1 and not str(a.get("all") or "") and len(re.findall(re.escape(find.strip()), "".join(m.group(2) for n in doc.sec_names for m in _RUN_T.finditer(doc.secs[n])))) > 1:
+        # 한 글자 찾기는 다른 낱말 속 같은 글자까지 바꾼다 — 71차 G 2단계: 표 칸 「토」 를 비운다며 본문 「9월 13일(토)」 의 「토」 까지 지움
+        raise EditError(f"바꾸지 않았다 — 한 글자 「{find.strip()}」 는 문서 여러 곳(다른 낱말 속 포함)에 있다. 앞뒤 글을 붙여 찾거나, "
+                        "표 칸이면 hwp_table_edit set_cells 로 그 칸만 고친다.")
     if len([x for x in rep.split("\n") if x.strip()]) >= 3:
         # 여러 문단 글을 찾아 바꾸기로 넣으면 줄바꿈이 빠져 한 문단으로 뭉친다 — 12-04 A 41차: 본문 810자가 문단 하나로 들어가
         # 쪽 넘김용으로 나뉘지도 않았다. 문단 단위로 쓰는 도구로 돌려보낸다
@@ -5385,6 +5392,21 @@ class EditTools:
             self._stale, self._fresh = None, set()
             try:
                 self.hw.tables_seen = False
+            except Exception:
+                pass
+        if name == "hwp_table_edit" and str(a.get("op") or "") == "delete_table":
+            # 자동 누름틀(문단:N)만 든 표도 양식에 처음부터 있던 표(머리 글이 작업본을 만들 때 글에 있음)면 서식 표다 — 지우지 않는다
+            try:
+                st_ = {str(x) for x in ((webhwp.meta(db, fid) or {}).get("start_texts") or []) if str(x)}
+                d_ = _Doc(Path(webhwp.get(db, fid)["path"]).read_bytes())
+                t_ = _pick_table(d_, a.get("table"))
+                tb_ = _Table(_table_xml(d_, t_))
+                first_ = [_cell_text(tb_, 0, c).strip() for c in range(tb_.nc)]
+                keys_ = [_ukey(x) for x in first_ if _ukey(x)]
+                # 첫 칸과 머리 칸 절반 넘게가 양식 글(값 칸은 채워 바뀌었을 수 있다) — 새 표가 우연히 「날짜」 하나 같은 것은 아니다
+                if st_ and keys_ and keys_[0] in st_ and 2 * sum(k_ in st_ for k_ in keys_) >= len(keys_):
+                    return (f"바꾸지 않았다 — 표{t_['no']} 은 양식에 처음부터 있던 서식 표다(머리 「{' | '.join(first_)[:40]}」) — 지우지 않는다. "
+                            "칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다.")
             except Exception:
                 pass
         if name == "hwp_table_view" and self._stale is not None:

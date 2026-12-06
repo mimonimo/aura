@@ -261,6 +261,18 @@ def _cut_short_summary(steps: list, ok_: list) -> str:
             "오른쪽 작업본에서 확인해 주세요.")
 
 
+def _friendly_change(obs: str) -> str:
+    """도구 결과 첫 줄을 담당자에게 보일 한 줄로 — 걸음 한도로 끊긴 답에 「[표3 보기 검사] 문제 없음. 표 수가 2개에서 3개로 바뀌어…」·
+    「(표 2; #E5E5E5, 0.4, …)」 같은 내부 글이 그대로 나갔다(12-06 71차 G 2단계). 고치지 못한 결과·안내 글은 빈 글."""
+    t_ = re.sub(r"\b[a-z_]+=", "", (obs or "").split("\n")[0]).strip()
+    if re.match(r"(?:넣지 않았다|바꾸지 않았다|바뀐 것이 없다|쓰지 않았다|보내지 않았다|이 작업본에는|같은 도구를)", t_):
+        return ""
+    t_ = re.split(r"\s\[|\s표 수가 |(?<=다)\.\s|(?<=다)\s—\s", t_)[0].strip().rstrip(".")
+    t_ = re.sub(r"\s*\([^)]*[;#][^)]*\)", "", t_)           # 도구 인자 묶음
+    t_ = re.sub(r"(\S)\s(을|를|은|는)\s", r"\1\2 ", t_)     # 「표3 을」 → 「표3을」
+    return re.sub(r"다(\([^)]*\))?$", r"습니다\1", t_)
+
+
 def _mark_repeated_issues(db, fid: int, text: str, told: bool = False) -> str:
     """문제 후보 가운데 앞 다시 읽기(앞 요청 포함)에도 같은 글로 나온 것에 표시를 붙인다 — 고치지도 까닭을 적지도 않고 넘어간 후보다.
     45차 B 한번에·짧게(11-29): 「두 표 참석자 합 300·315」 후보를 두 요청 내내 보고도 다른 후보만 고치고 마쳤다. 고칠지·둘 다 맞다고
@@ -4548,8 +4560,7 @@ def create_app(
             if not ok_ and other_:
                 lines_ = []
                 for s_ in other_:
-                    t_ = re.sub(r"\b[a-z_]+=", "", str(s_.get("observation") or "").split("\n")[0]).strip()
-                    t_ = re.split(r"(?<=다)\.\s|(?<=다)\s—\s", t_)[0].rstrip(".")
+                    t_ = _friendly_change(str(s_.get("observation") or ""))
                     if t_ and t_ not in lines_:
                         lines_.append(t_)
                 msg = "이번 요청에서 작업본을 고쳤습니다. 오른쪽 작업본에서 확인해 주세요.\n" + "\n".join(f"- {l_}" for l_ in lines_[:6])
