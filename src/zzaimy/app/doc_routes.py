@@ -60,8 +60,12 @@ def make_doc_page_helpers(
             can_read = getattr(getattr(request.app.state, "chat", None), "_can_read_chat", None)
             if sess and can_read and can_read(request, sess):
                 chat = {"id": int(sess["id"]), "title": sess.get("title") or "대화"}
-            if proj is None and sess and sess.get("project_id"):     # 프로젝트 대화의 첨부인데 문서에 프로젝트가 비어 있던 옛 자료
+            if proj is None and chat is not None and sess.get("project_id"):     # 프로젝트 대화의 첨부인데 문서에 프로젝트가 비어 있던 옛 자료
                 proj = db.get_project(int(sess["project_id"]))
+        # 프로젝트 이름도 이 계정이 볼 수 있는 프로젝트만(보안 검토 12-06) — 권한 판단 함수가 없으면 내지 않는다
+        access = getattr(request.app.state, "project_access", None)
+        if proj is not None and not (access and access(request, proj)):
+            proj = None
         project = {"id": int(proj["id"]), "name": proj.get("name") or "프로젝트"} if proj else None
         label = (f"{project['name']} 프로젝트 첨부" if project else f"{chat['title']} 대화 첨부" if chat else "")
         return {"origin_project": project, "origin_chat": chat, "origin_label": label}
