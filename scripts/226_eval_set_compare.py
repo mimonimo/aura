@@ -4,7 +4,8 @@
   python scripts/226_eval_set_compare.py data/eval_sets/<이름> --run <runs/시각 폴더>
   python scripts/226_eval_set_compare.py --answer 정답.hwpx --result 결과.hwpx [--evidence 공고.hwpx ...]
 결과: <run>/report.md, <run>/score.json. 맨 끝 한 줄 EVAL_SET_SCORE {...} 은 기록용 요약.
-숫자는 모두 기계 산출이다(절 채움·정답 수치 재현·근거 밖 수치·「확인 필요」 수·문자 3글자 묶음 재현율·표 칸 채움). 모델 채점은 하지 않는다.
+숫자는 모두 기계 산출이다(절 채움·정답 수치 재현·근거 밖 수치·「확인 필요」 수·문자 3글자 묶음 재현율·표 칸 채움).
+양식·서식(안내 잔재·제목 겹침·번호 이상·빈 표·깨진 표·되풀이 문장·부호 혼용·쪽수 근사)도 결과·정답을 같은 잣대로 세어 summary.format 에 둔다. 모델 채점은 하지 않는다.
 """
 from __future__ import annotations
 

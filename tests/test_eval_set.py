@@ -174,3 +174,78 @@ def test_prompts_folder_multiline(tmp_path):
     ps = EvalSet(tmp_path / "set").prompts()
     assert [p["name"] for p in ps] == ["001_목차", "002_표"]
     assert ps[1]["effort"] == "deep" and ps[1]["text"].startswith("표를 써 줘\n| 가 | 나 |") and ps[0]["effort"] == "fast"
+
+
+# ── 양식·서식 점검(12-06) ──
+def _hwpx_spans(rows: list[list[tuple[str, int, int]]]) -> bytes:
+    """(글, 열 합침, 행 합침) 칸으로 된 표 하나짜리 hwpx — 실제 한글처럼 cellSpan 을 subList 뒤에 둔다."""
+    trs = "".join("<hp:tr>" + "".join(
+        f'<hp:tc><hp:subList><hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hp:subList>'
+        f'<hp:cellSpan colSpan="{cs}" rowSpan="{rs}"/></hp:tc>' for t, cs, rs in r) + "</hp:tr>" for r in rows)
+    xml = f'<?xml version="1.0"?><hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run><hp:tbl>{trs}</hp:tbl></hp:run></hp:p></hs:sec>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Contents/section0.xml", xml)
+    return buf.getvalue()
+
+
+def _fmt(paras):
+    return es.format_check(es.hwpx_blocks(_hwpx(paras)))
+
+
+def test_format_guide_leftovers():
+    f = _fmt(["1. 사업 개요", "【작성방법】 사업 목적을 기재하시오", "자율성과지표 : OOO", "ex) 신입생 충원율",
+              "담당자 이○○ 교수",                       # 성 뒤 가림은 자리표시가 아니다
+              "□ 사업 목적은 지역 산업 인력 양성임", [["구분", "내용"], ["목표", "○○○ 작성 바람"]]])
+    assert f["guide_left"] == 4
+    assert any("작성방법" in x["text"] for x in f["examples"]["guide_left"])
+
+
+def test_format_titles_and_numbering():
+    f = _fmt(["Ⅰ. 사업 목표", "1. 현황", "1.1 여건", "1.2 분석", "2.1.2 계획", "1.2.2 계획",
+              "2. 추진", "2.1 목표", "2.1 목표", "2.1 목표(이어서)", "Ⅱ. 성과", "1. 지표"])
+    assert f["dup_titles"] == 1                    # 「2.1 목표」 가 (이어서) 포함 세 번
+    assert f["cont_titles"] == 1
+    jumps = [x["text"] for x in f["examples"]["num_jumps"]]
+    assert "1.2 다음 2.1.2" in jumps and "2.1.2 다음 1.2.2" in jumps and "2.1 다음 2.1" in jumps
+    assert not any(j.endswith("다음 1") for j in jumps)          # Ⅱ. 뒤 1. 로 새로 시작하는 것은 정상
+    assert es._next_ok((2, 1, 2), (2, 2, 1)) and es._next_ok((2, 1), (2, 1, 1)) and not es._next_ok((2, 1), (2, 3))
+
+
+def test_format_empty_and_broken_tables():
+    f = _fmt([[["구분", "2026", "2027"], ["인원", "", ""], ["예산", "확인 필요", "-"]],      # 값 칸 모두 빔
+              [["구분", "2026", "2027"], ["인원", "20명", ""], ["예산", "", ""]],           # 3/4 빔
+              [["구분", "내용"], ["목표", "충원율 향상"]],
+              [["한 칸 글 상자 안에 긴 본문이 들어 있다. " * 3]]])                       # 한 칸 표는 뺀다
+    assert (f["tables"], f["empty_tables"], f["half_empty_tables"], f["broken_tables"]) == (3, 1, 2, 0)
+    ok = es.hwpx_blocks(_hwpx_spans([[("머리", 2, 1), ("값", 1, 1)], [("가", 1, 2), ("나", 1, 1), ("다", 1, 1)], [("라", 1, 1), ("마", 1, 1)]]))
+    bad = es.hwpx_blocks(_hwpx_spans([[("머리", 1, 1), ("값", 1, 1), ("셋", 1, 1)], [("가", 1, 1), ("나", 1, 1)]]))
+    assert ok[0].spans[0] == [(2, 1), (1, 1)]
+    assert es.format_check(ok)["broken_tables"] == 0          # 합침을 셈하면 행마다 3열
+    assert es.format_check(bad)["broken_tables"] == 1
+
+
+def test_format_repeats_bullets_pages():
+    s = "산업체 공동 교육과정을 운영하여 취업률을 높인다."
+    f = _fmt(["1. 추진 계획", s, s, s, "□ 목표 설정", "○ 세부 과제", "1) 첫째 과제", "가. 둘째 과제", "확인 필요",
+              "2. 성과", "□ 지표", "- 충원율"])
+    assert f["repeat_sentences"] == 1 and f["dup_sentences"] == 1 and f["pending"] == 1
+    assert f["mixed_bullets"] == 1 and f["examples"]["mixed_bullets"][0]["section"] == "1. 추진 계획"
+    assert f["chars"] > 0 and f["pages"] == round(f["chars"] / es.CHARS_PER_PAGE, 1)
+
+
+def test_format_compare_in_score_and_text_answer(tmp_path):
+    a, r = tmp_path / "answer.txt", tmp_path / "result.hwpx"
+    a.write_text("1. 현황\n【작성방법】 현황을 쓴다\n<table>\n<tr><th colspan=\"2\">구분</th></tr>\n<tr><td>인원</td><td>20명</td></tr>\n</table>\n"
+                 "| 구분 | 값 |\n| --- | --- |\n| 예산 | 3억 원 |\n", encoding="utf-8")
+    r.write_bytes(_hwpx(["1. 현황", "【작성방법】 현황을 쓴다", "자율성과지표 : OOO", [["구분", "값"], ["예산", ""]]]))
+    tb = es.format_blocks(a)
+    assert [b.kind for b in tb].count("table") == 2 and tb[2].spans[0] == [(2, 1)]
+    res = es.score(a, r)
+    f = res["summary"]["format"]
+    assert "num_hit" in res["summary"] and "recall3" in res["summary"]          # 기존 키는 그대로
+    assert f["result"]["guide_left"] == 2 and f["answer"]["guide_left"] == 1 and f["guide_left_extra"] == 1
+    assert f["result"]["empty_tables"] == 1 and f["answer"]["empty_tables"] == 0
+    assert f["pages_ratio"] is not None
+    md = es.report_md(res)
+    assert "### 양식·서식" in md and "| 값 칸이 모두 빈 표 | 1 | 0 |" in md and "안내 잔재 · 1. 현황" in md
