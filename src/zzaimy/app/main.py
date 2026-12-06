@@ -3289,6 +3289,8 @@ def create_app(
         searched_src: set[str] = set()                          # 이번 요청에서 찾아본 곳(project·criteria·library·rules)
         ask_gate: list[bool] = []                               # 묻기 전 지난 자료 찾기 안내 — 한 요청에 한 번
         ask_empty: list[bool] = []                              # 빈 절을 남긴 채 사실 값을 묻기 — 먼저 쓰라고 한 번 돌려보낸다
+        answer_bounced: list[bool] = []                         # 작업본에 쓴 요청을 answer_question 으로 끝내기 — 한 번 돌려보낸다
+        ask_done: list[bool] = []                               # 쓴 것을 알리지 않고 묻기만 하는 글 — 한 번 돌려보낸다
 
         def asks_in(query: str) -> list[dict]:
             """이 검색어가 다루는 받지 못한 값 — 값 이름의 낱말이 검색어에 모두 있을 때(값마다 찾기 횟수를 세는 데 쓴다)."""
@@ -3842,6 +3844,14 @@ def create_app(
         alt_box: list[dict] = []                                 # finish 의 「바꾸기」 후보 카드(한 개)
 
         def t_answer(a: dict) -> str:
+            # 이번 요청에서 작업본에 보고서를 써 놓고 끝맺음을 answer_question 으로 하면 문서와 따로 지어낸 채팅 초안이 답이 된다
+            # (12-06 70차 F: finish 가 되짚기로 돌아오자 answer_question 으로 「초안을 작성해 드립니다」 + 마크다운 표를 답함) — 한 번 돌려보낸다
+            if (hw is not None and hw.fid() and not answer_bounced
+                    and (hw.fid() != lead_start["fid"] or int(getattr(hw, "writes", 0) or 0) > lead_start["writes"])):
+                answer_bounced.append(True)
+                raise doc_agent.Retry("이번 요청은 작업본에 쓰는 일이었다 — 담당자에게 알리는 끝맺음은 answer_question 이 아니라 "
+                                      "finish {message: 이번에 쓴 절·칸·표와 남은 「확인 필요」} 로 한다(문서 내용을 채팅에 다시 옮겨 적지 않는다). "
+                                      "담당자가 문서와 따로 물은 질문이 있으면 그때만 answer_question 을 다시 부른다.")
             kw = dict(attachment_text=attachment_text, criteria_ids=criteria, session_id=session_id, project=project)
             params = _insp.signature(r.answer).parameters
             if "scope" in params:
@@ -3992,6 +4002,14 @@ def create_app(
                 if x["how"] and any(re.sub(r"\s+", "", n_) not in seen_ for n_ in re.findall(r"\d[\d,.]*\d|\d", x["how"])):
                     x["how"] = ""
             items = [x for x in items if x["name"]]
+            # 이번 요청에서 작업본에 보고서를 다 써 놓고 묻는 글에는 물을 값만 적던 일(12-06 69·70차 E: 절 다섯을 썼는데 답은
+            # 「발표 자료에 없는 값이 몇 가지 있습니다」 뿐 — 담당자는 보고서가 쓰였는지 모른다). 쓴 것을 첫머리에 적게 한 번 돌려보낸다
+            if (touched_a and not ask_done and items
+                    and not re.search(r"썼|작성했|작성하였|채웠|넣었|정리했|만들었|고쳤|바꿨", str(a.get("message") or ""))):
+                ask_done.append(True)
+                raise doc_agent.Retry("묻기 전에: 이번 요청에서 작업본에 쓴 것이 있는데 묻는 글(message)에는 물을 값만 있다 — 담당자는 이 글만 보고 "
+                                      "문서가 어떻게 됐는지 안다. message 첫머리에 이번에 쓴 것(어떤 절·칸·표를 썼는지, 무엇을 「확인 필요」 로 두었는지)을 "
+                                      "한두 문장으로 적고, 그 뒤에 물을 값을 두어 같은 items 로 다시 ask_user 한다(이 안내는 한 번만 나온다).")
             _asks.add_pending(db, session_id, [{k_: v_ for k_, v_ in x.items() if k_ != "how"} for x in items])   # 접두사만 다른 같은 값은 한 번만
             _set_options(session_id, [_asks.form_option(_asks.pending(db, session_id), sug_)])
             mid_ = db.add_chat(session_id, "assistant", _scrub_internal(_asks.ask_message(items, sug_, str(a.get("message") or ""))))

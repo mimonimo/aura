@@ -109,3 +109,17 @@ def test_fact_ask_with_empty_sections_is_sent_back_to_write_first():
     blk = ask[i:i + 1500]
     assert "all(x[\"kind\"] != _asks.DECISION for x in items)" in blk and "delegate_section {sections: [빈 절 전부]}" in blk
     assert blk.index("ask_empty.append(True)") < blk.index("raise doc_agent.Retry")
+
+
+def test_ask_after_writing_must_say_what_was_written_and_answer_is_not_the_ending():
+    """70차 E: 절 다섯을 써 놓고 묻는 글에 물을 값만 적음 → 쓴 것을 첫머리에 적게 한 번 돌려보냄.
+    70차 F: 작업본에 쓴 요청을 answer_question 의 채팅 초안으로 끝냄 → finish 로 끝내게 한 번 돌려보냄."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    ask = src[src.index("        def t_ask(a: dict)"):]
+    ask = ask[:ask.index("\n        def ", 10)]
+    i = ask.index("if (touched_a and not ask_done")
+    assert i < ask.index("_asks.add_pending(") and "ask_done.append(True)" in ask[i:i + 600]
+    ans = src[src.index("        def t_answer(a: dict)"):]
+    ans = ans[:ans.index("kw = dict(")]
+    assert "answer_bounced.append(True)" in ans and "finish {message" in ans and 'lead_start["writes"]' in ans
