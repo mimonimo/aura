@@ -150,7 +150,7 @@ def test_search_project_puts_the_document_the_query_names_first(monkeypatch):
     assert [h["doc_id"] for h in mats.search_project("표지 신청서 자료")] == [1, 5]
     assert mats.search_project("메모 표지 신청서")[0]["doc_id"] == 2
     assert mats.search_project("메모 Ⅰ 2.3. 특성화 목표 단계별 추진 로드맵")[0]["doc_id"] == 3
-    assert [h["doc_id"] for h in mats.search_project("표지 신청서")] == [5]          # 자료·메모 동점 — 고르지 않는다
+    assert [h["doc_id"] for h in mats.search_project("표지 신청서")] == [1, 2, 5]    # 자료·메모 동점(갈래 표시만 다른 같은 제목) — 둘 다 앞에
     assert [h["doc_id"] for h in mats.search_project("평가 기준")] == [5]
 
 
@@ -206,3 +206,35 @@ def test_materials_include_this_chats_attachments_without_project(monkeypatch):
     assert [d["id"] for d in mats.past_docs()] == [9]
     assert mats.search_project("예산: 집행")[0]["doc_id"] == 9
     assert drafting.Materials(DB(), None, set(), lambda *a, **k: [], nouns, []).past_docs() == []
+
+
+def test_search_project_puts_both_material_and_memo_of_the_named_title_first(monkeypatch):
+    # 12-06 913 특성화: 「사업추진 계획 총괄표」 검색이 자료·메모 동점이라 둘 다 빠져 그림 OCR 문서가 첫머리였고, 찾기만 12번 했다.
+    # 같은 낱말로 맞고 갈래 표시만 다른 동점은 둘 다 앞에, 다르게 맞은 동점·과제 문서는 고르지 않는다(실제 형태소 분석으로)
+    from zzaimy.app import grant_search
+    from zzaimy.app.regulations import extract_nouns
+
+    docs = {1: "자료 Ⅱ 사업추진 계획 총괄표", 2: "메모_Ⅱ 사업추진 계획 총괄표.docx", 3: "image 056.png",
+            4: "자료 Ⅱ 2.1. [과제 1] 반도체+피지컬AI 채용직결형 교육모델 혁신", 5: "자료 Ⅱ 1. 정원 감축 및 학과구조 개편 계획(정원 감축 계획 총괄표)",
+            6: "자료 Ⅳ 2. 프로그램별 총 사업비"}
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return [{"id": k, "filename": v, "status": "reviewed", "kind": "material"} for k, v in docs.items()]
+
+        def get_document(self, did):
+            return {"id": did, "filename": docs[did], "status": "reviewed"}
+
+        def list_doc_chunks(self, did):
+            return [{"id": did * 10 + i, "kind": "text", "content": f"문서{did} 조각{i} 과제 프로그램"} for i in range(3)]
+
+    ocr = {"doc_id": 3, "chunk_id": 30, "id": 30, "filename": "image 056.png",
+           "content": "추진체계·운영주체별 역할 총괄 의사결정(계획/심의) 특성화사업단 프로그램 운영 실적관리 " * 2}
+    monkeypatch.setattr(grant_search, "search", lambda *a, **k: {"hits": [ocr], "steps": []})
+    mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], extract_nouns, [])
+    ids = [h["doc_id"] for h in mats.search_project("사업추진 계획 총괄표")]
+    assert ids[:2] == [1, 2] and 3 in ids                                              # 자료·메모 둘 다 앞에, 본문 검색 자리도 남는다
+    assert [h["doc_id"] for h in mats.search_project("사업추진 계획 총괄표 과제")][:2] == [1, 2]
+    assert mats.search_project("메모 사업추진 계획 총괄표")[0]["doc_id"] == 2                # 갈래를 짚으면 그 문서만
+    assert {h["doc_id"] for h in mats.search_project("메모 사업추진 계획 총괄표")} == {2, 3}
+    assert [h["doc_id"] for h in mats.search_project("계획 총괄표")] == [3]               # 다르게 맞은 동점(2/5·2/…)은 고르지 않는다

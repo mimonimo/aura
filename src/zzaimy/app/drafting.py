@@ -249,13 +249,15 @@ class Materials:
         # 짧은 자료 표·메모가 다른 문서 조각에 밀려 「찾지 못함」으로 되풀이 찾다 멈췄다(12-01 특성화 15차, 20 요청 중 5번)
         named = self._title_hits(query, {int(d["id"]) for d in self.past_docs(forms=True)}, max(1, k // 2))
         seen = {h["chunk_id"] for h in named}
-        out = (named + [h for h in self._search_docs(query, ids, k) if h["chunk_id"] not in seen])[:k]
+        out = (named + [h for h in self._search_docs(query, ids, k) if h["chunk_id"] not in seen])[:max(k, len(named))]
         self._sink(out, "프로젝트 문서")
         return out
 
     def _title_hits(self, query: str, ids: set[int], k: int) -> list[dict]:
         """제목이 검색어와 가장 잘 맞는 프로젝트 문서의 앞 조각들 — 제목 낱말 절반 넘게·두 개 이상이 검색어에 있고,
-        검색어와 제목 둘 다 절 번호(2.3 같은)가 있으면 번호가 겹치는 문서만. 가장 잘 맞는 문서 하나(동점이면 본문 검색에 맡긴다)."""
+        검색어와 제목 둘 다 절 번호(2.3 같은)가 있으면 번호가 겹치는 문서만. 가장 잘 맞는 문서 하나 — 동점인 문서들이 같은 낱말로 맞고
+        검색어에 없는 낱말이 하나뿐이면(「자료_Ⅱ 사업추진 계획 총괄표」·「메모_Ⅱ …」 처럼 갈래 표시만 다른 같은 제목) 그 문서들을 다 앞에 두고,
+        다르게 맞은 동점은 본문 검색에 맡긴다(12-06 913 특성화: 자료·메모 동점이라 둘 다 빠져 그림 OCR 문서가 첫머리, 찾기만 12번)."""
         from zzaimy.app import grant_search, storage
         qkey = storage.match_key(query)
         if len(qkey) < 4:
@@ -273,24 +275,29 @@ class Materials:
             hit = sum(1 for w in twords if storage.match_key(w) in qkey)
             if hit < 2 or hit * 2 <= len(twords):
                 continue
-            best.append((hit / len(twords), hit, d))
+            matched = frozenset(storage.match_key(w) for w in twords if storage.match_key(w) in qkey)
+            best.append((hit / len(twords), hit, d, matched, len(twords) - hit))
         if not best:
             return []
-        best.sort(reverse=True)
-        if len(best) > 1 and best[1][:2] == best[0][:2]:
+        best.sort(key=lambda b: (-b[0], -b[1], b[2]))
+        top = [b for b in best if b[:2] == best[0][:2]]
+        if len(top) > 1 and (len({b[3] for b in top}) > 1 or any(b[4] > 1 for b in top) or len(top) > 3):
             return []
-        d = best[0][2]
-        fname = (self.db.get_document(d) or {}).get("filename") or ""
-        out = []
-        for c in self._chunks_of(d):
-            if c.get("kind") not in grant_search.TEXT_KINDS:
-                continue
-            text = grant_search._text(c)
-            if len(re.sub(r"\s+", "", text)) < 4:
-                continue
-            out.append(self._hit({**c, "content": self.with_figures(text), "doc_id": d, "chunk_id": c.get("id"), "filename": fname}))
-            if len(out) >= k:
-                break
+        out, per = [], max(1, k // len(top))                 # 몫 k 를 나눈다 — 본문 검색 자리도 남게
+        for b in top:
+            d = b[2]
+            fname = (self.db.get_document(d) or {}).get("filename") or ""
+            n = 0
+            for c in self._chunks_of(d):
+                if c.get("kind") not in grant_search.TEXT_KINDS:
+                    continue
+                text = grant_search._text(c)
+                if len(re.sub(r"\s+", "", text)) < 4:
+                    continue
+                out.append(self._hit({**c, "content": self.with_figures(text), "doc_id": d, "chunk_id": c.get("id"), "filename": fname}))
+                n += 1
+                if n >= per:
+                    break
         return out
 
     _FIG = re.compile(r"\[그림\s+([^\]\n]{1,80}?)\]")
