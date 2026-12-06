@@ -226,6 +226,10 @@ def _repeated_asks(msg: str, prev_answers: list, q: str) -> list:
             continue
         labels = [w for g in re.findall(r"([가-힣·]{2,20})\s*칸", sent) for w in g.split("·") if len(w) >= 2]
         if not labels:
+            # 「남은 확인 필요: 학번(양식 예시 값 그대로)과 사진 — 알려 주시면」(73차 A 2~4단계)
+            m_l = re.search(r"확인\s*필요\s*[:：]\s*([가-힣·]{2,20})", sent)
+            labels = [w for w in (m_l.group(1).split("·") if m_l else []) if len(w) >= 2]
+        if not labels:
             # 「표2의 학번·성명은 기록 자료에 없어 「확인 필요」 로…」 — 칸이라는 말 없이 주어로 든 이름(72차 G 2·3단계)
             labels = [w for g in re.findall(r"([가-힣·]{2,20})(?:은|는)\s", sent)[:1] for w in g.split("·") if len(w) >= 2]
         labels = [re.sub(r"^(?:표\d+의|상단 표의|표의)", "", w) for w in labels]

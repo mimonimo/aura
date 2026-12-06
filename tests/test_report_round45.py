@@ -144,3 +144,12 @@ def test_repeated_ask_without_kan_word_detected():
     msg = "사진 두 장을 넣었습니다. 참고로 표2의 학번·성명은 기록 자료에 없어 「확인 필요」 로 남아 있으니 알려 주시면 채우겠습니다."
     assert _repeated_asks(msg, prev, "사진 넣어 줘")
     assert not _repeated_asks(msg, prev, "학번·성명 알려 줄게")
+
+
+def test_repeated_ask_colon_form_and_deliberate_blank_meta():
+    """73차 A 2~4단계 「남은 확인 필요: 학번 — 알려 주시면」 되묻기, G 「표1(표지)은 일부러 비워 두었습니다」 대꾸 말."""
+    from zzaimy.app.main import _repeated_asks
+    from zzaimy.app.doc_agent import meta_talk
+    prev = ["학번 칸은 양식 예시 값이라 「확인 필요」 로 두었습니다 — 실제 학번을 알려 주시면 채우겠습니다."]
+    assert _repeated_asks("사진을 넣었습니다. 남은 확인 필요: 학번(양식 예시 값 그대로) — 알려 주시면 채우겠습니다.", prev, "사진 넣어 줘")
+    assert meta_talk("표1(표지)은 양식의 표지 자리로 일부러 비워 두었습니다.") and not meta_talk("표 칸을 비웠습니다.")
