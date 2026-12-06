@@ -5151,6 +5151,39 @@ def clear_items(data: bytes, a: dict) -> tuple[bytes, str]:
     return out, msg
 
 
+def remember_diagrams(db, fid: int) -> None:
+    """작업본 속 도식의 원문을 옆 장부(작업본 meta diagram_specs, 픽셀 지문 → 글)에도 — 기안기가 그림을 다시 압축해 그림 안 글을 잃어도 고쳐 그리게."""
+    from zzaimy.app import diagram as dg
+    try:
+        f = webhwp.get(db, fid)
+        m = webhwp.meta(db, fid) or {}
+        led = dict(m.get("diagram_specs") or {})
+        for d in dg.find(Path(f["path"]).read_bytes(), led):
+            led[dg.pixel_key(d["png"])] = d["spec"]
+        m["diagram_specs"] = dict(list(led.items())[-60:])
+        db.set_setting(f"webhwp_meta:{int(fid)}", json.dumps(m, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+@_guarded
+def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes, str]:
+    """개념도 그리기(app/diagram) — which 가 있으면 그 도식을 새 글로 같은 자리에 다시 그리고, 없으면 at 자리에 새로 넣는다."""
+    from zzaimy.app import diagram as dg
+    spec = str(a.get("spec") or "").strip()
+    if not dg.parse(spec):
+        raise EditError("도식 글에 갈래 줄(제목·열·순환·단계·위계·흐름)이 없다. " + dg.GUIDE)
+    if a.get("which") not in (None, ""):
+        try:
+            return dg.replace(data, a.get("which"), spec, ledger)
+        except ValueError as e:
+            raise EditError(str(e))
+    before = {d["bin"] for d in dg.find(data, ledger)}
+    new, _msg = picture(data, dg.render(spec), {"at": a.get("at"), "align": "가운데"})
+    no = next((d["no"] for d in dg.find(new, ledger) if d["bin"] not in before), "")
+    return new, f"도식{no}을 넣었다({dg.describe(dg.parse(spec))}). 고칠 때는 hwp_diagram {{which: {no}, spec: 고친 글}}."
+
+
 TOOLS: list[dict] = [
     {"name": "hwp_repeat_block", "writes": True, "label": "견본 블록 늘리기",
      "desc": "견본 하나뿐인 과제·프로그램 블록(「2.1. OOO(과제명)」)을 정한 수만큼 늘리고 이름 넣기(번호·필드 이름은 새로). 본문 쓰기 전에, 장마다 한 번. "
@@ -5217,6 +5250,10 @@ TOOLS: list[dict] = [
      "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에) | 격자(활동 사진처럼 cols 장씩 줄 맞춰, 테두리 없는 표), cols(격자 한 줄 장수, 기본 2), captions(그림마다 아래 설명 한 줄 — 담당자가 준 설명이나 그림 내용대로, 모르면 빼기), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
              "align: 가운데|왼쪽|오른쪽, " + _AT + "}",
      "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict", "layout": "str", "cols": "int", "captions": "list"}},
+    {"name": "hwp_diagram", "writes": True, "label": "도식 그리기",
+     "desc": "개념도(추진전략 띠·역할 열·PDCA 순환·단계 로드맵·조직도)를 도식 글로 그려 넣거나 고쳐 그리기 — 담당자가 내용·느낌만 말해도 갈래를 골라 짠다. "
+             "args {spec: 도식 글(빼면 목록·지금 글·문법 안내), which: 고칠 도식 차례·제목(빼면 새로 넣기, 「오른쪽 칸 빼 줘」는 지금 글을 읽어 고친 글 전체로), at: 넣을 자리(hwp_picture 와 같은 꼴)}",
+     "args": {"spec": "str", "which": "any", "at": "dict"}},
     {"name": "hwp_picture_remove", "writes": True, "label": "그림 빼기",
      "desc": "그림 빼기(글로 지우지 않는다). args {which: 그림 차례(1부터) 또는 설명 글}",
      "args": {"which": "any"}},
@@ -5569,6 +5606,21 @@ class EditTools:
                "hwp_page_number": page_number, "hwp_header_footer": header_footer, "hwp_page_break": page_break,
                "hwp_text_style": text_style, "hwp_footnote": footnote, "hwp_toc_pages": toc_pages,
                "hwp_table_clone": table_clone, "hwp_clear": clear_items, "hwp_picture_remove": picture_remove}
+        if name == "hwp_diagram":
+            from zzaimy.app import diagram as _dg
+            ledger_ = (webhwp.meta(db, fid) or {}).get("diagram_specs") or {}
+            if not str(a.get("spec") or "").strip():          # 읽기 — 목록, 또는 그 도식의 지금 글(고칠 글의 바탕)
+                try:
+                    data_ = Path(webhwp.get(db, fid)["path"]).read_bytes()
+                    ds_ = _dg.find(data_, ledger_)
+                    if a.get("which") not in (None, "") and ds_:
+                        d_ = _dg.pick(ds_, a.get("which"))
+                        return (f"도식{d_['no']} 지금 글(고친 글 전체를 spec 으로 주어 which: {d_['no']} 로 다시 부른다):\n" + d_["spec"]
+                                + "\n\n" + _dg.GUIDE)
+                    return _dg.listing(data_, ledger_) + "\n" + _dg.GUIDE
+                except (ValueError, OSError) as e:
+                    return str(e)
+            ops["hwp_diagram"] = lambda d, a_: diagram_op(d, a_, ledger_)
         # 지금 번호를 다시 본 뒤(hwp_map·hwp_tables·hwp_clear 목록)의 번호는 지금 번호다 — 69차 F: 표를 지운 뒤 hwp_tables 로 다시 본
         # 표3(빈 표)을 지우려 하자 옛 차례로 「번호가 밀렸다」 고 막아 빈 표가 끝까지 남음
         if name == "hwp_map" or getattr(self.hw, "tables_seen", False) or (name == "hwp_clear" and a.get("list")):
@@ -5714,6 +5766,8 @@ class EditTools:
             except Exception:
                 fresh_clear = []
         out = apply(db, base, fid, fn, sid=getattr(self.hw, "sid", None))
+        if name == "hwp_diagram" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
+            remember_diagrams(db, fid)
         if fresh_clear and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += (f" [확인] 비운 곳 가운데 {len(fresh_clear)}곳({', '.join(fresh_clear[:6])})은 원래 문서에 없던, 이 작업본에 새로 쓴 글이었다 — "
                     "담당자가 비우라고 한 글이 아니면 hwp_undo 로 되돌린다.")

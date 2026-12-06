@@ -309,6 +309,8 @@ class _FollowsState:
 def test_fact_asks_resolve_quickly_decision_ask_is_not_searched_and_run_closes_with_summary(tmp_path, monkeypatch):
     from zzaimy.app import effort as _effort
     monkeypatch.setattr(_effort, "DEFAULT", _effort.FAST)          # 걸음 한도 자체를 보는 시험 — 기본 깊이(꼼꼼하게 1.5배)와 떼어 둔다
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "32768")       # 가짜 모델은 문맥 한도를 알려 주지 않아 기본 16384 — 도구 설명이 몇 줄만 늘어도 앞 결과가 잘려 걸음 수가 흔들린다(운영 27B 는 262144)
+    monkeypatch.setattr(__import__("zzaimy.app.llm_budget", fromlist=["_LEN_CACHE"]), "_LEN_CACHE", {})   # 앞 시험이 남긴 한도 기억 없이
     from zzaimy.generate import client as _gc
 
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "1")
@@ -348,6 +350,8 @@ def test_fact_asks_resolve_quickly_decision_ask_is_not_searched_and_run_closes_w
 
 def test_three_failed_searches_for_one_ask_mark_it_not_found_for_this_run(tmp_path, monkeypatch):
     from zzaimy.generate import client as _gc
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "32768")       # 가짜 모델은 문맥 한도를 알려 주지 않아 기본 16384 — 도구 설명이 몇 줄만 늘어도 앞 결과가 잘려 걸음 수가 흔들린다(운영 27B 는 262144)
+    monkeypatch.setattr(__import__("zzaimy.app.llm_budget", fromlist=["_LEN_CACHE"]), "_LEN_CACHE", {})   # 앞 시험이 남긴 한도 기억 없이
 
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "1")
     app, client = _app(tmp_path, monkeypatch, [_hit("모집 공고", "선정 절차는 서류 심사와 면접으로 이루어지며 결과는 개별 통보한다. " * 2)])

@@ -1,0 +1,199 @@
+"""개념도 문법·그리기·작업본 넣기·고쳐 그리기(app/diagram, hwp_diagram)."""
+from __future__ import annotations
+
+import io
+import re
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from zzaimy.app import diagram as dg
+
+PDCA = """제목: 추진전략 | 전담 인력체계를 조기에 안착
+열: 운영주체별 역할
+- 총괄 의사결정 | 사업단, 인사위원회
+- 프로그램 운영 | 참여 학과
+순환: PDCA 기반 운영
+· 분야별 교원 확보
+- P 계획 | 필요 인력 산정
+- D 운영 | 위촉·배치
+- C 점검 | 활동 실적 점검
+- A 환류 | 재배치
+아래: 정기 점검으로 지속성 확보
+열: 성과 관리
+- 운영 성과 | 인력체계 완비
+- 진로 성과 | 기업 연계 지도"""
+
+
+def _sections(data: bytes) -> str:
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return "".join(z.read(n).decode() for n in z.namelist() if re.match(r"Contents/section\d+\.xml$", n))
+
+
+# ── 문법 ──
+def test_parse_layouts():
+    sp = dg.parse(PDCA)
+    assert sp["title"] == {"head": "추진전략", "text": "전담 인력체계를 조기에 안착"}
+    assert [s["kind"] for s in sp["sections"]] == ["column", "cycle", "column"]
+    cyc = sp["sections"][1]
+    assert cyc["points"] == ["분야별 교원 확보"] and len(cyc["items"]) == 4
+    assert cyc["note"] == "정기 점검으로 지속성 확보" and sp["footer"] == ""      # 묶음 사이 「아래」 는 그 묶음 밑줄
+    assert dg._step_parts(cyc["items"][0], 0) == ("P", "계획", "필요 인력 산정")
+    rm = dg.parse("단계: 로드맵\n- 1단계(2026) | 기반 구축\n- 2단계 | 운영 고도화 | 2027 | 현장실습 확대\n  · 협약 10곳")
+    a, b = rm["sections"][0]["items"]
+    assert dg._stage_parts(a) == ("1단계", "2026", "기반 구축")
+    assert dg._stage_parts(b) == ("2단계 운영 고도화", "2027", "현장실습 확대") and b["points"] == ["협약 10곳"]
+    tr = dg.parse("위계: 조직\n- 총장\n  - 사업단\n    - 운영팀\n    - 성과팀\n  - 자문위원회")
+    roots = dg._tree(tr["sections"][0]["items"])
+    assert roots[0]["label"] == "총장" and [c["label"] for c in roots[0]["children"]] == ["사업단", "자문위원회"]
+    assert [c["label"] for c in roots[0]["children"][0]["children"]] == ["운영팀", "성과팀"]
+
+
+def test_parse_is_lenient_and_falls_back():
+    messy = ("**[추진전략]** 지역 산업 맞춤 인재 양성\n## 열\n* 교육 혁신\n* 산학 협력\n순환\n1) Plan(계획) - 수요 조사\n"
+             "2) Do(실행) - 과정 운영\n흐름:\n수요 조사 → 과정 설계 → 운영\n색: 밝게, 파랑\n글자: 작게")
+    sp = dg.parse(messy)
+    assert sp["title"] == {"head": "추진전략", "text": "지역 산업 맞춤 인재 양성"}
+    assert [s["kind"] for s in sp["sections"]] == ["column", "cycle", "flow"]
+    assert [i["parts"][0] for i in sp["sections"][0]["items"]] == ["교육 혁신", "산학 협력"]     # 머리표만 쓴 열은 그 줄들이 상자
+    assert dg._step_parts(sp["sections"][1]["items"][0], 0) == ("P", "계획", "수요 조사")
+    assert sp["sections"][2]["rows"] == [["수요 조사", "과정 설계", "운영"]]
+    assert sp["size"] < 1 and "밝게" in sp["color"] and dg.theme(sp["color"])["main"] != dg.theme([])["main"]
+    # 갈래 줄이 없는 옛 꼴은 None — 표 칸 도식으로
+    assert dg.parse("총장\n사업단 → 운영위원회 → 성과관리센터") is None
+    assert dg.parse("") is None and dg.parse("색: 밝게") is None
+    # 「체계 구축」 같은 글 줄은 갈래 낱말로 읽지 않는다(콜론이 없으면)
+    sp2 = dg.parse("열: 과제\n체계 구축 | 규정 정비\n조직 정비")
+    assert [s["kind"] for s in sp2["sections"]] == ["column"] and len(sp2["sections"][0]["items"]) == 2
+
+
+# ── 그리기 ──
+@pytest.mark.parametrize("text", [PDCA, "단계: 로드맵\n- 1단계 | 2026 | 기반\n- 2단계 | 2027 | 확산",
+                                  "위계: 조직\n- 총장\n  - 사업단\n    - 운영팀\n    - 성과팀",
+                                  "순환: 다섯 단계\n- 진단\n- 설계\n- 실행\n- 점검\n- 개선\n열: 효과\n- 학생 | 진로 확립"])
+def test_render_png_with_spec_inside(text):
+    from PIL import Image
+    png = dg.render(text)
+    im = Image.open(io.BytesIO(png))
+    assert im.format == "PNG" and im.size[0] == dg.W and 150 < im.size[1] < 3000
+    colors = im.convert("RGB").getcolors(1 << 20)
+    assert len(colors) > 50                                         # 빈 그림이 아니다(글자 가장자리·색 칸)
+    assert dg.spec_of_png(png) == text                              # 원문이 그림 안에
+    with pytest.raises(ValueError):
+        dg.render("총장 → 사업단")
+
+
+def test_long_text_wraps_inside_box():
+    from PIL import Image, ImageDraw
+    pen = dg._Pen(ImageDraw.Draw(Image.new("RGB", (8, 8))), 1.0, dg.theme([]))
+    lines = pen.wrap("아주 긴 설명 글이 상자 폭을 넘으면 낱말 경계에서 줄을 나누어 상자 안에 들어가야 한다", pen.f(25), 300)
+    assert len(lines) > 1 and all(pen.d.textlength(x, font=pen.f(25)) <= 300 for x in lines)
+    long_ = "열: 역할\n- " + "가나다라마바사" * 12 + " | " + "설명 " * 40
+    assert Image.open(io.BytesIO(dg.render(long_))).size[1] > Image.open(io.BytesIO(dg.render("열: 역할\n- 짧음"))).size[1]
+
+
+# ── 작업본 ──
+def _form():
+    from zzaimy.app import webhwp_templates as t
+    from zzaimy.app import webhwp_write as ww
+    data = t.build(t.GRANT["budget_change"])
+    name = next(f["name"] for f in ww.fields(data) if f["kind"] == "절")
+    return data, name
+
+
+def test_write_section_draws_rich_diagram_as_picture_and_keeps_old_table_form():
+    from zzaimy.app import webhwp_write as ww
+    data, name = _form()
+    body = "1) 추진 체계\n```도식\n" + PDCA + "\n```\n2) 운영 방식\n```도식\n총장\n사업단 → 운영위원회\n```"
+    items = ww.parse_body(body)
+    assert [k for k, _ in items] == ["text", "diagram", "text", "diagram"]
+    out, put = ww.write_section(data, name, items, {})
+    x = _sections(out)
+    assert "⟦도식" not in x and x.count("<hp:pic ") == _sections(data).count("<hp:pic ") + 1
+    assert "운영위원회" in x and "→" in x                            # 옛 꼴은 그대로 표 칸 도식
+    z = zipfile.ZipFile(io.BytesIO(out))
+    assert any(n.startswith("BinData/") and n.endswith(".png") for n in z.namelist())
+    assert 'media-type="image/png"' in z.read(next(n for n in z.namelist() if n.endswith("content.hpf"))).decode()
+    ds = dg.find(out)
+    assert len(ds) == 1 and ds[0]["spec"] == PDCA and ds[0]["title"].startswith("추진전략")
+    pic = re.search(r"<hp:pic\b.*?</hp:pic>", x, re.S).group(0)
+    w = int(re.search(r'<hp:curSz width="(\d+)"', pic).group(1))
+    assert 30000 < w < 60000                                         # 본문 폭에 맞춤
+    again, _ = ww.write_section(out, name, ww.parse_body("1) 새 본문"), {name: put})
+    assert dg.find(again) == [] and "운영위원회" not in _sections(again)    # 다시 쓰면 도식 그림도 지워진다
+
+
+def test_replace_redraws_in_same_place():
+    from zzaimy.app import webhwp_write as ww
+    data, name = _form()
+    out, _ = ww.write_section(data, name, ww.parse_body("1) 체계\n```도식\n" + PDCA + "\n```\n2) 끝"), {})
+    before = _sections(out)
+    pos = before.index("<hp:pic ")
+    new_spec = PDCA.split("\n열: 성과 관리")[0] + "\n색: 밝게"
+    out2, msg = dg.replace(out, 1, new_spec)
+    after = _sections(out2)
+    assert "도식1" in msg and after.index("<hp:pic ") == pos and after.count("<hp:pic ") == before.count("<hp:pic ")
+    d2 = dg.find(out2)[0]
+    assert d2["spec"] == new_spec and "성과 관리" not in d2["spec"]
+    assert d2["png"] != dg.find(out)[0]["png"]
+    with pytest.raises(ValueError):
+        dg.replace(out, 3, new_spec)
+    # 기안기가 그림을 다시 압축해 글 조각을 잃어도 장부(픽셀 지문)로 찾는다
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.open(io.BytesIO(d2["png"])).save(buf, "PNG")
+    stripped = buf.getvalue()
+    assert dg.spec_of_png(stripped) is None
+    z = zipfile.ZipFile(io.BytesIO(out2))
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as zo:
+        for i in z.infolist():
+            zo.writestr(i, stripped if i.filename == d2["href"] else z.read(i.filename))
+    assert dg.find(b.getvalue()) == []
+    assert dg.find(b.getvalue(), {dg.pixel_key(d2["png"]): new_spec})[0]["spec"] == new_spec
+
+
+# ── 도구 시나리오: 내용·느낌만 준 요청 → 초안 → 「오른쪽 칸 빼 줘」·「단계를 4개로」·「밝게」 ──
+def test_hwp_diagram_tool_scenario(tmp_path, monkeypatch):
+    from test_webhwp_edit_ops import _setup
+    from zzaimy.app import webhwp, webhwp_agent as wa, webhwp_edit_ops as eo, webhwp_templates as wt
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 57, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "도식 시험"})
+    fid = hw.fid()
+    # 요청: 「추진체계 그림 — 사업단·교수학습센터·학과 역할, PDCA 로 돌아가는 느낌」 → 27B 가 짠 도식 글
+    out = et.run("hwp_diagram", {})
+    assert "도식 그림이 없다" in out and "순환:" in out                     # 문법 안내를 돌려준다
+    assert "넣지 않았다" in et.run("hwp_diagram", {"spec": "사업단 → 학과"}) or "바꾸지 않았다" in et.run("hwp_diagram", {"spec": "사업단 → 학과"})
+    draft = ("제목: 추진체계 | 역할 분담과 PDCA 환류로 운영\n열: 역할\n- 사업단 | 총괄·예산\n- 교수학습센터 | 교수법 지원\n- 학과 | 프로그램 운영\n"
+             "순환: PDCA 운영\n- P 계획 | 연간 계획\n- D 실행 | 프로그램 운영\n- C 점검 | 성과 점검\n- A 환류 | 개선\n열: 성과\n- 교육 성과 | 만족도 향상")
+    out = et.run("hwp_diagram", {"spec": draft, "at": {"field": "1. 변경 사유", "where": "end"}})
+    assert out.startswith("도식1을 넣었다"), out
+    data1 = Path(webhwp.get(db, fid)["path"]).read_bytes()
+    x1 = _sections(data1)
+    pos1 = x1.index("<hp:pic ")
+    # 「오른쪽 칸 빼 줘」 — 지금 글을 읽고 고친 글로 같은 자리에
+    cur = et.run("hwp_diagram", {"which": 1})
+    assert "열: 성과" in cur and "도식1 지금 글" in cur
+    spec = cur.split("\n", 1)[1].split("\n\n")[0]
+    fixed = spec.split("\n열: 성과")[0] + "\n색: 밝게\n글자: 작게"
+    out = et.run("hwp_diagram", {"which": 1, "spec": fixed})
+    assert out.startswith("도식1을 다시 그렸다"), out
+    data2 = Path(webhwp.get(db, fid)["path"]).read_bytes()
+    x2 = _sections(data2)
+    assert x2.index("<hp:pic ") == pos1 and x2.count("<hp:pic ") == x1.count("<hp:pic ")
+    d = dg.find(data2)
+    assert len(d) == 1 and "열: 성과" not in d[0]["spec"] and "색: 밝게" in d[0]["spec"]
+    # 「단계를 3개로」 — 이름으로도 짚는다
+    three = re.sub(r"- C 점검 \| 성과 점검\n", "", fixed)
+    assert et.run("hwp_diagram", {"which": "추진체계", "spec": three}).startswith("도식1을 다시 그렸다")
+    sp = dg.parse(dg.find(Path(webhwp.get(db, fid)["path"]).read_bytes())[0]["spec"])
+    assert len(next(s for s in sp["sections"] if s["kind"] == "cycle")["items"]) == 3
+    assert (webhwp.meta(db, fid) or {}).get("diagram_specs")          # 옆 장부에도
+    assert "도식 1개" in et.run("hwp_diagram", {})
+    assert "hwp_diagram" in eo.LABELS

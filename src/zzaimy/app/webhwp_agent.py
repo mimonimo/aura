@@ -11,7 +11,7 @@
 - hwp_fill {values: {필드: 값}, from_user}: 칸·표 필드 값 넣기. 사람 칸(「입력:」)은 담당자에게 물어 받은 값만(from_user: true).
 - hwp_write {field, text}: 절 필드에 본문 쓰기(번호 문단 + 마크다운 표). 같은 절을 다시 쓰면 앞 내용을 지우고 새로.
 - 편집 도구(webhwp_edit_ops.TOOLS — hwp_page_setup·hwp_table_insert·hwp_table_view·hwp_table_edit·hwp_page_number·hwp_header_footer·
-  hwp_page_break·hwp_text_style·hwp_footnote·hwp_picture·hwp_replace·hwp_undo·hwp_live): 기안기 기능을 파일 직접 고치기·열린 기안기 명령으로.
+  hwp_page_break·hwp_text_style·hwp_footnote·hwp_picture·hwp_diagram·hwp_replace·hwp_undo·hwp_live): 기안기 기능을 파일 직접 고치기·열린 기안기 명령으로.
 - delegate_section {section, gist, form, length} 또는 {sections: […]}: 긴 절을 같은 모델의 깨끗한 문맥(서브)에 맡긴다 — 여럿이면 동시에(app/delegate, ADR-0065 4번, ZZAIMY_DELEGATE).
 - hwp_revise {field, instruction}: 이미 쓴 절을 담당자 지시대로 고친다 — 서브가 지시를 점검표로 만들고 코드가 셀 수 있는 것만 점검(app/delegate.Reviser, ADR-0068).
 절 쓰기는 메인이 직접 쓰든 서브가 쓰든 같은 관문(check_body)을 지난다 — 양식 예시 글자(○○·000), 근거에 없는 수치, 길이 상한.

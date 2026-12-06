@@ -1,0 +1,1066 @@
+"""사업계획서 개념도(추진전략·추진체계·PDCA 순환·단계별 로드맵·조직도) — 짧은 글 문법을 읽어 그림(PNG)으로 그리고 hwpx 에 넣는다.
+
+글 위주 개념도는 대부분 몇 가지 배치의 조합이다: 맨 위 제목 띠(머리 + 한 줄 요지), 그 아래 나란한 묶음들 — 열(머리 띠 + 상자들),
+순환(번호 단계가 돌아가는 고리), 단계(시기별 로드맵), 위계(조직도), 흐름(상자 → 상자). 27B 는 ```도식 블록에 갈래 낱말 줄과
+「- 」 항목 줄만 쓰고, 그림은 코드가 그린다. 갈래 낱말이 하나도 없으면 옛 꼴(줄마다 「상자 → 상자」, 표 칸 도식)로 남는다.
+
+    제목: 추진전략 | 전담 인력체계를 조기에 안착
+    열: 운영주체별 역할
+    - 총괄 의사결정 | 사업단, 인사위원회
+    순환: PDCA 기반 운영
+    · 요점 한 줄(묶음 위 요점 상자)
+    - P 계획 | 필요 인력 산정
+    - D 운영 | 위촉·배치
+    단계: 연차별 로드맵
+    - 1단계 | 2026 | 기반 구축
+    위계: 추진 조직
+    - 총장
+      - 사업단
+        - 운영팀
+    아래: 정기 점검과 환류로 지속성 확보
+    색: 밝게        글자: 작게
+
+그린 그림에는 원래 글을 PNG 글 조각(iTXt, 열쇠 aura-diagram)으로 함께 담는다 — 작업본 안 그림만으로 원문을 다시 읽어
+고쳐 그릴 수 있게(find·replace). 문법을 틀리게 써도 너그럽게 읽는다(낱말 동의어, 콜론·대괄호·머리표 꼴, 「|」 없는 항목).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import re
+import zipfile
+from pathlib import Path
+
+SPEC_KEY = "aura-diagram"
+W = 1600                      # 그림 폭(px) — 본문 폭(약 160mm)에 넣으면 기본 글자가 8~9pt 쯤
+MAX_SECTIONS = 6
+MAX_ITEMS = 12
+
+# ── 문법 ──────────────────────────────────────────────────────────────
+_KINDS = {
+    "title": ("제목", "머리", "띠", "제목띠", "머리띠", "전략", "추진전략", "title", "banner"),
+    "column": ("열", "칸", "묶음", "영역", "column", "col", "group"),
+    "cycle": ("순환", "사이클", "pdca", "환류", "고리", "cycle", "loop"),
+    "roadmap": ("단계", "로드맵", "추진단계", "연차", "일정", "roadmap", "stage", "stages", "timeline"),
+    "tree": ("위계", "조직", "조직도", "체계도", "tree", "org"),
+    "flow": ("흐름", "flow"),
+    "footer": ("아래", "주석", "하단", "꼬리", "바닥", "요약", "footer", "note"),
+    "color": ("색", "색상", "색깔", "color", "colour"),
+    "size": ("글자", "글씨", "글자크기", "크기", "font", "size"),
+}
+_KW = {w: k for k, ws in _KINDS.items() for w in ws}
+_KW_RE = re.compile(r"^\s*(?:#+|>|[■□◆◇●▶▷★☆]|\d+[.)])?\s*[\[【〔(]?\s*(" + "|".join(sorted(map(re.escape, _KW), key=len, reverse=True))
+                    + r")\s*(?:([\]】〕)])\s*[:：]?|[:：])\s*(.*)$", re.I)
+_KW_BARE = re.compile(r"^\s*[\[【〔]?\s*(" + "|".join(sorted(map(re.escape, _KW), key=len, reverse=True)) + r")\s*[\]】〕]?\s*$", re.I)
+_ITEM = re.compile(r"^(\s*)(?:([-–+])|([*•·○◦▪●□■※ㆍ])|(\d{1,2}[.)])|([①-⑳]))\s*(.*)$")
+_PERIOD = re.compile(r"(?:19|20)\d{2}|\d+\s*(?:년|차년?도?|월|분기|학기|개월)|단기|중기|장기|연차|상반기|하반기")
+
+
+def _clean(s: str) -> str:
+    s = re.sub(r"\*\*|__|`", "", str(s or ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _parts(s: str) -> list[str]:
+    """항목 글을 칸으로 — 「|」 가 먼저, 없으면 「 : 」·「：」·「 - 」 한 번(앞이 짧을 때)."""
+    s = _clean(s)
+    if re.search(r"[|｜]", s):
+        return [p.strip() for p in re.split(r"\s*[|｜]\s*", s) if p.strip()]
+    m = re.match(r"^(.{1,24}?)\s*(?:[:：]\s+|\s[-–—]\s)(.+)$", s)
+    if m:
+        return [m.group(1).strip(), m.group(2).strip()]
+    return [s] if s else []
+
+
+def _indent(s: str) -> int:
+    return len(s.replace("\t", "    "))
+
+
+def parse(text: str) -> dict | None:
+    """```도식 글 → spec. 갈래 낱말 줄(제목·열·순환·단계·위계·흐름)이 하나도 없으면 None(옛 「상자 → 상자」 표 도식으로)."""
+    src = re.sub(r"^```\S*\s*|```\s*$", "", str(text or "").strip()).strip("\n")
+    spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
+    cur: dict | None = None
+    seen_kw = False
+
+    def new_section(kind: str, title: str) -> dict:
+        sec = {"kind": kind, "title": _clean(title), "points": [], "items": [], "note": "", "rows": []}
+        spec["sections"].append(sec)
+        return sec
+
+    for raw in src.split("\n"):
+        line = raw.rstrip()
+        if not line.strip() or re.fullmatch(r"\s*[↓⇓▼]+\s*", line):
+            continue
+        kline = re.sub(r"^\s*#+\s*", "", re.sub(r"\*\*|__", "", line))       # 「## 열」「**[추진전략]**」 도 갈래 줄로
+        m = _KW_RE.match(kline) or _KW_BARE.match(kline)
+        if m:
+            kind = _KW[m.group(1).lower()]
+            rest = _clean(m.group(3) if m.re is _KW_RE else "")
+            seen_kw = seen_kw or kind not in ("color", "size", "footer")
+            if kind == "title":
+                p = _parts(rest)
+                word = m.group(1)
+                if p and len(p) == 1 and word.lower() not in ("제목", "머리", "띠", "제목띠", "머리띠", "title", "banner"):
+                    p = [word, p[0]]                             # 「[추진전략] 요지」 — 낱말이 머리, 뒤 글이 요지
+                spec["title"] = {"head": p[0] if p else "", "text": " ".join(p[1:]) if len(p) > 1 else ""}
+                cur = None
+                continue
+            if kind == "color":
+                spec["color"] += [w for w in re.split(r"[\s,·/]+", rest) if w]
+                continue
+            if kind == "size":
+                mm = re.search(r"(\d{2,3})\s*%", rest)
+                spec["size"] = (int(mm.group(1)) / 100 if mm else 0.85 if re.search(r"작|줄|small", rest) else
+                                1.15 if re.search(r"크|키|large|big", rest) else 1.0)
+                spec["size"] = min(max(spec["size"], 0.7), 1.3)
+                continue
+            if kind == "footer":
+                spec["_footer_pending"] = (cur, rest)
+                spec["footer"] = rest
+                continue
+            if spec.get("_footer_pending") and spec["_footer_pending"][0] is not None:
+                spec["_footer_pending"][0]["note"] = spec["_footer_pending"][1]          # 묶음 사이의 「아래」 는 그 묶음 밑줄
+                spec["footer"] = ""
+            spec.pop("_footer_pending", None)
+            if len(spec["sections"]) >= MAX_SECTIONS:
+                cur = None
+                continue
+            cur = new_section(kind, rest)
+            continue
+        if cur is None:
+            if "→" in line or "->" in line:
+                cur = new_section("flow", "")
+            elif spec["title"] is not None and not spec["sections"] and not spec["title"]["text"]:
+                spec["title"]["text"] = _clean(line)             # 제목 줄 바로 다음 맨 글 줄은 요지
+                continue
+            else:
+                continue
+        if spec.get("_footer_pending"):
+            spec.pop("_footer_pending", None)
+        if cur["kind"] == "flow" or ("→" in line or "->" in line) and cur["kind"] != "tree":
+            boxes = [_clean(b) for b in re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", line)) if _clean(b)]
+            if boxes:
+                if cur["kind"] != "flow":
+                    cur["items"].append({"parts": [" → ".join(boxes)], "points": [], "depth": 0})
+                else:
+                    cur["rows"].append(boxes[:6])
+            continue
+        im = _ITEM.match(line)
+        depth = _indent(im.group(1)) if im else _indent(re.match(r"^\s*", line).group(0))
+        body = im.group(6) if im else line
+        is_point = bool(im and im.group(3))
+        if not _clean(body):
+            continue
+        if cur["kind"] == "tree":
+            cur["items"].append({"parts": _parts(body), "points": [], "depth": depth})
+        elif is_point and cur["items"]:
+            cur["items"][-1]["points"].append(_clean(body))
+        elif is_point:
+            cur["points"].append(_clean(body))
+        else:
+            cur["items"].append({"parts": _parts(body), "points": [], "depth": depth})
+    fp = spec.pop("_footer_pending", None)
+    if fp:
+        spec["footer"] = fp[1]
+    for sec in spec["sections"]:
+        if not sec["items"] and sec["points"] and sec["kind"] in ("column", "cycle", "roadmap"):
+            sec["items"] = [{"parts": _parts(p), "points": [], "depth": 0} for p in sec["points"]]     # 머리표만 쓴 묶음 — 그 줄들이 상자
+            sec["points"] = []
+        sec["items"] = sec["items"][:MAX_ITEMS if sec["kind"] != "tree" else 30]
+        sec["points"] = sec["points"][:6]
+    spec["sections"] = [s for s in spec["sections"] if s["items"] or s["rows"] or s["points"]]
+    if not seen_kw or (not spec["sections"] and not (spec["title"] and spec["title"]["head"])):
+        return None
+    return spec
+
+
+def describe(spec: dict) -> str:
+    """도식 한 줄 설명 — 「제목 띠 + 열 3칸 + 순환 4단계」."""
+    names = {"column": "열", "cycle": "순환", "roadmap": "단계", "tree": "위계", "flow": "흐름"}
+    bits = []
+    if spec.get("title") and spec["title"].get("head"):
+        bits.append(f"제목 띠 「{spec['title']['head']}」")
+    for s in spec.get("sections") or []:
+        n = len(s["items"]) or len(s["rows"])
+        bits.append(f"{names.get(s['kind'], s['kind'])}{('「' + s['title'][:16] + '」') if s['title'] else ''} {n}개")
+    return " + ".join(bits)
+
+
+# ── 색·글꼴 ──────────────────────────────────────────────────────────────
+_THEMES = {
+    "남색": {"main": (31, 56, 100), "band": (222, 230, 242), "head": (190, 207, 234), "box": (241, 243, 247), "ink": (34, 34, 34),
+             "steps": [(76, 56, 150), (35, 77, 124), (30, 168, 160), (46, 112, 186), (84, 130, 53), (178, 112, 20)]},
+    "파랑": {"main": (21, 87, 160), "band": (220, 234, 248), "head": (178, 210, 240), "box": (240, 245, 251), "ink": (30, 30, 30),
+             "steps": [(21, 87, 160), (38, 132, 196), (28, 160, 190), (60, 110, 200), (40, 70, 140), (90, 150, 210)]},
+    "초록": {"main": (40, 96, 60), "band": (225, 238, 228), "head": (190, 220, 198), "box": (242, 247, 243), "ink": (30, 30, 30),
+             "steps": [(40, 96, 60), (60, 130, 80), (30, 150, 130), (90, 140, 50), (20, 110, 110), (120, 150, 60)]},
+    "회색": {"main": (64, 64, 64), "band": (232, 232, 232), "head": (205, 205, 205), "box": (244, 244, 244), "ink": (30, 30, 30),
+             "steps": [(64, 64, 64), (96, 96, 96), (120, 120, 120), (80, 80, 80), (140, 140, 140), (110, 110, 110)]},
+}
+_THEME_WORDS = {"남색": "남색", "네이비": "남색", "navy": "남색", "파랑": "파랑", "파란": "파랑", "파란색": "파랑", "blue": "파랑",
+                "초록": "초록", "녹색": "초록", "green": "초록", "회색": "회색", "흑백": "회색", "gray": "회색", "grey": "회색"}
+
+
+def _mix(c, t, k):
+    return tuple(int(a + (b - a) * k) for a, b in zip(c, t))
+
+
+def theme(words: list[str]) -> dict:
+    """색 줄 낱말(남색·파랑·초록·회색, 밝게·진하게) → 색 묶음."""
+    name = next((_THEME_WORDS[w.lower()] for w in words if w.lower() in _THEME_WORDS), "남색")
+    t = {k: (list(v) if isinstance(v, list) else v) for k, v in _THEMES[name].items()}
+    light = sum(1 for w in words if re.search(r"밝|연하|옅|light|pastel", w, re.I))
+    dark = sum(1 for w in words if re.search(r"진하|어둡|짙|dark", w, re.I))
+    k = 0.28 * light - 0.22 * dark
+    for key in ("main", "band", "head", "box", "steps"):
+        vals = t[key] if key == "steps" else [t[key]]
+        vals = [_mix(c, (255, 255, 255), k) if k > 0 else _mix(c, (0, 0, 0), -k * (0.4 if key in ("band", "box") else 1)) for c in vals]
+        t[key] = vals if key == "steps" else vals[0]
+    return t
+
+
+_REG = ["/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "/usr/share/fonts/nanum/NanumGothic.ttf",
+        str(Path.home() / "Library/Fonts/NanumGothic.ttf"), "C:/Windows/Fonts/malgun.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0), "/System/Library/Fonts/Supplemental/AppleGothic.ttf"]
+_BOLD = ["/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", "/usr/share/fonts/nanum/NanumGothicBold.ttf",
+         str(Path.home() / "Library/Fonts/NanumGothicBold.ttf"), "C:/Windows/Fonts/malgunbd.ttf",
+         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+         ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 6), "/System/Library/Fonts/Supplemental/AppleGothic.ttf"]
+_FONTS: dict = {}
+
+
+def font(size: int, bold: bool = False):
+    """한글 글꼴 — ZZAIMY_DIAGRAM_FONT(굵게는 ZZAIMY_DIAGRAM_FONT_BOLD) → 나눔고딕 → 맑은 고딕 → 노토 CJK → 애플 고딕."""
+    from PIL import ImageFont
+
+    key = (size, bold)
+    if key in _FONTS:
+        return _FONTS[key]
+    env = os.environ.get("ZZAIMY_DIAGRAM_FONT_BOLD" if bold else "ZZAIMY_DIAGRAM_FONT")
+    for c in ([env] if env else []) + (_BOLD if bold else _REG):
+        path, idx = (c if isinstance(c, tuple) else (c, 0))
+        if path and Path(path).exists():
+            try:
+                _FONTS[key] = ImageFont.truetype(path, size, index=idx)
+                return _FONTS[key]
+            except Exception:
+                continue
+    _FONTS[key] = ImageFont.load_default(size=size)
+    return _FONTS[key]
+
+
+# ── 그리기 ──────────────────────────────────────────────────────────────
+class _Pen:
+    """글자 재기·줄 나누기·그리기 도구 — 같은 함수로 재고(dry) 그린다(겹침·잘림 없이 높이가 맞게)."""
+
+    def __init__(self, draw, scale: float, th: dict):
+        self.d, self.s, self.t = draw, scale, th
+
+    def f(self, size: int, bold=False):
+        return font(max(12, int(size * self.s)), bold)
+
+    def lh(self, fnt) -> int:
+        return int(fnt.size * 1.34)
+
+    def wrap(self, text: str, fnt, width: int) -> list[str]:
+        out: list[str] = []
+        for para in str(text or "").split("\n"):
+            cur = ""
+            for word in re.split(r"(\s+)", para):
+                if not word:
+                    continue
+                trial = cur + word
+                if self.d.textlength(trial, font=fnt) <= width:
+                    cur = trial
+                    continue
+                if cur.strip():
+                    out.append(cur.strip())
+                    cur = word.lstrip()
+                else:
+                    cur = word.lstrip()
+                while self.d.textlength(cur, font=fnt) > width and len(cur) > 1:    # 한 낱말이 폭보다 길면 글자 단위로
+                    k = len(cur)
+                    while k > 1 and self.d.textlength(cur[:k], font=fnt) > width:
+                        k -= 1
+                    out.append(cur[:k])
+                    cur = cur[k:]
+            if cur.strip() or not out:
+                out.append(cur.strip())
+        return out or [""]
+
+    def text_h(self, text, fnt, width) -> int:
+        return len(self.wrap(text, fnt, width)) * self.lh(fnt) if text else 0
+
+    def text(self, x, y, width, text, fnt, fill, align="center") -> int:
+        """글을 폭 안에 줄 나눠 쓰고 쓴 높이를 돌려준다."""
+        if not text:
+            return 0
+        lh = self.lh(fnt)
+        for i, ln in enumerate(self.wrap(text, fnt, width)):
+            tw = self.d.textlength(ln, font=fnt)
+            tx = x + (width - tw) / 2 if align == "center" else x
+            self.d.text((tx, y + i * lh + (lh - fnt.size) * 0.38), ln, font=fnt, fill=fill)
+        return len(self.wrap(text, fnt, width)) * lh
+
+    def box(self, x, y, w, h, fill, r=10, outline=None, width=1):
+        self.d.rounded_rectangle([x, y, x + w, y + h], radius=r, fill=fill, outline=outline, width=width)
+
+    def arrow(self, x0, y0, x1, y1, color, size=14):
+        """작은 화살표 — 굵은 선 + 삼각 머리."""
+        import math
+        ang = math.atan2(y1 - y0, x1 - x0)
+        bx, by = x1 - size * math.cos(ang), y1 - size * math.sin(ang)
+        if math.hypot(x1 - x0, y1 - y0) > size:
+            self.d.line([x0, y0, bx, by], fill=color, width=max(3, size // 3))
+        pts = [(x1, y1), (bx + size * 0.75 * math.sin(ang), by - size * 0.75 * math.cos(ang)),
+               (bx - size * 0.75 * math.sin(ang), by + size * 0.75 * math.cos(ang))]
+        self.d.polygon(pts, fill=color)
+
+
+PAD = 18
+GAP = 18
+
+
+def _head_bar(p: _Pen, x, y, w, title, dry) -> int:
+    if not title:
+        return 0
+    fnt = p.f(30, True)
+    h = p.text_h(title, fnt, w - 2 * PAD) + 2 * 12
+    if not dry:
+        p.box(x, y, w, h, p.t["head"], r=12)
+        p.text(x + PAD, y + 12, w - 2 * PAD, title, fnt, p.t["main"])
+    return h + 10
+
+
+def _points_panel(p: _Pen, x, y, w, points, dry) -> int:
+    if not points:
+        return 0
+    fnt = p.f(26)
+    inner = w - 2 * PAD
+    # 짧은 요점 여럿은 한 줄에 둘씩
+    lines = ["• " + q for q in points]
+    h = sum(p.text_h(q, fnt, inner) for q in lines) + 2 * 12
+    if not dry:
+        p.box(x, y, w, h, p.t["box"], r=12)
+        yy = y + 12
+        for q in lines:
+            yy += p.text(x + PAD, yy, inner, q, fnt, p.t["ink"])
+    return h + 10
+
+
+def _card(p: _Pen, x, y, w, title, desc, points, dry, h=None, fill=None, bold_title=True) -> int:
+    """상자 — 굵은 제목 + 작은 설명 + 작은 요점. h 를 주면 그 높이에 글을 세로 가운데."""
+    ft, fd = p.f(29, bold_title), p.f(25)
+    inner = w - 2 * PAD
+    body = [(title, ft, p.t["ink"] if bold_title else p.t["ink"]), (desc, fd, (70, 70, 70))] + [("· " + q, fd, (70, 70, 70)) for q in points]
+    need = sum(p.text_h(t_, f_, inner) for t_, f_, _ in body if t_) + 2 * 14 + (6 if title and (desc or points) else 0)
+    if dry:
+        return need
+    hh = max(h or need, need)
+    p.box(x, y, w, hh, fill or p.t["box"], r=12)
+    yy = y + (hh - need) / 2 + 14
+    for i, (t_, f_, c_) in enumerate(body):
+        if t_:
+            yy += p.text(x + PAD, yy, inner, t_, f_, c_) + (6 if i == 0 and (desc or points) else 0)
+    return hh
+
+
+def _desc(it: dict) -> tuple[str, str]:
+    parts = it["parts"] or [""]
+    return parts[0], " ".join(parts[1:])
+
+
+def _sec_column(p: _Pen, sec, x, y, w, h, dry) -> int:
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    y += _points_panel(p, x, y, w, sec["points"], dry)
+    items = sec["items"]
+    cols = min(len(items), 4) if w >= 900 else 1
+    cols = max(cols, 1)
+    rows = [items[i:i + cols] for i in range(0, len(items), cols)]
+    cw = (w - GAP * (cols - 1)) / cols
+    need = [max(_card(p, 0, 0, cw, *_desc(it), it["points"], True) for it in r) for r in rows]
+    note_h = p.text_h(sec["note"], p.f(23), w) + 6 if sec["note"] else 0
+    base = (y - y0) + sum(need) + GAP * max(len(rows) - 1, 0) + note_h
+    if dry:
+        return base
+    extra = max(0, (h - base)) / max(len(rows), 1) if h else 0
+    for r, nh in zip(rows, need):
+        for j, it in enumerate(r):
+            _card(p, x + j * (cw + GAP), y, cw, *_desc(it), it["points"], False, h=nh + extra)
+        y += nh + extra + GAP
+    if sec["note"]:
+        p.text(x, y0 + h - note_h + 3, w, sec["note"], p.f(23), (80, 80, 80))
+    return h
+
+
+def _step_parts(it: dict, n: int) -> tuple[str, str, str]:
+    """순환 단계 — (글머리 글자, 이름, 설명). 「P 계획」「P(계획)」「1. 계획」 모두."""
+    name, desc = _desc(it)
+    name = re.sub(r"^\s*(?:\d{1,2}\s*(?:[.)단계]\s*)?|[①-⑳]\s*)", "", name).strip() or name
+    m = re.match(r"^([A-Za-z])[A-Za-z]*\s*[(（]\s*(.+?)\s*[)）]$", name) or re.match(r"^([A-Za-z])(?:\s*[.:)\-]\s*|\s+)(\S.*)$", name)
+    if m:
+        return m.group(1).upper(), m.group(2), desc
+    return "", name, desc
+
+
+def _step_card(p: _Pen, x, y, w, i, it, color, dry, h=None) -> int:
+    letter, name, desc = _step_parts(it, i)
+    fh, fl, fd = p.f(28, True), p.f(40, True), p.f(25)
+    head = max(p.lh(fh), p.lh(fl) if letter else 0) + 8
+    badge = int(head * 0.72)
+    title = name
+    tw = w - badge - 3 * 12 - (p.d.textlength(letter, font=fl) + 14 if letter else 0)
+    title_lines = p.wrap(title, fh, tw)
+    head = max(head, len(title_lines) * p.lh(fh) + 10)
+    body_txt = [desc] + ["· " + q for q in it["points"]]
+    body = sum(p.text_h(t_, fd, w - 2 * PAD) for t_ in body_txt if t_) + 2 * 14
+    need = head + body
+    if dry:
+        return need
+    hh = max(h or need, need)
+    p.box(x, y, w, hh, p.t["box"], r=10)
+    p.d.rounded_rectangle([x, y, x + w, y + head], radius=10, fill=color)
+    p.d.rectangle([x, y + head - 10, x + w, y + head], fill=color)
+    cx, cy = x + 12 + badge / 2, y + head / 2
+    p.d.ellipse([cx - badge / 2, cy - badge / 2, cx + badge / 2, cy + badge / 2], fill=(255, 255, 255))
+    fb = p.f(24, True)
+    num = str(i + 1)
+    p.d.text((cx - p.d.textlength(num, font=fb) / 2, cy - fb.size * 0.62), num, font=fb, fill=color)
+    tx = x + 12 + badge + 14
+    if letter:
+        p.d.text((tx, y + (head - fl.size) / 2 - fl.size * 0.12), letter, font=fl, fill=(255, 255, 255))
+        tx += p.d.textlength(letter, font=fl) + 14
+    ty = y + (head - len(title_lines) * p.lh(fh)) / 2
+    for k, ln in enumerate(title_lines):
+        p.d.text((tx, ty + k * p.lh(fh) + (p.lh(fh) - fh.size) * 0.38), ln, font=fh, fill=(255, 255, 255))
+    yy = y + head + (hh - need) / 2 + 14
+    for t_ in body_txt:
+        if t_:
+            yy += p.text(x + PAD, yy, w - 2 * PAD, t_, fd, p.t["ink"])
+    return hh
+
+
+def _ring(n: int) -> list[tuple[int, int]]:
+    """두 줄 고리 자리 — 1 은 왼쪽 위, 오른쪽 열을 내려가고 왼쪽 열을 올라온다(PDCA: 1 2 / 4 3)."""
+    r = (n + 1) // 2
+    pos = [(0, 0)] + [(k, 1) for k in range(r)]
+    pos += [(k, 0) for k in range(r - 1, 0, -1)]
+    return pos[:n]
+
+
+def _sec_cycle(p: _Pen, sec, x, y, w, h, dry) -> int:
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    y += _points_panel(p, x, y, w, sec["points"], dry)
+    items = sec["items"][:8]
+    n = len(items)
+    steps = p.t["steps"]
+    note_h = p.text_h(sec["note"], p.f(23), w) + 8 if sec["note"] else 0
+    if n <= 1 or w < 640:                                   # 좁으면 한 줄로 내려가고 옆 선으로 되돌아온다
+        side = 46
+        cw = w - side
+        hs = [_step_card(p, 0, 0, cw, i, it, steps[i % len(steps)], True) for i, it in enumerate(items)]
+        ag = 34
+        base = (y - y0) + sum(hs) + ag * max(n - 1, 0) + note_h + 10
+        if dry:
+            return base
+        extra = max(0, h - base) / max(n, 1)
+        tops = []
+        for i, it in enumerate(items):
+            tops.append(y)
+            hh = _step_card(p, x + side, y, cw, i, it, steps[i % len(steps)], False, h=hs[i] + extra)
+            if i < n - 1:
+                p.arrow(x + side + cw / 2, y + hh + 4, x + side + cw / 2, y + hh + ag - 4, p.t["main"], 14)
+            y += hh + ag
+        if n > 1:
+            ly = tops[-1] + (hs[-1] + extra) / 2
+            fy = tops[0] + (hs[0] + extra) / 2
+            p.d.line([x + side, ly, x + 16, ly, x + 16, fy], fill=p.t["main"], width=4)
+            p.arrow(x + 16, fy, x + side, fy, p.t["main"], 14)
+        if sec["note"]:
+            p.text(x, y0 + h - note_h + 4, w, sec["note"], p.f(23), (80, 80, 80))
+        return h
+    rows = (n + 1) // 2
+    gx, gy = 56, 44
+    cw = (w - gx) / 2
+    pos = _ring(n)
+    hs = [_step_card(p, 0, 0, cw, i, it, steps[i % len(steps)], True) for i, it in enumerate(items)]
+    rh = max(hs)
+    base = (y - y0) + rows * rh + (rows - 1) * gy + note_h + 6
+    if dry:
+        return base
+    extra = max(0, h - base) / rows
+    rh += extra
+    top = y
+    cell = lambda rc: (x + rc[1] * (cw + gx), top + rc[0] * (rh + gy))
+    for i, it in enumerate(items):
+        cx, cy = cell(pos[i])
+        _step_card(p, cx, cy, cw, i, it, steps[i % len(steps)], False, h=rh)
+    col = p.t["main"]
+    for i in range(n):
+        a, b = pos[i], pos[(i + 1) % n]
+        ax, ay = cell(a)
+        bx, by = cell(b)
+        if a[0] == b[0] and a[1] != b[1]:                     # 같은 줄 — 가로
+            mid = ay + rh / 2
+            if a[1] < b[1]:
+                p.arrow(ax + cw + 10, mid, bx - 10, mid, col, 16)
+            else:
+                p.arrow(ax - 10, mid, bx + cw + 10, mid, col, 16)
+        elif a[1] == b[1] and a[0] != b[0]:                   # 같은 열 — 세로
+            mx = ax + cw / 2
+            if a[0] < b[0]:
+                p.arrow(mx, ay + rh + 8, mx, by - 8, col, 16)
+            else:
+                p.arrow(mx, ay - 8, mx, by + rh + 8, col, 16)
+        else:                                                 # 홀수 — 마지막(오른쪽 아래)에서 왼쪽 빈 자리를 지나 1 로
+            mid = ay + rh / 2
+            lx = x + cw / 2
+            p.d.line([ax - 10, mid, lx, mid, lx, by + rh + 22], fill=col, width=5)
+            p.arrow(lx, by + rh + 30, lx, by + rh + 8, col, 16)
+    if sec["note"]:
+        p.text(x, y0 + h - note_h + 4, w, sec["note"], p.f(23), (80, 80, 80))
+    return h
+
+
+def _stage_parts(it: dict) -> tuple[str, str, str]:
+    """로드맵 단계 — (이름, 시기, 내용). 시기는 연도·연차·학기 꼴인 칸, 이름 괄호 안 시기도."""
+    parts = list(it["parts"] or [""])
+    name = parts.pop(0)
+    when = ""
+    m = re.match(r"^(.*?)\s*[(（]\s*([^()（）]+)\s*[)）]\s*$", name)
+    if m and _PERIOD.search(m.group(2)):
+        name, when = m.group(1).strip(), m.group(2).strip()
+    if not when:
+        for k, q in enumerate(parts):
+            if len(q) <= 24 and _PERIOD.search(q):
+                when = parts.pop(k)
+                break
+    if re.fullmatch(r"\d+\s*단계|\d+\s*차(?:년도?)?|(?:phase|step)\s*\d+", name, re.I) and len(parts) >= 2:
+        name = name + " " + parts.pop(0)                    # 「3단계 | 성과 확산 | 2028 | …」 — 번호만인 이름은 다음 칸을 이름에 붙인다
+    return name, when, " ".join(parts)
+
+
+def _sec_roadmap(p: _Pen, sec, x, y, w, h, dry) -> int:
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    y += _points_panel(p, x, y, w, sec["points"], dry)
+    items = sec["items"]
+    per = max(1, min(len(items), 5, int((w + 30) // 230)))
+    rows = [items[i:i + per] for i in range(0, len(items), per)]
+    ag = 30
+    cw = (w - ag * (per - 1)) / per
+    fh, fw, fd = p.f(28, True), p.f(23, True), p.f(25)
+    note_h = p.text_h(sec["note"], p.f(23), w) + 8 if sec["note"] else 0
+
+    def heads(it):
+        name, when, desc = _stage_parts(it)
+        hh = p.text_h(name, fh, cw - 2 * 12) + (p.text_h(when, fw, cw - 2 * 12) + 2 if when else 0) + 2 * 12
+        bb = sum(p.text_h(t_, fd, cw - 2 * PAD) for t_ in [desc] + ["· " + q for q in it["points"]] if t_) + 2 * 14
+        return hh, bb
+    meas = [[heads(it) for it in r] for r in rows]
+    rh = [(max(a for a, _ in m), max(b for _, b in m)) for m in meas]
+    base = (y - y0) + sum(a + b for a, b in rh) + GAP * (len(rows) - 1) + note_h
+    if dry:
+        return base
+    extra = max(0, h - base) / max(len(rows), 1)
+    k = 0
+    total = len(items)
+    for r, (hh, bb) in zip(rows, rh):
+        bb += extra
+        for j, it in enumerate(r):
+            name, when, desc = _stage_parts(it)
+            cx = x + j * (cw + ag)
+            col = _mix(p.t["main"], (255, 255, 255), 0.55 * (1 - k / max(total - 1, 1)))   # 뒤 단계일수록 진하게
+            p.box(cx, y, cw, hh + bb, p.t["box"], r=10)
+            p.d.rounded_rectangle([cx, y, cx + cw, y + hh], radius=10, fill=col)
+            p.d.rectangle([cx, y + hh - 10, cx + cw, y + hh], fill=col)
+            yy = y + 12
+            yy += p.text(cx + 12, yy, cw - 24, name, fh, (255, 255, 255))
+            if when:
+                p.text(cx + 12, yy + 2, cw - 24, when, fw, (235, 240, 248))
+            yy = y + hh + 14
+            for t_ in [desc] + ["· " + q for q in it["points"]]:
+                if t_:
+                    yy += p.text(cx + PAD, yy, cw - 2 * PAD, t_, fd, p.t["ink"])
+            if j < len(r) - 1:
+                p.arrow(cx + cw + 4, y + hh / 2, cx + cw + ag - 4, y + hh / 2, p.t["main"], 14)
+            k += 1
+        y += hh + bb + GAP
+    if sec["note"]:
+        p.text(x, y0 + h - note_h + 4, w, sec["note"], p.f(23), (80, 80, 80))
+    return h
+
+
+def _tree(items: list[dict]) -> list[dict]:
+    """들여쓰기 → 나무(노드마다 children). 들여쓰기 칸 수가 들쑥날쑥해도 앞 노드보다 깊으면 자식."""
+    roots: list[dict] = []
+    stack: list[tuple[int, dict]] = []
+    for it in items:
+        node = {"label": it["parts"][0] if it["parts"] else "", "sub": " ".join(it["parts"][1:]), "children": []}
+        while stack and stack[-1][0] >= it["depth"]:
+            stack.pop()
+        (stack[-1][1]["children"] if stack else roots).append(node)
+        stack.append((it["depth"], node))
+    return roots
+
+
+def _sec_tree(p: _Pen, sec, x, y, w, h, dry) -> int:
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    roots = _tree(sec["items"])
+    chain: list[dict] = []
+    level = roots
+    while len(level) == 1 and level[0]["children"]:             # 하나뿐인 윗선(총장 → 사업단)은 세로로 잇는다
+        chain.append(level[0])
+        level = level[0]["children"]
+    if not level:
+        level = []
+    fb, fs, fl = p.f(28, True), p.f(23), p.f(25)
+    vg = 36
+    top_w = min(w * 0.5, 520)
+
+    def node_h(nd, ww, f_=fb):
+        return p.text_h(nd["label"], f_, ww - 2 * 14) + (p.text_h(nd["sub"], fs, ww - 2 * 14) if nd["sub"] else 0) + 2 * 12
+    n = max(len(level), 1)
+    sg = 16
+    sw = (w - sg * (n - 1)) / n
+
+    def flat(nd, d=0):
+        out = []
+        for c in nd["children"]:
+            out.append((d, c))
+            out += flat(c, d + 1)
+        return out
+    subs = [flat(nd) for nd in level]
+    ch = [node_h(nd, top_w) for nd in chain]
+    lh = max([node_h(nd, sw) for nd in level] or [0])
+    leaf_h = lambda d, nd: node_h(nd, sw - 24 - d * 18, fl)
+    sub_h = [sum(leaf_h(d, nd) + 10 for d, nd in s) for s in subs]
+    base = (y - y0) + sum(c + vg for c in ch) + lh + (max(sub_h or [0]) + 24 if any(sub_h) else 0)
+    if dry:
+        return base
+    cx = x + w / 2
+    col = p.t["main"]
+    for nd, hh in zip(chain, ch):
+        nx = cx - top_w / 2
+        k = chain.index(nd)
+        p.box(nx, y, top_w, hh, col if k == 0 else p.t["head"], r=10)
+        yy = y + 12
+        yy += p.text(nx + 14, yy, top_w - 28, nd["label"], fb, (255, 255, 255) if k == 0 else col)
+        if nd["sub"]:
+            p.text(nx + 14, yy, top_w - 28, nd["sub"], fs, (235, 240, 248) if k == 0 else (70, 70, 70))
+        p.d.line([cx, y + hh, cx, y + hh + vg], fill=col, width=3)
+        y += hh + vg
+    if level:
+        mids = [x + j * (sw + sg) + sw / 2 for j in range(len(level))]
+        if chain and len(level) > 1:
+            bus = y - vg / 2
+            p.d.line([mids[0], bus, mids[-1], bus], fill=col, width=3)
+            for m_ in mids:
+                p.d.line([m_, bus, m_, y], fill=col, width=3)
+        elif chain:
+            pass
+        for j, nd in enumerate(level):
+            nx = x + j * (sw + sg)
+            p.box(nx, y, sw, lh, p.t["head"] if chain else col, r=10)
+            yy = y + (lh - node_h(nd, sw)) / 2 + 12
+            yy += p.text(nx + 14, yy, sw - 28, nd["label"], fb, col if chain else (255, 255, 255))
+            if nd["sub"]:
+                p.text(nx + 14, yy, sw - 28, nd["sub"], fs, (70, 70, 70) if chain else (235, 240, 248))
+            yy = y + lh + 24
+            if subs[j]:
+                p.d.line([nx + 14, y + lh, nx + 14, yy + sub_h[j] - 10 - leaf_h(*subs[j][-1]) / 2], fill=col, width=2)
+            for d, c in subs[j]:
+                hh = leaf_h(d, c)
+                lx = nx + 24 + d * 18
+                p.d.line([nx + 14, yy + hh / 2, lx, yy + hh / 2], fill=col, width=2)
+                p.box(lx, yy, sw - 24 - d * 18, hh, (255, 255, 255), r=8, outline=_mix(col, (255, 255, 255), 0.45), width=2)
+                y2 = yy + 12
+                y2 += p.text(lx + 14, y2, sw - 24 - d * 18 - 28, c["label"], fl, p.t["ink"])
+                if c["sub"]:
+                    p.text(lx + 14, y2, sw - 24 - d * 18 - 28, c["sub"], fs, (80, 80, 80))
+                yy += hh + 10
+    return h
+
+
+def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    rows = sec["rows"] or [[_desc(it)[0] for it in sec["items"]]]
+    fb = p.f(27, True)
+    ag, vg = 40, 34
+    meas = []
+    for r in rows:
+        cw = (w - ag * (len(r) - 1)) / max(len(r), 1)
+        meas.append((cw, max(p.text_h(b, fb, cw - 2 * PAD) for b in r) + 2 * 16))
+    base = (y - y0) + sum(m[1] for m in meas) + vg * (len(rows) - 1)
+    if dry:
+        return base
+    extra = 0
+    y += max(0, h - base) / 2                               # 흐름 상자는 늘이지 않고 세로 가운데
+    for i, (r, (cw, rh)) in enumerate(zip(rows, meas)):
+        rh += extra
+        for j, b in enumerate(r):
+            bx = x + j * (cw + ag)
+            p.box(bx, y, cw, rh, p.t["head"] if i == 0 else p.t["box"], r=10)
+            th = p.text_h(b, fb, cw - 2 * PAD)
+            p.text(bx + PAD, y + (rh - th) / 2, cw - 2 * PAD, b, fb, p.t["main"] if i == 0 else p.t["ink"])
+            if j < len(r) - 1:
+                p.arrow(bx + cw + 6, y + rh / 2, bx + cw + ag - 6, y + rh / 2, p.t["main"], 14)
+        y += rh
+        if i < len(rows) - 1:
+            p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
+            y += vg
+    return h
+
+
+_DRAW = {"column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow}
+
+
+def _weight(sec) -> float:
+    if sec["kind"] == "cycle":
+        return 2.2
+    if sec["kind"] == "roadmap":
+        return max(2.0, min(len(sec["items"]), 5) * 0.9)
+    if sec["kind"] == "tree":
+        return 2.4
+    if sec["kind"] == "flow":
+        return max(1.5, max((len(r) for r in sec["rows"]), default=2) * 0.7)
+    return 1.0
+
+
+def _rows_of(sections: list[dict]) -> list[list[dict]]:
+    """묶음을 줄로 — 한 줄 무게 합이 5.5 를 넘으면 다음 줄."""
+    rows, cur, tot = [], [], 0.0
+    for s in sections:
+        wt = _weight(s)
+        if cur and tot + wt > 5.5:
+            rows.append(cur)
+            cur, tot = [], 0.0
+        cur.append(s)
+        tot += wt
+    if cur:
+        rows.append(cur)
+    return rows
+
+
+def render(text_or_spec, width: int = W) -> bytes:
+    """도식 글(또는 parse 결과) → PNG 바이트(원래 글을 iTXt 조각으로 담는다). 못 읽으면 ValueError."""
+    from PIL import Image, ImageDraw
+    from PIL.PngImagePlugin import PngInfo
+
+    src = text_or_spec if isinstance(text_or_spec, str) else ""
+    spec = parse(text_or_spec) if isinstance(text_or_spec, str) else text_or_spec
+    if not spec:
+        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름) 줄이 없다")
+    th = theme(spec.get("color") or [])
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    pen = _Pen(probe, float(spec.get("size") or 1.0), th)
+    M = 14
+    inner = width - 2 * M
+
+    def title_h(dry_pen, y, draw=False):
+        t = spec.get("title")
+        if not t or not t.get("head"):
+            return 0
+        fh, ft = dry_pen.f(38, True), dry_pen.f(32)
+        hw = min(max(dry_pen.d.textlength(t["head"], font=fh) + 2 * 30, 200), inner * 0.34)
+        head_lines = dry_pen.wrap(t["head"], fh, hw - 40)
+        tw = inner - hw - 40 - 30
+        hh = max(len(head_lines) * dry_pen.lh(fh), dry_pen.text_h(t["text"], ft, tw)) + 2 * 22
+        if draw:
+            d = dry_pen.d
+            d.rectangle([M, y, M + inner, y + hh], fill=th["band"])
+            d.rectangle([M, y, M + hw, y + hh], fill=th["main"])
+            d.polygon([(M + hw, y + hh / 2 - 14), (M + hw + 14, y + hh / 2), (M + hw, y + hh / 2 + 14)], fill=th["main"])
+            dry_pen.text(M + 20, y + (hh - len(head_lines) * dry_pen.lh(fh)) / 2, hw - 40, t["head"], fh, (255, 255, 255))
+            if t["text"]:
+                th_ = dry_pen.text_h(t["text"], ft, tw)
+                dry_pen.text(M + hw + 40, y + (hh - th_) / 2, tw, t["text"], ft, th["ink"], align="left")
+        return hh + GAP
+
+    rows = _rows_of(spec["sections"])
+    layout = []
+    for r in rows:
+        wts = [_weight(s) for s in r]
+        ws = [(inner - GAP * (len(r) - 1)) * wt / sum(wts) for wt in wts]
+        hs = [_DRAW[s["kind"]](pen, s, 0, 0, w_, 0, True) for s, w_ in zip(r, ws)]
+        layout.append((r, ws, max(hs or [0])))
+    foot = spec.get("footer") or ""
+    ff = pen.f(25, True)
+    foot_h = pen.text_h(foot, ff, inner - 40) + 2 * 12 if foot else 0
+    total = M + title_h(pen, 0) + sum(h_ + GAP for *_, h_ in layout) + (foot_h + 6 if foot else 0) + M - (GAP if layout and not foot else 0)
+    img = Image.new("RGB", (width, int(total) + 2), (255, 255, 255))
+    pen.d = ImageDraw.Draw(img)
+    y = M
+    y += title_h(pen, y, draw=True)
+    for r, ws, h_ in layout:
+        x = M
+        for s, w_ in zip(r, ws):
+            _DRAW[s["kind"]](pen, s, x, y, w_, h_, False)
+            x += w_ + GAP
+        y += h_ + GAP
+    if foot:
+        pen.box(M, y, inner, foot_h, th["band"], r=10)
+        pen.text(M + 20, y + 12, inner - 40, foot, ff, th["main"])
+    out = io.BytesIO()
+    info = PngInfo()
+    info.add_itxt(SPEC_KEY, src or _unparse(spec), zip=True)
+    img.save(out, "PNG", pnginfo=info, optimize=True)
+    return out.getvalue()
+
+
+def _unparse(spec: dict) -> str:
+    """spec → 도식 글(spec 으로 그렸을 때 담을 원문)."""
+    names = {"column": "열", "cycle": "순환", "roadmap": "단계", "tree": "위계", "flow": "흐름"}
+    out = []
+    if spec.get("title"):
+        out.append(f"제목: {spec['title'].get('head', '')}" + (f" | {spec['title']['text']}" if spec["title"].get("text") else ""))
+    for s in spec.get("sections") or []:
+        out.append(f"{names[s['kind']]}: {s['title']}")
+        out += [f"· {q}" for q in s["points"]]
+        for it in s["items"]:
+            out.append(" " * it.get("depth", 0) + "- " + " | ".join(it["parts"]))
+            out += [f"  · {q}" for q in it["points"]]
+        out += [" → ".join(r) for r in s["rows"]]
+        if s.get("note"):
+            out.append(f"아래: {s['note']}")
+    if spec.get("footer"):
+        out.append(f"아래: {spec['footer']}")
+    return "\n".join(out)
+
+
+def spec_of_png(png: bytes) -> str | None:
+    """그림에 담긴 도식 글(우리가 그린 도식이 아니면 None)."""
+    if not png or not png.startswith(b"\x89PNG"):
+        return None
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(png))
+        v = (getattr(im, "text", None) or {}).get(SPEC_KEY) or im.info.get(SPEC_KEY)
+        return str(v) if v else None
+    except Exception:
+        return None
+
+
+def pixel_key(png: bytes) -> str:
+    """그림 픽셀의 지문 — 기안기가 그림을 다시 압축해 글 조각을 잃어도 장부에서 원문을 찾게."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert("RGB")
+        im.thumbnail((200, 200))
+        return hashlib.sha1(im.tobytes()).hexdigest()[:20]
+    except Exception:
+        return hashlib.sha1(png or b"").hexdigest()[:20]
+
+
+# ── hwpx ──────────────────────────────────────────────────────────────
+_PIC = re.compile(r"<hp:pic\b.*?</hp:pic>", re.S)
+
+
+def _open(data: bytes):
+    zin = zipfile.ZipFile(io.BytesIO(data))
+    names = zin.namelist()
+    secs = {n: zin.read(n).decode("utf-8") for n in sorted(names, key=lambda s: int(re.sub(r"\D", "", s) or 0))
+            if re.match(r"Contents/section\d+\.xml$", n)}
+    hpf_name = next((n for n in names if n.endswith("content.hpf")), None)
+    return zin, names, secs, hpf_name
+
+
+def _bin_href(zin, hpf: str, bid: str) -> str | None:
+    m = re.search(rf'<opf:item\b[^>]*\bid="{re.escape(bid)}"[^>]*\bhref="([^"]+)"', hpf) or \
+        re.search(rf'<opf:item\b[^>]*\bhref="([^"]+)"[^>]*\bid="{re.escape(bid)}"', hpf)
+    if m and m.group(1) in zin.namelist():
+        return m.group(1)
+    return next((n for n in zin.namelist() if n.startswith("BinData/") and Path(n).stem == bid), None)
+
+
+def _plain(xml: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", xml)).strip()
+
+
+def find(data: bytes, ledger: dict | None = None) -> list[dict]:
+    """작업본 속 우리 도식 — 문서 차례대로 [{no, bin, href, spec, title, near, sec, start}]. ledger 는 {픽셀 지문: 원문} 예비 장부."""
+    zin, names, secs, hpf_name = _open(data)
+    hpf = zin.read(hpf_name).decode("utf-8") if hpf_name else ""
+    out: list[dict] = []
+    for n, xml in secs.items():
+        for m in _PIC.finditer(xml):
+            b = re.search(r'binaryItemIDRef="([^"]+)"', m.group(0))
+            if not b:
+                continue
+            href = _bin_href(zin, hpf, b.group(1))
+            png = zin.read(href) if href else b""
+            spec = spec_of_png(png)
+            if not spec and ledger:
+                spec = ledger.get(pixel_key(png))
+            if not spec:
+                continue
+            before = _plain(xml[max(0, m.start() - 4000):m.start()])
+            sp = parse(spec)
+            t = (sp or {}).get("title") or {}
+            title = (t.get("head", "") + (" | " + t["text"] if t.get("text") else "")) if t.get("head") else \
+                next((s["title"] for s in (sp or {}).get("sections", []) if s["title"]), "")
+            out.append({"no": len(out) + 1, "bin": b.group(1), "href": href, "spec": spec, "title": title[:60],
+                        "near": before[-50:], "sec": n, "start": m.start(), "png": png})
+    return out
+
+
+def listing(data: bytes, ledger: dict | None = None) -> str:
+    ds = find(data, ledger)
+    if not ds:
+        return "작업본에 AURA 가 그린 도식 그림이 없다(표 칸으로 그린 단순 도식은 표 도구로 고친다)."
+    return "도식 " + str(len(ds)) + "개: " + "; ".join(
+        f"{d['no']}) 「{d['title'] or describe(parse(d['spec']) or {})[:40]}」 (앞 글 「…{d['near'][-24:]}」)" for d in ds)
+
+
+def _pic_size(png: bytes, width_hu: int, max_h: int | None = None) -> tuple[int, int, int, int]:
+    from PIL import Image
+    im = Image.open(io.BytesIO(png))
+    org_w, org_h = im.size[0] * 75, im.size[1] * 75
+    w = width_hu
+    h = int(w * org_h / org_w)
+    if max_h and h > max_h:
+        w, h = int(w * max_h / h), max_h
+    return w, h, org_w, org_h
+
+
+def _repack(zin, replaced: dict[str, bytes], added: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for info in zin.infolist():
+            body = replaced.get(info.filename, None)
+            if body is None:
+                body = zin.read(info.filename)
+            zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            zi.external_attr = info.external_attr
+            stored = info.filename == "mimetype" or info.filename.startswith("BinData/")
+            z.writestr(zi, body, compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
+        for name, b in added.items():
+            z.writestr(name, b, compress_type=zipfile.ZIP_STORED)
+    return buf.getvalue()
+
+
+MAX_H_HU = 62000          # 그림 높이 상한(약 219mm) — 쪽 본문에 제목 한 줄과 함께 들어가게
+
+
+def _new_bin(names: list[str], hpf: str) -> str:
+    from zzaimy.ingest import hwpx_fill as hf
+    used = set(hf._MANIFEST_ID.findall(hpf)) | {Path(x).stem for x in names if x.startswith("BinData/")}
+    k = 1
+    while f"image{k}" in used:
+        k += 1
+    return f"image{k}"
+
+
+def place_markers(data: bytes, pngs: dict[str, bytes], width_hu: int, para_center=None) -> bytes:
+    """표시 문단(글이 pngs 열쇠와 같은 문단)을 그 그림 문단으로 — 글자처럼 취급하는 그림, 본문 폭. 문단 id 는 그대로.
+    para_center(pp) 를 주면 그 문단 모양을 가운데 정렬로 바꿔 쓴다(header 등록은 부르는 쪽)."""
+    from zzaimy.ingest import hwpx_fill as hf
+    if not pngs:
+        return data
+    zin, names, secs, hpf_name = _open(data)
+    if not hpf_name:
+        return data
+    hpf = zin.read(hpf_name).decode("utf-8")
+    ids = [int(x) for x in re.findall(r'<hp:pic id="(\d+)"', "".join(secs.values()))]
+    nxt = max(ids or [1_000_000]) + 1
+    added: dict[str, bytes] = {}
+    replaced: dict[str, bytes] = {}
+    for n, xml in secs.items():
+        changed = False
+
+        def sub(m):
+            nonlocal nxt, changed, hpf
+            p = m.group(0)
+            key = _plain(p)
+            png = pngs.get(key)
+            if png is None:
+                return p
+            bid = _new_bin(list(names) + list(added), hpf)
+            added[f"BinData/{bid}.png"] = png
+            hpf = hpf.replace("</opf:manifest>", f'<opf:item id="{bid}" href="BinData/{bid}.png" media-type="image/png" isEmbeded="1"/></opf:manifest>', 1)
+            w, h, ow, oh = _pic_size(png, width_hu, MAX_H_HU)
+            pid = re.search(r'\bid="(\d+)"', p).group(1)
+            pp = re.search(r'paraPrIDRef="(\d+)"', p).group(1)
+            cp_m = re.search(r'charPrIDRef="(\d+)"', p)
+            pp = para_center(pp) if para_center else pp
+            changed = True
+            nxt += 1
+            return hf.picture_xml(bid, nxt, w, h, ow, oh, pp, cp_m.group(1) if cp_m else "0").replace('<hp:p id="0"', f'<hp:p id="{pid}"', 1)
+        xml2 = re.sub(r"<hp:p\b[^>]*>(?:(?!<hp:p\b).)*?</hp:p>", sub, xml, flags=re.S)
+        if changed:
+            replaced[n] = xml2.encode("utf-8")
+    if not added:
+        return data
+    replaced[hpf_name] = hpf.encode("utf-8")
+    return _repack(zin, replaced, added)
+
+
+def replace(data: bytes, which, text: str, ledger: dict | None = None) -> tuple[bytes, str]:
+    """도식 which(차례 1부터 또는 제목 글)를 새 글 text 로 다시 그려 같은 자리에 — 그림 폭은 지금 폭, 높이는 새 비율."""
+    from zzaimy.ingest import hwpx_fill as hf
+    ds = find(data, ledger)
+    if not ds:
+        raise ValueError("작업본에 AURA 가 그린 도식 그림이 없다")
+    d = pick(ds, which)
+    png = render(text)
+    zin, names, secs, hpf_name = _open(data)
+    xml = secs[d["sec"]]
+    m = _PIC.match(xml, d["start"])
+    old = m.group(0)
+    cur_w = int(re.search(r'<hp:curSz width="(\d+)"', old).group(1))
+    pic_id = re.search(r'<hp:pic id="(\d+)"', old).group(1)
+    w, h, ow, oh = _pic_size(png, cur_w, MAX_H_HU)
+    new_p = hf.picture_xml(d["bin"], int(pic_id), w, h, ow, oh, "0", "0")
+    new_pic = _PIC.search(new_p).group(0)
+    xml = xml[:m.start()] + new_pic + xml[m.end():]
+    replaced = {d["sec"]: xml.encode("utf-8")}
+    href = d["href"] or f"BinData/{d['bin']}.png"
+    added = {}
+    if href.lower().endswith(".png") and href in names:
+        replaced[href] = png
+    else:                                              # 원래 그림이 다른 꼴로 바뀌어 있으면 새 png 항목으로
+        hpf = zin.read(hpf_name).decode("utf-8")
+        bid = _new_bin(names, hpf)
+        added[f"BinData/{bid}.png"] = png
+        hpf = hpf.replace("</opf:manifest>", f'<opf:item id="{bid}" href="BinData/{bid}.png" media-type="image/png" isEmbeded="1"/></opf:manifest>', 1)
+        replaced[hpf_name] = hpf.encode("utf-8")
+        xml = xml[:m.start()] + new_pic.replace(f'binaryItemIDRef="{d["bin"]}"', f'binaryItemIDRef="{bid}"') + xml[m.start() + len(new_pic):]
+        replaced[d["sec"]] = xml.encode("utf-8")
+    sp = parse(text)
+    return _repack(zin, replaced, added), f"도식{d['no']}을 다시 그렸다({describe(sp)})."
+
+
+def pick(ds: list[dict], which) -> dict:
+    """도식 고르기 — 차례(1부터), 「도식2」, 제목·앞 글 낱말. 하나뿐이면 그것."""
+    if which in (None, "") and len(ds) == 1:
+        return ds[0]
+    s = str(which or "").strip()
+    m = re.fullmatch(r"(?:도식\s*)?(\d+)", s)
+    if m:
+        k = int(m.group(1))
+        if 1 <= k <= len(ds):
+            return ds[k - 1]
+        raise ValueError(f"도식은 1~{len(ds)}번까지다")
+    hits = [d for d in ds if s and (s in d["title"] or s in d["spec"] or s in d["near"])]
+    if len(hits) == 1:
+        return hits[0]
+    raise ValueError(("「" + s + "」 에 맞는 도식이 " + ("여럿이다" if hits else "없다") + " — 차례 번호로 짚는다. ") + listing_from(ds))
+
+
+def listing_from(ds: list[dict]) -> str:
+    return "; ".join(f"{d['no']}) 「{d['title'][:30]}」" for d in ds)
+
+
+GUIDE = ("도식 글 문법(줄마다 하나, 위에서 아래로): 「제목: 머리 | 한 줄 요지」(맨 위 짙은 띠) · 「열: 열 제목」 다음 「- 굵은 제목 | 작은 설명」 상자들 · "
+         "「순환: 제목」 다음 「- P 계획 | 설명」 단계들(번호·화살표가 고리로 돈다, PDCA 면 글머리 글자) · 「단계: 제목」 다음 「- 1단계 | 2026 | 내용」(시기별 로드맵) · "
+         "「위계: 제목」 다음 들여쓰기 「- 총장」「  - 사업단」「    - 운영팀」(조직도) · 「흐름:」 다음 「상자 → 상자」 · 묶음 위 요점은 「· 요점」, 상자 밑 요점은 들여 쓴 「  · 요점」 · "
+         "「아래: 밑줄 글」 · 꾸밈 「색: 남색|파랑|초록|회색, 밝게|진하게」「글자: 작게|크게」. 묶음(열·순환·단계·위계·흐름)은 차례대로 나란히 놓인다(한 줄에 무게 넘치면 다음 줄). "
+         "사람이 칸·구조를 다 적지 않아도 바라는 내용·느낌에 맞는 갈래를 골라 짠다. 사실·수치는 자료에 있는 것만.")

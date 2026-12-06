@@ -554,7 +554,8 @@ def style_table(tbl: str, hdr: _Header, opts: dict | None = None) -> str:
 
 def _rewrite(data: bytes, fn) -> bytes:
     zin = zipfile.ZipFile(io.BytesIO(data))
-    hdr = _Header(zin.read("Contents/header.xml").decode("utf-8"))
+    h0 = zin.read("Contents/header.xml").decode("utf-8")
+    hdr = _Header(h0)
     new = {}
     for n in zin.namelist():
         if re.match(r"Contents/section\d+\.xml$", n):
@@ -562,7 +563,7 @@ def _rewrite(data: bytes, fn) -> bytes:
             y = fn(x, hdr, n)
             if y != x:
                 new[n] = y
-    if not new:
+    if not new and hdr.xml == h0:
         return data
     new["Contents/header.xml"] = hdr.xml
     buf = io.BytesIO()
@@ -753,12 +754,28 @@ def diagram_table(lines: list[list[str]], hdr: _Header, pp: str, cp: str, width:
 
 
 def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
-    """write_section 이 남긴 표시 문단(⟦도식n⟧)을 도식 표로 바꾼다 — 문단 id 는 그대로(다시 쓰면 지울 수 있게)."""
+    """write_section 이 남긴 표시 문단(⟦도식n⟧)을 도식으로 바꾼다 — 문단 id 는 그대로(다시 쓰면 지울 수 있게).
+    갈래 줄(제목·열·순환·단계·위계·흐름)이 있는 도식은 그림(app/diagram, 원문을 그림 안에 담아 고쳐 그릴 수 있게),
+    줄마다 「상자 → 상자」 뿐인 옛 꼴은 표 칸 도식. 그림을 못 그리면 표 칸 도식으로 떨어진다."""
+    from zzaimy.app import diagram as _dg
+    pngs: dict[str, bytes] = {}
+    for i, t in enumerate(diagrams):
+        try:
+            if _dg.parse(t):
+                pngs[f"⟦도식{i}⟧"] = _dg.render(t)
+        except Exception:
+            pngs.pop(f"⟦도식{i}⟧", None)
+    centers: dict[str, str] = {}
+
     def fn(xml: str, hdr: _Header, _n: str) -> str:
         def sub(m: re.Match) -> str:
             p = m.group(0)
             k = re.search(r"⟦도식(\d+)⟧", p)
             if not k or int(k.group(1)) >= len(diagrams):
+                return p
+            if f"⟦도식{k.group(1)}⟧" in pngs:                  # 그림 도식 — 표시는 두고 가운데 문단 모양만 미리 등록
+                pp0 = re.search(r'paraPrIDRef="(\d+)"', p).group(1)
+                centers[pp0] = hdr.para(pp0, "CENTER")
                 return p
             lines = diagram_lines(diagrams[int(k.group(1))])
             if not lines:
@@ -769,7 +786,10 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
             tid = int(pid) + 7
             return diagram_table(lines, hdr, pp, cp, width, tid).replace('<hp:p id="0"', f'<hp:p id="{pid}"', 1)
         return re.sub(r"<hp:p\b[^>]*>(?:(?!<hp:p\b).)*?⟦도식\d+⟧(?:(?!<hp:p\b).)*?</hp:p>", sub, xml, flags=re.S)
-    return _rewrite(data, fn)
+    out = _rewrite(data, fn)
+    if pngs:
+        out = _dg.place_markers(out, pngs, width, para_center=lambda pp: centers.get(pp, pp))
+    return out
 
 
 # ── 채운 표 다듬기(저장 때) ── 양식 표를 채운 뒤에도 보이는 어긋남만 고친다(12-06 서식 검토). 선·음영·글꼴 같은 양식 모양은 두고:
