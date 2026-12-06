@@ -465,3 +465,56 @@ def test_revise_does_not_write_backwards_length(tmp_path, monkeypatch):
     out = delegate.Reviser(client, db, hw.sid, hw, "더 자세히 늘려 줘").run({"field": secs[0], "instruction": "더 자세히 늘려 줘"})
     assert "고쳐 쓰지 못했다" in out and "반대로" in out
     assert "3개 강의" in {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
+
+
+def test_fact_style_rules_shared_by_write_check_revise():
+    """12-06 r66~r72 — 장면·원인·감정을 지어 분량을 채움, 끝 교훈 문장, 출처 꼬리, 관문에 막히면 자료 값을 바꿈, 절끼리 되풀이.
+    쓰기·고쳐 쓰기는 같은 규칙(FACT_RULES)을, 점검은 같은 기준을 본다."""
+    for sysmsg in (delegate.SUB_SYSTEM, delegate.REVISE_SYSTEM):
+        assert delegate.FACT_RULES in sysmsg and "{FACT_RULES}" not in sysmsg
+    r = delegate.FACT_RULES
+    for w in ("사건·장면·과정·원인·결과·생각·느낌", "문장마다 대응하는 자료 줄", "자료 원문과 같은 값이면 바꾸지 않는다",
+              "요약·교훈 문장을 덧붙이지 않는다", "1인칭", "[문서 개요]의 다른 절 제목", "「(출처: …)」 꼬리를 달지 않는다", "- 분량:"):
+        assert w in r, w
+    c = delegate.CHECK_SYSTEM
+    assert "문장마다 대응하는 자료 줄" in c and "6. 절 제목" in c and "7. 문체" in c and "원문의 값을 다른 값으로 바꾸지" in c
+    assert "출처 꼬리를 단다" not in delegate.QUALITY_RULES and "출처 꼬리를 단다" not in delegate.REVISE_SYSTEM
+    assert "꼬리는 살린다" not in delegate.REVISE_SYSTEM
+
+
+def test_cited_sources_from_outline_numbers():
+    raw = ["[근거 1] 《기본계획》 3쪽\n본문", "[근거 2] 《운영 결과》\n본문", "메인 메모"]
+    assert delegate.cited_sources("근거: [근거 2], [근거 1]", raw) == ["《운영 결과》", "《기본계획》 3쪽"]
+    assert delegate.cited_sources("근거 1·2", raw) == ["《기본계획》 3쪽", "《운영 결과》"]
+    assert delegate.cited_sources("근거 9", raw) == [] and delegate.cited_sources("", raw) == []
+
+
+def test_delegate_reports_sources_and_short_note_without_tail(tmp_path, monkeypatch):
+    """본문엔 출처 꼬리 없이 — 개요의 근거 번호를 보고·기록에 「쓴 근거」 로. 자료가 모자라 짧게 썼다는 알림은 늘리라고 되돌리지 않는다.
+    점검에는 [문서 개요]를 함께 준다(절 제목에 맞는가)."""
+    monkeypatch.delenv("ZZAIMY_RERANK_URL", raising=False)
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=131)
+
+    def search(q):
+        return [{"title": "기본계획", "text": "지원 대상은 1학년 학생임.", "doc_id": None, "chunk_id": None}]
+    client = FakeClient(['{"검색어": []}',
+                         "[개요]\n요지: 대상\n근거: [근거 1]\n[본문]\n1) 1학년 학생 대상 운영함\n[확인 필요]\n- 분량: 자료가 모자라 짧게 씀(운영 결과)",
+                         "[판정] 통과"])
+    hw.client, hw.evidence, hw.delegating = client, (lambda: ["써 줘"]), True
+    dlg = delegate.Delegator(client, db, hw.sid, hw, "써 줘", search=search, quality=True)
+    out = dlg.run({"section": secs[0], "gist": "대상", "length": "1500자"})
+    assert "쓴 근거: 《기본계획》" in out
+    assert "자료가 모자라 짧게 썼다고 알렸다" in out and "redo_note 로 더 쓰게" not in out
+    assert "비운 칸·확인 필요: 없음" in out                                           # 분량 알림은 묻는 값이 아니다
+    assert "[문서 개요]" in client.sent[-1][1]["content"] and secs[-1][2:] in client.sent[-1][1]["content"]
+    rec = [r for r in delegate.load_log(db, hw.sid) if r.get("section") == secs[0]][-1]
+    assert rec["sources"] == ["《기본계획》"]
+
+
+def test_revise_short_note_skips_lengthen_but_not_shrink():
+    plan = {"길이": "늘림"}
+    before, after = "1) " + "가" * 100, "1) " + "가" * 105
+    assert any("길이를 늘려야" in x for x in delegate.revise_problems(plan, before, after, []))
+    assert delegate.revise_problems(plan, before, after, ["분량: 자료가 모자라 짧게 씀"]) == []
+    assert any("길이를 늘려야" in x for x in delegate.revise_problems(plan, before, "1) " + "가" * 60, ["분량: 자료가 모자람"]))
+    assert delegate.short_noted(["분량: 모자람"]) and not delegate.short_noted(["대상 인원: 필요"])
