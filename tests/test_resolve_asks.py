@@ -37,6 +37,8 @@ def _hit(title, text, doc_id=PROJECT_DOC):
 
 def _app(tmp_path, monkeypatch, project_hits, library_hits=()):
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "1")
+    # 운영 모델 문맥(26만)과 달리 기본 16K 로 두면 도구 설명이 한 줄만 늘어도 첫 걸음이 「문맥 한도에 맞춰 줄였다」 로 다시 불려 가짜 걸음이 밀린다
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "32768")
     app = create_app(db_path=tmp_path / "t.db", inbox_dir=tmp_path / "inbox", processor=FakeProcessor(),
                      drafter=FakeDrafter(), responder=FakeResponder())
     monkeypatch.setattr(drafting.Materials, "search_project", lambda self, query, k=4: list(project_hits))
