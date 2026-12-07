@@ -465,6 +465,11 @@ class VllmClient:
                 # 끄는 인자는 연결 설정(no_think)을 따른다 — 호출부가 같은 이름의 인자를 정했으면 그 값이 먼저다
                 elif self._no_think and not _no_extra and not (set(self._no_think) & set(kw.get("extra_body") or {})):
                     kw = dict(kw, extra_body={**(kw.get("extra_body") or {}), **self._no_think})
+                # 우선순위(llm_gate) — 뒤에서 도는 일은 큰 수로 보내 담당자 요청이 먼저 처리되게(우선순위 스케줄 서버만)
+                if self.kind == "vllm" and not ollama and not _no_extra:
+                    from zzaimy.generate import llm_gate as _lg
+                    if _lg.priority_on() and "priority" not in (kw.get("extra_body") or {}):
+                        kw = dict(kw, extra_body={**(kw.get("extra_body") or {}), "priority": _lg.priority()})
                 # 답변 깊이 「꼼꼼하게」(app/effort) — 이 요청의 호출은 생각을 켜고 출력 한도에 생각 몫을 더한다(내부 서버만, 거절한 적 없을 때)
                 if not ollama and not _no_extra and self.think_extra:
                     kw = _with_effort_thinking(self, kw)

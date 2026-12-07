@@ -5627,7 +5627,13 @@ def create_app(
         _after_process(db_, doc_id, user_chose_type)
 
     def _after_process(db_, doc_id: int, user_chose_type: bool = True) -> None:
-        """판독 뒤 단계 — 정체 읽기 → 자동 분류 → 열람 PDF → 맥락 분석. 하나가 실패해도 다음은 한다."""
+        """판독 뒤 단계 — 정체 읽기 → 자동 분류 → 열람 PDF → 맥락 분석. 하나가 실패해도 다음은 한다.
+        뒤에서 도는 일이라 모델 호출은 낮은 우선순위로(llm_gate.background — 담당자가 기다리는 대화가 먼저)."""
+        from zzaimy.generate import llm_gate as _lg
+        with _lg.background():
+            _after_process_impl(db_, doc_id, user_chose_type)
+
+    def _after_process_impl(db_, doc_id: int, user_chose_type: bool = True) -> None:
         try:
             _identify_document(db_, doc_id)
         except Exception:

@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-07 모델 호출 우선순위: 반입 뒤 단계(정체 읽기·자동 분류)와 미룬 검토는 priority 10, 담당자 대화·문서 작성은 0 — ZZAIMY_LLM_PRIORITY=1 이고 vLLM --scheduling-policy priority 일 때만 보냄(판독·검토를 토르 02 한 대로 모으자 자료 84개 반입이 에이전트 첫 걸음을 5분 붙잡던 것)
 - 12-07 에이전트 걸음 멈춤 감시: 조각 응답이 글 없이 240초(ZZAIMY_STREAM_STALL_S) 넘으면 끊고 서버 닿지 못함으로 — Qwen4+MTP 가 JSON 꼴 강제 출력에서 요청을 쥔 채 15분 멈추던 것(MTP 는 껐다). 판독·검토 역할도 토르 02 Qwen4 로, 토르 03 27B 는 예비
 - 12-07 서빙 계획 표의 「계획과 맞음」은 실제 가중치 이름(vLLM root)으로 — 서빙 이름에 zzaimy 가 들면 무조건 맞음으로 치던 것. 토르 02 Qwen4 에 MTP(추측 2토큰) 켜 글쓰기 43토큰/초(27B 18), 문맥 262,144
 - 12-07 지금 서빙 표기를 Qwen4 로: 토르 02 Writer 는 Qwen4-35B-A3B-FP8(문맥 172,032), 토르 03 은 판독·검토 Qwen3.8-27B. 모델 계획·장비 표·구성도(topology.svg 다시 씀)·사용 기술·개발 현황(progress.json)·HANDOFF·architecture·serving.yaml 기록. 과거 실험·측정 기록과 논문 본문은 그대로

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import os
 import threading
 
@@ -39,3 +40,27 @@ def slot():
         with _lock:
             _state["running"] -= 1
         _sem.release()
+
+
+# 우선순위 — 담당자가 기다리는 대화·문서 작성(0)이 뒤에서 도는 반입 검토·정체 읽기·자동 분류(10)보다 먼저 서버에서 처리되게.
+# 12-07: 판독·검토도 토르 02(Qwen4) 한 대로 모으자 자료 84개 반입 검토가 GPU 읽기를 차지해 에이전트 첫 걸음이 5분 기다렸다.
+# 서버가 우선순위 스케줄(vLLM --scheduling-policy priority)일 때만 보낸다 — ZZAIMY_LLM_PRIORITY=1(그 밖에는 보내지 않는다)
+_prio: contextvars.ContextVar[int] = contextvars.ContextVar("llm_priority", default=0)
+
+
+def priority() -> int:
+    return _prio.get()
+
+
+@contextlib.contextmanager
+def background(level: int = 10):
+    """이 안의 모델 호출은 뒤로 미뤄도 되는 일(반입 검토 등) — 큰 수일수록 늦게."""
+    tok = _prio.set(int(level))
+    try:
+        yield
+    finally:
+        _prio.reset(tok)
+
+
+def priority_on() -> bool:
+    return os.environ.get("ZZAIMY_LLM_PRIORITY", "0") == "1"

@@ -2933,8 +2933,10 @@ class DocumentProcessor:
                 ai_review = REVIEW_PENDING
 
                 def _later(db_=db, did=doc_id, inp=review_input, dt=doc_type, img=is_image):
+                    from zzaimy.generate import llm_gate as _lg
                     try:
-                        db_.update_document(did, ai_review=self._review_with_retry(did, inp, dt, image=img))
+                        with _lg.background():                 # 미룬 검토는 담당자 요청보다 뒤에
+                            db_.update_document(did, ai_review=self._review_with_retry(did, inp, dt, image=img))
                     except Exception:
                         log.exception("미룬 검토 의견 실패 doc=%s", did)
                         db_.update_document(did, ai_review="")
