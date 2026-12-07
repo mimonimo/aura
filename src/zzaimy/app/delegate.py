@@ -279,6 +279,8 @@ def render_brief(b: dict, limit: int) -> str:
             f"[확정된 것 — 작업 메모, 담당자가 정했거나 알려 준 값]\n{b['confirmed']}\n"
             f"[문서 개요]\n{b['outline']}\n"
             f"[앞 절 요지]\n{b['prev']}\n"
+            + (f"[함께 맡긴 다른 절 — 이 내용은 그 절이 쓴다. 여기서는 되풀이하지 않고 이 절 요지만 쓴다(배경·기간·구성원·한계처럼 겹치기 쉬운 것은 그 요지를 맡은 절 한 곳에만)]\n{b['siblings']}\n" if b.get("siblings") else "")
+            + 
             f"[담당자 원문 인용]\n{b['quotes']}")
     return _clip_tokens(text, int(limit * BRIEF_SHARE))
 
@@ -645,6 +647,10 @@ class Delegator:
         limit = self.limit()
         gist, form, length = (str(a.get(k) or "") for k in ("gist", "form", "length"))
         b = brief(self.db, self.sid, self.hw, section, gist, form, length, self.request, limit)
+        sib_ = {k: v for k, v in (getattr(self, "_siblings", None) or {}).items()
+                if k and v and k.removeprefix("절:") != section.removeprefix("절:")}
+        if sib_:
+            b["siblings"] = "\n".join(f"- {k.removeprefix('절:')}: {v[:200]}" for k, v in list(sib_.items())[:8])
         f = webhwp.get(self.db, self.hw.fid())
         data_ = Path(f["path"]).read_bytes()
         guide = self.hw.section_ctx(section, data_) if hasattr(self.hw, "section_ctx") else ww.section_context(data_, section)   # 뗀 안내도
@@ -936,6 +942,9 @@ class Delegator:
         over = uniq[QUEUE_MAX:]
         msgs: list[str] = []
         jobs: list[dict] = []
+        # 함께 맡긴 다른 절의 요지 — 나눠 동시에 쓰면 서로를 못 봐 같은 배경·기간·한계를 절마다 되풀이했다(12-07 캡스톤: 한계 4번)
+        self._siblings = {str(it.get("section") or it.get("field") or "").strip(): str(it.get("gist") or "").strip()
+                          for it in uniq[:QUEUE_MAX]}
         for it in uniq[:QUEUE_MAX]:
             j = self._job(it)
             if isinstance(j, str):

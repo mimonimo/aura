@@ -523,3 +523,14 @@ def test_revise_short_note_skips_lengthen_but_not_shrink():
     assert delegate.revise_problems(plan, before, after, ["분량: 자료가 모자라 짧게 씀"]) == []
     assert any("길이를 늘려야" in x for x in delegate.revise_problems(plan, before, "1) " + "가" * 60, ["분량: 자료가 모자람"]))
     assert delegate.short_noted(["분량: 모자람"]) and not delegate.short_noted(["대상 인원: 필요"])
+
+
+def test_brief_lists_sibling_gists_so_sections_do_not_repeat():
+    """함께 맡긴 다른 절의 요지를 건넨다 — 나눠 동시에 쓰면 같은 한계·기간을 절마다 되풀이했다(12-07 캡스톤)."""
+    from zzaimy.app import delegate as d
+    b = dict(section="절:1. 개요", rules="", gist="배경", form="", marks="", institution="", length="", goal="g",
+             confirmed="c", outline="o", prev="p", quotes="q", siblings="- 4) 설계 검증: 한계와 남은 과제")
+    t = d.render_brief(b, 100000)
+    assert "함께 맡긴 다른 절" in t and "한계와 남은 과제" in t and "[담당자 원문 인용]" in t
+    b.pop("siblings")
+    assert "함께 맡긴 다른 절" not in d.render_brief(b, 100000)
