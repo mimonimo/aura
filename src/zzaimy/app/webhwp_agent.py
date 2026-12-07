@@ -534,6 +534,16 @@ def past_template_ids(db, fid) -> set[int]:
 
 
 
+def drop_guide_echo(text: str, guide: str) -> str:
+    """양식의 작성 안내(「※ 반드시 작품 완성 사진 … 첨부해주시기 바랍니다.」)를 그대로 옮긴 줄을 뺀다 — 27B 가 안내를 「> 」 상자로
+    본문에 베껴 넣어 결과보고서에 안내가 두 번 남았다(12-07 캡스톤 5절). 줄의 글자(기호·띄어쓰기 뺌)가 안내 안에 통째로 들고 10자 넘을 때만."""
+    if not guide or not text:
+        return text
+    sq = lambda x: re.sub(r"[^0-9A-Za-z가-힣]", "", x or "")
+    g = sq(guide)
+    keep = [ln for ln in text.split("\n") if not (len(sq(ln)) > 10 and sq(ln) in g)]
+    return "\n".join(keep).strip()
+
 def _squash(s: str) -> str:
     """띄어쓰기 없이 — 제목 비교용."""
     return re.sub(r"\s+", "", s or "")
@@ -2112,6 +2122,9 @@ class HwpTools:
         field = self.resolve(field) or (field if field.startswith(("절:", "칸:", "표")) else "절:" + field)
         if not text:
             return "text 가 비었다."
+        text = drop_guide_echo(text, (webhwp.meta(self.db, fid).get("guides") or {}).get(field, ""))
+        if not text:
+            return "쓰지 않았다 — 글이 그 절의 양식 작성 안내를 옮긴 것뿐이다. 안내는 문서에 넣지 않는다 — 안내가 시키는 내용(값·사진·표)을 근거로 채우거나, 근거가 없으면 비워 두고 끝맺음에 알린다."
         if re.fullmatch(r"표\s*\d+\s*[:：]\s*\d+\s*,\s*\d+", field):
             # 칸 번호는 절 필드가 아니다 — 그 칸 쓰기(hwp_table_edit set_cells)로 그대로 넘긴다. 12-06 운영 300요청: 거절 글이 맞는 호출을
             # 적어 주는데도 54요청이 한 걸음씩 더 썼다. 넘기는 길은 표 고치기 도구 실행부(EditTools.run) 그대로라 수치 관문·서술형 안내
@@ -2354,6 +2367,9 @@ class HwpTools:
         items = ww.parse_body(text)
         if not items or any(k != "text" for k, _ in items):
             return False
+        from zzaimy.app import webhwp_dress as _wd
+        if any(_wd._BOX.match(ln) or _wd._CAP.match(ln) for _, v in items for ln in str(v).split("\n")):
+            return False                                    # 「> 」 상자·「<표>」 제목 줄은 꾸밈 길로 — 칸 길로 흘리면 날글자로 남았다(12-07 캡스톤 5절)
         if any(ww.marker_level(ln) is not None for _, v in items for ln in str(v).split("\n")):
             return False                                    # 개조식(1.·가.·1) …) 절은 단계 들여쓰기·문단 간격이 든 표째 쓰기로(11-09)
         raw = Path(webhwp.get(self.db, fid)["path"]).read_bytes()

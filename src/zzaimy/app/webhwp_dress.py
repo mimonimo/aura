@@ -59,10 +59,13 @@ def dress_items(items: list[tuple[str, object]], others: list[str] | None = None
             # 표 제목은 표와 붙어 있을 때만(첫 줄이면 앞 덩이가 표, 끝 줄이면 다음 덩이가 표) — 문장 속 「<표 3> 에서 보듯」 은 글로 둔다
             near = (j == len(lines) - 1 and i + 1 < len(items) and items[i + 1][0] == "table") or \
                    (j == 0 and out and out[-1][0] == "table")
+            if c and not near and not re.match(r"^(은|는|이|가|을|를|의|에서|에|처럼|과|와)(\s|$)", c.group(2)):
+                continue                                    # 붙을 표가 없는 표 제목 줄(「<표> 참여학생 인적사항」 만 두고 표는 양식 표에)은 뺀다(12-07 캡스톤 5절)
             if c and near and not re.match(r"^(은|는|이|가|을|를|의|에서|에|처럼|과|와)(\s|$)", c.group(2)):
                 flush_buf()
                 no = c.group(1) or str(_next_no(others, done))
-                cap = f"<표 {no}> {c.group(2)}"
+                title_ = re.sub(r"^(?:표|그림)\s*\d+(?:[-.]\d+)?\s*[.:)]\s*", "", c.group(2)).strip() or c.group(2)   # 「<표> 표 1. 제목」 겹 번호(12-07)
+                cap = f"<표 {no}> {title_}"
                 done.append(cap)
                 out.append(("text", cap))
                 style[cap] = "표 캡션"
