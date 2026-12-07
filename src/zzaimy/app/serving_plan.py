@@ -63,6 +63,12 @@ def status(live_models=None) -> list[dict]:
                 model = (r.get("model") if r and r.get("id") else "") or conn.get("model") or ""
                 names = [m["id"] for m in (live_models(conn["id"]) or {}).get("models", [])] \
                     if live_models else []
+                try:                                        # 실제로 올린 가중치 이름(vLLM root) — 서빙 이름(zzaimy-writer)으로는 계획과 맞는지 알 수 없다
+                    from zzaimy.generate import model_info as _mi
+                    full_ = lc.get(conn["id"]) or {}
+                    row["weights"] = (_mi.describe_url(full_.get("base_url", ""), model or "", full_.get("api_key", ""), timeout=2.0) or {}).get("base", "")
+                except Exception:
+                    row["weights"] = ""
                 row.update(model=model or "서버 기본", where=conn["name"],
                            ok=bool(names) or bool(conn.get("check_ok")),
                            detail="" if not names or not model or model in names
@@ -78,9 +84,10 @@ def status(live_models=None) -> list[dict]:
             row["trained"] = bool(_re.search(r"-v\d+$", got_model))
             row["train_state"] = "학습본" if row["trained"] else "학습 전 베이스"
         base = item["base"].lower().replace("-", "").replace(".", "")
-        got = (row["model"] or "").lower().replace("-", "").replace(".", "").replace(":", "")
+        # 계획과 맞는지는 실제 가중치 이름으로(있으면) — 서빙 이름에 「zzaimy」 가 들면 무조건 맞음으로 치던 것은 모델을 바꿔도 맞다고 보였다(12-07)
+        got = (row.get("weights") or row["model"] or "").lower().replace("-", "").replace(".", "").replace(":", "")
         row["matches_plan"] = bool(got) and (base[:8] in got or got[:8] in base
-                                             or "zzaimy" in got)
+                                             or (not row.get("weights") and "zzaimy" in got))
         out.append(row)
     return out
 
