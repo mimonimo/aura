@@ -110,6 +110,16 @@ class Tool:
 LAST_STEP = ("걸음 한도({max_steps})에 닿았다 — 이번이 마지막 걸음이고 문서를 바꾸는 도구는 더 쓸 수 없다. "
              "이번 요청에서 찾은 근거로 답할 수 있으면 {tools} 가운데 하나를 고른다(찾은 범위만 답하고 못 찾은 부분은 못 찾았다고 밝힌다). "
              "답할 질문이 아니거나 근거가 모자라면 {{\"action\": \"stop\"}} 을 낸다.")
+# 작업본을 고친 요청이 한도에 닿았을 때 마지막 걸음 — 끝맺음(finish)으로 한 일·남은 일을 27B 가 담당자에게 알린다(12-08 대화 947:
+# 요청 항목 열 가지 가운데 셋만 하고 끝맺음 없이 멈춰, 도구 결과를 이어 붙인 대신 답이 나갔다)
+LAST_STEP_WROTE = ("걸음 한도({max_steps})에 닿았다 — 이번이 마지막 걸음이고 문서를 바꾸는 도구는 더 쓸 수 없다. "
+                   "finish 를 고른다: message 에 이번 요청에서 실제로 바꾼 것(위 걸음 결과대로)과, 담당자 요청 가운데 아직 하지 못한 항목을 "
+                   "하나씩 적고 「계속해 줘」라고 하면 이어서 한다고 알린다(남은 항목이 없으면 적지 않는다).")
+# 한도가 가까울 때 한 번 — 남은 걸음으로 다 못 하면 끝맺음에 남은 항목을 적게 한다
+NEAR_LIMIT = ("걸음이 {left}개 남았다(한도 {max_steps}) — 남은 요청 항목을 다 못 할 것 같으면 남은 걸음으로 가장 중요한 것부터 하고, "
+              "마지막에는 finish 로 한 일과 아직 못 한 항목을 알린다.")
+STEP_EXTEND = 8                    # 한도에 닿았는데 최근 걸음이 작업본을 계속 바꾸고 있으면 이만큼 늘린다(step_ceiling 까지)
+EXTEND_WINDOW = 4                  # 「계속 바꾸고 있다」 를 보는 최근 걸음 수
 
 
 def last_step_tools(tools: list["Tool"]) -> list[str]:
@@ -234,6 +244,7 @@ class Episode:
     writes: int = 0
     stop: str = ""                # 끝난 까닭 — finished·unreachable(모델에 닿지 못함)·format(형식 오류 두 번)·overflow·rejected·steps
     failures: list[dict] = field(default_factory=list)   # 실패한 도구 [{action, args, error}]
+    extended: int = 0             # 작업본을 계속 고쳐 가는 중이라 늘린 걸음 한도(늘리지 않았으면 0)
 
     @property
     def may_fall_back(self) -> bool:
@@ -525,14 +536,16 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         max_steps: int = MAX_STEPS, max_writes: int = MAX_WRITES, on_json: Callable[[dict], None] | None = None,
         system: str | None = None, on_act: Callable[[str, dict, str], None] | None = None,
         scope: Callable[[], str] | None = None, review: Callable[[], str] | None = None,
-        on_draft: Callable[[str], None] | None = None) -> Episode:
+        on_draft: Callable[[str], None] | None = None, step_ceiling: int | None = None) -> Episode:
     """에이전트 루프. state() 는 매 걸음 새로 읽는 상태 글(연결 문서·절 목록은 쓰기 뒤 달라진다).
 
     매 걸음 모델에 보내는 글: 시스템 + 지난 걸음(고른 JSON·결과) + 이번 상태·「지금까지 한 걸음」 기록·요청.
     기록은 걸음마다 다시 만들어 늘 실린다. 문맥 한도에서는 오래된 결과 글 → 오래된 걸음 → 상태 글 뒤쪽 → 최근 결과 글
     차례로 줄이고, 최근 KEEP_STEPS 걸음과 기록은 빼지 않는다 — 모델이 이미 한 걸음을 못 보고 되풀이하지 않게.
     system 을 주면 그 지시로 돈다({tools}·{max_writes} 자리는 같다) — 플랫폼 업무 도우미(platform_helper)가 같은 걸음 구조를 쓴다.
-    on_act(도구, 인자, start|done|fail) 은 화면 표시용(작성 카드) — 실패해도 걸음에는 영향이 없다."""
+    on_act(도구, 인자, start|done|fail) 은 화면 표시용(작성 카드) — 실패해도 걸음에는 영향이 없다.
+    step_ceiling 을 주면 한도에 닿았을 때 최근 걸음(EXTEND_WINDOW)이 작업본을 계속 바꾸고 되풀이가 없으면 STEP_EXTEND 씩 늘린다(그 값까지).
+    작업본을 고친 뒤 한도에 닿으면 마지막 걸음에 finish 를 준다 — 한 일·남은 항목을 27B 가 적는다."""
     if on_draft is not None:
         on_draft = steady_draft(on_draft)
     reg = {t.name: t for t in tools}
@@ -540,6 +553,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     from zzaimy.app import effort, llm_budget
 
     max_steps = effort.steps(max_steps)                # 답변 깊이 「꼼꼼하게」 면 걸음 한도를 넓힌다(app/effort, 정하지 않았거나 빠르게면 그대로)
+    ceiling = max(max_steps, effort.steps(step_ceiling)) if step_ceiling else max_steps
+    near_told = False
     ep = Episode()
     turns: list[tuple[str, str]] = []                  # 지난 걸음 (고른 JSON, 결과 글)
     log: list[str] = []                                # 지금까지 한 걸음 — 한 줄씩
@@ -567,11 +582,22 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     noop_run: dict[str, int] = {}                      # 쓰기 도구마다 잇달아 아무것도 바꾸지 못한 수(찾기 0곳 등)
     noop_args: dict[str, list[str]] = {}               # 그때 찾던 글 — 끝맺음 안내에 쓴다
     grace = last_step_tools(tools)
-    for _i in range(max_steps + 1):
-        last = _i == max_steps                         # 한도 뒤 마지막 걸음 — 이번에 근거를 찾았고 답하기 도구가 있을 때만
-        if last and not (searched and grace):
+    _i = -1
+    while True:
+        _i += 1
+        if (_i == max_steps and max_steps < ceiling and changed and repeats == 0
+                and any(s_.get("changed") for s_ in ep.steps[-EXTEND_WINDOW:])):
+            # 한도에 닿았지만 아직 작업본을 고쳐 가는 중이다 — 끊지 않고 늘린다(성능 설정은 최대로, 12-08 대화 947: 항목 열 가지 요청이 20걸음에서 끊김)
+            max_steps = min(ceiling, max_steps + STEP_EXTEND)
+            ep.extended = max_steps
+        if _i > max_steps:
             break
-        allowed = set(grace) if last else set(reg)
+        last = _i == max_steps                         # 한도 뒤 마지막 걸음 — 이번에 근거를 찾았고 답하기 도구가 있을 때, 또는 작업본을 고쳤을 때(finish)
+        wrote_last = last and bool(changed) and "finish" in reg
+        last_tools = list(grace) + (["finish"] if wrote_last else [])
+        if last and not ((searched and grace) or wrote_last):
+            break
+        allowed = set(last_tools) if last else set(reg)
         # 일을 해 놓고(쓰기 있음) 같은 걸음을 잇달아 되풀이하면 다음 걸음은 finish 만 — 되풀이 멈춤(stop=repeat)으로 끊기지 않고
         # 한 일·남은 일을 알리며 끝낸다(11-10 대화 177: 절을 다 맡긴 뒤 같은 표 칸 검색을 일곱 번 되풀이하다 멈춤)
         wrap = (not last and repeats >= REPEAT_LIMIT - 1 and changed and "finish" in reg)
@@ -586,10 +612,17 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         _STEP.set((_i + 1, max_steps))
         st = state()
         # 상태(문서 제목·절 이름·최근 대화)와 걸음 기록도 문서에서 온 글을 품으므로 울타리 안에 둔다
+        near = (not last and not wrap and not banned and not near_told and changed and "finish" in reg
+                and 0 < max_steps - _i <= 2
+                and (max_steps >= ceiling or not any(s_.get("changed") for s_ in ep.steps[-EXTEND_WINDOW:])))
+        if near:
+            near_told = True
         current = (fenced("상태", st) + "\n\n" + fenced("지금까지 한 걸음 — 같은 걸음을 되풀이하지 않는다", "\n".join(log) or "(아직 없음)")
-                   + ("\n\n[안내] " + LAST_STEP.format(max_steps=max_steps, tools=", ".join(grace)) if last
+                   + ("\n\n[안내] " + LAST_STEP_WROTE.format(max_steps=max_steps) if wrote_last
+                      else "\n\n[안내] " + LAST_STEP.format(max_steps=max_steps, tools=", ".join(grace)) if last
                       else "\n\n[안내] " + WRAP_UP if wrap
                       else "\n\n[안내] " + NO_MORE.format(tool=banned) if banned
+                      else "\n\n[안내] " + NEAR_LIMIT.format(left=max_steps - _i, max_steps=max_steps) + "\n위 [담당자 요청]에 대해 다음 걸음을 JSON 으로." if near
                       else "\n\n위 [담당자 요청]에 대해 다음 걸음을 JSON 으로."))
         step = None
         extra: list[dict] = []
@@ -640,7 +673,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 except Exception:
                     out_tokens = out_tokens * 2
             extra = [{"role": "assistant", "content": raw[:800]},
-                     {"role": "user", "content": ("마지막 걸음이다 — " + ", ".join(grace) + " 또는 stop 가운데 하나를 고른 JSON 하나만 다시 답하라."
+                     {"role": "user", "content": ("마지막 걸음이다 — " + ", ".join(last_tools) + " 또는 stop 가운데 하나를 고른 JSON 하나만 다시 답하라."
                                                   if last else "finish 를 고른 JSON 하나만 다시 답하라 — " + WRAP_UP if wrap
                                                   else NO_MORE.format(tool=banned) + " JSON 하나만 다시 답하라." if banned and step and step.get("action") == banned else "도구 이름이 없거나 JSON 이 아니다. 위 도구 가운데 하나를 고른 JSON 하나만 다시 답하라 — "
                                                   '꼴: {"thought": "한두 문장", "action": "도구 이름", "args": {...}} (괄호 수를 맞추고 JSON 밖에 글을 쓰지 않는다).')}]
@@ -748,7 +781,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = (f"담당자 요청에 이 작업({name}) 지시가 없어 하지 않았다 — 되돌리기 어려운 작업은 담당자가 직접 말할 때만 한다. "
                    "필요하면 finish 로 제안만 한다.")
             rejected[key] = (len(log) + 1, note, "")
-        elif (name == "finish" and claim_checked < 2 and any(t.writes for t in tools)
+        elif (name == "finish" and not last and claim_checked < 2 and any(t.writes for t in tools)
               and _claims_change(str(args.get("message") or "")) and not changed):
             # 두 번까지 돌려보낸다 — 11-28 시연 ③: 앞 대화에 같은 요청·「추가했습니다」 답이 있자 쓰기 없이 그 답을 되풀이했고,
             # 한 번 돌려보내도 같은 글로 다시 마쳐 「추가했습니다」 가 그대로 나갔다. 세 번째도 같으면 아래에서 코드가 사실대로 바꾼다
@@ -756,7 +789,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("끝맺음 글이 문서를 쓰거나 고쳤다고 말하지만, 이번 요청에서 실제로 바뀐 것이 없다(쓰기 도구를 부르지 않았거나 결과가 모두 거절·실패). "
                     "앞 대화의 답을 되풀이하지 않는다 — 지금 작업본에 요청한 내용이 아직 없으면 쓰기 도구(hwp_revise·hwp_write 등)로 지금 하고, "
                     "이미 있거나 할 수 없으면 그 사실(무엇을 왜 못 했는지)대로 finish 한다.")
-        elif (name == "finish" and not handoff_checked and any(t.writes for t in tools)
+        elif (name == "finish" and not last and not handoff_checked and any(t.writes for t in tools)
               and _hands_off(str(args.get("message") or ""))):
             # 한 번 — 12-04 G 37차: 들여쓰기를 문단 넷에만 입히고 「문단 전체에 일괄 적용하려면 기안기에서 직접 적용해 주십시오」 로 마쳤다
             # (hwp_text_style scope all 한 번이면 되는 일). 도구로 정말 못 하는 일이면 다시 마칠 때 그대로 나간다
@@ -765,7 +798,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                     + ("(글자·문단 모양을 본문 전체에: hwp_text_style scope: \"all\" 한 번)" if "hwp_text_style" in reg
                        and re.search(r"들여|내어|모양|글꼴|글자 크기|정렬|줄 간격|여백|서식", str(args.get("message") or "")) else "")
                     + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
-        elif (name == "finish" and review is not None and changed and fix_checked < 2
+        elif (name == "finish" and not last and review is not None and changed and fix_checked < 2
               and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review, review_last))
                              or unbacked_figures(str(args.get("message") or ""), _review_text(review, review_last))))):
             # 두 번까지 — 12-04 D 35차: 한 번 알린 뒤에도 「강사비 2,400,000원 … 채웠다」 를 그대로 적어 마쳤다(그 칸은 「확인 필요」)
@@ -773,7 +806,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = ("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
                     "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
                     + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
-        elif (name == "finish" and review is not None and not kept_checked and changed and review_last.get("full")
+        elif (name == "finish" and not last and review is not None and not kept_checked and changed and review_last.get("full")
               and re.search(r"써|쓰|작성|채워|채우|만들", request or "")          # 문서를 쓰는 요청만 — 사진 빼기 같은 좁은 요청에서 머리 값을 건드리지 않게(60차 B)
               and (_left := kept_absent_left(_review_text(review, review_last)))):
             # 한 번 — 12-05 57차 G: 자료에 없는 양식 예시값(다른 행사 이름)을 짚어 줬는데 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다
@@ -790,28 +823,28 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                     "담당자에게 바꿀지 묻지 않고 지금 바꾼다 — 이번 자료에 그 라벨 값(행사·사업 이름, 기간, 문서 제목)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) 「확인 필요」 로. "
                     "hwp_table_edit 를 칸마다: " + " / ".join(calls_)
                     + ". 끝맺음에는 바꾼 칸과 「확인 필요」 로 둔 칸을 담당자에게 알린다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
-        elif name == "finish" and not meta_checked and scratch_talk(str(args.get("message") or "")):
+        elif name == "finish" and not last and not meta_checked and scratch_talk(str(args.get("message") or "")):
             # 한 번 — 12-07 v4 7회차 요청 5: 끝맺음에 「교양 6+6+8+8+6+6=40… 아니, 자료에 42로 기재된 값과 …」 처럼 셈하다 고치는 생각이 그대로 나왔다
             meta_checked = True
             note = ("끝맺음에 셈하던 과정·스스로 고쳐 말하는 대목(「… 아니,」「잠깐」)이 들어 있다 — 담당자에게는 확인한 결과만 한 문장으로 알린다"
                     "(예: 「표9 교양 합계는 자료에 적힌 42로 두었고, 학과별 값을 더하면 40이라 확인이 필요합니다」). 다시 적어 마친다.")
-        elif name == "finish" and not meta_checked and meta_talk(str(args.get("message") or "")):
+        elif name == "finish" and not last and not meta_checked and meta_talk(str(args.get("message") or "")):
             # 한 번 — 12-05 58차 A: 끝맺음이 「본문에 … 이미 들어 있어 빠진 것이 아닙니다」 처럼 내부 점검 알림에 답하는 말로 시작했다
             meta_checked = True
             note = ("끝맺음은 담당자에게 보이는 글이다 — 「다시 읽기에서 짚은」「빠진 것이 아닙니다」 처럼 점검 알림에 답하는 말은 빼고, "
                     "무엇을 썼고 무엇이 남았는지(확인 필요 칸·양식 값)만 담당자에게 알리는 말로 다시 적어 마친다.")
-        elif (name == "finish" and review is not None and not absent_checked and review_last.get("full")
+        elif (name == "finish" and not last and review is not None and not absent_checked and review_last.get("full")
               and (_abs := absent_claims(str(args.get("message") or ""), review_last["full"]))):
             # 한 번 — 12-05 56차 C: 다시 읽기가 학번 「2400000」 에 「첨부 자료 글에 없는 값」 을 붙였는데 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다.
             # 그대로 둘지는 27B 가 정하되, 자료에 없는 값을 자료와 같다고 적지는 않게 한다
             absent_checked = True
             note = ("끝맺음이 " + ", ".join(f"「{x}」" for x in _abs[:3]) + " 을(를) 자료와 같다(일치)고 적었지만 다시 읽기에서 그 값은 첨부 자료 글에 없었다 — "
                     "자료와 같다고 쓰지 않는다. 담당자가 준 값이 아니면 그 칸을 「확인 필요」 로 바꾸거나, 그대로 둘 거면 양식에 적혀 있던 예시값이 남았다고 사실대로 알린다.")
-        elif name == "finish" and review is not None and changed and not reviewed and (_rv := _review_text(review, review_last)):
+        elif name == "finish" and not last and review is not None and changed and not reviewed and (_rv := _review_text(review, review_last)):
             reviewed = True                                            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review)
             held_finish = (str(args.get("message") or ""), ep.writes)  # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다
             note = _rv
-        elif name == "finish" and not str(args.get("message") or "").strip() and "finish" not in empty_asked:
+        elif name == "finish" and not last and not str(args.get("message") or "").strip() and "finish" not in empty_asked:
             empty_asked.add("finish")                                  # 한 번만 되묻는다 — 또 비면 아래에서 걸음 기록으로 끝맺음 글을 만든다
             note = EMPTY_FINISH
         elif tool.writes and ep.writes >= max_writes:

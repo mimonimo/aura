@@ -2098,6 +2098,50 @@ def _head_row_down(tb: "_Table", plan: dict, fills: set) -> list:
     return out
 
 
+DELETE_CONSENT = r"지워|지우|지운|삭제|빼\s*줘|빼\s*주|빼고|빼라|없애|제거|줄여"
+
+
+def orphaned_head(data: bytes, table, row, count=1) -> str:
+    """행 지우기가 서식 머리 행의 값 행을 없애는가 — 바로 위 행이 바탕색 머리 칸(둘 이상)이고, 지우는 첫 행이 그 칸들 아래 같은 꼴의
+    바탕색 없는 값 칸이며, 지운 뒤에는 그 머리 아래 값 행이 남지 않으면 머리 글(「a | b」)을, 아니면 빈 글.
+    _head_row_down 과 같은 머리 행·값 행 모델이다(그쪽은 값을 넣을 때, 이쪽은 행을 지울 때).
+    12-08 대화 947: 「산업체인사는 비워 두고 머리 칸은 양식 그대로」 인데 산업체인사 값 행(13행)을 delete_rows 로 지웠다."""
+    try:
+        doc = _Doc(data)
+        t = _pick_table(doc, table)
+        tb = _Table(_table_xml(doc, t))
+        fills = _filled_fills(doc.hdr.xml)
+        r0 = _idx(row, "row")
+        n = max(1, int(count or 1))
+    except Exception:
+        return ""
+    if r0 < 1 or r0 >= tb.nr or not fills:
+        return ""
+
+    def own(r: int) -> list:
+        out_ = []
+        for c in range(tb.nc):
+            cell = tb.covering(r, c)
+            if cell is not None and cell["r"] == r and cell["c"] == c:
+                out_.append(cell)
+        return out_
+
+    heads = [c for c in own(r0 - 1) if c["rs"] == 1 and _bf(c) in fills]
+    if len(heads) < 2:
+        return ""
+
+    def value_row(r: int) -> bool:
+        for h in heads:
+            v = tb.covering(r, h["c"]) if r < tb.nr else None
+            if v is None or v["r"] != r or v["c"] != h["c"] or v["cs"] != h["cs"] or _bf(v) in fills:
+                return False
+        return True
+
+    if not value_row(r0) or (r0 + n < tb.nr and value_row(r0 + n)):
+        return ""
+    return " | ".join(_cell_text(tb, h["r"], h["c"]).strip() for h in heads)[:60]
+
+
 def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False, fills: set | None = None) -> list:
     """서식 라벨 칸을 값으로 덮는가 — 덮으려는 값을 라벨 오른쪽 값 칸으로 옮긴다(옮긴 것 목록을 돌려준다).
     열을 한 칸 잘못 짚어 「계열 수」「본교/분교」 라벨을 값으로 덮고, 값 칸에는 단위 「개」 만 남던 것(10차 대학 현황 표).
@@ -2998,6 +3042,8 @@ def _norm_scope(scope):
             return {"field": f"표{tno}:{cell[0]},{cell[1]}"}
         if isinstance(cell, str) and cell.strip():
             return {"field": cell.strip()}
+        if tno.isdigit() and cell in (None, ""):
+            return {"field": f"표{tno}"}                     # {table: 8} — 표 하나 전체(_scope_spans)
     return scope
 
 
@@ -3019,6 +3065,15 @@ def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
             if re.search(rf'<hp:cellAddr colAddr="{c - 1}" rowAddr="{r - 1}"/>', m.group(0)) and "<hp:tbl" not in m.group(0):
                 return [(t["sec"], t["s"] + m.start(), t["s"] + m.end())]
         raise EditError(f"표{no} 에 {r}행 {c}열 칸이 없다(합친 칸에 덮인 자리면 그 칸의 첫 행·열로) — hwp_table_view 로 칸을 본다.")
+    tno = re.fullmatch(r"\s*표\s*(\d+)\s*", str(scope.get("field") if isinstance(scope, dict) else scope or ""))
+    if tno and str(scope.get("field") if isinstance(scope, dict) else scope).strip() not in field_names(doc):
+        # 「표8」 — hwp_tables·hwp_map 이 쓰는 표 번호로 짚은 범위 = 그 표 전체(안에 든 표 포함). 12-08 대화 947: {field: 「표8」} 이
+        # 「필드가 없다」 로 막혀 scope 없이 문서 전체에서 다시 바꿨다(같은 글이 다른 표에도 있으면 함께 바뀐다)
+        no = int(tno.group(1))
+        t = next((x for x in list_tables(doc) if x["no"] == no), None)
+        if not t:
+            raise EditError(f"표{no} 가 없다 — hwp_tables 로 표 번호를 본다.")
+        return [(t["sec"], t["s"], t["e"])]
     if isinstance(scope, dict) and scope.get("field") or isinstance(scope, str) and scope.startswith(("절:", "칸:")):
         name = scope["field"] if isinstance(scope, dict) else scope
         if _resolve_field(doc, name).startswith("절:"):
@@ -3028,7 +3083,7 @@ def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
         return [(n, me[0], me[1])]
     if isinstance(scope, dict) and scope.get("text"):
         return [_find_text(doc, scope["text"])]
-    raise EditError("scope 는 all | {field: 절·칸 필드 이름 또는 「표2:4,1」 꼴 표 칸} | {text: 문단 글} 이다.")
+    raise EditError("scope 는 all | {field: 절·칸 필드 이름, 「표2」 꼴 표 전체 또는 「표2:4,1」 꼴 표 칸} | {text: 문단 글} 이다.")
 
 
 def _in_table(xml: str, pos: int) -> bool:
@@ -5633,7 +5688,7 @@ TOOLS: list[dict] = [
     {"name": "hwp_replace", "writes": True, "label": "글 바꾸기", "doing": "문구 바꾸는 중",
      "desc": "문서에서 글을 찾아 바꾸거나 지우기(replace: \"\" 이면 지움, 몇 곳 바뀌었는지 돌려줌, 바꾸기 전 판을 남김). replace 를 빼면 찾은 곳 수만 센다. "
              "여러 곳이면 items 로 한 번에 — 곳마다 바꿈·못 찾음을 알려 주므로, 담당자가 바꿀 글을 「」로 짚었으면 먼저 읽어 확인하지 않고 바로 부른다"
-             "(못 찾은 곳만 그 절을 읽어 다시). args {find, replace, scope: all | {field: 절·칸 필드} | {text: 문단 글}} "
+             "(못 찾은 곳만 그 절을 읽어 다시). args {find, replace, scope: all | {field: 절·칸 필드 | 「표N」(그 표 전체) | 「표N:행,열」(그 칸)} | {text: 문단 글}} "
              "또는 {items: [{find, replace(빼면 지움), scope}, …]}",
      "args": {"find": "str", "replace": "str", "scope": "any", "items": "list"}},
     {"name": "hwp_undo", "writes": True, "label": "되돌리기", "doing": "앞 판으로 되돌리는 중",
@@ -6016,6 +6071,16 @@ class EditTools:
                 if st_ and keys_ and keys_[0] in st_ and 2 * sum(k_ in st_ for k_ in keys_) >= len(keys_):
                     return (f"바꾸지 않았다 — 표{t_['no']} 은 양식에 처음부터 있던 서식 표다(머리 「{' | '.join(first_)[:40]}」) — 지우지 않는다. "
                             "칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다.")
+            except Exception:
+                pass
+        if name == "hwp_table_edit" and str(a.get("op") or "") == "delete_rows":
+            # 서식 머리 행 아래 하나뿐인 값 행은 담당자가 지우라고 할 때만 지운다 — 비워 두라는 행을 지워 양식 꼴이 바뀌었다(12-08 대화 947)
+            try:
+                from zzaimy.app import doc_agent as _da
+                head_ = orphaned_head(Path(webhwp.get(db, fid)["path"]).read_bytes(), a.get("table"), a.get("row"), a.get("count"))
+                if head_ and not _da.consented(DELETE_CONSENT, str(getattr(self.hw, "request", "") or "")):
+                    return (f"바꾸지 않았다 — {a.get('row')}행은 서식 머리 행(「{head_}」) 아래 하나뿐인 값 행이다. 담당자가 지우라고 하지 않은 양식 행은 "
+                            "지우지 않는다 — 해당 없는 값이면 set_cells 로 그 행 칸을 빈 값으로 두고, 머리 칸이 값으로 덮였으면 양식 글로 되돌린다.")
             except Exception:
                 pass
         if name == "hwp_table_view" and self._stale is not None:

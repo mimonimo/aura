@@ -318,10 +318,60 @@ def _friendly_change(obs: str) -> str:
     t_ = re.sub(r"\b[a-z_]+=", "", (obs or "").split("\n")[0]).strip()
     if re.match(r"(?:넣지 않았다|바꾸지 않았다|바뀐 것이 없다|쓰지 않았다|보내지 않았다|이 작업본에는|같은 도구를)", t_):
         return ""
-    t_ = re.split(r"\s\[|\s표 수가 |(?<=다)\.\s|(?<=다)\s—\s", t_)[0].strip().rstrip(".")
+    # 「 — 」 뒤·「 · 」 로 이은 덧말은 에이전트에게 주는 안내다(「고치려던 행이 맞는지 본다」·「이 표에 남은 양식 자리 …」) — 담당자에게는 첫 마디만
+    t_ = re.split(r"\s\[|\s표 수가 |(?<=다)\.\s|\s—\s|\s·\s", t_)[0].strip().rstrip(".")
     t_ = re.sub(r"\s*\([^)]*[;#][^)]*\)", "", t_)           # 도구 인자 묶음
     t_ = re.sub(r"(\S)\s(을|를|은|는)\s", r"\1\2 ", t_)     # 「표3 을」 → 「표3을」
-    return re.sub(r"다(\([^)]*\))?$", r"습니다\1", t_)
+    return _ko.polite_end(t_)
+
+
+_CELL_CHANGE = re.compile(r"(\d+)행 「[^」]*」 (\d+)열: 「([^」]*)」→「([^」]*)」")
+_REPLACED = re.compile(r"^- 바꿈: 「([^」]*)」 → 「([^」]*)」", re.M)
+
+
+def _change_lines(steps: list) -> list[str]:
+    """끝맺음 없이 끊긴 요청의 담당자용 바뀐 것 목록 — 칸은 처음 값 → 마지막 값으로 묶어(바꿨다 되돌린 칸은 빼고), 찾아 바꾸기는 곳마다,
+    그 밖은 결과 첫 마디(_friendly_change). 12-08 대화 947: 도구 결과를 그대로 이어 붙여 「고치려던 행이 맞는지 본습니다」 같은 에이전트 안내가
+    나가고, 같은 칸을 바꿨다 되돌린 두 걸음이 따로 적혔다."""
+    cells: dict = {}
+    order: list = []
+    lines: list[str] = []
+    for s_ in steps:
+        if not s_.get("changed"):
+            continue
+        o_ = str(s_.get("observation") or "")
+        tm_ = re.match(r"(표\d+): ", o_)
+        hits_ = list(_CELL_CHANGE.finditer(o_.split("\n")[0])) if tm_ else []
+        if hits_:
+            for h_ in hits_:
+                k_ = (tm_.group(1), int(h_.group(1)), int(h_.group(2)))
+                if k_ not in cells:
+                    cells[k_] = [h_.group(3), h_.group(4)]
+                    order.append(k_)
+                    lines.append(k_)
+                else:
+                    cells[k_][1] = h_.group(4)
+            continue
+        reps_ = _REPLACED.findall(o_)
+        if reps_:
+            for a_, b_ in reps_:
+                t_ = f"「{a_.strip()}」 → 「{b_.strip()}」 로 바꿈"
+                if t_ not in lines:
+                    lines.append(t_)
+            continue
+        t_ = _friendly_change(o_)
+        if t_ and t_ not in lines:
+            lines.append(t_)
+    out = []
+    for x_ in lines:
+        if isinstance(x_, tuple):
+            old_, new_ = cells[x_]
+            if old_.strip() == new_.strip():
+                continue                                    # 바꿨다 되돌린 칸
+            out.append(f"{x_[0]} {x_[1]}행 {x_[2]}열: " + (f"「{old_}」 → 「{new_}」" if old_.strip() else f"「{new_}」 넣음"))
+        else:
+            out.append(x_)
+    return out
 
 
 def _mark_repeated_issues(db, fid: int, text: str, told: bool = False) -> str:
@@ -4763,7 +4813,7 @@ def create_app(
                            scope=((lambda: str(hw.fid() or "")) if hw is not None else None),
                            # 문서를 쓴 요청은 마치기 전에 작업본을 다시 읽는다(요청한 절, 짚지 않았으면 전체) — 27B 가 읽고 고친다(doc_review)
                            review=((lambda full=False: _doc_review_text(hw, q, docs=lambda: _fact_docs(None), force=full)) if hw is not None else None),
-                           **({"max_steps": hw.step_budget()} if hw is not None else {}))
+                           **({"max_steps": hw.step_budget(), "step_ceiling": hw.step_ceiling()} if hw is not None else {}))
         if hw is not None and ep.writes:
             if hw.fid():
                 # 끝맺기(finish) 말고 묻기(ask_user)·걸음 한도로 끝나도 다 쓴 절의 안내·남은 예비 행을 정리한다 — 여러 번 돌아도 같다
@@ -4834,12 +4884,10 @@ def create_app(
             # (11-28 시나리오 202: 머리줄 색을 입힌 뒤 선택지 답이 형식 오류 세 번 → 「절·칸 0곳을 썼습니다」 와 빈 칸 안내만 남음)
             other_ = [s_ for s_ in ep.steps if s_.get("changed") and s_ not in ok_]
             if not ok_ and other_:
-                lines_ = []
-                for s_ in other_:
-                    t_ = _friendly_change(str(s_.get("observation") or ""))
-                    if t_ and t_ not in lines_:
-                        lines_.append(t_)
-                msg = "이번 요청에서 작업본을 고쳤습니다. 오른쪽 작업본에서 확인해 주세요.\n" + "\n".join(f"- {l_}" for l_ in lines_[:6])
+                lines_ = _change_lines(other_)
+                msg = ("이번 요청에서 작업본을 고쳤습니다. 오른쪽 작업본에서 확인해 주세요.\n" + "\n".join(f"- {l_}" for l_ in lines_[:12])
+                       + ("\n그 밖에 " + str(len(lines_) - 12) + "곳을 더 고쳤습니다." if len(lines_) > 12 else "")
+                       + "\n" + CUT_SHORT_TAIL + " 요청하신 항목 가운데 남은 것은 「계속해 줘」라고 하시면 이어서 합니다.")
                 left_s = left_c = []
             # 끝맺음 글을 쓴 뒤 마치기 전 다시 읽기로 더 고치다 끊긴 경우 — 그 글을 살린다(11-23 녹화 11: 좋은 점검 보고를 버리고 「2곳을 썼습니다」 만 남음)
             fins_ = [i_ for i_, s_ in enumerate(ep.steps) if s_.get("action") == "finish" and str((s_.get("args") or {}).get("message") or "").strip()]

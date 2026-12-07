@@ -311,6 +311,18 @@ def han_note(found: list[tuple[str, str]]) -> str:
 GATE_UNREAD = "근거를 읽지 못해 수치를 대 보지 못했다 — 넣지 않았다. 같은 값을 한 번 더 넣는다(근거에 있는 값이면 들어간다)."
 
 
+def dates_note(text: str, evidence: list[str]) -> str | None:
+    """표·칸·찾아 바꾸기로 넣는 날짜의 관문 — 월·일이 근거에 없으면 거절 까닭(verify.numbers.unsupported_dates).
+    12-08 대화 947: 운영기간을 자료 어디에도 없는 「2026. 03. 02. ~ 2026. 06. 13.」 으로 바꿨다(낱 숫자 대조는 3·2·13 을 다른 곳에서 찾아 통과)."""
+    from zzaimy.verify.numbers import unsupported_dates
+    bad = unsupported_dates(text, evidence)
+    if not bad:
+        return None
+    return ("근거에 없는 날짜: " + ", ".join(f"「{b}」" for b in bad[:6])
+            + " — 날짜는 담당자 요청 글·대화·자료(운영계획서 등)에 있는 월·일만 쓴다. 해만 바꾸라는 요청(올해 보고서)이면 자료의 월·일에 "
+              "연도만 바꾼다(예: 자료 「2025. 09. 01.」 → 「2026. 09. 01.」). 자료에 없으면 「확인 필요」 로 두고 끝맺음에 알린다.")
+
+
 def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     """절 본문 품질 관문 — 메인 직접 쓰기와 서브(절 맡기기)가 같은 것을 지난다. 통과면 None, 아니면 거절 까닭.
     - 양식 예시 글자(○○·OO·000·□□)가 남은 줄
@@ -1159,6 +1171,16 @@ class HwpTools:
         except Exception:
             empty = 12
         return max(20, min(48, 12 + empty))
+
+    def step_ceiling(self) -> int:
+        """작업본을 계속 고쳐 가는 요청이 늘려 쓸 수 있는 걸음 한도의 끝 — 기본은 step_budget 의 두 배(ZZAIMY_AGENT_STEP_CEILING 로 바꿈).
+        한도를 늘리는 것은 최근 걸음이 실제로 작업본을 바꿀 때뿐이다(doc_agent.run step_ceiling). 12-08 대화 947: 항목 열 가지를 한 번에
+        청한 양식 점검이 20걸음에서 셋만 하고 끊겼다."""
+        try:
+            fixed = int(os.environ.get("ZZAIMY_AGENT_STEP_CEILING", "") or 0)
+        except ValueError:
+            fixed = 0
+        return fixed if fixed > 0 else 2 * self.step_budget()
 
     def resolve(self, name: str, kinds: tuple[str, ...] = ("칸", "표", "절", "입력")) -> str | None:
         """에이전트가 쓴 필드 이름 → 작업본의 실제 이름. 접두사(칸:·절:·입력:·표n:)를 빠뜨렸거나 띄어쓰기가 달라도 하나로 맞으면 그것."""
@@ -2687,6 +2709,9 @@ class HwpTools:
         ev = self._gate_evidence()
         if ev is None:
             return GATE_UNREAD
+        why_d = dates_note(text, [e for e in ev if e])
+        if why_d:
+            return why_d
         _, bad = mask_unsupported(text, [e for e in ev if e], context=context_check_on())
         if not bad:
             return None

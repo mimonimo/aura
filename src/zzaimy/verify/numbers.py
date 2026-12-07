@@ -1059,3 +1059,51 @@ def scale_slips(bad: list[str], evidence_texts: list[str]) -> list[str]:
                 out.append(f"{b} → 근거 금액 {int(hit):,}원{tail}과 자릿수만 다르다, 근거대로면 「{fix}」")
                 break
     return out
+
+
+# ---------------------------------------------------------------- 날짜(월·일)
+# 숫자 대조는 날짜의 낱 숫자(3·2·13)를 근거 어딘가의 같은 숫자로 통과시킨다 — 12-08 대화 947: 운영기간 「2025. 09. 01. ~ 2025. 12. 15.」 를
+# 어느 자료에도 없는 「2026. 03. 02. ~ 2026. 06. 13.」 으로 바꿨는데 막히지 않았다. 날짜는 월·일 짝으로 근거와 견준다.
+# 연도는 보지 않는다 — 「올해 결과보고서」 처럼 해만 바꾸라는 요청에서 자료의 월·일에 해만 바꾼 값(2025. 09. 01. → 2026. 09. 01.)은 지어낸 값이 아니다
+# (연도는 다른 수치 대조에서도 수치로 보지 않는다, _YEAR_LIKE).
+_YMD = re.compile(r"(?<![\d.])((?:19|20)\d{2})\s*(?:년\s*|[.\-/]\s*)(\d{1,2})\s*(?:월\s*|[.\-/]\s*)(\d{1,2})(?:\s*일)?(?![\d])")
+_MD_WORD = re.compile(r"(?<![\d.])(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+_MD_DOT = re.compile(r"(?<![\d.])(\d{1,2})\.\s+(\d{1,2})\s*\.(?!\d)")       # 「9. 13.」 — 소수(3.5)와 가르려고 점 뒤 띄어쓰기를 둔 꼴만
+_MD_DOT_LOOSE = re.compile(r"(?<![\d.])(\d{1,2})\.\s*(\d{1,2})\s*\.(?!\d)")  # 근거 쪽은 넓게(「9.13.」 도)
+
+
+def _md_ok(m: str, d: str) -> tuple[int, int] | None:
+    mo, dy = int(m), int(d)
+    return (mo, dy) if 1 <= mo <= 12 and 1 <= dy <= 31 else None
+
+
+def date_pairs(text: str, loose: bool = False) -> list[tuple[tuple[int, int], str]]:
+    """글 속 날짜 — ((월, 일), 적힌 글). 연월일(2026. 9. 1.·2026년 9월 1일·2026-09-01)·월일(9월 1일·9. 1.) 꼴."""
+    out: list[tuple[tuple[int, int], str]] = []
+    taken: list[tuple[int, int]] = []
+    for m in _YMD.finditer(text or ""):
+        md = _md_ok(m.group(2), m.group(3))
+        if md:
+            out.append((md, m.group(0).strip()))
+            taken.append((m.start(), m.end()))
+    for rx in (_MD_WORD, _MD_DOT_LOOSE if loose else _MD_DOT):
+        for m in rx.finditer(text or ""):
+            if any(s <= m.start() < e for s, e in taken):
+                continue
+            md = _md_ok(m.group(1), m.group(2))
+            if md:
+                out.append((md, m.group(0).strip()))
+    return out
+
+
+def unsupported_dates(text: str, evidence_texts: list[str], today=None) -> list[str]:
+    """근거(요청·자료·대화·작업본)에 없는 월·일 날짜 — 적힌 글 목록. 오늘 날짜(제출일·작성일)는 지어낸 값이 아니다.
+    연도는 보지 않는다(위 머리글)."""
+    import datetime as _dt
+    got = date_pairs(text)
+    if not got:
+        return []
+    ok = {md for ev in evidence_texts if ev for md, _ in date_pairs(str(ev), loose=True)}
+    t = today or _dt.date.today()
+    ok.add((t.month, t.day))
+    return list(dict.fromkeys(s for md, s in got if md not in ok))

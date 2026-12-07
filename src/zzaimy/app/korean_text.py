@@ -182,3 +182,21 @@ def tidy_reply(text: str) -> str:
             kept.append(sent)
         lines.append("".join(kept).rstrip() if kept else "")
     return "\n".join(lines)
+
+
+def polite_end(sentence: str) -> str:
+    """「…다」 로 끝나는 글을 「…습니다/ㅂ니다」 로 — 끝 괄호(「(6행×5열)」)는 그대로 둔다.
+    받침 없는 끝(이다·크다)은 ㅂ니다(입니다), ㄴ 받침의 현재형(본다·바꾼다·한다·만든다)은 ㄴ 을 ㅂ 으로(봅니다·바꿉니다), 「는다」 는 습니다(넣습니다),
+    그 밖의 받침(었다·없다·있다)은 습니다. 12-08 대화 947: 받침을 보지 않고 「다」 를 「습니다」 로 바꿔 「본습니다」「바꾼습니다」 가 나갔다."""
+    m = re.search(r"([가-힣])다(\s*\([^)]*\))?$", sentence or "")
+    if not m:
+        return sentence
+    ch, tail, pre = m.group(1), m.group(2) or "", sentence[:m.start(1)]
+    jong = (ord(ch) - 0xAC00) % 28
+    if ch == "는" and pre and _HANGUL.match(pre[-1]):
+        return pre + "습니다" + tail
+    if jong == 4:                                            # ㄴ 받침 → ㅂ 받침
+        return pre + chr(ord(ch) - 4 + 17) + "니다" + tail
+    if jong == 0:
+        return pre + chr(ord(ch) + 17) + "니다" + tail
+    return pre + ch + "습니다" + tail
