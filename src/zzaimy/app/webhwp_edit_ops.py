@@ -4167,6 +4167,7 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     want = escape(find)
     total = 0
     broke_: list[str] = []
+    glued_ = _glued_spots([_text(doc.secs[n][s:e]) for n, s, e in _scope_spans(doc, a)], find, rep)
     for n, s, e in _scope_spans(doc, a):
         xml = doc.secs[n]
         out, pos, covered = [], 0, 0
@@ -4237,7 +4238,32 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                            if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다."))
     renamed = _rename_heading_fields(doc, find, rep)
     return doc.pack(), f"「{find[:30]}」 → 「{rep[:30]}」 {total}곳을 바꿨다." + (
-        f" 절 이름도 함께 바꿨다: " + ", ".join(f"「{x}」" for x in renamed[:4]) if renamed else "")
+        f" 절 이름도 함께 바꿨다: " + ", ".join(f"「{x}」" for x in renamed[:4]) if renamed else "") + (
+        " 바꾼 글이 앞뒤 한글 낱말에 붙은 자리: " + " / ".join(f"「…{x}…」" for x in glued_[:3])
+        + " — 띄어쓰기가 맞는지 보고, 틀리면 앞 낱말을 붙여 찾아 다시 바꾼다(예: 「앞말바꾼말」 → 「앞말 바꾼말」)." if glued_ else "")
+
+
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def _glued_spots(texts: list[str], find: str, rep: str) -> list[str]:
+    """바꾸기 결과가 앞뒤 한글에 띄어쓰기 없이 붙는 자리 — 찾는 글 쪽 끝이 한글이 아니었는데(한자·영문 낱말) 바꾼 글 쪽 끝이 한글이고
+    그 옆이 한글이면, 글자 체계 경계로 갈라 보이던 두 낱말이 한 낱말로 붙는다(12-07 v4 요청 8: 「58년의办学」 → 「58년의학내」).
+    바꾼 뒤 모습(앞뒤 12자)을 돌려준다 — 고칠지는 에이전트가 본다."""
+    f, r = find.strip(), rep.strip()
+    if not f or not r or find != f:
+        return []
+    out: list[str] = []
+    for t in texts:
+        for m in re.finditer(re.escape(f), t or ""):
+            before, after = t[m.start() - 1:m.start()], t[m.end():m.end() + 1]
+            left = bool(before) and _HANGUL.match(before) and not _HANGUL.match(f[0]) and _HANGUL.match(r[0])
+            right = bool(after) and _HANGUL.match(after) and not _HANGUL.match(f[-1]) and _HANGUL.match(r[-1])
+            if left or right:
+                spot = (t[max(0, m.start() - 12):m.start()] + r + t[m.end():m.end() + 12]).replace("\n", " ").strip()
+                if spot not in out:
+                    out.append(spot)
+    return out[:5]
 
 
 def _rename_heading_fields(doc: "_Doc", find: str, rep: str) -> list[str]:

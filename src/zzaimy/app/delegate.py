@@ -215,9 +215,75 @@ def target_chars(length: str) -> int:
     return int(n if m.group(2) in ("자", "글자") else n * PAGE_CHARS)
 
 
+_PART_NUM = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)\.?(?![\d])")
+
+
+def _sq(t: str) -> str:
+    return re.sub(r"[\s\W_]+", "", str(t or ""))
+
+
+def asked_part(request: str, section: str, own: list[str] | None = None) -> str:
+    """요청이 맡긴 절 안의 소제목 하나를 짚었는가 — 절 「1. 대내·외 여건 분석 …」 에 「1.1 대외 여건 분석 써 줘」 처럼 절 번호 아래 번호를
+    짚었고 그 번호에 제 절 필드가 없으면(작성 예시가 나눈 소제목) 「1.1 대외 여건 분석」 을 돌려준다. 아니면 빈 글.
+    own 은 이 절 아래 절 필드 이름들 — 그 번호에 필드가 있으면 그 필드를 맡길 일이라 소제목 범위가 아니다.
+    12-07 v4 7회차 요청 8: 1.1 만 부탁했는데 위 절 전체를 맡겨 1.2·1.3 내용까지 썼다(바로 다음 요청이 1.2)."""
+    sec = str(section or "").removeprefix("절:").strip()
+    m = re.match(r"(\d+(?:\.\d+)*)\.?\s", sec)
+    if not m:
+        return ""
+    base = m.group(1)
+    req = str(request or "")
+    under = {mm.group(1) for mm in _PART_NUM.finditer(req[:400]) if mm.group(1).startswith(base + ".")}
+    if len(under) != 1:                                     # 소제목을 여럿 짚었으면(「1.1~1.3」) 한 소제목 범위가 아니다
+        return ""
+    for mm in _PART_NUM.finditer(req[:400]):
+        num = mm.group(1)
+        if not num.startswith(base + ".") or any(re.match(rf"{re.escape(num)}(?:\.|\s|$)", str(n).removeprefix("절:").strip()) for n in own or []):
+            continue
+        tail = re.split(r"[,.。!?\n「」\"']|\s(?:써|쓰|작성|만들|채워|채우|부분|절을|절만|만\b)", req[mm.end():], maxsplit=1)[0]
+        tail = re.sub(r"(?:을|를|은|는|만)$", "", tail.strip())[:40].strip()
+        return f"{num} {tail}".strip()
+    return ""
+
+
+def part_num(part: str) -> str:
+    m = _PART_NUM.match(str(part or "").strip())
+    return m.group(1) if m else ""
+
+
+def merge_part(prev: str, part: str, body: str) -> str:
+    """절의 지금 글(prev)에 소제목 하나(part)의 글(body)을 잇는다 — 같은 소제목이 이미 있으면 그 덩이(다음 같은 깊이 소제목 앞까지)만 바꾸고,
+    없으면 끝에 덧붙인다. 1.1 을 쓴 뒤 1.2 를 부탁하면 1.1 은 그대로 두고 1.2 가 뒤에 붙는다."""
+    num = part_num(part)
+    body = (body or "").strip()
+    first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    if num and not re.match(rf"{re.escape(num)}\.?(?:\s|$)", first) and part.strip() != num:
+        body = part.strip() + "\n" + body                   # 소제목 줄이 빠진 글 — 요청의 소제목을 머리로
+    prev = (prev or "").strip()
+    if not prev:
+        return body
+    if not num:
+        return prev + "\n\n" + body
+    lines = prev.split("\n")
+    head = re.compile(rf"^\s*{re.escape(num)}\.?(?:\s|$)")
+    i = next((k for k, ln in enumerate(lines) if head.match(ln)), None)
+    if i is None:
+        return prev + "\n\n" + body
+    depth = num.count(".")
+    sib = re.compile(rf"^\s*\d+(?:\.\d+){{{depth}}}\.?\s")
+    j = next((k for k in range(i + 1, len(lines)) if sib.match(lines[k]) and not head.match(lines[k])), len(lines))
+    return "\n".join(lines[:i] + body.split("\n") + ([""] + lines[j:] if j < len(lines) else [])).strip()
+
+
+def scope_line(part: str) -> str:
+    """지시서·계획·점검에 넣는 범위 한 줄."""
+    return (f"[이번 요청 범위] 맡은 절 안의 소제목 「{part}」 만 쓴다 — 본문 첫 줄은 이 소제목. 같은 절의 다른 소제목·작성방법의 다른 항목은 "
+            "담당자가 따로 요청한다: 그 내용은 쓰지 않는다(이미 쓴 글도 다시 쓰지 않는다). 소제목 아래 항목 부호는 [이 문서의 번호 기호] 차례대로.")
+
+
 def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: str, request: str, limit: int) -> dict:
     """지시서 — 메인이 준 것(절 이름·요지·형식·분량) + 코드가 채우는 필수 항목(작업 메모 목표·확정, 문서 개요, 앞 절 요지, 담당자 원문 인용)."""
-    from zzaimy.app import chat_memory, webhwp
+    from zzaimy.app import chat_memory, webhwp, webhwp_write
     memo = chat_memory.parts((chat_memory.load(db, session_id).get("text") or ""))
     fl = hw._fields()
     secs = [x for x in fl if x["kind"] == "절"]
@@ -248,7 +314,12 @@ def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: s
     except Exception:
         inst = ""
     try:
-        marks = hw.numbering_text() if hasattr(hw, "numbering_text") else ""
+        pat = hw.numbering() if hasattr(hw, "numbering") else None
+        if pat:
+            # 절 제목과 같은 부호 단계는 빼고 건넨다 — 「1. …」 절 본문을 다시 「1.」「2.」 로 쓰던 것(12-07 v4 요청 8)
+            marks = " → ".join(webhwp_write._marker_text(lv, 1) for lv in webhwp_write.below_heading(pat, section))
+        else:
+            marks = hw.numbering_text() if hasattr(hw, "numbering_text") else ""
     except Exception:
         marks = ""
     return {"section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(),
@@ -282,6 +353,7 @@ def diagram_asks(ev: str) -> list[str]:
 
 def render_brief(b: dict, limit: int) -> str:
     text = (f"[맡은 절] {b['section'][2:] if b['section'].startswith('절:') else b['section']}\n"
+            + (scope_line(b["part"]) + "\n" if b.get("part") else "")
             + (f"{b['rules']}\n" if b.get("rules") else "")
             + f"[요지] {b['gist'] or '(메인이 주지 않음 — 양식 안내를 따른다)'}\n"
             f"[형식] {b['form'] or '개조식 번호 문단(1) → 가) → (1)), 수치·일정은 표'}\n"
@@ -569,8 +641,8 @@ class Delegator:
                 pieces.append(f"{head}\n{str(h.get('text') or '')[:1500]}")
         return pieces
 
-    def _evidence(self, section: str, gist: str, limit: int, queries: list[str] | None = None) -> tuple[str, dict, list[str]]:
-        q = f"{section[2:] if section.startswith('절:') else section} {gist}".strip()[:120]
+    def _evidence(self, section: str, gist: str, limit: int, queries: list[str] | None = None, part: str = "") -> tuple[str, dict, list[str]]:
+        q = f"{part or (section[2:] if section.startswith('절:') else section)} {gist}".strip()[:120]
         pieces = self._gather(list(dict.fromkeys([q, *(queries or [])])))
         if self.notes is not None:
             try:
@@ -579,7 +651,7 @@ class Delegator:
                 pass
         raw_texts = list(pieces)
         ledger = self._ledger(limit)
-        whole_ = self._whole(section, limit)
+        whole_ = self._whole(section, limit, part)
         room = int(limit * EVIDENCE_SHARE * 0.9) - (len(ledger) if ledger else 0)
         text, info = compress(" ".join([q, *(queries or [])])[:300], pieces, max_chars=max(room, int(limit * EVIDENCE_SHARE * 0.4)))
         if whole_:
@@ -593,10 +665,20 @@ class Delegator:
             info = {**info, "ledger_chars": len(ledger)}
         return text, info, raw_texts
 
-    def _whole(self, section: str, limit: int) -> str:
-        """제목이 이 절과 맞는 프로젝트 자료(「자료_Ⅲ 2.1. 핵심성과지표」 같은 표·메모)의 글 전체 — 문맥 몫(WHOLE_SHARE) 안에서."""
+    def _whole(self, section: str, limit: int, part: str = "") -> str:
+        """제목이 이 절과 맞는 프로젝트 자료(「자료_Ⅲ 2.1. 핵심성과지표」 같은 표·메모)의 글 전체 — 문맥 몫(WHOLE_SHARE) 안에서.
+        소제목 하나만 맡겼으면(part) 그 소제목과 맞는 자료만 — 위 절 이름으로 찾으면 다른 소제목(1.2·1.3)의 메모까지 함께 가서 그 내용까지 썼다."""
         if self.whole is None:
             return ""
+        if part:
+            try:
+                got = [d for d in (self.whole(part, int(limit * WHOLE_SHARE)) or [])][:4]
+            except Exception:
+                got = []
+            if got:
+                parts = [f"《{d.get('title') or '자료'}》 (이 소제목 자료 — 전문{', 몫을 넘어 뒤를 줄임' if d.get('cut') else ''})\n{d.get('text') or ''}" for d in got]
+                return ("[이 소제목과 제목이 맞는 자료 전체 — 표의 행·수치·메모 항목은 여기서 빠짐없이 옮긴다. 아래 검색 조각보다 이것이 먼저다]\n"
+                        + "\n\n".join(parts))[:int(limit * WHOLE_SHARE)]
         name = section[2:] if section.startswith("절:") else section
         # 절 이름이 「(1) 5개년 추진계획」·「추진배경 및 목표」 처럼 과제마다 같은 이름이면 위 제목(과제·장)에 맞는 자료가 그 절 자료다 —
         # 가까운 위 제목부터 두 단계까지 함께 찾아 겹치지 않게 모은다
@@ -660,6 +742,9 @@ class Delegator:
         limit = self.limit()
         gist, form, length = (str(a.get(k) or "") for k in ("gist", "form", "length"))
         b = brief(self.db, self.sid, self.hw, section, gist, form, length, self.request, limit)
+        part = str(a.get("part") or "").strip()[:80] or asked_part(self.request, section, self._own_fields(section))
+        if part:
+            b["part"] = part
         sib_ = {k: v for k, v in (getattr(self, "_siblings", None) or {}).items()
                 if k and v and k.removeprefix("절:") != section.removeprefix("절:")}
         if sib_:
@@ -667,16 +752,17 @@ class Delegator:
         f = webhwp.get(self.db, self.hw.fid())
         data_ = Path(f["path"]).read_bytes()
         guide = self.hw.section_ctx(section, data_) if hasattr(self.hw, "section_ctx") else ww.section_context(data_, section)   # 뗀 안내도
-        return {"section": section, "n": n, "gist": gist, "length": length, "brief": b, "guide": guide,
+        return {"section": section, "n": n, "gist": gist, "length": length, "brief": b, "guide": guide, "part": part,
                 "need": _wa.needs_of(_wa.guide_of(guide)), "redo": str(a.get("redo_note") or a.get("review") or "").strip(),
-                "t0": time.monotonic(), "rec": {"section": section, "try": n + 1,
+                "t0": time.monotonic(), "rec": {"section": section, "try": n + 1, **({"part": part} if part else {}),
                                                 "brief_keys": [k for k in ("goal", "confirmed", "outline", "prev", "quotes") if b.get(k)]}}
 
     def _queries(self, job: dict, client) -> None:
         """서브가 검색어 2~3개를 낸다(절 제목·작성방법·작업 메모·요지에서). 깨지면 비워 둔다(절 제목+요지로만 찾는다)."""
         limit = self.limit(client)
         b = job["brief"]
-        user = (f"[절] {job['section'][2:]}\n[요지] {job['gist'] or '(없음)'}\n[최종 결과물·지금 목표]\n{b['goal']}\n[확정된 것]\n{b['confirmed']}\n"
+        user = (f"[절] {job['section'][2:]}\n" + (f"[이번 요청 범위] 소제목 「{job['part']}」 만\n" if job.get("part") else "")
+                + f"[요지] {job['gist'] or '(없음)'}\n[최종 결과물·지금 목표]\n{b['goal']}\n[확정된 것]\n{b['confirmed']}\n"
                 f"[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(job['guide'] or '(없음)', int(limit * 0.15))}\n>>>")
         try:
             with llm_budget.label(f"서브 · 검색어 · {job['section'][2:][:30]}"):
@@ -733,6 +819,27 @@ class Delegator:
         # 자기 점검은 답변 깊이 「빠르게」 에서 건너뛴다(app/effort — 정하지 않은 호출·「꼼꼼하게」 는 지금처럼 한다)
         if self.quality and body and effort.self_check():
             self._check(job, client, limit, out_tokens)
+        if job.get("body"):
+            self._fix_han(job, client)
+
+    def _fix_han(self, job: dict, client) -> None:
+        """서브 글에 섞인 한자·중국어 낱말(자료에 없는 것)을 쓰기 전에 그 줄만 한국어로 다시 쓰게 한다 — 코드는 찾기만, 바꿀 말은 모델이.
+        관문(check_body)도 같은 것을 막지만, 막히면 절 전체를 다시 맡겨야 했다(12-07 v4 요청 8: 「58년의办学 역사」 를 메인이 바꾸기로 고쳐 「58년의학내」)."""
+        from zzaimy.app import webhwp_agent as _wa
+        given = [t for t in (job.get("raw_ev") or []) if isinstance(t, str)] + [str(job.get("guide") or "")]
+        found = _wa.foreign_han(job["body"], given)
+        if not found:
+            return
+        job["rec"]["han"] = [w for w, _ in found]
+        try:
+            from zzaimy.app.responder import fix_foreign_han
+            body2 = fix_foreign_han(job["body"], "\n".join(given), client)
+        except Exception as e:
+            job["rec"]["han_error"] = type(e).__name__
+            return
+        if body2 and body2 != job["body"]:
+            job["body"] = body2
+        job["rec"]["han_left"] = [w for w, _ in _wa.foreign_han(job["body"], given)]
 
     def _plan_first(self, job: dict, client, limit: int) -> str:
         """쓰기 전 한 번 — 요구(작성방법·공고)·자료 분석·짜임·표/도식 계획을 먼저 세운다(12-06 사용자: 「분석을 AI 가 먼저 하고,
@@ -742,7 +849,8 @@ class Delegator:
             sums = derive([t for t in (job.get("raw_ev") or []) if isinstance(t, str)])
         except Exception:
             sums = ""
-        user = (f"[절] {str(job.get('section') or '')[2:]}\n[요지] {job.get('gist') or '(없음)'}\n[담당자 요청] {str(getattr(self, 'request', '') or '')[:600]}\n"
+        user = (f"[절] {str(job.get('section') or '')[2:]}\n" + (scope_line(job["part"]) + "\n" if job.get("part") else "")
+                + f"[요지] {job.get('gist') or '(없음)'}\n[담당자 요청] {str(getattr(self, 'request', '') or '')[:600]}\n"
                 f"[문서 개요]\n{(job.get('brief') or {}).get('outline') or '(없음)'}\n"
                 f"\n[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(job.get('guide') or '(없음)', int(limit * 0.12))}\n>>>"
                 + (f"\n\n[셈 — 코드가 자료 표에서 셈한 값(합계·비중·추이). 분석 수치는 이 값을 그대로 쓴다]\n{sums}" if sums else "")
@@ -768,7 +876,8 @@ class Delegator:
         """자기 점검 한 번 — 기준표로 보고 모자라면 고친 본문을 받는다. 고친 글이 관문(check_body)을 못 지나거나 너무 짧아지면 처음 글을 둔다."""
         from zzaimy.app import webhwp_agent as _wa
         b, ev = job["brief"], job["ev"]
-        user = (f"[절] {job['section'][2:]}\n[요지] {job['gist'] or '(없음)'}\n[문서 개요]\n{b.get('outline') or '(없음)'}\n"
+        user = (f"[절] {job['section'][2:]}\n" + (scope_line(job["part"]) + "\n" if job.get("part") else "")
+                + f"[요지] {job['gist'] or '(없음)'}\n[문서 개요]\n{b.get('outline') or '(없음)'}\n"
                 f"[확정된 것]\n{b['confirmed']}\n"
                 f"[담당자 원문 인용 — 담당자가 알려 준 값은 근거와 같이 쓴다]\n{b['quotes']}\n"
                 f"[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(job['guide'] or '(없음)', int(limit * 0.12))}\n>>>\n"
@@ -835,8 +944,20 @@ class Delegator:
         if saved is not None:
             raw_ev = job.get("raw_ev", [])
             self.hw.evidence = lambda: list(saved()) + raw_ev
+        text = body
+        if job.get("part"):
+            # 소제목 하나만 맡긴 글 — 절에 이미 쓴 글(다른 소제목)은 두고 그 소제목 덩이만 넣거나 바꾼다
+            try:
+                prev = self.hw.current_body(section) if hasattr(self.hw, "current_body") else ""
+            except Exception:
+                prev = ""
+            from zzaimy.app import webhwp_blocks as _wb
+            if prev and (_wb.PLACEHOLDER.fullmatch(prev.strip()) or prev.strip() in ("본문 입력",)):
+                prev = ""
+            text = merge_part(prev, job["part"], body)
+            rec["merged"] = bool(prev)
         try:
-            res = self.hw.write({"field": section, "text": body}, by="서브")
+            res = self.hw.write({"field": section, "text": text}, by="서브")
         finally:
             self.hw.evidence = saved
         wrote = res.startswith("「")
@@ -875,7 +996,9 @@ class Delegator:
                  if want and len(body) < want * 0.5 else "")
         self.written[section[2:]] = body
         return (f"「{section[2:]}」 을 맡겨 썼다({len(body)}자, 요청 분량 약 {want}자{short}).\n"
-                f"쓴 값: {', '.join(facts_in(body)) or '(수치 없음)'}\n"
+                + (f"범위: 소제목 「{job['part']}」 만 — 같은 절의 다른 소제목은 쓰지 않았다(담당자가 따로 요청한다)"
+                   + (", 절에 있던 글 뒤에 이었다" if rec.get("merged") else "") + ".\n" if job.get("part") else "")
+                + f"쓴 값: {', '.join(facts_in(body)) or '(수치 없음)'}\n"
                 f"비운 칸·확인 필요: {'; '.join(unknown) or '없음'}\n"
                 + (f"쓴 근거: {', '.join(sources)}\n" if sources else "")
                 + f"검토 재료: 수치 관문 통과 · 요지 낱말 {len(words) - len(miss)}/{len(words)} 반영"
@@ -975,7 +1098,7 @@ class Delegator:
         reports: dict[int, str] = {}
 
         def prepare(j: dict, c) -> None:                     # 찾기는 이 흐름에서 차례로(검색·형태소 분석기는 한 흐름에서)
-            ev, cinfo, raw_ev = self._evidence(j["section"], j["gist"], self.limit(c), j.get("queries"))
+            ev, cinfo, raw_ev = self._evidence(j["section"], j["gist"], self.limit(c), j.get("queries"), j.get("part") or "")
             j.update(ev=ev, cinfo=cinfo, raw_ev=raw_ev)
 
         def commit(j: dict) -> None:                         # 다 쓴 절부터 바로 작업본에(파일 고치기는 이 흐름에서 하나씩)
@@ -1020,6 +1143,21 @@ class Delegator:
         except Exception:
             return True                                          # 모르면 예전처럼(막지 않는다)
         return ":지난문서" in src or ":구조사본" in src
+
+    def _own_fields(self, section: str) -> list[str]:
+        """이 절 아래(위 제목 사슬에 이 절 제목이 든) 절 필드 이름 — 요청이 짚은 소제목 번호에 제 필드가 있는지 볼 때.
+        자리 사슬을 못 읽으면 같은 번호 꼴의 절 필드 전부(다른 장의 같은 번호까지 — 소제목 범위로 보지 않는 쪽으로)."""
+        name = _sq(section.removeprefix("절:"))
+        try:
+            paths = self.hw._paths() if hasattr(self.hw, "_paths") else {}
+        except Exception:
+            paths = {}
+        if paths:
+            return [n for n, p in paths.items() if n.startswith("절:") and any(_sq(t) == name for t in p or [])]
+        try:
+            return [x["name"] for x in self.hw._fields() if x.get("kind") == "절"]
+        except Exception:
+            return []
 
     def _left_sections(self) -> list[str]:
         """작업본에 아직 글이 없는 절 이름(맡길 수 있는 것) — 묶어 맡기기 안내용. 모르면 빈 목록."""
@@ -1240,7 +1378,8 @@ def load_log(db, session_id: int) -> list[dict]:
 TOOL_DESC = ("절을 같은 모델의 깨끗한 문맥(서브)에 맡겨 쓰기 — 긴 절, 근거가 많은 절, 빈 절이 많거나 남은 문맥이 적을 때. 작업 메모의 목표·확정 값, 문서 개요, "
              "앞 절 요지, 담당자 원문 인용은 코드가 지시서에 채운다. 서브는 그 절의 양식 글·작성방법·근거만 보고 쓰고 모르는 값은 「확인 필요」 로 돌려준다. "
              "args {section: 절 필드 이름, gist: 이 절에 담을 요지(한두 문장), form: 형식(번호 문단·표·도식), length: 분량(예: 800자, 1쪽), "
-             "redo_note: 다시 맡길 때만 — 돌아온 절에서 고칠 점}. 서로 다른 빈 절 여럿은 args {sections: [{section, gist, form, length}, …]} 로 한 번에 "
+             "redo_note: 다시 맡길 때만 — 돌아온 절에서 고칠 점, part: 담당자가 절 안의 소제목 하나만 부탁했을 때 그 소제목(예: 「1.1. …」 — 서식에 따로 절 필드가 "
+             "없는 소제목, 요청이 절 번호 아래 번호를 짚으면 코드가 채운다: 그 소제목만 써서 절의 다른 글 뒤에 잇는다)}. 서로 다른 빈 절 여럿은 args {sections: [{section, gist, form, length}, …]} 로 한 번에 "
              "맡기면 동시 상한만큼씩 이어서 쓴다(한 번에 30개까지) — 빈 절이 여럿이면 모두 한 번에 맡긴다. 하나씩 직접 쓰거나 하나씩 맡기는 것보다 묶어 맡기는 편이 몇 배 빠르다.")
 
 REVISE_DESC = ("이미 쓴 절 고쳐 쓰기 — 담당자가 쓴 절을 고쳐 달라고 할 때(「더 구체적으로」「표로」「줄여」「문체」「항목 더하기」). 지금 글과 지시, 그 절의 "

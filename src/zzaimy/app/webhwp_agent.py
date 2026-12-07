@@ -286,12 +286,35 @@ def critique_lines(text: str) -> list[str]:
     return hits if (len(hits) >= 2 or heads) else []
 
 
+# 한자·중국어 낱말 — 서브·메인이 「58년의办学 역사」 처럼 중국어 낱말을 섞어 썼다(12-07 v4 7회차 요청 8). 행정 문서 본문에 한자는 드물다 —
+# 자료(근거·양식 글·담당자 글)에 그대로 있는 표기만 두고, 나머지는 쓰기 전에 돌려보낸다. 근거를 모르면(evidence None) 두 글자 이상만 본다
+_HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+
+
+def foreign_han(text: str, evidence: list[str] | None) -> list[tuple[str, str]]:
+    """본문에 섞인 한자 낱말 가운데 자료에 없는 것 — [(낱말, 앞뒤 글)]. 표·도식 줄도 본다."""
+    given = "\n".join(str(e) for e in (evidence or []) if e)
+    out: list[tuple[str, str]] = []
+    for m in _HAN_RUN.finditer(text or ""):
+        w = m.group(0)
+        if (evidence is None and len(w) < 2) or (given and w in given) or any(w == x for x, _ in out):
+            continue
+        out.append((w, (text[max(0, m.start() - 12):m.end() + 12]).replace("\n", " ").strip()))
+    return out[:8]
+
+
+def han_note(found: list[tuple[str, str]]) -> str:
+    return ("본문에 한자·중국어 낱말이 섞였다: " + " / ".join(f"{w}(「…{c}…」)" for w, c in found[:4])
+            + " — 그 낱말을 뜻이 같은 한국어로 바꿔 그 줄만 고쳐 다시 쓴다(앞뒤 낱말과 띄어쓰기를 맞춘다). 자료에 그대로 있는 한자 표기만 쓴다.")
+
+
 GATE_UNREAD = "근거를 읽지 못해 수치를 대 보지 못했다 — 넣지 않았다. 같은 값을 한 번 더 넣는다(근거에 있는 값이면 들어간다)."
 
 
 def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     """절 본문 품질 관문 — 메인 직접 쓰기와 서브(절 맡기기)가 같은 것을 지난다. 통과면 None, 아니면 거절 까닭.
     - 양식 예시 글자(○○·OO·000·□□)가 남은 줄
+    - 자료에 없는 한자·중국어 낱말(foreign_han)
     - 근거(요청·찾은 근거·작업본의 양식 글·담당자 글)에 없는 수치 — evidence 가 None 이면(근거를 모르는 호출부) 보지 않는다
     - 길이: 문맥 한도의 BODY_SHARE 를 넘는 본문"""
     from zzaimy.app import llm_budget
@@ -303,6 +326,9 @@ def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     ph = _ph_lines(text)
     if ph:
         return ("양식 예시 글자(○○·000 등)가 남았다 — 모르는 값은 그 줄을 빼고 「확인 필요」 로 돌린다: " + " / ".join(ph[:4]))
+    han = foreign_han(text, evidence)
+    if han:
+        return han_note(han)
     if llm_budget.estimate_tokens(text) > int(limit * BODY_SHARE):
         return f"본문이 너무 길다(문맥 한도의 {int(BODY_SHARE * 100)}% 넘음) — 절을 나눠 쓰거나 줄인다."
     if evidence is not None:
@@ -1006,9 +1032,15 @@ class HwpTools:
         pat = self.numbering()
         return " → ".join(ww._marker_text(lv, 1) for lv in pat) if pat else ""
 
-    def _unify_numbering(self, fid: int, text: str) -> str:
+    def _unify_numbering(self, fid: int, text: str, field: str = "") -> str:
         from zzaimy.app import webhwp_write as ww
         pat = self.numbering(fid)
+        if pat and field:
+            # 절 제목과 같은 부호 단계는 본문에 쓰지 않는다 — 「1. …」 절 본문은 꼴의 다음 단계(「1)」)부터(12-07 v4 요청 8)
+            below = ww.below_heading(pat, field)
+            if not below:
+                return text
+            pat = below
         text, got = ww.unify_markers(text, pat)
         if not pat and len(got) >= 1:
             try:                                            # 기록을 못 남겨도 쓰기는 한다(다음 절에서 다시 정한다)
@@ -2258,7 +2290,7 @@ class HwpTools:
         text = re.sub(r"\s*[(（]\s*(?:출처|근거)\s*[:：]\s*(?:모은\s*)?(?:묶음\s*결과|실적\s*장부|실적\s*집계|집계\s*결과)\s*[)）]", "", text)
         text = ww.drop_heading_echo(ww.drop_double_markers(text), field)            # 절 머리와 같은 첫 줄은 빼고 넣는다(번호만 다른 「1. 제목」 도)
         if field.startswith("절:"):
-            text = self._unify_numbering(fid, text)          # 한 문서 안 항목 부호를 하나로(첫 절이 정한 꼴, 11-10)
+            text = self._unify_numbering(fid, text, field)   # 한 문서 안 항목 부호를 하나로(첫 절이 정한 꼴, 11-10)
             try:                                             # 문서에 이미 있는 사람·라벨 칸(기안자·결재권자 …)을 머리로 쓴 본문 표는 넣지 않는다
                 text = ww.drop_field_tables(text, [x["name"].split(":", 1)[-1] for x in self._fields() if x["kind"] in ("입력", "칸")])
             except Exception:

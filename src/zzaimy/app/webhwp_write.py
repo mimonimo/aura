@@ -941,7 +941,10 @@ def unify_markers(text: str, pattern: list[int] | None) -> tuple[str, list[int]]
     mine = marker_pattern(text)
     if not pattern or not mine or mine == pattern[:len(mine)]:
         return text, (pattern or mine)
-    remap = {lv: pattern[i] for i, lv in enumerate(mine) if i < len(pattern)}
+    # 본문 단계가 꼴보다 깊으면 꼴 뒤 단계로 이어 붙인다 — 꼴을 잘라 쓴 절(below_heading)에서 「1.」→「1)」 로 바꾼 줄과
+    # 원래 「1)」 줄이 같은 단계로 겹치지 않게
+    ext = list(pattern) + [lv for lv in range(pattern[-1] + 1, len(_LEVELS)) if lv not in pattern]
+    remap = {lv: ext[i] for i, lv in enumerate(mine) if i < len(ext)}
     out, fence = [], False
     for ln in (text or "").split("\n"):
         s = ln.strip()
@@ -958,6 +961,16 @@ def unify_markers(text: str, pattern: list[int] | None) -> tuple[str, list[int]]
                 ln = m.group(1) + _marker_text(remap[lv], n) + m.group(5) + ln[m.end():]
         out.append(ln)
     return "\n".join(out), pattern
+
+
+def below_heading(pattern: list[int] | None, heading: str) -> list[int]:
+    """문서 번호 꼴(pattern) 가운데 절 제목의 부호 단계보다 아래 단계만 — 「1. 대내·외 여건 분석」 절 본문이 다시 「1.」「2.」 로 시작해
+    위 절 번호와 헷갈리던 것(12-07 v4 7회차 요청 8). 제목 부호가 꼴에 없으면 꼴 그대로, 제목이 마지막 단계면 빈 목록(맞출 꼴 없음)."""
+    pat = list(pattern or [])
+    lv = marker_level(re.sub(r"^[^:]{1,3}:", "", str(heading or "")).strip())
+    if lv is None or lv not in pat:
+        return pat
+    return pat[pat.index(lv) + 1:]
 
 
 def marker_level(line: str) -> int | None:
@@ -1750,6 +1763,9 @@ def parse_body(text: str) -> list[tuple[str, object]]:
                 if plain_fence and not any(a in "\n".join(fence) for a in ("↓", "→", "->", "⇒", "▶")):
                     buf.extend(fence)                       # 그림이 아닌 덩이 — 글로(표시 줄 「```」 은 버린다)
                 else:
+                    # 이름표 없는 덩이는 열 때 앞 글을 비우지 않았다(글이 될 수도 있어서) — 도식으로 정해지면 앞 글부터 내보낸다.
+                    # 안 그러면 「아래 도식과 같음」 문장이 도식 뒤로 밀렸다(12-07 v4 7회차 요청 8: 도식 둘 → 「4) …아래 일정과 같이」 「5) …아래 도식과 같음」)
+                    flush_text()
                     items.append(("diagram", "\n".join(fence)))
                 fence = None
             else:
@@ -1784,6 +1800,7 @@ def parse_body(text: str) -> list[tuple[str, object]]:
         if plain_fence and not any(a in "\n".join(fence) for a in ("↓", "→", "->", "⇒", "▶")):
             buf.extend(fence)
         else:
+            flush_text()
             items.append(("diagram", "\n".join(fence)))
     flush_text()
     return items
