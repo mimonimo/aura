@@ -3950,8 +3950,10 @@ def create_app(
             if not ok:
                 # 판독하지 못했다는 안내는 요청을 끝내는 답이 아니다 — 관찰로 돌려주고 다음 걸음(읽기·양식 열기·알리기)을 고르게 한다(11-10 대화 172)
                 raise doc_agent.Retry(text, outline)
-            db.add_chat(session_id, "assistant", text)
-            return text
+            # 판독은 자료를 보태는 걸음이지 요청의 끝이 아니다 — 끝내는 도구라 「초안 작성해 줘」 요청이 판독 안내만 남기고 끝났다
+            # (12-07 캡스톤 947). 판독만 청한 요청이면 다음 걸음의 finish 가 알린다
+            return (text + " — 판독한 내용은 이제 search·read_found 로 찾을 수 있다. 담당자 요청이 판독만이 아니면(초안 작성·고치기 등) "
+                    "이 자료로 그 일을 이어 한다.")
 
         rules_saved: list[str] = []                             # 이번 요청에 저장한 작성 원칙 — 답 끝에 한 줄로 알린다
 
@@ -4462,7 +4464,7 @@ def create_app(
             doc_agent.Tool("open_project_document", "프로젝트 문서(작성 서식 등)의 작업본을 만들어 이 대화의 작업 문서로 잇기(담당자가 그 문서로 작업하자고 할 때). "
                            "args {document: 상태의 프로젝트 문서 제목}", t_open, writes=True),
             doc_agent.Tool("read_document", "프로젝트 문서의 글자 없는 그림 쪽을 판독해 검색 재료로 더하기(담당자가 판독을 청할 때만 — 글이 읽힌 문서의 내용은 read_found·search 로, 양식으로 쓸 문서는 hwp_start 로). "
-                           "args {document: 상태의 프로젝트 문서 제목}", t_read_doc, final=True),
+                           "args {document: 상태의 프로젝트 문서 제목}", t_read_doc),
             doc_agent.Tool("remember_values", "담당자가 이번 요청에서 알려 준 값(받지 못한 값 등)을 기억해 이후 절·기입란에 쓰기. "
                            "args {values: {이름: 담당자가 적은 값 그대로}}", t_remember),
             doc_agent.Tool("remember_rule", "담당자가 이번 한 번이 아니라 앞으로도 늘 지키라고 한 작성 지시(문체·표기·단위·근거 적기 같은 것, "

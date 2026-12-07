@@ -928,3 +928,23 @@ def test_mark_absent_values_counts_memo_pasted_in_chat():
     said = [("담당자 대화", "양식에 내용 채워줘\n바이브톤 참가 메모 (홍길동, 팀 새벽코더)\n대회: 2026학년도 AID 전환 바이브톤 경진대회")]
     got = main._mark_absent_values(kept, said, HW())
     assert len(got) == 1 and got[0].startswith("표2:3,3") and "없는 값" in got[0]
+
+
+def test_successful_read_document_does_not_end_the_request(agent_app, tmp_path, monkeypatch):
+    """판독에 성공해도 요청은 이어진다 — 끝내는 도구라 「초안 작성해 줘」 가 「그림 쪽 4쪽을 판독해 조각 19개를 더했습니다」 만 남기고 끝났다(12-07 캡스톤)."""
+    app, client = agent_app
+    db = app.state.db
+    pid = db.create_project("grant", "캡스톤", owner="zzaimy")
+    did = db.add_document(filename="발표 자료.pdf", stored_path=str(tmp_path / "x.pdf"), doc_type="grant", sector="grant", project_id=pid)
+    db.update_document(did, status="reviewed")
+    db.append_doc_chunks(did, [{"content": "1 | 시스템 구성", "bbox": "text"}])
+    monkeypatch.setattr(FakeProcessor, "read_image_pages",
+                        lambda self, db_, doc_id, **k: {"read": 2, "pages": [6, 7], "chunks": 5, "reason": ""}, raising=False)
+    sid = db.create_chat_session("문서 대화", project_id=pid, owner="zzaimy")
+    _use_agent(monkeypatch, [_step("read_document", document="발표 자료"),
+                             _step("finish", message="발표 자료 그림 쪽까지 확인했습니다. 어느 절부터 쓸까요?")])
+    client.post("/chat/send", data={"question": "발표 자료 참고해서 초안 작성해 줘", "session_id": str(sid)}, follow_redirects=False)
+    ep = _episodes(tmp_path)[-1]
+    assert len(ep["steps"]) >= 2 and ep["steps"][1]["action"] == "finish"
+    msgs = [m["content"] for m in db.list_chats(sid) if m["role"] == "assistant"]
+    assert msgs and msgs[-1].startswith("발표 자료 그림 쪽까지") and not any("작성을 요청할 수 있습니다" == m[-14:] for m in msgs)
