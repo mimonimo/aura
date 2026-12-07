@@ -3949,7 +3949,7 @@ def create_app(
 
         def t_remember_rule(a: dict) -> str:
             rule_ = str(a.get("rule") or "")
-            ok_, obs_ = _prules.save(db, project, rule_, _project_writable(owner, project))
+            ok_, obs_ = _prules.save(db, project, rule_, _project_writable(owner, project), said=q)
             if ok_:
                 rules_saved.append(_prules.clean(rule_))
             return obs_
