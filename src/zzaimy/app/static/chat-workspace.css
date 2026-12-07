@@ -458,11 +458,25 @@ body #chatForm .chat-dock-footer.is-flash > :not(.chat-dock-flash) { visibility:
 .msg-fold-btn::after { content:"펼치기"; }
 .msg-fold-tg:checked ~ .msg-fold-btn::after { content:"접기"; }
 
-/* 말풍선 첨부 — 문서는 알약 링크, 사진은 작은 미리보기(대화·읽기 화면 공통, 11-23) */
-.msg .chat-attach { display:inline-flex; align-items:center; max-width:100%; padding:2px 10px; border-radius:999px; background:rgba(255,255,255,.7); border:1px solid #d5dde8; color:#254b85; font-size:12.5px; text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
-.msg .chat-attach.is-hidden { color:var(--muted); border-style:dashed; }
-.msg .chat-attach-img { padding:0; border-radius:10px; background:#fff; overflow:hidden; }
-.msg .chat-attach-img img { display:block; max-width:min(320px, 100%); max-height:240px; object-fit:contain; }
+/* 말풍선 첨부 — 같은 크기 파일 카드(갈래 아이콘·이름 한 줄·「PDF · 2.3MB」)를 가로로 감싼다, 사진은 작은 미리보기(대화·읽기 화면 공통, 12-07) */
+.msg .chat-attach-row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; white-space:normal; }
+.msg .chat-attach { display:flex; align-items:center; gap:10px; box-sizing:border-box; width:224px; max-width:100%; height:52px; padding:6px 10px 6px 6px;
+  border-radius:10px; background:#fff; border:1px solid #d5dde8; color:#263850; text-decoration:none; line-height:1.35; }
+a.chat-attach:hover { border-color:#a9b8cc; }
+a.chat-attach:focus-visible { outline:2px solid #607C9E; outline-offset:1px; }
+.msg .chat-attach-icon { flex:none; display:grid; place-items:center; width:38px; height:38px; border-radius:8px; font-size:20px; overflow:hidden; }
+.msg .chat-attach-icon.tone-pdf { background:#fdecec; color:#c0392b; }
+.msg .chat-attach-icon.tone-hwp { background:#e8f0fb; color:#2c5aa0; }
+.msg .chat-attach-icon.tone-xls { background:#e7f5ec; color:#1e7a45; }
+.msg .chat-attach-icon.tone-doc { background:#e9eefb; color:#2f4fb0; }
+.msg .chat-attach-icon.tone-ppt { background:#fdf0e6; color:#c25a12; }
+.msg .chat-attach-icon.tone-img, .msg .chat-attach-icon.tone-etc { background:#eef1f5; color:#5b6b80; }
+.msg .chat-attach-icon.is-thumb { background:#eef1f5; }
+.msg .chat-attach-icon.is-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.msg .chat-attach-text { min-width:0; display:flex; flex-direction:column; }
+.msg .chat-attach-name { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.msg .chat-attach-meta { font-size:11.5px; color:#7a8698; white-space:nowrap; }
+.msg .chat-attach.is-hidden { border-style:dashed; color:var(--muted); }
 
 /* 쓰는 중인 단계 추론(생각 과정) — 답 전에도 글이 흘러나오게, 답이 시작되면 낮게 접는다(11-25) */
 .chat-live-cot { margin-top: 8px; padding: 6px 10px; border-left: 2px solid #e3e8ef; }

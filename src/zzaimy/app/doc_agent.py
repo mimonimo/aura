@@ -104,6 +104,7 @@ class Tool:
     needs_evidence: bool = False  # 사실을 답하는 도구 — 이번 요청에서 찾기 전이면 한 번 먼저 찾게 한다
     refreshes: bool = False       # 다른 도구가 읽는 상태를 바꾸는 도구(실적 모으기) — 돌고 나면 앞서 본 결과·거절은 낡았다
     obs_chars: int = 0            # 결과 한도(0 이면 OBS_CHARS) — 다시 읽기처럼 문서 전체를 보이는 도구는 넉넉히
+    show: Callable[[dict], str] | None = None   # 화면 진행 표시(인자 → 「… 중」). 주면 _step_label 의 기본 표시보다 앞선다(문서 번호를 제목으로 등)
 
 
 LAST_STEP = ("걸음 한도({max_steps})에 닿았다 — 이번이 마지막 걸음이고 문서를 바꾸는 도구는 더 쓸 수 없다. "
@@ -339,7 +340,7 @@ EMPTY_ANSWER = ("{name} 가 빈 답을 돌려줬다(모델이 답 글을 내지 
 
 
 TOOL_WORDS = {"search": "자료 찾기", "read_found": "찾은 문서 읽기", "read_document": "문서 읽기", "hwp_write": "절 쓰기", "hwp_fill": "칸 채우기",
-              "delegate_section": "절 맡겨 쓰기", "hwp_start": "작업본 열기", "hwp_replace": "글 바꾸기", "hwp_table_edit": "표 고치기",
+              "delegate_section": "여러 절 나눠 쓰기", "hwp_start": "작업본 열기", "hwp_replace": "글 바꾸기", "hwp_table_edit": "표 고치기",
               "hwp_table_view": "표 보기", "collect_facts": "실적 모으기", "aggregate_facts": "실적 집계"}
 
 
@@ -796,7 +797,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = f"이번 요청의 쓰기 한도({max_writes})에 닿았다 — finish 로 지금까지 한 일과 다음 할 일을 알린다."
         else:
             if on_step:
-                on_step(_step_label(name, args))
+                on_step(_step_label(name, args, tool))
             _act(on_act, name, args, "start")
             if (name == "finish" and claim_checked >= 2 and not changed and any(t.writes for t in tools)
                     and _claims_change(str(args.get("message") or ""))):
@@ -820,7 +821,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 t_run = time.monotonic()
                 try:
                     # 도구 안의 모델 호출(찾기·검토·맡겨 쓰기 등)도 어느 걸음의 무슨 일인지 이름표를 단다: 없으면 문맥 관리 창에 「기타」 로 쌓였다(12-07)
-                    with llm_budget.label(f"에이전트 · {_i + 1}단계 · {_step_label(name, args)}"):
+                    with llm_budget.label(f"에이전트 · {_i + 1}단계 · {_step_label(name, args, tool)}"):
                         data = str(tool.run(args) or "")
                 finally:
                     run_s = round(time.monotonic() - t_run, 1)
@@ -1061,55 +1062,78 @@ def _act(on_act, name: str, args: dict, phase: str) -> None:
             pass
 
 
-def _step_label(name: str, args: dict) -> str:
-    """화면 진행 표시 — 에이전트가 지금 무엇을 하는지."""
-    labels = {"search": lambda a: f"「{a.get('query', '')[:30]}」 찾는 중",
-              "read_found": lambda a: f"「{str(a.get('document', ''))[:30]}」 이어 읽는 중",
+def _short(v, n: int = 24) -> str:
+    """진행 표시에 넣을 이름 — 한 줄로 모아 n 자 넘으면 말줄임."""
+    t = " ".join(str(v or "").split())
+    return t if len(t) <= n else t[:n - 1].rstrip() + "…"
+
+
+def _named(v, what: str, n: int = 24) -> str:
+    """「이름」, 또는 이름 대신 번호만 왔으면(「55344」·「(문서 55344)」) what — 문서 번호는 담당자가 모르는 값이라 화면에 내지 않는다(12-07)."""
+    t = _short(v, n)
+    return what if not t or re.fullmatch(r"[\s(（]*(?:문서\s*)?\d+[\s)）]*", t) else f"「{t}」"
+
+
+def _step_label(name: str, args: dict, tool: "Tool | None" = None) -> str:
+    """화면 진행 표시 — 에이전트가 지금 무엇을 하는지. 담당자가 아는 말의 짧은 명사구로, 문서는 번호 말고 제목(말줄임).
+    도구가 show 를 주면 그것이 앞선다(번호를 제목으로 바꿀 수 있는 쪽이 도구를 만든 곳이다)."""
+    if tool is not None and tool.show is not None:
+        try:
+            shown = str(tool.show(args) or "").strip()
+            if shown:
+                return shown
+        except Exception:                                              # 화면 표시가 걸음을 막지 않는다
+            pass
+    def _groups(a):
+        g = a.get("group_by")
+        return _short(g if isinstance(g, str) else "·".join(map(str, g or [])), 20)
+    labels = {"search": lambda a: f"「{_short(a.get('query'), 30)}」 찾는 중",
+              "read_found": lambda a: f"{_named(a.get('document'), '찾은 문서')} 이어서 읽는 중",
               "collect_facts": lambda a: "문서마다 실적 모으는 중",
-              "aggregate_facts": lambda a: f"실적 집계 중({(a.get('group_by') if isinstance(a.get('group_by'), str) else '·'.join(map(str, a.get('group_by') or [])))[:30]})",
-              "read_section": lambda a: f"「{a.get('section', '')[:30]}」 절 읽는 중",
-              "write_section": lambda a: f"「{a.get('section', '')[:30]}」 절 쓰는 중",
-              "delegate_section": lambda a: (f"절 {len(a['sections'])}개 맡겨 쓰는 중(동시에)" if isinstance(a.get("sections"), list)
-                                             else f"「{str(a.get('section', ''))[:30]}」 절 맡겨 쓰는 중"),
-              "hwp_revise": lambda a: f"「{str(a.get('field', ''))[:30]}」 절 고쳐 쓰는 중",
-              "rewrite_section": lambda a: f"「{a.get('section', '')[:30]}」 절 다시 쓰는 중",
-              "review_section": lambda a: f"「{a.get('section', '')[:30]}」 절 검토 중",
-              "create_document": lambda a: "문서 만드는 중",
-              "hwp_form_create": lambda a: f"「{str(a.get('title') or a.get('kind') or '')[:30]}」 양식 설계 중(참고 양식 찾기, 설계, 검토)",
-              "open_project_document": lambda a: f"「{str(a.get('document', ''))[:30]}」 작업본 여는 중",
-              "read_document": lambda a: f"「{str(a.get('document', ''))[:30]}」 그림 쪽 읽는 중",
-              "remember_values": lambda a: "알려 준 값 기억하는 중",
+              "aggregate_facts": lambda a: (f"실적을 {_groups(a)}별로 집계하는 중" if _groups(a) else "실적 집계하는 중"),
+              "read_section": lambda a: f"「{_short(a.get('section'))}」 절 읽는 중",
+              "write_section": lambda a: f"「{_short(a.get('section'))}」 절 쓰는 중",
+              "delegate_section": lambda a: (f"{len(a['sections'])}개 절 나눠 쓰는 중" if isinstance(a.get("sections"), list) and len(a["sections"]) > 1
+                                             else f"{_named((a.get('sections') or [''])[0] if isinstance(a.get('sections'), list) else a.get('section'), '절')} 쓰는 중"),
+              "hwp_revise": lambda a: f"「{_short(a.get('field'))}」 고쳐 쓰는 중",
+              "rewrite_section": lambda a: f"「{_short(a.get('section'))}」 다시 쓰는 중",
+              "review_section": lambda a: f"「{_short(a.get('section'))}」 검토하는 중",
+              "create_document": lambda a: "새 문서 만드는 중",
+              "hwp_form_create": lambda a: f"{_named(a.get('title') or a.get('kind'), '새')} 양식 만드는 중",
+              "open_project_document": lambda a: f"{_named(a.get('document'), '프로젝트 문서')} 작업본 여는 중",
+              "read_document": lambda a: f"{_named(a.get('document'), '문서')} 그림 쪽 판독하는 중",
+              "remember_values": lambda a: "알려 주신 값 기억하는 중",
               "remember_rule": lambda a: "작성 원칙 저장하는 중",
-              "resolve_from_evidence": lambda a: f"자료에서 찾은 「{str(a.get('name', ''))[:30]}」 값 기억하는 중",
+              "resolve_from_evidence": lambda a: f"자료에서 찾은 「{_short(a.get('name'))}」 값 기억하는 중",
               "edit_document": lambda a: "문서 고치는 중",
               "export_hwp": lambda a: "한글 완성본 만드는 중",
               "new_work_copy": lambda a: "작업본 새로 만드는 중",
-              "remove_guide_boxes": lambda a: "안내 상자 확인 중",
+              "remove_guide_boxes": lambda a: "작성 안내 상자 정리하는 중",
               "answer_question": lambda a: "답변 작성 중",
-              "ask_user": lambda a: "담당자에게 물을 값 정리 중",
+              "ask_user": lambda a: "여쭤볼 내용 정리하는 중",
               # 플랫폼 업무 도우미(platform_helper)의 도구
               "platform_help": lambda a: "화면 안내 찾는 중",
               "platform_lookup": lambda a: "대상 목록 보는 중",
-              "doc_search": lambda a: f"문서에서 「{str(a.get('query', ''))[:30]}」 찾는 중",
-              "propose_action": lambda a: "할 일 정리 중",
-              "open_page": lambda a: "화면에서 할 일 준비 중",   # 같은 화면에서 칸만 채울 때도 쓴다 — 「여는 중」 은 이미 열린 화면에서 어색했다(10-27)
-              "finish": lambda a: "답 정리 중",
+              "doc_search": lambda a: f"문서에서 「{_short(a.get('query'), 30)}」 찾는 중",
+              "propose_action": lambda a: "할 일 정리하는 중",
+              "open_page": lambda a: "화면에서 할 일 준비하는 중",   # 같은 화면에서 칸만 채울 때도 쓴다 — 「여는 중」 은 이미 열린 화면에서 어색했다(10-27)
+              "finish": lambda a: "답 정리하는 중",
               # 한글 기안기 도구 — 도구 이름(hwp_fields 등)이 화면에 그대로 나오지 않게(11-06 시연 녹화)
               "hwp_forms": lambda a: "쓸 양식 찾는 중",
               "hwp_start": lambda a: "한글 작업본 만드는 중",
-              "hwp_switch": lambda a: f"「{str(a.get('doc') or '')[:30]}」 작업본으로 바꾸는 중",
-              "hwp_fields": lambda a: "문서의 칸·절 확인 중",
-              "hwp_fill": lambda a: "칸 채우는 중",
-              "hwp_write": lambda a: f"「{str(a.get('field', ''))[:30]}」 절 쓰는 중",
-              "hwp_tables": lambda a: "표 목록 보는 중",
-              "hwp_style": lambda a: "표 서식 고치는 중"}
+              "hwp_switch": lambda a: f"{_named(a.get('doc'), '다른')} 작업본으로 옮기는 중",
+              "hwp_fields": lambda a: "채울 칸과 절 살피는 중",
+              "hwp_fill": lambda a: "빈칸 채우는 중",
+              "hwp_write": lambda a: f"「{_short(a.get('field'))}」 쓰는 중",
+              "hwp_tables": lambda a: "문서 속 표 살피는 중",
+              "hwp_style": lambda a: "표 모양 다듬는 중"}
     f = labels.get(name)
     if f:
         return f(args)
     try:
-        from zzaimy.app.webhwp_edit_ops import LABELS as _ops
+        from zzaimy.app.webhwp_edit_ops import DOING as _ops
         if name in _ops:
-            return f"{_ops[name]} 중"
+            return _ops[name]
     except Exception:
         pass
     return "문서 작업 중"

@@ -116,7 +116,7 @@ def test_other_department_reads_owner_chat_with_evidence_limited_to_own_scope(tm
     assert "개요 써 줘" in t and "와 기획처 내부 예산 검토안을 보면 개요는 이렇습니다" in t
     # 근거 — 볼 수 있는 것만 링크, 범위 밖은 이름을 가리고 열지 않는다(조각도 안 실림)
     assert f'href="/doc/{open_doc}' in t and f'href="/doc/{closed}' not in t
-    assert "볼 수 없는 자료" in t and "첨부 · 볼 수 없는 자료" in t
+    assert "볼 수 없는 자료" in t and 'class="chat-attach is-hidden"' in t
     assert "비밀 조각 글" not in t and 'title="기획처 내부 예산 검토안"' not in t
     # 출처 문서 주소로 직접 가도 원래 열람 검사 그대로 — 새지 않는다
     assert san.get(f"/doc/{closed}").status_code in (403, 404)

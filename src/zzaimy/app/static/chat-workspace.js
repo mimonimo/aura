@@ -830,6 +830,21 @@
       if (waiting) { clearTimeout(timer); timer = setTimeout(poll, 600); }
     }
   }
+  // 보내는 동안 보이는 첨부 카드 — 서버 화면(main.py _attach_view)과 같은 꼴. 서버 화면이 오면 그쪽 카드로 바뀐다
+  const ATTACH_KINDS = [[/\.pdf$/i, 'PDF', 'file-text', 'pdf'], [/\.hwpx?$/i, '한글', 'document-text', 'hwp'],
+    [/\.(xlsx?|csv)$/i, '엑셀', 'chart-square', 'xls'], [/\.docx?$/i, '워드', 'document', 'doc'],
+    [/\.pptx?$/i, '발표', 'presentation-graph', 'ppt'], [/\.(png|jpe?g|gif|webp|bmp)$/i, '그림', 'gallery', 'img']];
+  function pendingCard(f) {
+    const [, label, icon, tone] = ATTACH_KINDS.find(k => k[0].test(f.name)) || [null, (f.name.match(/\.(\w{1,5})$/) || [, '파일'])[1].toUpperCase(), 'file', 'etc'];
+    const mb = f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + 'MB' : f.size ? Math.max(1, Math.round(f.size / 1024)) + 'KB' : '';
+    const row = document.createElement('div'); row.className = 'chat-attach-row';
+    const c = document.createElement('span'); c.className = 'chat-attach'; c.title = f.name;
+    c.innerHTML = `<span class="chat-attach-icon tone-${tone}"><iconify-icon icon="solar:${icon}-linear"></iconify-icon></span><span class="chat-attach-text"><span class="chat-attach-name"></span><span class="chat-attach-meta"></span></span>`;
+    c.querySelector('.chat-attach-name').textContent = f.name.replace(/\.\w{1,5}$/, '');
+    c.querySelector('.chat-attach-meta').textContent = [label, mb].filter(Boolean).join(' · ');
+    row.append(c);
+    return row;
+  }
   // 보낸 질문·진행 줄을 서버 화면이 오기 전에 먼저 붙인다 — 새 화면(installPage)이 오면 통째로 바뀐다
   function showPending(text, attached) {
     const anchor = scroller.querySelector('.turn') || scroller.querySelector('.chat-empty-state');
@@ -839,7 +854,8 @@
     turn.className = 'turn user is-pending';
     const who = document.createElement('div'); who.className = 'chat-speaker'; who.textContent = '나';
     const msg = document.createElement('div'); msg.className = 'msg user';
-    msg.textContent = text + (attached ? `\n\n(첨부: ${attached.name})` : '');
+    if (attached) msg.append(pendingCard(attached));
+    msg.append(text);
     msg.style.whiteSpace = 'pre-wrap';
     turn.append(who, msg);
     const prog = document.createElement('div');

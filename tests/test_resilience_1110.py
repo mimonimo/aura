@@ -259,3 +259,19 @@ def test_user_bubble_shows_photo_attachment_as_thumbnail(tmp_path):
     hidden = str(f("[첨부#31] 현장 사진.jpg\n질문", {5}))
     assert "/doc/31" not in hidden and "볼 수 없는 자료" in hidden
     assert "<img" not in str(f("[첨부#12] 계획서.hwpx\n본문"))
+
+
+def test_user_bubble_attachments_are_file_cards(tmp_path):
+    """첨부는 「첨부 · 이름」 알약 대신 갈래 아이콘·이름·갈래 표시가 있는 같은 꼴 카드, 여러 개면 한 줄 묶음 안에(12-07)."""
+    app = _app(tmp_path)
+    f = app.state.templates.env.filters["attach_view"]
+    out = str(f("[첨부#1] 발표.pdf\n[첨부#2] 계획서.hwpx\n[첨부#3] 예산.xlsx\n[첨부#4] 안내.docx\n[첨부] 메모.txt\n질문"))
+    assert out.count('<div class="chat-attach-row">') == 1 and out.count('class="chat-attach"') == 5
+    assert "첨부 · " not in out and "<br>" not in out.split("</div>")[0]
+    for tone, label in (("pdf", "PDF"), ("hwp", "한글"), ("xls", "엑셀"), ("doc", "워드"), ("etc", "TXT")):
+        assert f"tone-{tone}" in out and f'<span class="chat-attach-meta">{label}</span>' in out
+    assert '<span class="chat-attach-name">계획서</span>' in out and 'title="계획서.hwpx"' in out
+    assert out.rstrip().endswith("질문")
+    # 확장자가 없는 표지(반입 묶음의 제목)는 문서의 원래 파일 이름으로 갈래를 본다
+    did = app.state.db.add_document(filename="공고문.pdf", stored_path=str(tmp_path / "없음.pdf"), doc_type="grant")
+    assert "tone-pdf" in str(f(f"[첨부#{did}] 공고문\n질문"))

@@ -5301,34 +5301,34 @@ def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes,
 
 
 TOOLS: list[dict] = [
-    {"name": "hwp_repeat_block", "writes": True, "label": "견본 블록 늘리기",
+    {"name": "hwp_repeat_block", "writes": True, "label": "항목 늘리기", "doing": "과제·항목 칸 늘리는 중",
      "desc": "견본 하나뿐인 과제·프로그램 블록(「2.1. OOO(과제명)」)을 정한 수만큼 늘리고 이름 넣기(번호·필드 이름은 새로). 본문 쓰기 전에, 장마다 한 번. "
              "제목의 OOO 만 이름으로 바꿀 때(「2.2.1. 자율성과지표-1 : OOO」)도 names 에 이름 하나. "
              "args {field: 장의 첫 과제 견본 절 필드 이름, names: [{name: 과제 이름, children: [그 과제의 프로그램 이름…]}, …] (원래 견본 것부터)}",
      "args": {"field": "str", "names": "list"}},
-    {"name": "hwp_page_setup", "writes": True, "label": "페이지 설정",
+    {"name": "hwp_page_setup", "writes": True, "label": "페이지 설정", "doing": "쪽 여백·방향 맞추는 중",
      "desc": "작업본 페이지 설정(파일을 바로 고침). args {paper: A4|A3|A5|B4|B5|Letter|Legal, orientation: 세로|가로, "
              "margin: 보통|좁게|넓게, margins_mm: {top, bottom, left, right, header, footer, gutter}(주면 프리셋 위에 덮음), gutter_type: 왼쪽|맞쪽|위쪽}",
      "args": {"paper": "str", "orientation": "str", "margin": "str", "margins_mm": "dict", "gutter_type": "str"}},
-    {"name": "hwp_table_insert", "writes": True, "label": "표 만들기",
+    {"name": "hwp_table_insert", "writes": True, "label": "표 만들기", "doing": "표 만드는 중",
      "desc": "새 표 넣기(표 갈래 — 일정표·예산표·현황표·요약표·역할표·비교표·목록 — 를 칸 글로 가려 학교 실문서 모양으로). args {" + _AT + ", rows, cols, values: [[행1 칸들], …], head: true|false|[머리줄 글], "
              "widths: [열 폭 비율], kind?: summary|schedule|budget|stats|roles|compare|list|general|none(갈래를 정해 주거나 none 이면 기본 모양), new_table?: true} — values 가 있으면 rows·cols 는 생략 가능, 첫 행이 모두 글이면 머리줄. "
              "같은 절에 머리가 같은 빈 서식 표가 있으면 새 표 대신 그 표 칸에 넣는다(서식과 다른 표가 꼭 필요할 때만 new_table: true)",
      "args": {"at": "dict", "rows": "int", "cols": "int", "values": "list", "head": "any", "widths": "list", "kind": "str", "new_table": "bool"}},
-    {"name": "hwp_clear", "writes": True, "label": "글 비우기",
+    {"name": "hwp_clear", "writes": True, "label": "글 비우기", "doing": "지난 글 비우는 중",
      "desc": "작업본의 표 칸·문단 글을 번호로 골라 비운다(자리·모양은 둠). 지난 문서(작년 완성본 등)로 시작한 작업본에서 담당자 요청에 비추어 "
              "남길 것(목차·절 제목·소제목·표 머리·항목 이름 같은 짜임)과 비울 것(지난 수치·값·이름·날짜·서술)을 판단해 한 번에 비운다. "
              "args {ids: [「표2:3,2」, 「글5」, …]} · {list: true} 면 지금 남은 글 목록(번호)만 보인다",
      "args": {"ids": "list", "list": "bool"}},
-    {"name": "hwp_map", "writes": False, "label": "양식 지도",
-     "desc": "양식 지도 — 절 제목마다 그 아래 서식 표(번호·행×열·첫 글·채움 정도)를 문서 차례로. 값·그림·글을 넣기 전에 용도에 맞는 자리(신청서 표, 요약본 자리, 현황 표)를 "
+    {"name": "hwp_map", "writes": False, "label": "문서 구조 보기", "doing": "문서 구조 살피는 중",
+     "desc": "문서 구조 — 절 제목마다 그 아래 서식 표(번호·행×열·첫 글·채움 정도)를 문서 차례로. 값·그림·글을 넣기 전에 용도에 맞는 자리(신청서 표, 요약본 자리, 현황 표)를 "
              "고를 때 본다 — 같은 라벨(「권역」)이 든 표가 여럿이면 넣을 값과 라벨이 가장 많이 겹치는 표가 자리다. args {under?: 절 제목}",
      "args": {"under": "str"}},
-    {"name": "hwp_table_view", "writes": False, "label": "표 보기",
+    {"name": "hwp_table_view", "writes": False, "label": "표 보기", "doing": "표 내용 보는 중",
      "desc": "표 하나의 칸 글과 합친 칸을 행마다 보기 — 고칠 행·열 번호를 정할 때. 한 번에 60행, 긴 표의 뒤쪽은 from(행 번호)부터. "
              "args {table: hwp_tables 번호 | {head: 머리줄 글} | {field: 필드 이름}, from?: 행 번호, cell?: [행, 열] — 그 칸 글 전체를 문단 번호와 함께(긴 글 칸의 문단을 고치기 전에)}",
      "args": {"table": "any", "from": "int", "cell": "list"}},
-    {"name": "hwp_table_edit", "writes": True, "label": "표 고치기",
+    {"name": "hwp_table_edit", "writes": True, "label": "표 고치기", "doing": "표 고치는 중",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
              "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
              "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]} · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
@@ -5336,57 +5336,57 @@ TOOLS: list[dict] = [
              "valign {valign: 위|가운데|아래, cells|row|col} · shade {fill: 색(#RRGGBB·회색·연파랑·노랑·없음), cells|row|col} · "
              "delete_table {}(잘못 만든 표를 통째로 지움 — 칸 필드가 든 서식 표는 지우지 않음)",
      "args": {"table": "any", "op": "str"}},
-    {"name": "hwp_table_clone", "writes": True, "label": "표 복제",
+    {"name": "hwp_table_clone", "writes": True, "label": "표 복제", "doing": "표 하나 더 만드는 중",
      "desc": "표 복제 — 서식의 예시 표처럼 모양(테두리·음영·합친 칸·열 비율)을 그대로 살릴 표를 바로 아래에 하나 더 둔다. 그다음 hwp_table_edit 로 "
              "행·열을 내용에 맞추고 채운다. 예시 표와 구성이 다르면 쓰지 말고 hwp_write 의 새 표로. args {table, keep_text: false(칸 글 비우기)}",
      "args": {"table": "any", "keep_text": "bool"}},
-    {"name": "hwp_toc_pages", "writes": True, "label": "목차 쪽 번호",
+    {"name": "hwp_toc_pages", "writes": True, "label": "목차 쪽 번호", "doing": "목차 쪽 번호 맞추는 중",
      "desc": "목차 줄(제목 ······ 쪽 번호)의 숫자를 실제로 쪽을 나눠 본 결과에 맞춘다 — 서식 목차가 0·빈 번호이거나 본문을 다 쓴 뒤. args {}",
      "args": {}},
-    {"name": "hwp_page_number", "writes": True, "label": "쪽 번호",
+    {"name": "hwp_page_number", "writes": True, "label": "쪽 번호", "doing": "쪽 번호 넣는 중",
      "desc": "쪽 번호 넣기·빼기. args {position: 아래 가운데|아래 오른쪽|위 오른쪽|바깥 아래|…|없음, format: 1|①|I|i|A|a|가, dash: true(- 1 -), start: 시작 번호}",
      "args": {"position": "str", "format": "str", "dash": "bool", "start": "int"}},
-    {"name": "hwp_header_footer", "writes": True, "label": "머리말·꼬리말",
+    {"name": "hwp_header_footer", "writes": True, "label": "머리말·꼬리말", "doing": "머리말·꼬리말 넣는 중",
      "desc": "머리말·꼬리말 글(빈 글이면 뺌). args {header: 글, footer: 글, align: 가운데|왼쪽|오른쪽}",
      "args": {"header": "str", "footer": "str", "align": "str"}},
-    {"name": "hwp_page_break", "writes": True, "label": "쪽 나누기",
+    {"name": "hwp_page_break", "writes": True, "label": "쪽 나누기", "doing": "쪽 나누는 중",
      "desc": "그 문단 앞에서 새 쪽으로(절 필드면 그 절 제목 앞). args {field | text: 문단 글, on: true|false}",
      "args": {"field": "str", "text": "str", "on": "bool"}},
-    {"name": "hwp_text_style", "writes": True, "label": "글자·문단 모양",
+    {"name": "hwp_text_style", "writes": True, "label": "글자·문단 모양", "doing": "글자·문단 모양 다듬는 중",
      "desc": "글꼴·글자 크기·굵게·줄 간격·정렬·들여쓰기를 범위에 한꺼번에. args {scope: all | {field: 절·칸 필드·표2:4,1 꼴 칸} | {text: 문단 글}, "
              "role?: 제목|본문|표 제목|주석|상자|표 칸(범위 안에서 그 갈래 글만 — 「표 제목은 가운데」「주석은 9pt」), "
              "font: 글꼴 이름, pt, bold: true|false, line_spacing: %, align: 가운데|왼쪽|오른쪽|양쪽, left_mm, indent_mm(내어쓰기는 음수), "
              "tables: true(표 칸 글도)}",
      "args": {"scope": "any", "role": "str", "font": "str", "pt": "float", "bold": "bool", "line_spacing": "int", "align": "str",
               "left_mm": "float", "indent_mm": "float", "tables": "bool"}},
-    {"name": "hwp_footnote", "writes": True, "label": "각주",
+    {"name": "hwp_footnote", "writes": True, "label": "각주", "doing": "각주 다는 중",
      "desc": "각주 달기 — 근거·출처를 밝힐 때. args {field: 필드(그 값 끝에) | after_text: 이 글 뒤에, text: 각주 글}",
      "args": {"field": "str", "after_text": "str", "text": "str"}},
-    {"name": "hwp_picture", "writes": True, "label": "그림 넣기",
+    {"name": "hwp_picture", "writes": True, "label": "그림 넣기", "doing": "그림 넣는 중",
      "desc": "그림 넣기. args {image: doc:<문서 id>(이 대화·프로젝트 문서의 그림 파일) | file:<파일 id>(이 대화에 올린 그림) | 그림 파일 이름(「image_011.png」) — 여럿이면 목록(같은 자리에 차례로), layout: 나란히(여럿을 한 줄에) | 격자(활동 사진처럼 cols 장씩 줄 맞춰, 테두리 없는 표), cols(격자 한 줄 장수, 기본 2), captions(그림마다 아래 설명 한 줄 — 담당자가 준 설명이나 그림 내용대로, 모르면 빼기), width_mm(본문 폭 이하 — 사진은 원래 쓰임에 맞게 작게도), "
              "align: 가운데|왼쪽|오른쪽, " + _AT + "}",
      "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict", "layout": "str", "cols": "int", "captions": "list"}},
-    {"name": "hwp_diagram", "writes": True, "label": "도식 그리기",
+    {"name": "hwp_diagram", "writes": True, "label": "도식 그리기", "doing": "도식 그리는 중",
      "desc": "개념도(추진전략 띠·역할 열·PDCA 순환·단계 로드맵·조직도)를 도식 글로 그려 넣거나 고쳐 그리기 — 담당자가 내용·느낌만 말해도 갈래를 골라 짠다. "
              "args {spec: 도식 글(빼면 목록·지금 글·문법 안내), which: 고칠 도식 차례·제목(빼면 새로 넣기, 「오른쪽 칸 빼 줘」는 지금 글을 읽어 고친 글 전체로), at: 넣을 자리(hwp_picture 와 같은 꼴)}",
      "args": {"spec": "str", "which": "any", "at": "dict"}},
-    {"name": "hwp_picture_remove", "writes": True, "label": "그림 빼기",
+    {"name": "hwp_picture_remove", "writes": True, "label": "그림 빼기", "doing": "그림 빼는 중",
      "desc": "그림 빼기(글로 지우지 않는다). args {which: 그림 차례(1부터) 또는 설명 글}",
      "args": {"which": "any"}},
-    {"name": "hwp_replace", "writes": True, "label": "찾아 바꾸기",
+    {"name": "hwp_replace", "writes": True, "label": "글 바꾸기", "doing": "문구 바꾸는 중",
      "desc": "문서에서 글을 찾아 바꾸거나 지우기(replace: \"\" 이면 지움, 몇 곳 바뀌었는지 돌려줌, 바꾸기 전 판을 남김). replace 를 빼면 찾은 곳 수만 센다. "
              "여러 곳이면 items 로 한 번에 — 곳마다 바꿈·못 찾음을 알려 주므로, 담당자가 바꿀 글을 「」로 짚었으면 먼저 읽어 확인하지 않고 바로 부른다"
              "(못 찾은 곳만 그 절을 읽어 다시). args {find, replace, scope: all | {field: 절·칸 필드} | {text: 문단 글}} "
              "또는 {items: [{find, replace(빼면 지움), scope}, …]}",
      "args": {"find": "str", "replace": "str", "scope": "any", "items": "list"}},
-    {"name": "hwp_undo", "writes": True, "label": "되돌리기",
+    {"name": "hwp_undo", "writes": True, "label": "되돌리기", "doing": "앞 판으로 되돌리는 중",
      "desc": "AURA 가 마지막으로 고치기 전 판으로 작업본을 되돌리기(담당자가 되돌려 달라고 할 때). args {}", "args": {}},
-    {"name": "hwp_live", "writes": True, "label": "기안기 명령",
+    {"name": "hwp_live", "writes": True, "label": "기안기 명령", "doing": "기안기 화면에서 고치는 중",
      "desc": "열려 있는 기안기 화면에서 바로 하기(화면에 고친 것이 남아 있어 파일 고치기보다 나을 때). args {action, params}. action: "
              + "; ".join(f"{k}({v['desc']}: {', '.join(v['params'])})" for k, v in LIVE_ACTIONS.items())
              + ". field 는 hwp_fields 의 이름. 기안기가 닫혀 있으면 명령을 두었다가 열면 이어서 한다 — 바로 해야 하면 위 파일 도구를 쓴다",
      "args": {"action": "str", "params": "dict"}},
-    {"name": "hwp_action", "writes": True, "label": "기안기 기능",
+    {"name": "hwp_action", "writes": True, "label": "기안기 기능", "doing": "기안기 기능 쓰는 중",
      "desc": "열린 기안기의 기본 기능을 그대로 부르기(한컴 동작 이름·매개변수 항목 그대로, 단위만 mm·pt·#RRGGBB/색 이름). "
              "args {action, params: {항목: 값}, at}. at(자리 — 사람의 커서 자리에는 쓰지 않는다): {field: 필드, select: true(필드 글 블록)} | "
              "{find: 찾을 글, nth: n번째}(그 글을 블록으로) | {cell: 표 칸 필드, right: n, down: n}(칸 블록) | {move: 문서 처음|문서 끝}. "
@@ -5394,16 +5394,17 @@ TOOLS: list[dict] = [
              "그림은 InsertPicture {image: doc:<문서 id>|file:<파일 id>, width_mm}. 기안기가 닫혀 있으면 명령을 두었다가 열면 한다. action: "
              + _nat.describe(),
      "args": {"action": "str", "params": "dict", "at": "dict"}},
-    {"name": "hwp_inspect", "writes": False, "label": "기안기 보기",
+    {"name": "hwp_inspect", "writes": False, "label": "서식 확인", "doing": "커서 자리 서식 확인하는 중",
      "desc": "열린 기안기에서 지금 자리의 정보 읽기 — 커서 위치·필드·블록 글·글자 모양(글꼴·크기·굵게·색)·문단 모양(정렬·줄 간격·여백)·"
              "개요 번호·쪽 수·표 안인지·필드 목록·문서 글. args {at(없으면 담당자의 지금 커서 — 옮기지 않음), what: [pos, field, selection, char, "
              "para, heading, pages, table, fields, text]}",
      "args": {"at": "dict", "what": "list"}},
-    {"name": "hwp_styles", "writes": False, "label": "스타일 목록",
+    {"name": "hwp_styles", "writes": False, "label": "스타일 목록", "doing": "스타일 목록 보는 중",
      "desc": "작업본의 스타일 목록(차례·이름·문단/글자) — hwp_action StyleShortcut1~10 이 목록의 1~10번째를 적용한다. args {}",
      "args": {}},
 ]
 LABELS = {t["name"]: t["label"] for t in TOOLS}
+DOING = {t["name"]: t.get("doing") or f"{t['label']} 중" for t in TOOLS}   # 작업 내역 진행 표시(「…하는 중」) — 담당자가 아는 말로(12-07)
 
 
 class EditTools:

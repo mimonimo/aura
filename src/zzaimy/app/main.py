@@ -260,15 +260,24 @@ def _cut_short_summary(steps: list, ok_: list) -> str:
             tables.add(str(s_.get("observation"))[:4].split(":")[0])
     parts = []
     if secs:
-        parts.append(", ".join(f"「{x}」" for x in secs[:8]) + " 절을 썼")
+        parts.append("·".join(f"「{x}」" for x in secs[:8]) + _ko.josa(secs[:8][-1], "을") + " 썼")
     if cells:
         parts.append(f"칸 {cells}개를 채웠")
     if tables:
         parts.append((", ".join(sorted(tables, key=lambda t: int(t[1:] or 0))) if len(tables) <= 3 else f"표 {len(tables)}개") + "를 고쳤")
     if not parts:
         return f"이번 요청에서 절·칸 {len(ok_)}곳을 썼습니다."
-    return ("이번 요청에서 " + "고, ".join(parts) + "습니다. 작업이 길어 한 번에 다 마치지 못하고 여기서 멈췄습니다 — "
-            "오른쪽 작업본에서 확인해 주세요.")
+    return "이번 요청에서 " + "고, ".join(parts) + "습니다. " + CUT_SHORT_TAIL
+
+
+CUT_SHORT_TAIL = "작업이 길어 여기까지 했습니다."            # 끊긴 요청 답의 끝 — 뒤에 이어 쓰기 안내를 붙일지 이 글로 가린다
+
+
+def _left_sections_note(total: int, filled: int, empty: list) -> str:
+    """끝맺음 뒤에 붙이는 남은 절 안내(작업본 기록 기준) — 「(문서 기록: 절 6개 가운데 0개를 썼고 …)」 같은 기계적 꼴이었다(12-07)."""
+    if not filled:
+        return f"아직 쓴 절은 없습니다. 「계속 써 줘」라고 하시면 「{empty[0]}」부터 절 {len(empty)}개를 씁니다."
+    return f"절 {total}개 가운데 {filled}개를 썼습니다. 남은 절 {len(empty)}개는 「계속 써 줘」라고 하시면 이어서 씁니다."
 
 
 def _workbook_mentions(data: bytes, q: str) -> list[str]:
@@ -2840,7 +2849,7 @@ def create_app(
             if from_outline:
                 spec = from_outline
         if spec:                                              # 서류 갈래에 맞는 공통 양식(절·작성 지침·표)을 깔고 그 위에 쓴다
-            _chat_step(session_id, "공통 양식 까는 중")
+            _chat_step(session_id, "공통 양식 준비하는 중")
             try:
                 from datetime import datetime as _now_dt
 
@@ -3167,9 +3176,9 @@ def create_app(
     QA_LOOK_MAX = int(os.environ.get("ZZAIMY_AGENT_QA_LOOK", "4"))       # 작업본 없는 질문의 찾기·이어 읽기 몫(넘으면 답하라고 돌려보냄)
     SEARCH_RUN_MAX = int(os.environ.get("ZZAIMY_AGENT_SEARCH_RUN", "6"))   # 쓰기 없이 이어 찾기 상한(넘으면 쓰기로 돌려보냄)
     _TOOL_LABELS = {"search": "근거 찾기", "read_found": "문서 읽기", "write_section": "절 쓰기", "hwp_write": "절 쓰기", "hwp_fill": "칸 채우기",
-                    "hwp_forms": "양식 찾기", "hwp_start": "작업본 만들기", "hwp_switch": "작업 문서 바꾸기", "hwp_form_create": "양식 만들기", "hwp_fields": "빈 자리 보기", "answer_question": "답하기",
+                    "hwp_forms": "양식 찾기", "hwp_start": "작업본 만들기", "hwp_switch": "작업 문서 바꾸기", "hwp_form_create": "양식 만들기", "hwp_fields": "칸·절 보기", "answer_question": "답하기",
                     "ask_user": "묻기", "finish": "마무리", "create_document": "문서 만들기", "hwp_style": "표 서식", "hwp_tables": "표 보기",
-                    "delegate_section": "절 맡기기", "hwp_revise": "고쳐 쓰기",
+                    "delegate_section": "절 나눠 쓰기", "hwp_revise": "고쳐 쓰기",
                     "collect_facts": "실적 모으기", "aggregate_facts": "실적 집계"}
 
     def _tool_label(name: str) -> str:
@@ -3633,6 +3642,12 @@ def create_app(
                 return None, "맞는 프로젝트 문서가 여럿이다 — 문서 번호로 고른다: " + ", ".join(f"《{storage.clip(t, 60)}》(문서 {k})" for k, t in ex_[:8])
             return None, f"「{want}」 은(는) 이번 search 결과에 없던 문서다 — 결과에 나온 문서만 읽는다: {names}"
 
+        def read_found_label(a: dict) -> str:
+            """진행 표시 — 문서 번호로 짚었으면 이번 찾기 결과(볼 수 있는 문서만 든다)의 제목으로. 「「55344」 이어 읽는 중」 이었다(12-07)."""
+            m_ = re.fullmatch(r"[\s(（]*(?:문서\s*)?(\d+)[\s)）]*", str(a.get("document") or ""))
+            fd_ = found_docs.get(int(m_.group(1))) if m_ else None
+            return f"「{doc_agent._short(fd_['title'])}」 이어서 읽는 중" if fd_ else ""
+
         def t_read_found(a: dict) -> str:
             # 읽지 못한 경우는 Retry — 근거를 찾은 걸음으로 세지 않는다(먼저 찾기 관문을 건너뛰지 못하게)
             if not found_docs:
@@ -3850,8 +3865,8 @@ def create_app(
                 body_ = "\n".join(notes[-8:])
                 if focus:
                     from zzaimy.app import delegate as _dg_c
-                    body_, _ci = _dg_c.compress(focus, notes[-8:])
-                    _chat_step(session_id, f"근거 압축 {_ci['before']}→{_ci['after']} 토큰" + (f"(원문 그대로: {_ci['note']})" if _ci["method"] != "rerank" else ""))
+                    body_, _ = _dg_c.compress(focus, notes[-8:])
+                    _chat_step(session_id, "찾은 근거 간추리는 중")
                 _agent_notes[session_id] = "[에이전트가 찾은 근거 — 출처는 《 》 안의 문서 제목만]\n" + body_
             try:
                 fn()
@@ -4435,8 +4450,7 @@ def create_app(
                     # 다만 새 말이 앞 말을 줄이거나 조각낸 것(줄 대부분이 앞 말에 이미 있음)이면 앞 말만 둔다 — 같은 목록이 두 번, 「3.」 같은 조각 줄이 붙었다(11-16 시연 녹화)
                     msg = prev_ if finish_overlaps(msg, prev_) else prev_ + "\n\n" + msg
                 if secs_ and empty_:
-                    msg += (f"\n\n(문서 기록: 절 {len(secs_)}개 가운데 {len(filled_)}개를 썼고 빈 절 {len(empty_)}개가 남았습니다. "
-                            f"다음은 「{empty_[0]}」 — 「계속 써 줘」라고 하면 이어 씁니다.)")
+                    msg += "\n\n" + _left_sections_note(len(secs_), len(filled_), empty_)
                 msg += _absent_note(fl_)
             if msg:
                 db.add_chat(session_id, "assistant", _scrub_internal(msg))
@@ -4450,7 +4464,7 @@ def create_app(
                            gathers=True),
             doc_agent.Tool("read_found", "이번 search 결과에 나온 문서를 이어 읽기(맞는 문서를 찾았는데 결과가 잘려 표·목록의 나머지가 필요할 때). "
                            "args {document: 결과의 《제목》 또는 (문서 번호), around: 이어 볼 낱말이나 표 머리(선택), "
-                           "from·line: 앞 결과가 알려 준 다음 위치(선택)}", t_read_found, gathers=True),
+                           "from·line: 앞 결과가 알려 준 다음 위치(선택)}", t_read_found, gathers=True, show=read_found_label),
             doc_agent.Tool("collect_facts", "프로젝트 근거 문서 전부를 끝까지 읽어 실적 기록(한 활동·한 집행 줄마다)을 모으기 — 결과보고서처럼 여러 문서의 실적을 "
                            "월별·분야별로 정리해야 할 때 search 대신 먼저 쓴다(search 는 조각 몇 개만 봐 빠지는 문서가 생긴다). 값은 문서 글 그대로 모인다. "
                            "args {items: 기록마다 뽑을 항목 이름 목록(예: [날짜, 분야, 활동, 참여 인원, 금액, 비목]), documents?: 일부 문서만이면 제목 목록}",
@@ -4810,12 +4824,12 @@ def create_app(
                 more_ = sum(1 for s_ in ep.steps[last_ + 1:] if s_.get("action") in ("hwp_write", "hwp_fill", "hwp_table_edit", "hwp_replace", "hwp_revise")
                             and not str(s_.get("observation", "")).startswith(("넣지 않았다", "바꾸지 않았다", "바뀐 것이 없다", "쓰지 않았다")))
                 msg = (re.sub(r"\*\*(.+?)\*\*", r"\1", str(ep.steps[last_]["args"]["message"])).strip()
-                       + (f"\n\n마무리 점검 중에 {more_}곳을 더 고쳤습니다 — 오른쪽 작업본에서 확인해 주세요." if more_ else ""))
+                       + (f"\n\n마무리 점검에서 {more_}곳을 더 고쳤습니다." if more_ else ""))
                 left_s = left_c = []
             if left_s:
-                msg += f" 남은 빈 절은 {len(left_s)}개이고, 다음은 「{left_s[0]}」입니다. 「계속 써 줘」라고 하면 이어 씁니다."
-            elif msg.endswith("여기서 멈췄습니다 — 오른쪽 작업본에서 확인해 주세요."):
-                msg += " 「계속해 줘」 라고 하면 남은 부분을 이어 마무리합니다."
+                msg += f" 남은 절 {len(left_s)}개는 「계속 써 줘」라고 하시면 이어서 씁니다."
+            elif msg.endswith(CUT_SHORT_TAIL):
+                msg += " 「계속해 줘」라고 하시면 마저 끝냅니다."
             if left_c:
                 msg += (f" 자료에 없어 비워 둔 칸 {len(left_c)}개(" + ", ".join(f"「{c_}」" for c_ in left_c[:6])
                         + (" 등" if len(left_c) > 6 else "") + ")는 값을 알려 주시면 채웁니다.")
@@ -4826,9 +4840,11 @@ def create_app(
             done = [str(s_.get("args", {}).get("section") or "") for s_ in ep.steps
                     if s_.get("action") in ("write_section", "rewrite_section") and not str(s_.get("observation", "")).startswith(("그런 절", "담당자 요청에", "이번 요청의", "연결된 문서가 없다"))]
             left = [x for x in sections() if drafting.writable(x) and drafting.is_unfilled(x)]
-            msg = "이번 요청에서 " + (", ".join(f"「{d}」" for d in done if d) or f"{ep.writes}개 절") + " 을 썼습니다."
+            done = [d for d in dict.fromkeys(done) if d]
+            msg = ("이번 요청에서 " + "·".join(f"「{d}」" for d in done) + _ko.josa(done[-1], "을") if done
+                   else f"이번 요청에서 절 {ep.writes}개를") + " 썼습니다."
             if left:
-                msg += f" 남은 빈 절은 {len(left)}개이고, 다음은 「{left[0]['heading']}」입니다. 「계속 써 줘」라고 하면 이어 씁니다."
+                msg += f" 남은 절 {len(left)}개는 「계속 써 줘」라고 하시면 이어서 씁니다."
             db.add_chat(session_id, "assistant", _scrub_internal(msg))
         if rules_saved:
             # 작성 원칙을 저장했으면 답 끝에 한 줄 — 이번 요청의 마지막 답에 붙이고, 답이 없으면 그 한 줄을 답으로 남긴다
@@ -6403,34 +6419,83 @@ def create_app(
     templates.env.filters["cite_links"] = _cite_links
 
     _ATTACH_LINE = re.compile(r"^\[첨부(?:#(\d+))?\] ([^\n]+)\n?")
+    # 말풍선 첨부 카드의 갈래 — 확장자 → (갈래 표시, 아이콘, 색 이름). 아이콘은 화면 다른 곳(aura-finder)과 같은 solar 세트
+    _ATTACH_KINDS = (
+        (("pdf",), "PDF", "solar:file-text-linear", "pdf"),
+        (("hwp", "hwpx"), "한글", "solar:document-text-linear", "hwp"),
+        (("xls", "xlsx", "csv"), "엑셀", "solar:chart-square-linear", "xls"),
+        (("doc", "docx"), "워드", "solar:document-linear", "doc"),
+        (("ppt", "pptx"), "발표", "solar:presentation-graph-linear", "ppt"),
+        (("png", "jpg", "jpeg", "gif", "webp", "bmp"), "그림", "solar:gallery-linear", "img"),
+    )
+
+    _ATTACH_EXT = re.compile(r"\.([0-9A-Za-z]{1,5})$")
+
+    def _attach_kind(name: str):
+        m_ = _ATTACH_EXT.search(name or "")
+        ext = m_.group(1).lower() if m_ else ""
+        for exts, label, icon, tone in _ATTACH_KINDS:
+            if ext in exts:
+                return ext, label, icon, tone
+        return ext, (ext.upper() or "파일"), "solar:file-linear", "etc"
+
+    def _size_label(n: int) -> str:
+        if n <= 0:
+            return ""
+        for unit in ("B", "KB", "MB", "GB"):
+            if n < 1024 or unit == "GB":
+                return f"{n:.0f}{unit}" if unit in ("B", "KB") else f"{n:.1f}{unit}"
+            n /= 1024
+        return ""
+
+    def _attach_file(did) -> tuple[str, int]:
+        """첨부 문서의 원래 파일 이름(갈래 판별용)과 원본 크기(바이트). 모르면 ("", 0) — 원격 저장·지워진 파일."""
+        doc = db.get_document(int(did)) or {}
+        path = str(doc.get("stored_path") or "")
+        try:
+            size = Path(path).stat().st_size if path and "://" not in path else 0
+        except OSError:
+            size = 0
+        return str(doc.get("filename") or ""), size
 
     def _attach_view(text: str, allowed=None):
-        """사용자 말풍선 — 첫 줄이 첨부면 문서 보기 링크로 바꾸고 나머지는 그대로(이스케이프).
-        allowed(문서 id 모음)를 주면 그 밖의 첨부는 이름을 가리고 열지 않는다(공유받은 사람의 읽기 화면)."""
-        from markupsafe import Markup, escape
+        """사용자 말풍선 — 앞쪽 첨부 줄은 파일 카드(갈래 아이콘·이름·「PDF · 2.3MB」)로, 나머지는 그대로(이스케이프).
+        여러 개면 같은 크기 카드를 가로로 감싼다. 사진은 아이콘 대신 작은 미리보기. 누르면 원문 보기(/doc/id).
+        allowed(문서 id 모음)를 주면 그 밖의 첨부는 이름을 가리고 열지 않는다(공유받은 사람의 읽기 화면).
+        파란 「첨부 · 이름」 알약이 줄줄이 붙어 지저분했다(12-07)."""
+        from markupsafe import Markup
 
         rest = text or ""
-        heads: list = []
+        cards: list = []
         while True:
             m = _ATTACH_LINE.match(rest)
             if not m:
                 break
-            did, name = m.group(1), m.group(2)
-            if did and allowed is not None and int(did) not in allowed:
-                heads.append(Markup('<span class="chat-attach is-hidden">첨부 · 볼 수 없는 자료</span>'))
-            elif did and re.search(r"\.(png|jpe?g|gif|webp|bmp)$", name.strip(), re.I):
-                # 사진은 이름 대신 작은 미리보기 — 대화·읽기 화면에서 올린 사진이 이름 링크로만 보였다(11-23)
-                heads.append(Markup('<a class="chat-attach chat-attach-img" href="/doc/%s" title="%s">'
-                                    '<img src="/doc/%s/original" alt="%s" loading="lazy"></a>') % (did, name, did, name))
-            else:
-                heads.append(Markup('<a class="chat-attach" href="/doc/%s">첨부 · %s</a>') % (did, name) if did
-                             else Markup('<span class="chat-attach">첨부 · %s</span>') % name)
+            did, name = m.group(1), m.group(2).strip()
             rest = rest[m.end():]
+            if did and allowed is not None and int(did) not in allowed:
+                cards.append(Markup('<span class="chat-attach is-hidden"><span class="chat-attach-icon tone-etc">'
+                                    '<iconify-icon icon="solar:lock-keyhole-linear"></iconify-icon></span>'
+                                    '<span class="chat-attach-text"><span class="chat-attach-name">볼 수 없는 자료</span>'
+                                    '<span class="chat-attach-meta">권한 없음</span></span></span>'))
+                continue
+            # 이름에 확장자가 없는 표지(프로젝트 반입 묶음은 제목만 남긴다)는 문서의 원래 파일 이름으로 갈래를 본다
+            orig, size = _attach_file(did) if did else ("", 0)
+            ext, label, icon, tone = _attach_kind(name if _ATTACH_EXT.search(name) else (orig or name))
+            stem = name[: -len(ext) - 1] if ext and name.lower().endswith("." + ext) else name
+            meta = " · ".join(x for x in (label, _size_label(size)) if x)
+            if did and tone == "img":
+                lead = Markup('<span class="chat-attach-icon is-thumb"><img src="/doc/%s/original" alt="" loading="lazy"></span>') % did
+            else:
+                lead = Markup('<span class="chat-attach-icon tone-%s"><iconify-icon icon="%s"></iconify-icon></span>') % (tone, icon)
+            inner = lead + Markup('<span class="chat-attach-text"><span class="chat-attach-name">%s</span>'
+                                  '<span class="chat-attach-meta">%s</span></span>') % (stem or name, meta)
+            cards.append(Markup('<a class="chat-attach" href="/doc/%s" title="%s">') % (did, name) + inner + Markup("</a>") if did
+                         else Markup('<span class="chat-attach" title="%s">') % name + inner + Markup("</span>"))
         body = _user_body(rest) if rest else Markup("")
-        if not heads:
+        if not cards:
             return body
-        head = Markup(" ").join(heads)
-        return head + Markup("<br>") + body if rest else head
+        return Markup('<div class="chat-attach-row">') + Markup("").join(cards) + Markup("</div>") + body
 
     _MSG_FOLD_CHARS, _MSG_FOLD_LINES = 700, 12
     _fold_seq = {"n": 0}

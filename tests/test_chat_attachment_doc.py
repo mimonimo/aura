@@ -18,7 +18,9 @@ def test_chat_attachment_becomes_a_document_linked_from_the_turn(tmp_path):
     docs = db.list_documents("grant", project_id=pid)
     assert len(docs) == 1 and docs[0]["filename"] == "사업계획서.pdf" and "첨부" in docs[0]["stored_path"]
     page = c.get(r.headers["location"]).text
-    assert f'href="/doc/{docs[0]["id"]}"' in page and "첨부 · 사업계획서.pdf" in page
+    assert f'href="/doc/{docs[0]["id"]}"' in page and 'title="사업계획서.pdf"' in page
+    # 말풍선 첨부는 파일 카드 — 이름(확장자 뗌)·「PDF · 크기」, 「첨부 ·」 머리말 없음(12-07)
+    assert '<span class="chat-attach-name">사업계획서</span>' in page and "PDF · 13B" in page and "첨부 · " not in page
     assert c.get(f"/doc/{docs[0]['id']}").status_code == 200
     ledger = db.list_files(kind="attachment")
     assert ledger[0]["doc_id"] == docs[0]["id"]
