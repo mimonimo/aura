@@ -178,3 +178,27 @@ def test_grades_gate_project_creation_and_activity_tab(tmp_path, monkeypatch):
     assert 'id="projectTabActivity"' not in kim.get(f"/project/{pid}").text
     app.state.accounts["kim"]["grade"] = "lead"
     assert kim.post("/projects", data={"sector": "grant", "name": "책임 등급 프로젝트"}, follow_redirects=False).status_code == 303
+
+
+def test_project_ask_box_is_multiline_and_double_send_makes_one_chat(tmp_path, monkeypatch):
+    """프로젝트 새 대화 입력은 여러 줄 상자(첨부·보내기 단추)이고, 같은 첫 글을 몇 초 안에 두 번 보내면 대화는 하나다(12-07 두 번 누름)."""
+    from zzaimy.app import chat_routes
+    app, pid, kim, _ = _world(tmp_path, monkeypatch)
+    page = kim.get(f"/project/{pid}").text
+    box = page.split('id="projectAsk"', 1)[1].split("</form>", 1)[0]
+    assert '<textarea name="question" required rows="5"' in box and 'name="attachment"' in box and 'id="projectAskAttach"' in box
+    db = app.state.db
+    before = len(db.list_chat_sessions(owner="kim"))
+    data = {"question": "결과보고서를 작성해야 해", "project_id": str(pid)}
+    a = kim.post("/chat/send", data=data, follow_redirects=False)
+    b = kim.post("/chat/send", data=data, follow_redirects=False)
+    assert a.status_code == b.status_code == 303 and a.headers["location"] == b.headers["location"]
+    sid = int(a.headers["location"].rsplit("/", 1)[1])
+    assert [m["content"] for m in db.list_chats(sid) if m["role"] == "user"] == ["결과보고서를 작성해야 해"]
+    assert len(db.list_chat_sessions(owner="kim")) == before + 1
+    # 다른 글이거나 간격이 지나면 새 대화
+    c = kim.post("/chat/send", data={**data, "question": "다른 요청"}, follow_redirects=False)
+    assert c.headers["location"] != a.headers["location"]
+    monkeypatch.setattr(chat_routes, "DUP_WINDOW", 0.0)
+    d = kim.post("/chat/send", data=data, follow_redirects=False)
+    assert d.headers["location"] != a.headers["location"]

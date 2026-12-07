@@ -184,23 +184,25 @@
       panel.querySelector('[data-progress-time]').textContent = Math.max(0, Math.floor(now0 - progress.started_at)) + '초';
     }
     const list = panel.querySelector('ol');
-    // 단계마다 걸린 초 — 다음 단계가 시작된 시각까지, 지금 단계는 지금까지(서버 시각 기준)
+    // 작업 내역은 끝난 단계만(걸린 초와 함께) — 지금 단계와 경과 초는 머리 줄에 이미 있어 같은 글이 두 번 보이던 것(12-07)
     const at = Array.isArray(progress.at) && progress.at.length === progress.steps.length ? progress.at : null;
-    const now = Number.isFinite(progress.now) ? progress.now : Date.now() / 1000;
-    list.replaceChildren(...steps.map((text, index) => {
+    const done = steps.slice(0, -1);
+    list.replaceChildren(...done.map((text, index) => {
       const item = document.createElement('li');
       item.textContent = text;
-      if (at && Number.isFinite(at[index])) {
-        const end = index + 1 < at.length ? at[index + 1] : now;
+      if (at && Number.isFinite(at[index]) && Number.isFinite(at[index + 1])) {
         const sec = document.createElement('span');
         sec.className = 'chat-step-sec';
-        sec.textContent = ' · ' + Math.max(0, end - at[index]).toFixed(index === steps.length - 1 ? 0 : 1) + '초';
-        if (index === steps.length - 1) { sec.dataset.liveFrom = String(at[index]); sec.dataset.clockSkew = String(Date.now() / 1000 - now); }
+        sec.textContent = ' · ' + Math.max(0, at[index + 1] - at[index]).toFixed(1) + '초';
         item.append(sec);
       }
-      if (index === steps.length - 1) item.setAttribute('aria-current', 'step');
       return item;
     }));
+    const toggle = panel.querySelector('[data-progress-toggle]');
+    if (toggle) {
+      toggle.hidden = !done.length;
+      if (!done.length) { list.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.textContent = '작업 내역'; }
+    }
     status.textContent = steps[steps.length - 1];
     // 쓰는 중인 단계 추론 — 답이 나오기 전에도 글이 흘러나오게(11-25). 답이 시작되면 접어서 한 줄만
     let cot = panel.querySelector('.chat-live-cot');
@@ -260,8 +262,6 @@
     const time = panel.querySelector('[data-progress-time]');
     const started = Number(panel.dataset.startedAt), skew = Number(panel.dataset.clockSkew || 0);
     if (time && Number.isFinite(started) && started > 0) time.textContent = Math.max(0, Math.floor(Date.now() / 1000 - skew - started)) + '초';
-    const live = panel.querySelector('.chat-step-sec[data-live-from]');
-    if (live) live.textContent = ' · ' + Math.max(0, Math.floor(Date.now() / 1000 - Number(live.dataset.clockSkew || 0) - Number(live.dataset.liveFrom))) + '초';
   }, 1000);
   // 앞 답이 「필요한 값 입력」을 가리키면 그 카드로 데려간다(카드는 마지막 답 아래, 받지 못한 값이 있는 동안 늘 있다)
   scroller.addEventListener('click', event => {
@@ -643,7 +643,9 @@
     const sources = parsed.getElementById('chatSources');
     if (sources) document.getElementById('chatSources').innerHTML = sources.innerHTML;
     root.dataset.session = next.dataset.session;
+    root.dataset.last = next.dataset.last || '0';
     waiting = next.dataset.waiting === 'true';
+    if (!waiting) renderQueue(0, []);                        // 답이 다 끝났으면 대기열도 비었다(남았으면 이어 돈다)
     root.dataset.waiting = String(waiting);
     root.dispatchEvent(new CustomEvent('chat-session-updated', {detail:{session:next.dataset.session, waiting}}));
     let sessionField = form.querySelector('[name="session_id"]');
@@ -668,36 +670,71 @@
     clearTimeout(timer);
     if (waiting) timer = setTimeout(poll, 600);
   }
-  // 대기 중인 요청 줄 — 건수·펼치기(각 건 첫 줄과 빼기)·모두 취소
+  // 대기 중인 요청 카드 — 요청마다 첫 줄·함께 고른 자료 수와 「즉시 보내기」「고치기」「지우기」, 2건 이상이면 「모두 취소」
   const queueBox = document.getElementById('chatQueue');
+  const queueAct = (act, icon, text) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.queueAct = act; b.title = text;
+    b.innerHTML = '<iconify-icon icon="' + icon + '" aria-hidden="true"></iconify-icon><span></span>';
+    b.querySelector('span').textContent = text;
+    return b;
+  };
   function renderQueue(n, next) {
     if (!queueBox) return;
+    const rows = Array.isArray(next) ? next : [];
     queueBox.hidden = !n;
-    document.getElementById('chatQueueCount').textContent = '다음 요청 ' + n + '건 대기';
+    document.getElementById('chatQueueCount').textContent = '대기 ' + n + '건';
+    document.getElementById('chatQueueClear').hidden = n < 2;
     const list = document.getElementById('chatQueueList');
-    list.replaceChildren(...(next || []).map(x => {
-      const li = document.createElement('li'), t = document.createElement('span'), b = document.createElement('button');
-      t.textContent = x.text; b.type = 'button'; b.className = 'act-btn'; b.dataset.queueDrop = x.i; b.textContent = '빼기';
-      b.setAttribute('aria-label', '이 요청 빼기'); li.append(t, b); return li;
+    list.replaceChildren(...rows.map((x, k) => {
+      const li = document.createElement('li');
+      li.className = 'chat-queue-card'; li.dataset.queueId = x.id; li.dataset.queueFull = x.full || x.text || '';
+      const no = document.createElement('span'); no.className = 'chat-queue-no'; no.textContent = String(k + 1);
+      const t = document.createElement('span'); t.className = 'chat-queue-text'; t.textContent = x.text; t.title = x.full || x.text;
+      li.append(no, t);
+      if (x.criteria > 0) {
+        const att = document.createElement('span'); att.className = 'chat-queue-att'; att.title = '함께 고른 자료';
+        att.innerHTML = '<iconify-icon icon="solar:paperclip-linear" aria-hidden="true"></iconify-icon><span></span>';
+        att.querySelector('span').textContent = String(x.criteria);
+        li.append(att);
+      }
+      const acts = document.createElement('div'); acts.className = 'chat-queue-acts';
+      acts.append(queueAct('now', 'solar:plain-2-linear', '즉시 보내기'), queueAct('edit', 'solar:pen-linear', '고치기'),
+                  queueAct('drop', 'solar:trash-bin-minimalistic-linear', '지우기'));
+      li.append(acts);
+      return li;
     }));
-    if (n > (next || []).length) { const li = document.createElement('li'); li.textContent = '그 밖에 ' + (n - next.length) + '건'; list.append(li); }
+    if (n > rows.length) { const more = document.createElement('li'); more.className = 'chat-queue-more'; more.textContent = '외 ' + (n - rows.length) + '건'; list.append(more); }
   }
   if (queueBox) {
-    document.getElementById('chatQueueToggle').addEventListener('click', e => {
-      const list = document.getElementById('chatQueueList'), open = list.hidden;
-      list.hidden = !open; e.currentTarget.setAttribute('aria-expanded', String(open));
-    });
-    const queuePost = async url => {
+    try { const q0 = JSON.parse(queueBox.dataset.queue || '{}'); renderQueue(q0.queued || 0, q0.next); } catch (_) {}
+    const queuePost = async (url, failText) => {
       try {
         const r = await fetch(url, {method:'POST', headers:{accept:'application/json'}});
         if (!r.ok) throw new Error('queue');
         const st = await r.json(); renderQueue(st.queued, st.next);
-      } catch (_) { notify('대기 중인 요청을 고치지 못했습니다. 잠시 후 다시 해 주세요.'); }
+        return st;
+      } catch (_) { notify(failText || '대기 중인 요청을 고치지 못했습니다. 잠시 후 다시 해 주세요.'); return null; }
     };
     document.getElementById('chatQueueClear').addEventListener('click', () => queuePost('/chat/' + root.dataset.session + '/queue/clear'));
-    queueBox.addEventListener('click', e => {
-      const b = e.target.closest('[data-queue-drop]');
-      if (b) queuePost('/chat/' + root.dataset.session + '/queue/' + b.dataset.queueDrop + '/drop');
+    queueBox.addEventListener('click', async e => {
+      const b = e.target.closest('[data-queue-act]');
+      if (!b) return;
+      const card = b.closest('[data-queue-id]'), act = b.dataset.queueAct;
+      const base = '/chat/' + root.dataset.session + '/queue/' + encodeURIComponent(card.dataset.queueId);
+      if (act === 'edit' && input.value.trim()) { notify('입력칸의 글을 보내거나 비운 뒤 고쳐 주세요.'); input.focus(); return; }
+      card.querySelectorAll('button').forEach(x => x.disabled = true);
+      if (act === 'now') {
+        const st = await queuePost(base + '/now', '즉시 보내지 못했습니다. 잠시 후 다시 해 주세요.');
+        if (st && !st.ok) notify('이 요청은 이미 시작됐습니다.');
+        else if (st) { status.textContent = st.stopping ? '지금 답을 멈추는 중' : '요청 처리 중'; waiting = true; clearTimeout(timer); timer = setTimeout(poll, 400); }
+        return;
+      }
+      const full = card.dataset.queueFull;
+      const st = await queuePost(base + '/drop');
+      if (!st) return;
+      if (!st.ok) { notify('이 요청은 이미 시작됐습니다.'); return; }
+      if (act === 'edit') { input.value = st.q || full; resize(); paint(); input.focus(); }
     });
   }
   async function poll() {
@@ -714,6 +751,11 @@
         if (!page.ok) throw new Error('page failed');
         installPage(await page.text(), page.url);
         return;
+      }
+      if (state.last && String(state.last) !== root.dataset.last) {
+        // 대기 요청이 이어 돈다(멈춤 답·다음 질문이 새로 붙음) — 답을 기다리는 동안에도 새 글을 그린다
+        const page = await fetch('/chat/' + session, {cache:'no-store'});
+        if (page.ok && !page.redirected) { installPage(await page.text(), page.url); return; }
       }
       status.textContent = state.llm_wait > 0 ? `모델 대기 중 · 앞에 ${state.llm_wait}건` : '요청 처리 중입니다.';   // 여럿이 한꺼번에 요청해 차례를 기다릴 때
       if (typeof state.queued === 'number') renderQueue(state.queued, state.next);
@@ -827,8 +869,8 @@
       if (!st || !st.ok) { notify((st && st.message) || '대기열에 넣지 못했습니다. 입력을 유지했으니 잠시 후 다시 보내세요.'); return; }
       if (input.value === sentText) input.value = '';
       resize(); input.focus();
-      notify('다음 요청으로 넣었습니다. 지금 답이 끝나면 차례로 처리합니다.');
-      renderQueue(st.queued, null);
+      // 카드는 바로 다음 상태 묻기(0.5초 뒤)가 그린다 — 대기 건수만 먼저
+      if (queueBox) { queueBox.hidden = false; document.getElementById('chatQueueCount').textContent = '대기 ' + st.queued + '건'; }
       clearTimeout(timer); timer = setTimeout(poll, 500);
     } catch (_) {
       notify('대기열에 넣었는지 확인하지 못했습니다. 잠시 후 대기 줄을 확인해 주세요.');

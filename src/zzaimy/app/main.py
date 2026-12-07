@@ -1273,11 +1273,13 @@ def create_app(
     install_chat_history(app, chat_history)
     _chat_running: set[int] = set()
     _chat_progress: dict[int, dict] = {}
+    from zzaimy.app import chat_queue as _chat_queue
 
     def _chat_partial(session_id: int, text: str) -> None:
         """쓰는 중인 답 — 진행 상태에 실어 화면이 보인다. 식별 정보 가림은 최종 답과 같게 먼저 한다.
         가림은 완성된 글의 꼴(번호·이름)을 보고 찾으므로, 아직 쓰는 중인 마지막 낱말(「010-12」처럼 덜 쓰인 번호)은
         가림을 비켜 갈 수 있다 — 마지막 빈칸·줄바꿈까지만 보이고, 그 뒤 낱말은 다음 낱말이 시작돼 완성된 뒤에 보인다."""
+        _chat_queue.check_stop(session_id)                      # 즉시 보내기 — 흘려 쓰는 중에도 멈춘다(chat_queue.Stopped)
         progress = _chat_progress.get(session_id)
         if progress is not None:
             try:
@@ -1289,6 +1291,7 @@ def create_app(
 
     def _chat_reasoning(session_id: int, text: str) -> None:
         """쓰는 중인 단계 추론 — 진행 상태에 실어 화면 「생각 과정」 칸이 보인다. 가림은 쓰는 중인 답과 같게."""
+        _chat_queue.check_stop(session_id)
         progress = _chat_progress.get(session_id)
         if progress is not None:
             try:
@@ -1299,6 +1302,7 @@ def create_app(
                 progress.pop("reasoning", None)
 
     def _chat_step(session_id: int, label: str):
+        _chat_queue.check_stop(session_id)                      # 걸음 사이 — 멈춤 신호가 걸렸으면 여기서 물러난다
         progress = _chat_progress.get(session_id)
         if progress is not None:
             steps = progress["steps"]
@@ -1344,6 +1348,8 @@ def create_app(
     _WRITE_ACTS = {"write_section", "rewrite_section", "edit_document", "create_document"}
 
     def _chat_act(session_id: int, name: str, args: dict, phase: str) -> None:
+        if phase == "start":
+            _chat_queue.check_stop(session_id)                  # 쓰기 도구를 시작하기 전에만 — 쓴 뒤(done)에 멈추면 끝맺음 정리를 건너뛴다
         progress = _chat_progress.get(session_id)
         if progress is None or name not in _WRITE_ACTS:
             return
@@ -5447,6 +5453,18 @@ def create_app(
             _q_last = next((m for m in reversed(db.list_chats(session_id, limit=4)) if m.get("role") == "user"), None)
             with _effort.use(_effort.of_message(db, (_q_last or {}).get("id"))):
                 _answer_task_impl(session_id, q, stored, criteria, web)
+        except _chat_queue.Stopped:
+            # 즉시 보내기로 멈춤 — 그때까지 쓴 답(흘려 쓰던 글)과 「멈춤」 을 남긴다. 작업본에 이미 쓴 것은 그대로다
+            try:
+                prog_ = _chat_progress.get(session_id) or {}
+                prog_.setdefault("steps", []).append("멈춤")
+                prog_.setdefault("at", []).append(time.time())
+                last_ = db.list_chats(session_id, limit=1)
+                if last_ and last_[-1]["role"] == "user":
+                    part_ = str(prog_.get("partial") or "").strip()
+                    db.add_chat(session_id, "assistant", (part_ + "\n\n" if part_ else "") + "멈춤. 다음 요청을 먼저 처리합니다.")
+            except Exception:
+                logging.getLogger("zzaimy.app.chat").exception("멈춤 기록 실패 session=%s", session_id)
         except Exception as e:
             # 답을 만드는 도중 깨지면(모델 서버 끊김·시간 초과 등) 대화가 「처리 중」에 갇히지 않게 까닭을 남긴다(11-10)
             logging.getLogger("zzaimy.app.chat").exception("답변 실패 session=%s", session_id)
@@ -5470,6 +5488,7 @@ def create_app(
             # 대기열에 다음 요청이 있으면 「쓰는 중」 을 풀지 않고 바로 이어 시작한다 — 풀었다 다시 잡는 사이에 온 요청이 끼어들지 않게
             from zzaimy.app import chat_queue as _cq, chat_routes as _cr
             with _cq.LOCK:
+                _cq.clear_stop(session_id)                           # 멈춤 신호는 이 답에만 — 다음 요청은 새로 시작한다
                 _next = False
                 try:
                     _next = _cr.start_queued(app.state.chat, session_id) if _cq.items(db, session_id) else False

@@ -17,6 +17,20 @@ from zzaimy.app import effort as _effort
 MODES = ("rag", "model")          # 입력줄 토글 두 갈래 — 폼 web 값으로는 "" 와 "model"
 COMMON = "공통"
 OWN = "이 대화·프로젝트 자료"   # RAG 범위의 맨 앞 — 이것만 고르면 이 대화 첨부·작업본·프로젝트 문서만 근거(문서함 검색 안 함, 12-02)
+SHORT = {OWN: "프로젝트"}         # 입력줄 고르기 단추·목록에 보일 짧은 이름(12-07) — 저장·보내는 값은 원래 이름 그대로
+
+
+def short(name: str) -> str:
+    """고르기 단추·목록에 보일 짧은 이름 — 부서·「공통」 은 그대로, 「이 대화·프로젝트 자료」 는 「프로젝트」(대화 첨부 포함)."""
+    return SHORT.get(name, name)
+
+
+def chip(picked: list[str], choices: list[str]) -> str:
+    """고르기 단추 글 — 전부(또는 기본)면 「전체」, 하나면 그 이름, 여럿이면 「프로젝트 외 2」."""
+    keep = clean(picked, choices)
+    if not keep or set(keep) == set(choices):
+        return "전체"
+    return short(keep[0]) + (f" 외 {len(keep) - 1}" if len(keep) > 1 else "")
 
 
 def _key(user: str) -> str:
@@ -172,4 +186,5 @@ def view(db, user: str, scope: dict | None, all_depts: list[str] | None, *, proj
         picked = []
     return {"mode": initial_mode(pref, project=project, has_files=has_files, last_mode=last_mode),
             "choices": choices, "picked": picked, "label": label(picked, choices), "effort": pref["effort"],
+            "names": {c: short(c) for c in choices}, "chip": chip(picked, choices),
             "effort_levels": [(lv, _effort.LABELS[lv], _effort.HINTS[lv]) for lv in _effort.LEVELS]}

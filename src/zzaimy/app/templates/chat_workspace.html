@@ -58,11 +58,6 @@
                  font-weight: 700; border-radius: 8px; min-width: 16px; height: 16px;
                  display: flex; align-items: center; justify-content: center; }
     .dock-hint { font-size: 12px; color: var(--amber); padding: 2px 10px 4px; }
-    .chat-queue { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 6px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-    .chat-queue-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--navy); font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 2px; }
-    .chat-queue-list { flex-basis: 100%; margin: 0; padding: 0 0 0 20px; font-size: 12.5px; color: var(--muted); max-height: 160px; overflow: auto; }
-    .chat-queue-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
-    .chat-queue-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
     .dock-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px 2px; }
     .dock-chips:empty { display: none; }
     .dock-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
@@ -155,7 +150,7 @@
 {% endblock %}
 {% block content %}
 
-<div class="chat-main" id="chatWorkspace" data-session="{{ session_id or '' }}" data-waiting="{{ 'true' if waiting else 'false' }}">
+<div class="chat-main" id="chatWorkspace" data-session="{{ session_id or '' }}" data-waiting="{{ 'true' if waiting else 'false' }}" data-last="{{ messages[-1].id if messages else 0 }}">
 {% set is_student = request.state.role == 'student' %}{# 학생은 학사 질문이 목적 — 사업 문서 작성 도구(첨부·문서 패널·답변 방식)는 두지 않는다 #}
 <header class="chat-workspace-head">
   <div class="chat-heading">
@@ -257,7 +252,7 @@
       <span class="chat-progress-dot" aria-hidden="true"></span>
       <span data-progress-label role="status">요청 처리 중</span>
       <span data-progress-time></span>
-      <button type="button" data-progress-toggle aria-expanded="false" aria-controls="chatProgressSteps">작업 내역</button>
+      <button type="button" data-progress-toggle aria-expanded="false" aria-controls="chatProgressSteps" hidden>작업 내역</button>
     </div>
     <ol id="chatProgressSteps" hidden></ol>
   </div>
@@ -274,11 +269,10 @@
   {% if chat_project %}<input type="hidden" name="project_id" value="{{ chat_project.id }}">{% endif %}
   <div id="criteriaInputs" hidden></div>
   {% set cq = chat_queue or {'queued': 0, 'next': []} %}
-  {# 대기 중인 요청 — 답을 쓰는 동안 보낸 요청은 차례로 처리한다(chat_queue) #}
-  <div class="chat-queue" id="chatQueue"{% if not cq.queued %} hidden{% endif %}>
-    <button type="button" class="chat-queue-toggle" id="chatQueueToggle" aria-expanded="false" aria-controls="chatQueueList"><iconify-icon icon="solar:list-arrow-down-linear" aria-hidden="true"></iconify-icon><span id="chatQueueCount">다음 요청 {{ cq.queued }}건 대기</span></button>
-    <button type="button" class="act-btn" id="chatQueueClear">모두 취소</button>
-    <ol class="chat-queue-list" id="chatQueueList" hidden>{% for x in cq.next %}<li><span>{{ x.text }}</span><button type="button" class="act-btn" data-queue-drop="{{ x.i }}" aria-label="이 요청 빼기">빼기</button></li>{% endfor %}</ol>
+  {# 대기 중인 요청 카드 — 답을 쓰는 동안 보낸 요청은 차례로 처리한다(chat_queue). 카드는 chat-workspace.js 가 그린다 #}
+  <div class="chat-queue" id="chatQueue" data-queue="{{ cq | tojson | forceescape }}" role="region" aria-label="대기 중인 요청"{% if not cq.queued %} hidden{% endif %}>
+    <div class="chat-queue-head"><span id="chatQueueCount">대기 {{ cq.queued }}건</span><button type="button" class="chat-queue-clear" id="chatQueueClear"{% if cq.queued < 2 %} hidden{% endif %}>모두 취소</button></div>
+    <ol class="chat-queue-list" id="chatQueueList"></ol>
   </div>
   <div class="dock-row">
   <div class="dock-chips" id="dockChips"></div>{# 첨부·기준 칩은 입력 상자 안 위쪽 줄에 #}
@@ -298,11 +292,11 @@
         {% if am.choices | length > 1 %}
         <div class="chat-rag-pick" id="ragPick"{% if am.mode != 'rag' %} hidden{% endif %}>
           <input type="hidden" name="rags_pick" value="1">
-          <button type="button" class="chat-chip chat-rag-btn" id="ragPickBtn" data-aura="answer-rag-pick" aria-haspopup="true" aria-expanded="false" aria-controls="ragPickMenu" title="쓸 RAG 고르기"><iconify-icon icon="solar:database-linear" aria-hidden="true"></iconify-icon><span class="chat-chip-key">RAG 범위</span><span class="chat-chip-val" id="ragPickLabel">{{ am.label or '전체' }}</span><iconify-icon class="chat-chip-caret" icon="solar:alt-arrow-down-linear" aria-hidden="true"></iconify-icon></button>
+          <button type="button" class="chat-chip chat-rag-btn" id="ragPickBtn" data-aura="answer-rag-pick" aria-haspopup="true" aria-expanded="false" aria-controls="ragPickMenu" title="쓸 RAG 고르기"><iconify-icon icon="solar:database-linear" aria-hidden="true"></iconify-icon><span class="chat-chip-key">RAG 범위</span><span class="chat-chip-val" id="ragPickLabel">{{ am.chip or '전체' }}</span><iconify-icon class="chat-chip-caret" icon="solar:alt-arrow-down-linear" aria-hidden="true"></iconify-icon></button>
           {# 고르기 창 — 범위·깊이 같은 꼴(제목 + 한 줄 설명, 고른 것은 오른쪽 체크). 누른 단추 옆에, 아래가 넉넉하면 아래로 뜬다(placePop) #}
           <div class="chat-pop chat-rag-menu" id="ragPickMenu" role="group" aria-label="RAG 범위" hidden>
-            <div class="chat-pop-head">RAG 범위</div>
-            {% for c in am.choices %}<label class="chat-pop-item"><input type="checkbox" name="rags" value="{{ c }}"{% if not am.picked or c in am.picked %} checked{% endif %}><span class="chat-pop-text"><b>{{ c }}</b>{% if c == '공통' %}<span>모든 부서 공용</span>{% elif loop.first and c != '공통' %}<span>첨부·작업본·프로젝트 문서만</span>{% endif %}</span><span class="chat-pop-check" aria-hidden="true"></span></label>{% endfor %}
+            <div class="chat-pop-head chat-pop-head-row">RAG 범위<span class="chat-pop-bulk"><button type="button" data-rag-all>전체 선택</button><button type="button" data-rag-none>선택 해제</button></span></div>
+            {% for c in am.choices %}<label class="chat-pop-item"><input type="checkbox" name="rags" data-short="{{ (am.names or {}).get(c, c) }}" value="{{ c }}"{% if not am.picked or c in am.picked %} checked{% endif %}><span class="chat-pop-text"><b>{{ (am.names or {}).get(c, c) }}</b>{% if c == '공통' %}<span>모든 부서 공용</span>{% elif loop.first and c != '공통' %}<span>첨부·작업본·프로젝트 문서만</span>{% endif %}</span><span class="chat-pop-check" aria-hidden="true"></span></label>{% endfor %}
           </div>
         </div>
         {% endif %}
@@ -533,13 +527,21 @@
     popNav(ragMenu);
     document.addEventListener("click", function (e) { if (!ragPick.contains(e.target)) openRag(false); });
     ragPick.addEventListener("keydown", function (e) { if (e.key === "Escape") { openRag(false); ragBtn.focus(); } });
-    ragMenu.addEventListener("change", function (e) {
-      var boxes = Array.prototype.slice.call(ragMenu.querySelectorAll("input[name=rags]"));
-      var on = boxes.filter(function (x) { return x.checked; });
-      if (!on.length) { e.target.checked = true; on = [e.target]; }      // 하나는 남긴다 — 다 끄면 RAG 가 아니다
-      document.getElementById("ragPickLabel").textContent = on.length === boxes.length ? "전체" : on.map(function (x) { return x.value; }).join("·");
+    // 고른 RAG 를 단추 글(짧은 이름: 「전체」·「프로젝트」·「프로젝트 외 2」)로 보이고 계정에 기억한다
+    var ragBoxes = function () { return Array.prototype.slice.call(ragMenu.querySelectorAll("input[name=rags]")); };
+    var ragSave = function () {
+      var boxes = ragBoxes(), on = boxes.filter(function (x) { return x.checked; });
+      document.getElementById("ragPickLabel").textContent = on.length === boxes.length ? "전체"
+        : (on[0].dataset.short || on[0].value) + (on.length > 1 ? " 외 " + (on.length - 1) : "");
       savePref({rags_pick: "1", rags: on.map(function (x) { return x.value; })});
+    };
+    ragMenu.addEventListener("change", function (e) {
+      if (!ragBoxes().some(function (x) { return x.checked; })) e.target.checked = true;   // 하나는 남긴다 — 다 끄면 RAG 가 아니다
+      ragSave();
     });
+    // 전체 선택 · 선택 해제(맨 앞 「프로젝트」 하나만 남긴다 — 다 끄면 RAG 가 아니다)
+    ragMenu.querySelector("[data-rag-all]").addEventListener("click", function () { ragBoxes().forEach(function (x) { x.checked = true; }); ragSave(); });
+    ragMenu.querySelector("[data-rag-none]").addEventListener("click", function () { ragBoxes().forEach(function (x, i) { x.checked = i === 0; }); ragSave(); });
   }
 
   /* ---- 답변 깊이: 빠르게(생각 없이 바로) · 꼼꼼하게(생각을 거쳐 넓게 보고 점검) — 계정에 기억한다 ---- */

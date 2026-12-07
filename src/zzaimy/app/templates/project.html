@@ -15,10 +15,16 @@
 <section id="projectConversations" class="project-panel" role="tabpanel" aria-labelledby="projectTabChat">
 {% if (can_edit or my_access == 'edit') and not project.archived %}
 <div class="project-chat-row project-start">
-  <form action="/chat/send" method="post">
+  {# 새 대화 입력 상자 — 처음부터 여러 줄, Enter 보내기·Shift+Enter 줄바꿈, 아래 줄에 첨부·보내기(project-workspace.js) #}
+  <form action="/chat/send" method="post" enctype="multipart/form-data" class="project-ask" id="projectAsk">
     <input type="hidden" name="project_id" value="{{ project.id }}">
-    <input type="text" name="question" required aria-label="새 프로젝트 대화의 질문" placeholder="{{ project.name }}에서 새 대화 시작">
-    <button type="submit">대화 시작</button>
+    <textarea name="question" required rows="5" aria-label="새 프로젝트 대화의 질문" placeholder="{{ project.name }}에서 새 대화 시작"></textarea>
+    <div class="project-ask-files" id="projectAskFiles" hidden></div>
+    <div class="project-ask-tools">
+      <input type="file" name="attachment" id="projectAskFile" multiple hidden accept=".pdf,.hwp,.hwpx,.hwp3,.doc,.docx,.rtf,.xls,.xlsx,.xlsm,.xlt,.ods,.csv,.ppt,.pptx,.pptm,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.txt,.md,.html,.htm,.eml,.mht,.mhtml">
+      <button type="button" class="project-ask-attach" id="projectAskAttach" aria-label="파일 첨부" title="파일 첨부"><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon></button>
+      <button type="submit" class="project-ask-send" aria-label="대화 시작" title="대화 시작"><iconify-icon icon="solar:arrow-up-linear" aria-hidden="true"></iconify-icon></button>
+    </div>
   </form>
 </div>
 {% endif %}

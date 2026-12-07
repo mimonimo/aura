@@ -42,6 +42,34 @@
     queueMicrotask(() => { if (event.defaultPrevented) submittingForm = null; });
   });
   window.addEventListener('pageshow', () => { submittingForm = null; });
+  // 새 대화 입력 상자 — Enter 보내기·Shift+Enter 줄바꿈(한글 조합 중 Enter 는 글자 확정), 글 길이에 맞춰 늘림, 첨부 이름 표시.
+  // 보내는 길은 폼 제출 하나 — 보내는 중에는 단추·Enter 를 잠가 같은 첫 글로 대화가 둘 생기지 않게(12-07, 서버도 같은 글을 한 번만 받는다)
+  const ask = document.getElementById('projectAsk');
+  if (ask) {
+    const area = ask.querySelector('textarea'), send = ask.querySelector('[type=submit]');
+    const file = document.getElementById('projectAskFile'), names = document.getElementById('projectAskFiles');
+    let sent = false;
+    const grow = () => { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight + 2, parseFloat(getComputedStyle(area).maxHeight) || 320) + 'px'; };
+    const paint = () => { send.disabled = sent || !area.value.trim(); };
+    area.addEventListener('input', () => { grow(); paint(); });
+    area.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!sent && area.value.trim()) ask.requestSubmit ? ask.requestSubmit() : ask.submit();
+    });
+    ask.addEventListener('submit', event => {
+      if (sent || !area.value.trim()) { event.preventDefault(); return; }
+      sent = true;
+      queueMicrotask(() => { if (event.defaultPrevented) sent = false; paint(); });
+    });
+    window.addEventListener('pageshow', () => { sent = false; paint(); });
+    document.getElementById('projectAskAttach').addEventListener('click', () => file.click());
+    file.addEventListener('change', () => {
+      names.replaceChildren(...[...file.files].map(f => { const s_ = document.createElement('span'); s_.textContent = f.name; return s_; }));
+      names.hidden = !file.files.length;
+    });
+    grow(); paint();
+  }
   window.addEventListener('beforeunload', event => {
     if (fields.some(field => field.isConnected && !field.disabled && field.form !== submittingForm &&
       (field.type === 'file' ? field.files.length > 0 : field.value !== initial.get(field)))) {

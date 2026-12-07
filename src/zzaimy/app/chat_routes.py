@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -637,7 +638,8 @@ def chat_status(request: Request, session_id: int):
         running = session_id in _chat_running
         messages = db.list_chats(session_id)
     out = {"waiting": running or (bool(messages) and messages[-1]["role"] == "user"),
-           "progress": ({**prog, "now": time.time()} if prog else prog), **chat_queue.preview(db, session_id)}
+           "progress": ({**prog, "now": time.time()} if prog else prog), **chat_queue.preview(db, session_id),
+           "last": int(messages[-1]["id"]) if messages else 0}   # 마지막 글 번호 — 대기 요청이 이어 돌 때(멈춤·다음 질문) 화면이 새 글을 받아 그린다
     if running:
         from zzaimy.generate import llm_gate as _gate      # 여럿이 한꺼번에 요청해 모델 호출이 차례를 기다리는 수(11-10)
         out["llm_wait"] = _gate.waiting()
@@ -653,13 +655,39 @@ def chat_queue_clear(request: Request, session_id: int):
     return {"ok": True, "dropped": chat_queue.clear(h.db, session_id), **chat_queue.preview(h.db, session_id)}
 
 
-@router.post("/chat/{session_id}/queue/{index}/drop")
-def chat_queue_drop(request: Request, session_id: int, index: int):
-    """대기 중인 요청 하나를 뺀다(0부터 센 차례)."""
+@router.post("/chat/{session_id}/queue/{qid}/drop")
+def chat_queue_drop(request: Request, session_id: int, qid: str):
+    """대기 중인 요청 하나를 뺀다(id 로) — 「지우기」·「고치기」. 뺀 글(q)을 돌려줘 고치기가 입력칸에 되돌린다."""
     from zzaimy.app import chat_queue
     h = request.app.state.chat
     h._owned_chat(request, session_id)
-    return {"ok": chat_queue.drop(h.db, session_id, index), **chat_queue.preview(h.db, session_id)}
+    got = chat_queue.take(h.db, session_id, qid)
+    return {"ok": got is not None, "q": str((got or {}).get("q") or ""), **chat_queue.preview(h.db, session_id)}
+
+
+@router.post("/chat/{session_id}/queue/{qid}/now")
+def chat_queue_now(request: Request, session_id: int, qid: str):
+    """「즉시 보내기」 — 그 요청을 맨 앞으로 옮기고 지금 답을 멈춘다. 답 만들기가 다음 걸음에서 물러나며 맨 앞 요청을 시작한다
+    (main._answer_task 끝). 지금 도는 답이 없으면 바로 시작한다. 도우미 요청은 그쪽 멈춤 길(_helper_stop)로."""
+    from zzaimy.app import chat_queue
+    h = request.app.state.chat
+    h._owned_chat(request, session_id)
+    db = h.db
+    with chat_queue.LOCK:
+        if not chat_queue.to_front(db, session_id, qid):
+            return {"ok": False, "stopping": False, **chat_queue.preview(db, session_id)}
+        stopping = False
+        if session_id in h._helper_runs:
+            h._helper_stop(session_id)
+        if session_id in h._chat_running:
+            chat_queue.request_stop(session_id)
+            stopping = True
+        else:
+            last = db.list_chats(session_id, limit=1)
+            if not (last and last[-1]["role"] == "user"):
+                start_queued(h, session_id)
+    return {"ok": True, "stopping": stopping, **chat_queue.preview(db, session_id)}
+
 
 _BUNDLE_WORDS = re.compile(r"프로젝트|사업\s*(?:자료|세트)|자료\s*(?:묶음|세트)|올려\s*(?:둘게|둔다|놓을게)|올립니다|올려요|등록|준비하자|준비해\s*줘|시작하자")
 
@@ -690,7 +718,7 @@ def chat_answer_mode(request: Request, mode: str = Form(""), rags: list[str] = F
                             rags=rags if rags_pick else None, choices=choices, effort=effort)
     picked = _answer_pref.clean(got["rags"], choices)
     return {"ok": True, "mode": got["mode"], "picked": picked or choices, "label": _answer_pref.label(picked, choices),
-            "effort": got["effort"], "effort_label": _effort.label(got["effort"])}
+            "chip": _answer_pref.chip(picked, choices), "effort": got["effort"], "effort_label": _effort.label(got["effort"])}
 
 
 def begin_request(h, session_id: int, q: str, *, shown: str, web: str, effort: str, user: str, role: str,
@@ -751,6 +779,31 @@ def start_queued(h, session_id: int) -> bool:
         except Exception:
             logging.getLogger("zzaimy.app.chat").exception("대기 요청 시작 실패(대화 %s) — 다음 것으로", session_id)
             continue
+
+
+DUP_WINDOW = 10.0                 # 같은 첫 글을 두 번 보냄으로 볼 간격(초)
+_NEW_LOCK = threading.Lock()
+_NEW_SEEN: dict[tuple, tuple[int, float]] = {}   # (DB, 계정, 프로젝트, 첫 글) → (만든 대화, 시각) — 0 이면 아직 만드는 중
+
+
+def _recent_new(key: tuple) -> int | None:
+    """DUP_WINDOW 안에 같은 첫 글로 만든 대화 번호. 앞 요청이 아직 만드는 중이면 잠깐 기다린다. 오래된 것은 지운다.
+    부르는 쪽이 _NEW_LOCK 을 쥔다(기다리는 동안은 놓는다)."""
+    now = time.time()
+    for k in [k for k, (_, t) in _NEW_SEEN.items() if now - t > DUP_WINDOW]:
+        _NEW_SEEN.pop(k, None)
+    for _ in range(50):                                   # 만드는 중(0)이면 최대 5초 — 대화 하나 만드는 데는 넉넉하다
+        got = _NEW_SEEN.get(key)
+        if got is None:
+            return None
+        if got[0]:
+            return got[0]
+        _NEW_LOCK.release()
+        try:
+            time.sleep(0.1)
+        finally:
+            _NEW_LOCK.acquire()
+    return None
 
 
 @router.post("/chat/send")
@@ -830,9 +883,21 @@ def chat_send(
     made_project: dict | None = None
     grade_note = False
     if session_id is None:
+        # 같은 사람이 같은 자리(프로젝트)에서 같은 첫 글을 몇 초 안에 다시 보내면 두 번 누름이다 — 새 대화를 또 만들지 않고 앞 대화로(12-07,
+        # 프로젝트 첫 요청 하나에 대화·작업본이 둘 생긴 일). 확인과 만들기는 한 잠금 안에서
+        dup_key = (str(h.db_path), user_, int(project_id), q) if project_id else None
+        if dup_key is not None:
+            with _NEW_LOCK:
+                dup = _recent_new(dup_key)
+                if dup is not None and db.get_chat_session(dup):
+                    return RedirectResponse(f"/chat/{dup}", status_code=303)
+                _NEW_SEEN[dup_key] = (0, time.time())             # 만드는 중 — 그사이 온 같은 요청도 앞 것을 기다려 그리로 간다
+    if session_id is None:
         title = q
         if project_id and (proj := db.get_project(project_id)):
             if request.app.state.project_access(request, proj) != "edit":
+                with _NEW_LOCK:
+                    _NEW_SEEN.pop(dup_key, None)
                 raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
             title = f"[{proj['name'][:14]}] {q}"
         elif len(files) >= 2 and not h._may_create_project(getattr(request.state, "user", ""), getattr(request.state, "role", "")):
@@ -856,6 +921,9 @@ def chat_send(
             title=title, project_id=project_id,
             owner=getattr(request.state, "user", "zzaimy"),
         )
+        if dup_key is not None:
+            with _NEW_LOCK:
+                _NEW_SEEN[dup_key] = (int(session_id), time.time())
         from zzaimy.app import chat_titles as _ct                # 목록에서 잘리지 않게 짧은 제목을 뒤에서 짓는다
         _ct.schedule(db, session_id, q, title)
         if grade_note:

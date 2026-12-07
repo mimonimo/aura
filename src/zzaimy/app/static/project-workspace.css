@@ -17,9 +17,19 @@
 .criteria-picker-footer #linkedCount{margin-right:auto;font-size:13px}
 @media(max-width:600px){#linkModal .card-in{padding:18px}#criteriaList .criteria-picker-item{flex-wrap:wrap;gap:8px}.criteria-picker-name{flex-basis:calc(100% - 30px)}#criteriaList .pill{margin-left:25px}}
 #projectWorkspace .project-start { margin:8px 0 28px; }
-#projectWorkspace .project-start form { display:flex; gap:10px; box-sizing:border-box; }
-#projectWorkspace .project-start input[name=question] { flex:1; min-width:0; font-size:14px; }
-#projectWorkspace .project-start button { flex:none; white-space:nowrap; }
+/* 새 대화 입력 상자 — 여러 줄(약 5줄)에서 시작해 글이 길면 늘다가 상한에서 스크롤, 아래 줄에 첨부·보내기 */
+#projectWorkspace .project-ask { display:flex; flex-direction:column; gap:6px; width:100%; box-sizing:border-box; padding:12px 12px 8px; border:1px solid #dedfe3; border-radius:18px; background:#fff; box-shadow:0 2px 12px #15243c0a; }
+#projectWorkspace .project-ask:focus-within { border-color:#8092a9; }
+#projectWorkspace .project-ask textarea { display:block; width:100%; min-height:132px; max-height:320px; margin:0; padding:4px 6px; border:0 !important; background:transparent; box-shadow:none; outline:none; resize:none; font:inherit; font-size:14.5px; line-height:1.6; overflow-y:auto; }
+#projectWorkspace .project-ask-files { display:flex; flex-wrap:wrap; gap:6px; padding:0 4px; }
+#projectWorkspace .project-ask-files[hidden] { display:none; }
+#projectWorkspace .project-ask-files span { display:inline-flex; align-items:center; gap:4px; max-width:100%; padding:3px 9px; border-radius:12px; background:#eef3fa; color:#274d7a; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#projectWorkspace .project-ask-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#projectWorkspace .project-ask-tools button { display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; min-height:0; padding:0; border-radius:50%; font-size:18px; box-shadow:none; }
+#projectWorkspace .project-ask-attach { border:1px solid #dedfe3; background:#fff; color:#4a5d78; }
+#projectWorkspace .project-ask-attach:hover { background:#f3f6fa; }
+#projectWorkspace .project-ask-send { border:0; background:var(--navy); color:#fff; }
+#projectWorkspace .project-ask-send:disabled { opacity:.45; cursor:default; }
 .project-overview-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; }
 .project-side { order:2; min-width:0; display:flex; flex-direction:column; gap:22px; }
 #projectDocuments { min-width:0; }
@@ -65,9 +75,6 @@
 #projectWorkspace .project-panel > .card { border:0; padding:0; }
 #projectWorkspace .project-panel > .card > .card-in { padding:12px 0; }
 #projectWorkspace .project-chat-card h2 { font-size:24px; font-weight:600; letter-spacing:-.035em; margin:12px 0; }
-#projectWorkspace .project-chat-row form { width:100%; align-items:center; border:1px solid #dedfe3; border-radius:18px; padding:12px; background:#fafafa; }
-#projectWorkspace .project-chat-row input { border:0 !important; background:transparent; outline:none; }
-#projectWorkspace .project-chat-row form:focus-within { border-color:#8092a9; }
 .project-history-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid var(--line); }
 .project-history-heading h3 { font-size:14px; font-weight:600; }
 .project-conversation { display:flex; align-items:center; gap:12px; padding:18px 10px; border-bottom:1px solid #f0f1f3; text-decoration:none; color:var(--ink); border-radius:6px; font-size:14px; }
@@ -79,9 +86,6 @@
   .project-name { font-size:24px; }
   .project-tabs { gap:20px; margin-top:18px; }
   #projectWorkspace .project-chat-card h2 { font-size:20px; }
-  #projectWorkspace .project-chat-row form { flex-wrap:wrap; }
-  #projectWorkspace .project-chat-row input { flex-basis:100% !important; padding:10px !important; }
-  #projectWorkspace .project-chat-row button { margin-left:auto; }
 }
 
 

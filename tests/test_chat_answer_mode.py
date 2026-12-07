@@ -318,3 +318,20 @@ def test_own_materials_only_choice_turns_off_library():
     assert answer_pref.narrow(scope, ["공통", "기획처"], choices) is scope
     assert answer_pref.narrow(scope, [answer_pref.OWN, "공통"], choices)["grant_depts"] == ["공통"]
     assert answer_pref.label([answer_pref.OWN], choices) == answer_pref.OWN and answer_pref.label(["공통", "기획처"], choices) == ""
+
+
+def test_rag_pick_shows_short_names_and_bulk_buttons(staff):
+    """RAG 범위 고르기는 짧은 이름(「프로젝트」·「프로젝트 외 1」)으로 보이고 전체 선택·선택 해제 줄이 있다. 저장·보내는 값은 원래 이름(12-07)."""
+    choices = [answer_pref.OWN, "공통", "기획처"]
+    assert answer_pref.short(answer_pref.OWN) == "프로젝트" and answer_pref.short("기획처") == "기획처"
+    assert answer_pref.chip([], choices) == "전체" and answer_pref.chip(choices, choices) == "전체"
+    assert answer_pref.chip([answer_pref.OWN], choices) == "프로젝트"
+    assert answer_pref.chip([answer_pref.OWN, "기획처"], choices) == "프로젝트 외 1"
+    app, r, login = staff
+    kim = login("kim", "kim-pass")
+    menu = kim.get("/chat").text.split('id="ragPickMenu"', 1)[1].split('id="effortPick"', 1)[0]
+    assert f'data-short="프로젝트" value="{answer_pref.OWN}"' in menu and "<b>프로젝트</b>" in menu
+    assert "data-rag-all>전체 선택" in menu and "data-rag-none>선택 해제" in menu
+    got = kim.post("/api/chat/answer-mode", data={"rags_pick": "1", "rags": [answer_pref.OWN, "공통"]}).json()
+    assert got["chip"] == "프로젝트 외 1" and got["picked"] == [answer_pref.OWN, "공통"]
+    assert 'id="ragPickLabel">프로젝트 외 1<' in kim.get("/chat").text
