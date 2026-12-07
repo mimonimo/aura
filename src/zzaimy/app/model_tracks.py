@@ -1,6 +1,6 @@
 """개발 현황과 모델 학습 화면의 공통 계획. 실행 상태는 실시간 조회 — 학습셋은 export.bundle.trainsets(DGX 목록),
 학습 진행은 train_monitor(DGX 학습 기록기, 1분마다). 화면의 「지금」은 손으로 적지 않는다."""
-UPDATED = "2026-10-26"
+UPDATED = "2026-12-07"
 TRACKS = (
     {"key": "embed", "name": "ZZAIMY-Embed", "base": "KURE-v1",
      "role": "규정·사업 문서 근거 검색용 임베딩", "method": "대조학습",
@@ -10,13 +10,13 @@ TRACKS = (
      "role": "검색 후보 재정렬", "method": "목록 단위 순위 학습",
      "status": "v1 운영 채택",
      "next": "현재 문서 기준 재측정·근거 하한 검증"},
-    {"key": "answer", "name": "ZZAIMY-Writer", "base": "Qwen3.8-27B (NVFP4 · MTP)",
-     "role": "답·문서 작성 에이전트·검토·서류 종류와 사업 판정·이미지 판독",
+    {"key": "answer", "name": "ZZAIMY-Writer", "base": "Qwen4-35B-A3B (FP8 · MoE · MTP)",
+     "role": "답·문서 작성 에이전트(토르 02). 검토·서류 종류 판정·이미지 판독은 토르 03 의 Qwen3.8-27B",
      "method": "bf16 LoRA SFT (원본 정밀도 유지, 4비트는 메모리 부족 때 예비)",
-     "status": "운영: 오픈 27B 그대로. 검색(RAG)·지식그래프(GraphRAG)를 근거로 답한다. "
-               "SFT v1 은 비교 뒤 채택하지 않음(ADR-0069). 학습셋 틀이 답에 섞여 문서 작업 에이전트가 동작하지 않았다",
-     "next": "v2 학습셋(플랫폼이 실제로 보내는 요청 꼴)으로 다시 학습 → 같은 비교로 교체 판단"},
-    {"key": "extract", "name": "ZZAIMY-Extract", "base": "Qwen3.8-27B",
+     "status": "운영: 오픈 Qwen4-35B-A3B 그대로(12-07 27B 에서 교체, 문맥 172,032). 검색(RAG)·지식그래프(GraphRAG)를 근거로 답한다. "
+               "27B 용 SFT v1 은 비교 뒤 채택하지 않음(ADR-0069). 학습셋 틀이 답에 섞여 문서 작업 에이전트가 동작하지 않았다",
+     "next": "DGX 의 Qwen4 원본(BF16)으로 v2 학습셋(플랫폼이 실제로 보내는 요청 꼴) 학습 → 같은 비교로 교체 판단"},
+    {"key": "extract", "name": "ZZAIMY-Extract", "base": "Qwen4-35B-A3B",
      "role": "Writer 공용 베이스 · 구조화 추출(사업 정보·성과지표)", "method": "형식 강제 + 검수본 SFT",
      "status": "Writer 와 같은 모델로 운영(구조화 출력) · 전용 학습 전",
      "next": "성과지표 정답셋 확보·평가. 4B 는 처리량 문제가 확인될 때만 검토"},

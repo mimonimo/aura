@@ -17,12 +17,18 @@
 | 장비 | 맡는 일 | 사양·서비스 |
 |---|---|---|
 | 운영 VM | 플랫폼 화면·API, DB, 검색 색인, 지식그래프·온톨로지, 웹 한글 기안기 서버, 공동 편집 서버 | ESXi VM, CPU 8 · 메모리 64GB, GPU 없음, PostgreSQL(pgvector) |
-| 토르 02 | Writer 27B: 대화, 27B 문서 작업 에이전트 | 젯슨 AGX Thor, 오픈 모델 Qwen3.8-27B NVFP4(vLLM, 포트 8001) |
-| 토르 03 | 검토·판독 27B, 질의 임베딩 Embed v2, 리랭커 Rerank v1 | 같은 27B NVFP4, 임베딩 8016 · 리랭커 8015 |
+| 토르 02 | Writer Qwen4: 대화, 문서 작업 에이전트(answer) | 젯슨 AGX Thor, 오픈 모델 Qwen/Qwen4-35B-A3B-FP8(vLLM, 포트 8001, 서빙 이름 zzaimy-writer, 문맥 172,032) |
+| 토르 03 | 검토·판독 27B, 질의 임베딩 Embed v2, 리랭커 Rerank v1 | Qwen3.8-27B NVFP4, 임베딩 8016 · 리랭커 8015 |
+| DGX 학습용 베이스 | Qwen4-35B-A3B 원본 | BF16 106GB, `~/zzaimy/models/Qwen4-35B-A3B`. Qwen4 학습본은 아직 없음 |
 | DGX | 원본 보관, 일괄 문서 읽기(MinerU OCR), LoRA 학습 | GB10 · 통합 메모리 121GB · 디스크 3.7TB, 우리 전용 aura 계정 |
 | 원본 보관 PC | 학교 실문서 보관(사업별 폴더) | DGX 로 rclone 복사 |
 
-- Writer 는 오픈 모델 그대로다. Writer SFT v1 병합본은 같은 시험으로 비교한 결과 문서 작업 에이전트가 동작하지 않아 채택하지 않았고,
+- 12-07 사용자 지시로 토르 02 Writer 를 Qwen3.8-27B 에서 Qwen4-35B-A3B-FP8(총 35B·활성 3.8B MoE, n-gram 표, MTP 1층, 멀티모달)로 바꿨다.
+  이미지 `vllm/vllm-openai:qwen4`, 토르 드라이버가 CUDA 13.0 이라 `NVIDIA_DISABLE_REQUIRE=1`, 인자 `--attention-backend TRITON_ATTN`
+  `--mm-encoder-attn-backend TORCH_SDPA` `--engram-config cpu_offload=false` `--max-num-batched-tokens 32768` `--reasoning-parser qwen4`.
+  문맥 172,032 는 토르 02 메모리 한계(모델 본체 36GB, n-gram 표 36GB), 긴 입력 읽기 약 3,900토큰/초(27B 약 1,200).
+  옛 27B 컨테이너(zzaimy-writer-8001)는 멈춰 두고 지우지 않았다. 운영 연결 이름은 「토르 02 · 문서 작성」, 사이드바는 vLLM root 에서 가중치 이름을 읽는다.
+- Writer 는 오픈 모델 그대로다. 27B 용 Writer SFT v1 병합본은 같은 시험으로 비교한 결과 문서 작업 에이전트가 동작하지 않아 채택하지 않았고,
   토르 02 는 10-24 오픈 모델로 되돌렸다(ADR-0069 확정). 비교 결과는 품질·성능 「모델 비교」(`/dev/quality#model-compare`, 자세히 `/dev/models/compare`), 비교 도구는 `scripts/210`~`213`·`202`.
 - 검색 학습본 Embed v2·Rerank v1 은 운영 채택 상태다(ADR-0020·0021). 색인과 질의 임베딩 모델은 한 짝이라 한쪽만 바꾸지 않는다.
 - 옛 DGX Spark 는 쓰지 않는다. 계획에 없는 모델은 올리지 않는다(절대 규칙 9).
@@ -30,7 +36,7 @@
   같은 모델을 내는 다른 교내 연결로 넘긴다(외부 연결로는 넘기지 않음).
 - vLLM 은 생각 모드가 기본으로 켜져 있어, 클라이언트가 기본으로 끈다. 끄지 않은 호출은 한도를 생각에 다 써서 조용히 실패한다.
   생각을 켠 호출이 한도에 걸려 닫는 표시 없이 끊기면 그 글은 본문으로 쓰지 않고 한도를 넓혀 한 번 더 묻는다(client._split_think, 10-28).
-- 두 토르의 Writer 는 문맥 262,144(256K)로 서빙한다(`configs/serving.yaml`, `scripts/126_serve_writer.sh`). 앱은 서버가 알려 준 문맥 길이를
+- 문맥은 토르 02 Qwen4 172,032, 토르 03 27B 262,144 다(`configs/serving.yaml`, 27B 는 `scripts/126_serve_writer.sh`). 앱은 서버가 알려 준 문맥 길이를
   그대로 쓰고(llm_budget.context_len, 서빙을 바꾸면 앱 재시작), 묶어야 할 때만 연결 설정 `work_context` 나 `ZZAIMY_WORK_CONTEXT`. 기본은 최대치.
 
 ### 데이터가 도는 길
@@ -44,8 +50,8 @@
 - 주 경로는 웹 한글 기안기다. 한글 문서함(`/hwp`)에서 원본 hwpx 를 브라우저로 바로 고치고, 같은 문서를 여러 사람과 AURA 가
   칸(누름틀) 단위로 함께 고친다(ADR-0070). 칸 글은 운영 DB 표에 판 번호와 함께 남고 몇 초 뒤 hwpx 에 서식째 써 넣는다.
   자세한 층과 흐름은 architecture 10.2, 시연은 `/dev/coedit-demo`(ADR-0071).
-- 27B 문서 작업 에이전트가 양식 고르기(없으면 실물을 참고해 설계) → 근거 찾기 → 관문(근거 없는 숫자·남은 예시 글자 거절) → 절 쓰기를
-  거쳐 hwpx 의 절 자리에 바로 쓴다. 무엇을 쓸지는 27B 가 정하고 코드는 도구·관문·기록만 맡는다(architecture 9·10.3, ADR-0060·0065·0068).
+- Writer 문서 작업 에이전트가 양식 고르기(없으면 실물을 참고해 설계) → 근거 찾기 → 관문(근거 없는 숫자·남은 예시 글자 거절) → 절 쓰기를
+  거쳐 hwpx 의 절 자리에 바로 쓴다. 무엇을 쓸지는 Writer 모델이 정하고 코드는 도구·관문·기록만 맡는다(architecture 9·10.3, ADR-0060·0065·0068).
 - 구글 독스는 보조 경로다. 학교 계정을 이은 사용자만 쓰고, 구글 앱 등록은 조직 관리 `/team#google-links`(관리자만, ADR-0029).
 - 한글 완성본은 원본 hwpx 에 서식 보존으로 채운다(ADR-0035). .hwp 원본은 hwpx 로 바꿔 쓴다.
 - 캡스톤 논문도 기안기 문서(한글 문서함 공통/논문)로 쓴다(ADR-0072). 원고는 `docs/paper/논문/`.

@@ -454,7 +454,7 @@ JSON 하나만 답한다: {"title": 절 제목(번호 없이 명사구, 34자 �
 
 RUN_KEY = "coedit_demo_run:{fid}"
 RUN_STALE = 900.0          # 이보다 오래 소식이 없으면 끊긴 실행으로 본다(배포 재시작 등)
-make_client = None         # 시험에서 가짜 연결로 바꾼다 — 기본은 서빙 27B(VllmClient)
+make_client = None         # 시험에서 가짜 연결로 바꾼다 — 기본은 서빙 Writer(VllmClient)
 
 
 def run_state(db, fid: int) -> dict:

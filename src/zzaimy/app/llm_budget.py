@@ -19,7 +19,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
-DEFAULT_CONTEXT = 16384            # 서버에서 읽지 못할 때만 — 운영 27B 는 서버가 262144 를 알려 준다(configs/serving.yaml)
+DEFAULT_CONTEXT = 16384            # 서버에서 읽지 못할 때만 — 운영 Writer 는 서버가 한도를 알려 준다(12-07 Qwen4 172032, configs/serving.yaml)
 SAFETY_TOKENS = 128                # 대화 틀(chat template)의 특수 토큰·역할 머리 등 어림에 안 잡히는 몫
 
 # 글자 갈래별 토큰 비율(글자 하나당 토큰). Qwen 계열 BPE(어휘 약 15만)는 자주 쓰는 한글 음절·낱말을 한 토큰으로

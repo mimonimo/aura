@@ -5,7 +5,8 @@
 가중치는 있는데 서빙하지 않는 식의 어긋남을 놓치기 쉬워 한 곳에서 모아 본다.
 
 계획(docs/model-plan.md): ①Embed KURE-v1 ②Rerank bge-reranker-v2-m3
-③Writer Qwen3.8-27B ④Extract Writer 공용 27B. 학습은 DGX, 서빙은 토르가 맡는다.
+③Writer Qwen4-35B-A3B(12-07 27B 에서 교체) ④Extract Writer 공용. 반입 검토·판독은 토르 03 의 Qwen3.8-27B.
+학습은 DGX, 서빙은 토르가 맡는다.
 """
 from __future__ import annotations
 
@@ -19,15 +20,15 @@ PLAN = [
      "role": "문장 임베딩(조밀 검색)", "kind": "service", "env": "ZZAIMY_EMBED_URL"},
     {"key": "rerank", "name": "②ZZAIMY-Rerank", "base": "bge-reranker-v2-m3",
      "role": "후보 재정렬", "kind": "service", "env": "ZZAIMY_RERANK_URL"},
-    {"key": "answer", "name": "③ZZAIMY-Writer", "base": "Qwen3.8-27B",
+    {"key": "answer", "name": "③ZZAIMY-Writer", "base": _BASES["answer"],
      "role": "문서 작업(채팅·검토·초안)", "kind": "chat"},
     {"key": "extract", "name": "④ZZAIMY-Extract", "base": _BASES["extract"],
      "role": "실적 카드 추출", "kind": "planned",
-     "note": "Writer 공용 27B 계획 · 전용 추출 학습본과 평가는 준비 전"},
-    {"key": "review", "name": "반입 검토", "base": "Qwen3.8-27B (③Writer)",
-     "role": "문서를 들일 때 요약·판정. 문서 작업이라 Writer 가 맡음", "kind": "chat"},
-    {"key": "vision", "name": "문서 이미지 판독", "base": "Qwen3.8-27B (③Writer, 멀티모달)",
-     "role": "스캔·그림에서 글자 읽기. 계획상 Writer 가 판독 모델", "kind": "chat"},
+     "note": "Writer 공용 계획 · 전용 추출 학습본과 평가는 준비 전"},
+    {"key": "review", "name": "반입 검토", "base": "Qwen3.8-27B (토르 03)",
+     "role": "문서를 들일 때 요약·판정. 이전 Writer 모델이 토르 03 에서 맡음", "kind": "chat"},
+    {"key": "vision", "name": "문서 이미지 판독", "base": "Qwen3.8-27B (토르 03, 멀티모달)",
+     "role": "스캔·그림에서 글자 읽기. 토르 03 의 27B 가 판독", "kind": "chat"},
 ]
 
 
