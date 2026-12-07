@@ -239,7 +239,7 @@ def test_outside_edit_applies_even_with_passwordless_demo_accounts(tmp_path):
 def test_user_bubble_renders_pasted_table_and_folds_long_text(tmp_path):
     """사용자 말풍선 — 붙여 넣은 마크다운 표는 표로(이스케이프), 긴 요청은 접기(펼치기 단추) — 「| ← | 〃 |」 덩어리로 늘어지던 것(11-16)."""
     app = _app(tmp_path)
-    f = app.state.templates.env.filters["attach_view"]
+    f = app.state.attach_view
     out = str(f("요청\n| 영역 | As-Is |\n| --- | --- |\n| 산학 | <b>협력</b> |\n끝"))
     assert '<table class="msg-table">' in out and "<th>영역</th>" in out and "&lt;b&gt;협력&lt;/b&gt;" in out and "---" not in out
     long = "\n".join(f"줄 {i}" for i in range(40))
@@ -253,7 +253,7 @@ def test_user_bubble_renders_pasted_table_and_folds_long_text(tmp_path):
 def test_user_bubble_shows_photo_attachment_as_thumbnail(tmp_path):
     """사진 첨부는 이름 대신 미리보기(원본 주소), 볼 수 없는 첨부는 가린다 — 읽기 화면에서 사진이 이름만 보이던 것(11-23)."""
     app = _app(tmp_path)
-    f = app.state.templates.env.filters["attach_view"]
+    f = app.state.attach_view
     out = str(f("[첨부#31] 현장 사진.jpg\n이 사진 설명해 줘"))
     assert '<img src="/doc/31/original"' in out and 'href="/doc/31"' in out and "이 사진 설명해 줘" in out
     hidden = str(f("[첨부#31] 현장 사진.jpg\n질문", {5}))
@@ -264,7 +264,7 @@ def test_user_bubble_shows_photo_attachment_as_thumbnail(tmp_path):
 def test_user_bubble_attachments_are_file_cards(tmp_path):
     """첨부는 「첨부 · 이름」 알약 대신 갈래 아이콘·이름·갈래 표시가 있는 같은 꼴 카드, 여러 개면 한 줄 묶음 안에(12-07)."""
     app = _app(tmp_path)
-    f = app.state.templates.env.filters["attach_view"]
+    f = app.state.attach_view
     out = str(f("[첨부#1] 발표.pdf\n[첨부#2] 계획서.hwpx\n[첨부#3] 예산.xlsx\n[첨부#4] 안내.docx\n[첨부] 메모.txt\n질문"))
     assert out.count('<div class="chat-attach-row">') == 1 and out.count('class="chat-attach"') == 5
     assert "첨부 · " not in out and "<br>" not in out.split("</div>")[0]
@@ -274,4 +274,5 @@ def test_user_bubble_attachments_are_file_cards(tmp_path):
     assert out.rstrip().endswith("질문")
     # 확장자가 없는 표지(반입 묶음의 제목)는 문서의 원래 파일 이름으로 갈래를 본다
     did = app.state.db.add_document(filename="공고문.pdf", stored_path=str(tmp_path / "없음.pdf"), doc_type="grant")
-    assert "tone-pdf" in str(f(f"[첨부#{did}] 공고문\n질문"))
+    assert "tone-pdf" in str(f(f"[첨부#{did}] 공고문\n질문", None, {did}))      # 이 대화에 첨부된 문서일 때만 원래 이름을 본다
+    assert "tone-pdf" not in str(f(f"[첨부#{did}] 공고문\n질문", None, set()))

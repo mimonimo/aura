@@ -6458,7 +6458,7 @@ def create_app(
             size = 0
         return str(doc.get("filename") or ""), size
 
-    def _attach_view(text: str, allowed=None):
+    def _attach_view(text: str, allowed=None, meta_ok=None):
         """사용자 말풍선 — 앞쪽 첨부 줄은 파일 카드(갈래 아이콘·이름·「PDF · 2.3MB」)로, 나머지는 그대로(이스케이프).
         여러 개면 같은 크기 카드를 가로로 감싼다. 사진은 아이콘 대신 작은 미리보기. 누르면 원문 보기(/doc/id).
         allowed(문서 id 모음)를 주면 그 밖의 첨부는 이름을 가리고 열지 않는다(공유받은 사람의 읽기 화면).
@@ -6480,7 +6480,9 @@ def create_app(
                                     '<span class="chat-attach-meta">권한 없음</span></span></span>'))
                 continue
             # 이름에 확장자가 없는 표지(프로젝트 반입 묶음은 제목만 남긴다)는 문서의 원래 파일 이름으로 갈래를 본다
-            orig, size = _attach_file(did) if did else ("", 0)
+            # 원래 이름·크기는 이 대화에 실제로 첨부된 문서만 — 「[첨부#번호]」 를 손으로 써 넣어 남의 문서 이름·크기를 엿보지 않게(12-07 보안 검토)
+            ok_meta = bool(did) and meta_ok is not None and int(did) in meta_ok and (allowed is None or int(did) in allowed)
+            orig, size = _attach_file(did) if ok_meta else ("", 0)
             ext, label, icon, tone = _attach_kind(name if _ATTACH_EXT.search(name) else (orig or name))
             stem = name[: -len(ext) - 1] if ext and name.lower().endswith("." + ext) else name
             meta = " · ".join(x for x in (label, _size_label(size)) if x)
@@ -6546,7 +6548,22 @@ def create_app(
         return (Markup('<div class="msg-fold"><input type="checkbox" id="%s" class="msg-fold-tg"><div class="msg-fold-body">') % fid
                 + body + Markup('</div><label for="%s" class="msg-fold-btn"></label></div>') % fid)
 
-    templates.env.filters["attach_view"] = _attach_view
+    from jinja2 import pass_context as _pass_ctx
+
+    @_pass_ctx
+    def _attach_view_ctx(jctx, text: str, allowed=None):
+        """말풍선 첨부 카드 — 원래 이름·크기는 화면의 대화(session_id)에 첨부 파일로 걸린 문서만 읽는다."""
+        sid_ = jctx.get("session_id")
+        meta_ok = set()
+        if sid_:
+            try:
+                meta_ok = {int(f["doc_id"]) for f in db.list_files(kind="attachment", session_id=int(sid_), limit=500) if f.get("doc_id")}
+            except Exception:
+                meta_ok = set()
+        return _attach_view(text, allowed, meta_ok)
+
+    templates.env.filters["attach_view"] = _attach_view_ctx
+    app.state.attach_view = _attach_view                    # 시험·화면 밖 쓰임 — 원래 이름·크기는 meta_ok 로 준 문서만
     templates.env.filters["tidy_reply"] = _ko.tidy_reply          # 예외 이름 빼기·되풀이 문장 한 번만(저장 때도 같은 함수, db.add_chat)
     templates.env.filters["particles"] = _ko.attach_particles      # 「제목」 을 → 「제목」을 — 옛 답변도 화면에서 바로잡는다
     templates.env.filters["chat_title"] = _chat_title              # 대화 제목 — 전각→반각, 프로젝트 안에서는 접두어 생략
