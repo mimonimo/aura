@@ -3419,15 +3419,19 @@ def create_app(
         gap_checked = {"done": False}                           # 이번에 채운 표에 남은 빈 칸 필드 되짚기 — 요청마다 한 번
 
         def _lead_placeholders() -> list[str]:
-            """연결된 한글 작업본 앞부분 줄 가운데 자리표시(○○·000·20○○ 꼴)가 남은 줄."""
+            """연결된 한글 작업본 앞부분 줄 가운데 자리표시(○○·000·20○○ 꼴)가 남은 줄, 그리고 표에 남은 양식 자리
+            (고르지 않은 □ 체크 칸·「0 개 / 0 명」 같은 자리표시 숫자 — 12-07 캡스톤 대화 947)."""
             if hw is None or not hw.fid():
                 return []
             try:
+                from zzaimy.app import webhwp_edit_ops as _eo_l
                 f_ = _webhwp.get(db, hw.fid())
-                lines_ = _wa.lead_lines(Path(f_["path"]).read_bytes()) if f_ else []
+                raw_l = Path(f_["path"]).read_bytes() if f_ else b""
+                lines_ = _wa.lead_lines(raw_l) if raw_l else []
+                boxes_ = _eo_l.form_leftovers(raw_l) if raw_l else []
             except Exception:
                 return []
-            return [x for x in lines_ if _PLACEHOLDER.search(x)][:8]
+            return ([x for x in lines_ if _PLACEHOLDER.search(x)][:8] + boxes_)[:12]
 
         qa_look = {"n": 0}                                     # 작업본 없는 질문에서 찾기·이어 읽기 수 — 답이 늦게 시작하지 않게(11-25)
         search_run = {"n": 0}                                  # 쓰기 없이 이어진 찾기 수 — 찾기만 되풀이하다 걸음 한도를 다 쓰지 않게(11-08 시연: 18분 찾기만, 절 0)
@@ -4361,11 +4365,13 @@ def create_app(
                                           "쓰지 않는 표면 delete_table 로 지운다. 일부러 비워 둔 것이면 끝맺음에 그 까닭을 적는다.")
             left_ = _lead_placeholders() if touched_ else []
             if left_ and not lead_checked["done"]:
+                from zzaimy.app import webhwp_edit_ops as _eo_lt
                 # 작업본을 열 때 「앞부분 자리표시는 아는 값으로 바꾼다」 고 알렸는데 그대로 끝내려 한다 — 한 번만 되짚는다(11-09 회의록 표지 ○○ 그대로).
                 # 바꿀지·무엇으로 바꿀지는 에이전트가 정한다 — 모르는 값(제○차 등)은 남겨도 된다
                 lead_checked["done"] = True
-                raise doc_agent.Retry("끝내기 전에: 문서 앞부분(표지·머리)에 자리표시가 남아 있다 — 담당자 요청 글·프로젝트·기관 정보로 알 수 있는 값은 "
-                                      "칸이면 hwp_fill, 칸 밖 글이면 hwp_replace 로 바꾼 뒤 finish 한다. 모르는 값의 자리표시만 남기고 답에 무엇이 남았는지 알린다.",
+                raise doc_agent.Retry("끝내기 전에: 문서 앞부분(표지·머리)이나 표에 양식 자리표시가 남아 있다 — 담당자 요청 글·프로젝트·기관 정보·자료로 알 수 있는 값은 "
+                                      "칸이면 hwp_fill, 칸 밖 글이면 hwp_replace 로 바꾼 뒤 finish 한다. □ 체크 칸은 " + _eo_lt.LEFTOVER_TIP + ". "
+                                      "모르는 값의 자리표시만 남기고 답에 무엇이 남았는지 알린다.",
                                       data="\n".join(left_))
             if touched_ and not lint_checked["done"] and hw is not None and hw.fid() and hw.fid() == lead_start.get("fid") \
                     and lead_start.get("lint") is not None:

@@ -1681,6 +1681,13 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | Non
             if v.strip() == "":
                 blanks.setdefault(key, cell)
                 continue
+            if (key not in plan and key != (r0 + i, c0 + j) and cell["r"] >= r0 and cell["c"] >= c0
+                    and not hf.DITTO.match(v) and dropped is not None):
+                # 합친 칸의 덮인 자리에 온 값인데 그 칸의 첫 자리도 이번 값 줄 안에 있다(그 자리에는 빈 값) — 그 칸 값이 아니라
+                # 옆·아래 칸 값이 밀려 온 것이다. 12-07 캡스톤(대화 947): 「"", "", 2437037, 이름」 의 학번이 직위(급) 합친 칸(3~4열)의
+                # 덮인 4열에 떨어져 직위 칸에 들어갔다. 넣지 않고 「넣지 않은 값」 으로 알려 맞는 칸을 짚게 한다
+                dropped.append((r0 + i, c0 + j, v, key, cell["cs"], "shift"))
+                continue
             if key in plan and not hf.DITTO.match(plan[key]):
                 if dropped is not None and v.strip() and v.strip() != plan[key].strip():
                     dropped.append((r0 + i, c0 + j, v, key, cell["cs"]))   # 말없이 버리지 않는다 — 결과에 알린다(12-03 24차 B: 학번 값이 덮인 열로 가 사라짐)
@@ -1927,6 +1934,61 @@ def _check_column_count(tb: "_Table", r0: int, c0: int, values: list) -> None:
                         "값 수를 채워진 행에 맞춘다. 행을 늘리거나 줄여야 하면 add_rows·delete_rows 를 먼저 한다(일부러 다르게 넣으려면 overwrite: true).")
 
 
+_BOX_OPT = re.compile(r"([□☐■☑▣✔✓])\s*([^□☐■☑▣✔✓]*)")
+_BOX_ON = "■☑▣✔✓"
+_PAREN_SLOT = re.compile(r"[(（]\s*(?:0{2,}\s*[가-힣]{1,6}|[가-힣]{1,8}명|[가-힣]{0,6}[○◯OＯ]{2,}[가-힣]{0,6})\s*[)）]")
+_ZERO_COUNT = re.compile(r"(?<![\d,.])0\s*(?:개|명|건|회|팀|곳|과목|학점|원)(?![가-힣])")
+
+
+def table_leftovers(tb: "_Table") -> list[str]:
+    """표에 남은 양식 자리 — 고르지 않은 □ 체크 칸 묶음, 고른 항목(■)의 괄호 자리표시(「(교과목명)」「(00계열)」),
+    자리표시 숫자 그대로인 칸(「0 개 / 0 명」). 판단·채우기는 에이전트가 한다(hwp_replace 로 「□ 항목」→「■ 항목」).
+    12-07 캡스톤 결과보고서(대화 947): 「구 분」 □ 칸을 하나도 고르지 않았고 「작품수/학생수」 는 「0 개 / 0 명」 그대로 끝났다.
+    □ 가 하나뿐이거나 뒤 글이 긴 칸은 글머리표(「□ 추진 배경」)라 체크 칸으로 보지 않는다."""
+    plain = lambda cv: _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip()
+    rows: dict = {}
+    for cv in tb.cells:
+        rows.setdefault(cv["r"], []).append(cv)
+    out = []
+    for r in sorted(rows):
+        opts = []                                        # (칸, 표시, 항목 글)
+        for cv in sorted(rows[r], key=lambda x: x["c"]):
+            for m in _BOX_OPT.finditer(plain(cv)):
+                opts.append((cv, m.group(1), m.group(2).strip()))
+        if len(opts) >= 2 and all(0 < len(t) <= 30 for _c, _b, t in opts):
+            on = [t for _c, b, t in opts if b in _BOX_ON]
+            if not on:
+                out.append(f"{r + 1}행 □ 체크 칸을 하나도 고르지 않았다(" + " · ".join(f"□ {t[:16]}" for _c, _b, t in opts[:6]) + ")")
+            for t in on:
+                if _PAREN_SLOT.search(t):
+                    out.append(f"{r + 1}행 고른 항목 「■ {t[:24]}」 의 괄호 자리표시가 그대로다")
+        for cv in rows[r]:
+            t = plain(cv)
+            if t and _ZERO_COUNT.search(t) and not re.search(r"[1-9]", t) and len(t) <= 40:
+                out.append(f"{r + 1}행 {cv['c'] + 1}열 「{t[:20]}」 은 양식 자리표시 숫자 그대로다")
+    return out
+
+
+def form_leftovers(data: bytes, limit: int = 8) -> list[str]:
+    """작업본 모든 표의 table_leftovers — 끝내기 전 되짚기 재료(「표N: …」)."""
+    try:
+        doc = _Doc(data)
+        out = []
+        for t in list_tables(doc):
+            try:
+                tb = _Table(_table_xml(doc, t))
+            except Exception:
+                continue
+            out += [f"표{t['no']} " + x for x in table_leftovers(tb)]
+        return list(dict.fromkeys(out))[:limit]
+    except Exception:
+        return []
+
+
+LEFTOVER_TIP = ("고를 항목은 hwp_replace 로 「□ 항목」→「■ 항목」(괄호 안 자리표시도 자료 값으로 함께, 예: find 「□ 항목 (자리표시)」 replace 「■ 항목 (값)」), "
+                "자리표시 숫자는 자료의 값으로 바꾼다. 자료에 없으면 그대로 두고 끝내는 말에 남은 칸을 적는다")
+
+
 def _gap_note(tb: "_Table", r0: int, c0: int, values: list) -> str:
     """이번에 쓴 행들에서 빈 칸이 둘 이상인 열이 있는데 같은 열 다른 행(이번에 쓴 행)에는 글이 있으면 알린다 — 연번·구분 열을 빼고
     3열부터 넣어 5행부터 연번·구분이 빈 칸으로 남던 것(11-14 13차 교원 표), 원본의 가로 합침 「←」 를 빈 값으로 보내 빈 칸이 남던 것(14차 3-1 표).
@@ -1961,27 +2023,112 @@ _FORM_LABEL = re.compile(r"^\s*(?:성\s*명|이\s*름|학\s*번|사\s*번|소\s*
                          r"부\s*서|지도\s*교수|생년월일|서\s*명)\s*[:：]?\s*$", re.I)
 
 
-def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False) -> list:
+def _value_field(xml: str) -> bool:
+    """값 칸 필드(「칸:…」 같은 이름 있는 누름틀)가 든 칸인가. 작업본을 열 때 문단마다 붙는 「문단:N」 누름틀은 라벨 칸에도 있어 값 자리의 표시가 아니다.
+    12-07 캡스톤(대화 947): 그것을 값 칸 필드로 보아 라벨 검사를 건너뛰어 「산업체인사」「산업체명/직위(급)」 머리 칸이 값으로 덮였다."""
+    return any(not n.startswith("문단:") for n in re.findall(r'<hp:fieldBegin\b[^>]*\bname="([^"]*)"', xml or ""))
+
+
+def _filled_fills(hdr_xml: str) -> set:
+    """바탕색이 든 borderFill id. 서식 머리 칸(라벨)은 흔히 바탕색이 있고 그 옆·아래 값 칸은 없다."""
+    out = set()
+    for m in re.finditer(r'<hh:borderFill\b[^>]*\bid="(\d+)"(.*?)</hh:borderFill>', hdr_xml or "", re.S):
+        fc = re.search(r'<hc:winBrush\b[^>]*\bfaceColor="([^"]+)"', m.group(2))
+        if fc and fc.group(1).lower() not in ("none", "#ffffff", "#ffffffff"):
+            out.add(m.group(1))
+    return out
+
+
+def _bf(cell: dict | None) -> str:
+    m = re.match(r'<hp:tc\b[^>]*\bborderFillIDRef="(\d+)"', (cell or {}).get("xml") or "")
+    return m.group(1) if m else ""
+
+
+def _label_old(cell: dict | None, v, fills: set) -> str:
+    """값 v 가 덮을 칸의 글이 서식 라벨이면 그 글, 아니면 빈 글(빈 칸·견본 글·단위·같은 글·값 칸 필드·번호 칸 잇기).
+    작업본 칸에는 문단마다 「문단:N」 누름틀이 붙어 옛 값과 라벨을 글만으로 가르기 어렵다 — 그런 칸은 바탕색 칸(머리 칸)만 라벨로 본다."""
+    if cell is None:
+        return ""
+    v = str(v if v is not None else "")
+    old = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
+    if not old or old == v.strip() or _sample_text(old) or _UNIT_ONLY.match(old) or hf.DITTO.match(v) or not v.strip():
+        return ""
+    if _value_field(cell["xml"]):
+        return ""                                           # 값 칸 필드가 든 칸은 값 자리다
+    if _MARKER.match(old) and re.sub(r"\s+", "", v).startswith(re.sub(r"\s+", "", old)):
+        return ""                                           # 번호 칸(「①」「2.」)을 그 번호로 시작하는 항목 이름으로 채움 — 덮기가 아니라 잇기
+    if "fieldBegin" in cell["xml"] and _bf(cell) not in fills:
+        return ""                                           # 문단 누름틀만 든 바탕색 없는 칸 — 옛 값을 고쳐 쓰는 것일 수 있다
+    return old
+
+
+def _head_row_down(tb: "_Table", plan: dict, fills: set) -> list:
+    """한 행에 넣을 값이 모두 바탕색 서식 머리 칸을 덮고, 칸마다 바로 아래에 같은 꼴의 바탕색 없는 빈 칸이 있으면 값을 그 아래 행으로 옮긴다.
+    옮긴 알림 목록을 돌려준다. 12-07 캡스톤(대화 947): 참여구성원 묶음 가운데의 머리 행 「산업체인사 | 산업체명/직위(급)」 에
+    산업체 인사 값을 넣어 머리 글이 사라졌다(값 자리는 바로 아래 빈 행)."""
+    rows: dict = {}
+    for (r, c), v in plan.items():
+        if v is not None and str(v).strip():
+            rows.setdefault(r, []).append((c, v))
+    out = []
+    for r, items in sorted(rows.items()):
+        moves = []
+        for c, v in items:
+            cell = tb.covering(r, c)
+            old = _label_old(cell, v, fills)
+            if not old or _bf(cell) not in fills:
+                moves = []
+                break
+            br = cell["r"] + cell["rs"]
+            below = tb.covering(br, cell["c"]) if br < tb.nr else None
+            bt = _cell_text(tb, br, cell["c"]) if below is not None else ""
+            if (below is None or below["r"] != br or below["c"] != cell["c"] or below["cs"] != cell["cs"] or _bf(below) in fills
+                    or (br, cell["c"]) in plan or (bt and not _sample_text(bt))):
+                moves = []
+                break
+            moves.append(((r, c), (br, cell["c"]), v, old))
+        if r < 1 or len(moves) < 2:
+            continue                                        # 표 첫 행(머리줄 고쳐 쓰기는 _skip_head·overwrite 몫)·칸 하나는 옛 값 고쳐 쓰기와 가르기 어렵다
+        for src, dst, v, _o in moves:
+            del plan[src]
+            plan[dst] = v
+        if moves:
+            out.append(f"{r + 1}행 " + "·".join(f"「{o[:12]}」" for _s, _d, _v, o in moves)
+                       + f" 은 서식 머리 칸이라 값을 그 아래 {moves[0][1][0] + 1}행 같은 칸에 넣음(머리 글은 그대로)")
+    return out
+
+
+def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False, fills: set | None = None) -> list:
     """서식 라벨 칸을 값으로 덮는가 — 덮으려는 값을 라벨 오른쪽 값 칸으로 옮긴다(옮긴 것 목록을 돌려준다).
     열을 한 칸 잘못 짚어 「계열 수」「본교/분교」 라벨을 값으로 덮고, 값 칸에는 단위 「개」 만 남던 것(10차 대학 현황 표).
     11차: 거절만 하자 에이전트가 곧바로 overwrite 로 덮어 같은 결과가 났다 — 값 자리가 분명한 라벨(오른쪽이 단위만 든 칸,
     또는 오른쪽 칸에 그 라벨 이름의 값 칸 필드 「칸:라벨」)은 overwrite 여도 덮지 않고 값 칸으로 옮겨 넣는다.
     오른쪽이 그냥 빈 칸인 라벨은 값 자리가 덜 분명해 overwrite 가 아니면 넣지 않고 알린다."""
     bad, moved = [], []
+    fills = fills or set()
+    if not overwrite and fills:
+        moved += _head_row_down(tb, plan, fills)            # 머리 행을 통째로 덮으려 했으면 값을 그 아래 빈 행으로
     for (r, c), v in list(plan.items()):
         cell = tb.covering(r, c)
-        old = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip() if cell else ""
-        if not old or old == v.strip() or _sample_text(old) or _UNIT_ONLY.match(old) or hf.DITTO.match(v) or not v.strip():
+        old = _label_old(cell, v, fills)
+        if not old:
             continue
-        if "fieldBegin" in cell["xml"]:
-            continue                                        # 값 칸 필드가 든 칸은 값 자리다
-        if _MARKER.match(old) and re.sub(r"\s+", "", v).startswith(re.sub(r"\s+", "", old)):
-            continue                                        # 번호 칸(「①」「2.」)을 그 번호로 시작하는 항목 이름으로 채움 — 덮기가 아니라 잇기
         nc = c + cell["cs"]
         if nc >= tb.nc:
             continue
         right = tb.covering(r, nc)
-        if right is None or right is cell or (right["r"], right["c"]) in plan:
+        if right is None or right is cell:
+            continue
+        br_ = cell["r"] + cell["rs"]
+        below_ = tb.covering(br_, cell["c"]) if br_ < tb.nr else None
+        # 바탕색 머리 칸 옆·아래에 바탕색 없는 값 칸 — 라벨이 분명하다(첫 행 머리줄 고쳐 쓰기는 빼고)
+        shaded = r >= 1 and _bf(cell) in fills and (_bf(right) not in fills or (below_ is not None and _bf(below_) not in fills))
+        if "fieldBegin" in cell["xml"] and not shaded:
+            continue
+        if (right["r"], right["c"]) in plan:
+            # 오른쪽 칸도 함께 쓰는 줄(값 행을 통째로 다시 쓰기)은 지나간다 — 바탕색 머리 칸만은 덮지 않는다
+            if shaded and not overwrite:
+                bad.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」(바탕색 서식 머리 칸 — 값 자리는 그 옆이나 아래 빈 칸)")
             continue
         rt = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", right["xml"], flags=re.S)).strip()
         names = {re.sub(r"\s+", "", re.sub(r"#\d+$", "", m.group(1)))
@@ -2006,9 +2153,11 @@ def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False) -> list:
             # 이어 넣어 사이 「성명」 라벨이 「확인 필요」 가 됐다(오른쪽 「홍길동」 이 차 있어 걸리지 않았다)
             bad.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」(라벨 — 그 값 칸은 오른쪽 {r + 1}행 {nc + 1}열 「{rt[:12]}」. "
                        f"떨어진 값 칸은 칸마다 따로 set_cells 한다)")
+        elif not overwrite and shaded:
+            bad.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」(바탕색 서식 머리 칸 — 값 자리는 그 옆이나 아래 빈 칸)")
     if bad:
         raise EditError("넣지 않았다 — 서식 라벨 칸을 값으로 덮으려 했다: " + "; ".join(bad[:4])
-                        + ". 값은 라벨 오른쪽 값 칸에 넣는다(start 열을 맞추거나, 합친 칸은 값 하나로). 라벨을 꼭 바꿔야 하면 overwrite: true.")
+                        + ". 값은 라벨 오른쪽 값 칸(머리 행이면 그 아래 행)에 넣는다(start 를 맞추거나, 합친 칸은 값 하나로). 라벨을 꼭 바꿔야 하면 overwrite: true.")
     return moved
 
 
@@ -2313,7 +2462,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                                        else "먼저 add_rows 로 늘린다."))
         dropped_: list = []
         plan = _cell_plan(tb, r0, c0, values, dropped_)
-        moved = _check_labels(tb, plan, bool(a.get("overwrite")))   # 서식 라벨을 덮는 값은 오른쪽 값 칸으로 옮긴다
+        moved = _check_labels(tb, plan, bool(a.get("overwrite")), _filled_fills(doc.hdr.xml))   # 서식 라벨을 덮는 값은 오른쪽 값 칸으로 옮긴다
         if not a.get("overwrite"):
             # 긴 글 칸을 크게 줄여 덮으려 하면 멈춘다 — 「느낀 점을 늘려 줘」 에 칸 전체를 다시 쓰다 1001자가 444자가 됐다(12-03 시나리오 A)
             for (r, c), v in plan.items():
@@ -2370,10 +2519,11 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                 msg += " · 옛 값이 이 표 밖에 남았다: " + ", ".join(stale_[:4]) + " — 같은 것을 가리키는 수(개요의 인원·다른 표의 합계)면 함께 고친다"
         except Exception:
             pass
-        for (rr, cc, vv, kk, cs_) in dropped_[:4]:
+        for (rr, cc, vv, kk, cs_, *why_) in dropped_[:4]:
             nxt_c = kk[1] + cs_
             nxt_t = _cell_text(tb, kk[0], nxt_c) if nxt_c < tb.nc else ""
-            msg += (f" · 넣지 않은 값 「{str(vv)[:20]}」: {rr + 1}행 {cc + 1}열은 {kk[0] + 1}행 {kk[1] + 1}열 합친 칸({cs_}열 너비)에 덮인 자리라 그 칸은 첫 값만 받았다"
+            msg += (f" · 넣지 않은 값 「{str(vv)[:20]}」: {rr + 1}행 {cc + 1}열은 {kk[0] + 1}행 {kk[1] + 1}열 합친 칸({cs_}열 너비)에 덮인 자리라 "
+                    + ("그 칸에 넣지 않았다(그 칸 첫 자리 값은 빈 값 — 옆 칸 값이 밀려 온 것으로 본다)" if why_ else "그 칸은 첫 값만 받았다")
                     + (f" — 다음 칸은 {nxt_c + 1}열(「{nxt_t[:16]}」), 그 칸에 넣으려면 start: [{kk[0] + 1}, {nxt_c + 1}]" if nxt_c < tb.nc else ""))
         if changed_:
             msg += " · 바꾼 칸: " + "; ".join(changed_) + " — 고치려던 행이 맞는지 본다"
@@ -2381,6 +2531,12 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             msg += " · " + "; ".join(moved[:4])
         msg += realigned
         msg += _gap_note(tb, r0, c0, values)
+        try:
+            left_ = table_leftovers(_Table(tb.to_xml()))
+        except Exception:
+            left_ = []
+        if left_:
+            msg += " · 이 표에 남은 양식 자리: " + "; ".join(left_[:3]) + " — " + LEFTOVER_TIP
         touched = {c0 + j for row in values for j, _v in enumerate(row if isinstance(row, list) else [row])}
         heights_ = {m.group(1): int(m.group(2)) for m in re.finditer(r'<hh:charPr\b[^>]*\bid="(\d+)"[^>]*\bheight="(\d+)"', doc.hdr.xml)}
         if tb.autofit_narrow(touched, size=heights_):
