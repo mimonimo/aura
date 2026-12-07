@@ -204,3 +204,24 @@ def test_graph_rebuild_waits_gap_after_last_build_finished(sync_job, monkeypatch
     m.write_text(json.dumps({**json.loads(m.read_text(encoding="utf-8")), "done": time.time() - 61 * 60}), encoding="utf-8")
     job.post_if_changed(db, dirty=False)
     assert len(calls) == 2
+
+
+def test_index_catchup_skips_when_inputs_unchanged(sync_job, monkeypatch, tmp_path):
+    """색인 따라잡기는 입력 지문이 지난번 다 맞춘 때와 같으면 1시간 안에는 건너뛴다(12-07: 1분마다 156만 조각을 견줘 CPU 4할)."""
+    import builtins as _b
+    job, db, data, lock = sync_job
+    idx_lock = tmp_path / "idx.lock"
+    monkeypatch.setattr(job, "open", lambda p, *a, **k: _b.open(idx_lock if str(p).startswith("/tmp/") else p, *a, **k), raising=False)
+    calls = []
+    monkeypatch.setattr(grant_search, "build_increment", lambda db, limit=0: calls.append("vec") or dict(added=0, removed=0, total=0, pending=0))
+    from zzaimy.app import grant_lex
+    monkeypatch.setattr(grant_lex, "sync", lambda db, limit=0: calls.append("lex") or dict(added=0, removed=0, pending=0))
+    monkeypatch.setattr(grant_lex, "coverage", lambda db: (1, 1))
+    monkeypatch.setattr(job, "mark", lambda *a, **k: None, raising=False)
+    assert job.index_catchup(db) == 0 and calls == ["vec", "lex"]
+    assert job.index_catchup(db) == 0 and calls == ["vec", "lex"]          # 그대로면 건너뜀
+    import json as _j
+    sp = data / ".index_sig"
+    sp.write_text(_j.dumps({**_j.loads(sp.read_text()), "at": 0}))         # 한 시간 지남 — 안전 점검으로 다시
+    job.index_catchup(db)
+    assert calls == ["vec", "lex", "vec", "lex"]

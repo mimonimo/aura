@@ -311,7 +311,19 @@ def index_catchup(db, budget_s: int = 50 * 60) -> int:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return 0
+    # 바뀐 것이 없으면 바로 끝낸다 — 1분마다 156만 조각 전체를 색인과 견주느라 파이썬·DB 가 20~30초씩 CPU 를 채워(코어 하나의 4할)
+    # 편집 화면 요청이 2초를 넘겼다(12-07 점검). 그래프와 같은 입력 지문이 지난번 다 맞춘 때와 같고 한 시간이 안 지났으면 건너뛴다
+    sig_path = ROOT / "data" / "platform" / ".index_sig"
+    try:
+        with db._conn() as conn:
+            sig = graph_inputs(conn)
+        old_sig = json.loads(sig_path.read_text(encoding="utf-8")) if sig_path.is_file() else {}
+        if old_sig.get("sig") == sig and time.time() - float(old_sig.get("at", 0)) < 3600:
+            return 0
+    except Exception:
+        sig = None
     t0 = time.time()
+    done_all = True
     while time.time() - t0 < budget_s:
         t1 = time.time()
         try:
@@ -339,6 +351,10 @@ def index_catchup(db, budget_s: int = 50 * 60) -> int:
         mark("lexical", f"{have}/{want}")
         if not lx["pending"]:
             break
+    else:
+        done_all = False
+    if sig is not None and done_all and not got.get("pending"):
+        sig_path.write_text(json.dumps({"sig": sig, "at": time.time()}), encoding="utf-8")
     return 0
 
 
