@@ -4717,7 +4717,23 @@ def create_app(
                             + ", ".join(f"《{d_['title']}》(문서 {d_['doc_id']})" for d_ in miss_[:4])
                             + ". read_found 로 읽고 그 수치·항목을 살려 다시 쓰거나, delegate_section 으로 맡긴다(자료 전체가 함께 간다). "
                               "기준 문서(공고·기본계획)는 배경일 뿐, 우리 대학 내용은 이 자료에서 온다.")
-                return fn_(a_)
+                out_ = fn_(a_)
+                # 자료에 도식 요청 줄(「도식: 수급 전망 인포그래픽 — 새로 작성」)이 있는데 쓴 글에 도식이 없으면 알린다 — 12-07 v4 3회차 1.1:
+                # 메모의 수치·표는 다 살렸는데 도식은 그리지 않았다(메모 39개 중 25개에 도식 요청). 그릴지·어떻게 그릴지는 에이전트가 정한다
+                try:
+                    if named_ and str(out_).startswith("「") and "```도식" not in str((a_ or {}).get("text") or ""):
+                        asks_ = []
+                        for d_ in named_[:4]:
+                            for c_ in db.list_doc_chunks(int(d_["doc_id"])):
+                                for ln_ in str(c_.get("content") or "").splitlines():
+                                    if re.match(r"\s*(?:도식|그림)\s*[:：]", ln_) and ln_.strip() not in asks_:
+                                        asks_.append(ln_.strip()[:120])
+                        if asks_:
+                            out_ = (str(out_) + " [도식 요청] 이 절 자료에 「" + "」·「".join(asks_[:3]) + "」 가 있는데 쓴 글에 도식이 없다 — "
+                                    "그 내용으로 ```도식 블록(「제목:」「단계:」「열:」「순환:」「위계:」 갈래 줄)을 이 절에 append 로 넣거나 hwp_diagram 으로 그린다.")
+                except Exception:
+                    pass
+                return out_
             return w_
 
         for i_, t_ in enumerate(tools):
