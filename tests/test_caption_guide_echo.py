@@ -21,3 +21,12 @@ def test_orphan_caption_dropped_and_double_number_stripped():
     assert caps and caps[0].endswith("국고사업 현황") and "표 1." not in caps[0]
     items, _ = wd.dress_items(ww.parse_body("<표 3>에서 보듯 늘었다"))
     assert "보듯" in "\n".join(str(v) for k, v in items)
+
+
+def test_year_mismatch_hint():
+    from zzaimy.app.webhwp_agent import year_mismatch
+    t = "가) 운영기간은 2025. 09. 01. ~ 2025. 12. 15.(3개월)이며"
+    assert "2025" in year_mismatch(t, "[2조] 2026 캡스톤디자인 결과보고서 (2).hwpx")
+    assert year_mismatch(t, "2025 캡스톤디자인 결과보고서") == ""
+    assert year_mismatch("2023 회계연도 재정지원 19조", "2026 결과보고서") == ""          # 일자 꼴이 아니면 묻지 않는다
+    assert year_mismatch("2026. 03. 02. 시작, 2025. 12. 준비", "2026 결과보고서") == ""   # 올해 일자가 함께 있으면 묻지 않는다

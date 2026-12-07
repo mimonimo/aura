@@ -544,6 +544,21 @@ def drop_guide_echo(text: str, guide: str) -> str:
     keep = [ln for ln in text.split("\n") if not (len(sq(ln)) > 10 and sq(ln) in g)]
     return "\n".join(keep).strip()
 
+def year_mismatch(text: str, title: str) -> str:
+    """쓴 글의 기간·일자 연도가 문서 제목의 연도와 다르면 알림 한 줄 — 아니면 빈 글.
+    12-07 캡스톤: 「2026 캡스톤디자인 결과보고서」 에 첨부 운영계획서의 「2025. 09. 01. ~ 2025. 12. 15.」 를 그대로 옮겼다(작년 계획서일 수 있다).
+    판단은 에이전트 몫 — 코드는 어긋남만 짚는다."""
+    ty = set(re.findall(r"(?<!\d)(20\d{2})(?!\d)", title or ""))
+    if len(ty) != 1:
+        return ""
+    want = next(iter(ty))
+    dates = re.findall(r"(?<!\d)(20\d{2})\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]", text or "")
+    other = sorted({y for y in dates if y != want})
+    if not other or want in dates:
+        return ""
+    return (f"[연도 확인] 글의 일자 연도({', '.join(other)})가 문서 제목의 연도({want})와 다르다 — 근거가 지난해 문서라면 올해 값으로 바꾸거나 "
+            "「확인 필요」 로 두고, 끝맺음에서 담당자에게 맞는지 묻는다.")
+
 def _squash(s: str) -> str:
     """띄어쓰기 없이 — 제목 비교용."""
     return re.sub(r"\s+", "", s or "")
@@ -2159,6 +2174,11 @@ class HwpTools:
                         hit_ = _eo3.form_table_for(raw_, field, [[str(c) for c in r] for r in val_])
                         dup_ = None if hit_ else _eo3.same_table_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
                         emp_ = None if hit_ or dup_ else _eo3.empty_form_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
+                        col_ = None if hit_ or dup_ or emp_ else _eo3.columns_form_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
+                        if col_:
+                            return (f"쓰지 않았다 — 이 표의 열({'·'.join(col_['common'][:4])})이 「{str(col_['section']).removeprefix('절:')}」 의 빈 서식 표 "
+                                    f"표{col_['no']}({col_['head']})와 같다 — 그 값의 자리는 그 서식 표다. 값은 hwp_table_edit set_cells 로 표{col_['no']}의 "
+                                    "열 머리에 맞춰 넣고(행이 모자라면 늘어난다), 이 절에는 글만 쓴다(이 절에 다른 표가 꼭 필요하면 new_table: true).")
                         if emp_:
                             return (f"쓰지 않았다 — 하위 절 「{str(emp_['section']).removeprefix('절:')}」 에 첫 열이 같은 빈 서식 표 표{emp_['no']}"
                                     f"({emp_['head']})가 있다 — 작년 짜임의 그 표가 이 값의 자리다. 값은 hwp_table_edit set_cells 로 표{emp_['no']}의 열 머리에 "
@@ -2471,6 +2491,10 @@ class HwpTools:
         self.db.set_setting(f"webhwp_meta:{fid}", json.dumps(m, ensure_ascii=False))
         self.writes += 1
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
+        f_ = webhwp.get(self.db, fid) or {}
+        yr_ = year_mismatch(text, Path(str(f_.get("name") or f_.get("path") or "")).name)
+        if yr_:
+            msg += " " + yr_
         # 앞 글과 견주기 — 12-05 52차 E: 「결과 부분 늘려 줘」 에 앞 글과 글자 하나 다르지 않은 글을 다시 넣고 「다시 정리했다」 고 답했다
         if prev_body:
             k_ = lambda t: re.sub(r"\s+", "", t)

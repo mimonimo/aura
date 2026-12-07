@@ -279,3 +279,16 @@ def test_review_candidates_come_before_document_text():
         [["월", "주요 활동", "참여 인원(명)"], ["4월", "협약", "-"], ["4월", "캠프", "42"], ["5월", "특강", "55"], ["5월", "방문", "2"]], 100))
     out = doc_review.review(doc, "월마다 한 행으로 합계")
     assert out.index("같은 이름이 여러 행") < out.index("절별 모습:") < out.index("지금 문서 전체:") < out.index("캠프")
+
+
+def test_empty_form_table_with_same_columns_in_other_section_is_found(monkeypatch):
+    # 12-07 캡스톤: 「1. 개요」 에 참여 구성원 표(구분 | 직위 | 학번 | 성명)를 새로 붙이고 「5) 참여학생 인적사항」 서식 표가 빈 채 남음
+    form = [["순번", "학과", "학번", "성명", "전공"], ["1", "", "", "", ""], ["2", "", "", "", ""], ["3", "", "", "", ""]]
+    doc = _hwpx(_p("5) 참여학생 인적사항", 2) + _table(form, 100))
+    from zzaimy.app import webhwp_write as ww
+    monkeypatch.setattr(ww, "section_before", lambda data, sec, off: "절:5) 참여학생 인적사항")
+    new = [["구분", "직위(급)", "학번", "성명"], ["참여학생", "-", "2437030", "서원준"]]
+    hit = eo.columns_form_elsewhere(doc, "절:1. 개요", new)
+    assert hit and hit["no"] == 1 and hit["common"] == ["성명", "학번"]
+    assert eo.columns_form_elsewhere(doc, "절:1. 개요", [["구분", "수치", "비고"], ["가", "1", "나"]]) is None
+    assert eo.columns_form_elsewhere(doc, "절:5) 참여학생 인적사항", new) is None          # 같은 절은 form_table_for 몫

@@ -3651,6 +3651,40 @@ def empty_form_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> di
     return None
 
 
+_GENERIC_HEADS = {"구분", "항목", "내용", "번호", "순번", "no", "연번", "비고", "분류", "합계", "계"}
+
+
+def columns_form_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> dict | None:
+    """다른 절에 열 머리가 새 표와 겹치는(구분·비고 같은 흔한 머리 빼고 두 개 넘게, 새 표 열의 절반 넘게) 빈 서식 표가 있으면 그 표.
+    12-07 캡스톤 결과보고서: 「1. 개요」 를 맡은 서브가 참여 구성원 표(구분 | 직위 | 학번 | 성명)를 새로 붙이고, 「5) 참여학생 인적사항」
+    의 서식 표(순번 | 소속 | 학번 | 성명 | 전공 …)는 빈 채 남았다 — 첫 열이 달라 empty_form_elsewhere(첫 머리·하위 절만)가 놓친 꼴.
+    머리는 두 줄 머리(소속 → 학과/계열·학년)까지 본다. {no, section, head, common}."""
+    from zzaimy.app import webhwp_write as ww
+    if not rows or not rows[0]:
+        return None
+    mine = {_head_key(h) for h in rows[0] if str(h).strip()} - _GENERIC_HEADS - {""}
+    if len(mine) < 2:
+        return None
+    doc = _Doc(data)
+    for x in list_tables(doc):
+        sec = ww.section_before(data, x["sec"], x["s"])
+        if sec == section:
+            continue
+        try:
+            cells = ws._cells(_table_xml(doc, x))
+        except Exception:
+            continue
+        heads = {_head_key(c.get("text") or "") for c in cells if c["r"] <= 1} - _GENERIC_HEADS - {""}
+        common = mine & heads
+        body = [str(c.get("text") or "") for c in cells if c["r"] > 1]
+        if len(common) < 2 or len(common) * 2 < len(mine) or not body:
+            continue
+        filled = sum(1 for t in body if t.strip() and not _hint_cell(t) and not re.fullmatch(r"\d{1,2}", t.strip())) / len(body)
+        if filled < 0.3:
+            head = [str(c.get("text") or "") for c in sorted((c for c in cells if c["r"] == 0), key=lambda c: c["c"])]
+            return {"no": x["no"], "section": sec, "head": " | ".join(h[:10] for h in head[:6]), "common": sorted(common)}
+    return None
+
 def _head_key(s: str) -> str:
     """열 머리 비교 꼴 — 끝 괄호 단위(「참여 인원(명)」)와 띄어쓰기를 뗀다."""
     return _lab(re.sub(r"\s*[(（][^()（）]*[)）]\s*$", "", str(s or "")))
