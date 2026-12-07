@@ -352,6 +352,30 @@
    loadFrame(panel.querySelector('iframe'),v.embed_url,'문서를 불러오는 중…');
    panel.querySelectorAll('header a,header button').forEach(el=>el.classList.add('chat-doc-mini'));
  }
+ // 플랫폼 문서(첨부·접수·기준) 하나를 옆 창에 연다 — 문서 목록 카드와 대화 말풍선 첨부 카드가 같이 쓴다.
+ // 그림은 미리보기 창, 한글·오피스는 우리 서버의 원본 미리보기(PDF), 그 밖(PDF 등)은 구글 열람본. 구글 열람본을 못 열면
+ // 우리 원본 보기로 연다(PDF·글은 원본 그대로 보인다). stillHere 가 거짓이면(그새 다른 문서를 열었으면) 아무것도 하지 않는다.
+ async function openPlatformDoc(d,{trigger=null,stillHere=()=>true}={}){
+   const own='/doc/'+encodeURIComponent(d.id)+'/original';
+   const fmt=String(d.original_format||'').replace(/^\./,'');
+   const ownView=()=>showViewer({title:d.name,embed_url:own,url:own,original_format:fmt,page:d.page,doc_id:d.id,is_doc:false});
+   if(/^(png|jpe?g|gif|webp|bmp)$/i.test(fmt)){previewImage(d.name,own,trigger);return;}
+   // 한글·오피스 원본은 우리 서버의 원본 미리보기(PDF)로 — 구글 미리보기는 브라우저가 제3자 쿠키를 막으면 「쿠키 허용」 화면만 떴다(12-02 zzdev)
+   if(/^(hwpx?|docx?|xlsx?|pptx?)$/i.test(fmt)){ownView();return;}
+   try{const g=await api('/api/doc/'+d.id+'/google');if(!stillHere())return;const preview='https://drive.google.com/file/d/'+encodeURIComponent(g.id)+'/preview';showViewer({title:d.name,embed_url:preview,url:preview,original_format:fmt,page:d.page,doc_id:d.id,is_doc:g.mime==='application/vnd.google-apps.document'});}
+   catch(_){if(stillHere())ownView();}
+ }
+ // 대화 말풍선의 첨부 카드 — 새 페이지(/doc/id)로 가지 않고 같은 화면 옆 창에서 연다(12-07). 가운데 클릭·cmd/ctrl+클릭은 브라우저대로 새 탭
+ workspace.addEventListener('click',event=>{
+   const card=event.target.closest('a.chat-attach[data-attach-doc]');
+   if(!card||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+   const id=card.dataset.attachDoc;if(!/^\d+$/.test(id||''))return;
+   event.preventDefault();
+   const name=card.getAttribute('title')||card.querySelector('.chat-attach-name')?.textContent||'첨부 문서';
+   const token={};attachOpen=token;
+   openPlatformDoc({id,name,original_format:card.dataset.format||''},{trigger:card,stillHere:()=>attachOpen===token});
+ });
+ let attachOpen=null;
  const createPanel=show;
  function arrangeHeader(){
    const header=panel.querySelector('header');if(header.classList.contains('doc-header-refined'))return;
@@ -613,12 +637,8 @@
        // Drive 참고 파일보다 플랫폼 문서를 앞에 둔다
        groups[key].list.insertBefore(a,groups[key].list.querySelector('[data-drive-ref]'));
        a.onclick=async()=>{a.disabled=true;status.textContent='구글 열람본을 여는 중…';
-         if(isImage){a.disabled=false;status.textContent='';previewImage(d.name,imageUrl,a);return;}
-         // 한글·오피스 원본은 우리 서버의 원본 미리보기(PDF)로 — 구글 미리보기는 브라우저가 제3자 쿠키를 막으면 「쿠키 허용」 화면만 떴다(12-02 zzdev)
-         if(/^(hwpx?|docx?|xlsx?|pptx?)$/i.test(d.original_format||'')){a.disabled=false;status.textContent='';
-           const own='/doc/'+encodeURIComponent(d.id)+'/original';showViewer({title:d.name,embed_url:own,url:own,original_format:d.original_format,page:d.page,doc_id:d.id,is_doc:false});return;}
-         try{const g=await api('/api/doc/'+d.id+'/google');if(panel!==current)return;const preview='https://drive.google.com/file/d/'+encodeURIComponent(g.id)+'/preview';showViewer({title:d.name,embed_url:preview,url:preview,original_format:d.original_format,page:d.page,doc_id:d.id,is_doc:g.mime==='application/vnd.google-apps.document'});}
-         catch(error){status.textContent=error.message;a.disabled=false;}};
+         await openPlatformDoc(d,{trigger:a,stillHere:()=>panel===current});
+         if(a.isConnected){a.disabled=false;if(panel===current)status.textContent='';}};
      }
      finishGroups();
    }

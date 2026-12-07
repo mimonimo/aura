@@ -6522,12 +6522,15 @@ def create_app(
                 lead = Markup('<span class="chat-attach-icon tone-%s"><iconify-icon icon="%s"></iconify-icon></span>') % (tone, icon)
             inner = lead + Markup('<span class="chat-attach-text"><span class="chat-attach-name">%s</span>'
                                   '<span class="chat-attach-meta">%s</span></span>') % (stem or name, meta)
-            cards.append(Markup('<a class="chat-attach" href="/doc/%s" title="%s">') % (did, name) + inner + Markup("</a>") if did
+            # 누르면 같은 화면 옆 창(문서 패널)에서 연다(chat-documents.js) — href 는 가운데 클릭·cmd+클릭의 새 탭 열기용(12-07)
+            cards.append(Markup('<a class="chat-attach" href="/doc/%s" title="%s" data-attach-doc="%s" data-format="%s">')
+                         % (did, name, did, ext) + inner + Markup("</a>") if did
                          else Markup('<span class="chat-attach" title="%s">') % name + inner + Markup("</span>"))
         body = _user_body(rest) if rest else Markup("")
         if not cards:
             return body
-        return Markup('<div class="chat-attach-row">') + Markup("").join(cards) + Markup("</div>") + body
+        row_cls = "chat-attach-row is-multi" if len(cards) > 1 else "chat-attach-row"   # 여럿이면 말풍선 폭에 맞춘 두 칸 격자(CSS)
+        return Markup('<div class="%s">') % row_cls + Markup("").join(cards) + Markup("</div>") + body
 
     _MSG_FOLD_CHARS, _MSG_FOLD_LINES = 700, 12
     _fold_seq = {"n": 0}

@@ -39,7 +39,10 @@ def test_hwp_and_office_attachments_open_own_preview_not_google():
     from pathlib import Path
     js = Path("src/zzaimy/app/static/chat-documents.js").read_text(encoding="utf-8")
     i = js.index("hwpx?|docx?|xlsx?|pptx?")
-    assert "/original" in js[i:i + 400] and js.index("hwpx?|docx?|xlsx?|pptx?") < js.index("api('/api/doc/'+d.id+'/google')")
+    # 문서 목록·말풍선 첨부가 같이 쓰는 openPlatformDoc 안에서 — ownView 가 /doc/{id}/original 을 연다(12-07)
+    body = js[js.index("async function openPlatformDoc"):i + 200]
+    assert "const own='/doc/'+encodeURIComponent(d.id)+'/original'" in body and "ownView=()=>showViewer({title:d.name,embed_url:own" in body
+    assert "{ownView();return;}" in js[i:i + 60] and i < js.index("api('/api/doc/'+d.id+'/google')")
 
 
 def test_chat_attach_accepts_many_files_and_formats_and_keeps_mode():

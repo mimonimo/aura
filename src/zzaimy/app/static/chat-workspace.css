@@ -477,6 +477,13 @@ a.chat-attach:focus-visible { outline:2px solid #607C9E; outline-offset:1px; }
 .msg .chat-attach-name { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .msg .chat-attach-meta { font-size:11.5px; color:#7a8698; white-space:nowrap; }
 .msg .chat-attach.is-hidden { border-style:dashed; color:var(--muted); }
+/* 여러 장이면 말풍선을 칸 폭(최대 폭)까지 넓히고 카드를 같은 크기 두 칸 격자로 채운다. 칸 하나가 180px 밑이면 한 칸.
+   카드가 말풍선 왼쪽 절반에만 세로로 쌓이고 오른쪽이 비어 보였다(12-07). 홀수 장의 마지막 카드는 말풍선 정렬에 맞춰 오른쪽 칸에 */
+.msg.user:has(> .chat-attach-row.is-multi) { width:100%; box-sizing:border-box; }
+.msg .chat-attach-row.is-multi { display:grid; gap:6px;
+  grid-template-columns:repeat(auto-fit, minmax(min(100%, max(180px, calc((100% - 6px) / 2))), 1fr)); }
+.msg .chat-attach-row.is-multi > .chat-attach { width:auto; }
+.msg .chat-attach-row.is-multi > .chat-attach:last-child:nth-child(odd) { grid-column:-2 / -1; }
 
 /* 쓰는 중인 단계 추론(생각 과정) — 답 전에도 글이 흘러나오게, 답이 시작되면 낮게 접는다(11-25) */
 .chat-live-cot { margin-top: 8px; padding: 6px 10px; border-left: 2px solid #e3e8ef; }

@@ -266,7 +266,7 @@ def test_user_bubble_attachments_are_file_cards(tmp_path):
     app = _app(tmp_path)
     f = app.state.attach_view
     out = str(f("[첨부#1] 발표.pdf\n[첨부#2] 계획서.hwpx\n[첨부#3] 예산.xlsx\n[첨부#4] 안내.docx\n[첨부] 메모.txt\n질문"))
-    assert out.count('<div class="chat-attach-row">') == 1 and out.count('class="chat-attach"') == 5
+    assert out.count('<div class="chat-attach-row is-multi">') == 1 and out.count('class="chat-attach"') == 5
     assert "첨부 · " not in out and "<br>" not in out.split("</div>")[0]
     for tone, label in (("pdf", "PDF"), ("hwp", "한글"), ("xls", "엑셀"), ("doc", "워드"), ("etc", "TXT")):
         assert f"tone-{tone}" in out and f'<span class="chat-attach-meta">{label}</span>' in out

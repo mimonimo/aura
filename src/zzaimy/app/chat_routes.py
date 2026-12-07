@@ -140,30 +140,25 @@ def make_chat_helpers(
         return out
 
     def _recommended_criteria(session_id: int | None, messages: list) -> list[int]:
-        """이 대화에 맞는 기준 — 프로젝트에 연결된 것, 없으면 오간 말과 겹치는 것.
+        """이 대화에 맞는 기준 — 프로젝트에 연결된 것, 없으면 대화가 기준 문서 이름의 주제 낱말을 다루는 것. 없으면 0개.
 
         전부 늘어놓으면 고를 수 없다. 맞는 것이 먼저 와야 한다.
         """
-        import re as _re
+        from zzaimy.app import criteria_match as _criteria_match
 
-        if session_id is not None:
-            session = db.get_chat_session(session_id)
-            if session and session.get("project_id"):
-                ids = db.get_project_criteria_ids(int(session["project_id"]))
-                if ids:
-                    return list(ids)
+        session = (db.get_chat_session(session_id) if session_id is not None else None) or {}
+        if session.get("project_id"):
+            ids = db.get_project_criteria_ids(int(session["project_id"]))
+            if ids:
+                return list(ids)
+        # 대화 제목·프로젝트 이름도 대화 글로 본다(주제가 가장 또렷한 곳)
+        heads = [session.get("title") or ""]
+        if session.get("project_id"):
+            heads.append((db.get_project(int(session["project_id"])) or {}).get("name") or "")
         said = " ".join(m.get("content") or "" for m in (messages or [])[-6:])
-        words = {w for w in _re.findall(r"[0-9A-Za-z가-힣]{2,}", said)}
-        if not words:
-            return []
-        # 겹치는 낱말부터 세고 볼 수 있는지는 그 후보에만 — 문서마다 계정 파일·DB 를 읽던 열람 확인이 대화 화면 시간의 70%였다(11-25 측정 0.72초)
-        scored: list[tuple[int, int, dict]] = []
-        for d in _criteria_docs():
-            hay = set(_re.findall(r"[0-9A-Za-z가-힣]{2,}", d.get("filename") or ""))
-            n = len(words & hay)
-            if n:
-                scored.append((n, d["id"], d))
-        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        # 낱말 하나 겹친다고 걸지 않는다 — 문서 이름의 주제 낱말로 판정(criteria_match, 12-07)
+        # 볼 수 있는지는 그 후보에만 — 문서마다 계정 파일·DB 를 읽던 열람 확인이 대화 화면 시간의 70%였다(11-25 측정 0.72초)
+        scored = _criteria_match.match(said, _criteria_docs(), focus=" ".join(heads))
         out: list[int] = []
         for _, i, d in scored:
             if session_id is not None and not _viewer_sees(session_id, d):
