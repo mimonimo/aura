@@ -42,11 +42,14 @@ def test_attach_card_click_opens_side_panel_not_new_page():
     assert "catch(_){if(stillHere())ownView();}" in body       # PDF 등 구글 열람본을 못 열면 우리 원본 보기로
 
 
-def test_multi_attach_cards_fill_bubble_width_css():
+def test_attach_cards_flow_by_content_css():
+    """카드는 이름 길이대로 감싸 흐르고 줄마다 남는 폭을 나눠 채운다 — 고정 칸 수·고정 폭 격자가 아니다(12-07 「반응형」)."""
     css = (STATIC / "chat-workspace.css").read_text(encoding="utf-8")
-    assert ".msg.user:has(> .chat-attach-row.is-multi) { width:100%;" in css
-    rule = re.search(r"\.msg \.chat-attach-row\.is-multi \{[^}]*\}", css).group(0)
-    assert "display:grid" in rule and "repeat(auto-fit" in rule and "(100% - 6px) / 2" in rule   # 최대 두 칸, 좁으면 한 칸
+    card = re.search(r"\.msg \.chat-attach \{[^}]*\}", css).group(0)
+    assert "width:auto" in card and "224px" not in card
+    assert ".msg .chat-attach-row { display:flex; flex-wrap:wrap;" in css
+    assert ".msg .chat-attach-row.is-multi > .chat-attach { flex:1 1 auto; max-width:100%; }" in css
+    assert "chat-attach-row.is-multi { display:grid" not in css
 
 
 # ---- 적용 기준 추천 ----

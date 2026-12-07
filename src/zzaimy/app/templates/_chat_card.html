@@ -9,8 +9,9 @@
 {%- set st = p.style or {} -%}{%- set lay = p.layout or {} -%}
 <div class="pv pv-table-wrap">{% if p.title %}<p class="pv-table-title">{{ p.title }}</p>{% endif %}
 <table class="pv-table{% if st.head_bottom == '이중선' %} is-double{% endif %}{% if st.head_bold == false %} is-light{% endif %}" style="--pv-head: {{ st.head_fill if st.head_fill and st.head_fill != '없음' else 'transparent' }}; --pv-outer: {{ ((st.outer or 0.4) * 2.2) | round(1) }}px; --pv-inner: {{ ((st.inner or 0.12) * 4) | round(1) }}px;{% if st.font_pt %} --pv-size: {{ '%.1f' | format(st.font_pt * 1.2) }}px;{% endif %}">
-{% if p.head %}<thead>{% for r in p.head %}<tr>{% for c in r %}<th class="al-{{ st.head_align or '가운데' }}">{{ c }}</th>{% endfor %}</tr>{% endfor %}</thead>{% endif %}
-<tbody>{% for r in p.rows %}<tr>{% for c in r %}<td class="al-{{ st.body_align or '왼쪽' }}">{{ c }}</td>{% endfor %}</tr>{% endfor %}
+{# 짧은 값(16자 이하: 학번·이름·학과) 칸은 줄을 바꾸지 않는다(nw) — 넘치면 상자 안 가로 스크롤(12-07) #}
+{% if p.head %}<thead>{% for r in p.head %}<tr>{% for c in r %}<th class="al-{{ st.head_align or '가운데' }}{% if c | length <= 16 %} nw{% endif %}">{{ c }}</th>{% endfor %}</tr>{% endfor %}</thead>{% endif %}
+<tbody>{% for r in p.rows %}<tr>{% for c in r %}<td class="al-{{ st.body_align or '왼쪽' }}{% if c | length <= 16 %} nw{% endif %}">{{ c }}</td>{% endfor %}</tr>{% endfor %}
 {% if p.more %}<tr class="pv-more"><td colspan="{{ ((p.head[0] if p.head else p.rows[0]) | length) or 1 }}">외 {{ p.more }}행</td></tr>{% endif %}</tbody></table>
 {% set chips = [] %}{% if lay.orient %}{% set _ = chips.append('항목을 행으로' if lay.orient == '행' else '항목을 열로') %}{% endif %}{% if lay.head_rows == 2 %}{% set _ = chips.append('머리줄 2줄') %}{% endif %}{% if lay.total is defined %}{% set _ = chips.append('합계 행 있음' if lay.total else '합계 행 없음') %}{% endif %}{% if lay.place %}{% set _ = chips.append(lay.place) %}{% endif %}{% if lay.columns %}{% set _ = chips.append('열 차례: ' ~ (lay.columns | join(', '))) %}{% endif %}
 {% if chips %}<p class="pv-layout">{% for c in chips %}<span>{{ c }}</span>{% endfor %}</p>{% endif %}</div>

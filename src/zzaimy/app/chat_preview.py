@@ -551,10 +551,14 @@ def from_written(written: dict) -> list[dict]:
 
 
 def from_steps(steps: list[dict], refused: tuple[str, ...] = ()) -> list[dict]:
-    """한 요청의 걸음들 → 반영 미리 보기(같은 자리는 마지막 것만, 최대 DONE_MAX)."""
+    """한 요청의 걸음들 → 반영 미리 보기(같은 자리는 마지막 것만, 최대 DONE_MAX).
+    바꾼 글은 바꾸기 전 글마다 따로 — 이름(「바꾼 글」)으로만 묶어 앞에서 지운 「※ 반드시 …」 줄이 뒤에 지운 「>」 한 글자에
+    덮여 「전 >」 만 보였다(12-07 대화 947)."""
     got: dict[str, dict] = {}
     for s in steps or []:
         for x in from_step(str(s.get("action") or ""), s.get("args") or {}, str(s.get("observation") or ""), refused):
-            got.pop(x["what"], None)
-            got[x["what"]] = x
+            pv = x.get("preview") or {}
+            key = x["what"] + ("\0" + str(pv.get("before") or "") if pv.get("type") == "change" else "")
+            got.pop(key, None)
+            got[key] = x
     return list(got.values())[-DONE_MAX:]

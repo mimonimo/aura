@@ -6314,6 +6314,7 @@ def create_app(
         from markupsafe import escape as _esc
 
         import re as _mre
+        _SHORT_CELL = 16                                   # 이만큼 짧은 표 칸은 한 줄(학번·이름·학과)
 
         def rich(t: str) -> str:
             # 줄 안 코드(`range(1, 101)`)는 먼저 떼어 그대로 두고 나머지만 꾸민다 — 백틱이 글자 그대로 보였다(11-28)
@@ -6364,12 +6365,15 @@ def create_app(
                         continue
                     rows.append([c.strip() for c in r.strip("|").split("|")])
                 if rows:
+                    # 짧은 값(학번·이름·학과 — 16자 이하) 칸은 줄을 바꾸지 않는다(nw). 긴 칸만 낱말 단위로 접고, 넘치면 가로 스크롤(12-07)
+                    def _nw(c):
+                        return ' class="nw"' if len(_mre.sub(r"[*`_]", "", c)) <= _SHORT_CELL else ""
                     t = ['<div class="table-scroll"><table class="extract"><tr>']
-                    t += [f"<th>{rich(c)}</th>" for c in rows[0]]
+                    t += [f"<th{_nw(c)}>{rich(c)}</th>" for c in rows[0]]
                     t.append("</tr>")
                     for row_cells in rows[1:]:
                         t.append("<tr>" + "".join(
-                            f"<td>{rich(c)}</td>" for c in row_cells) + "</tr>")
+                            f"<td{_nw(c)}>{rich(c)}</td>" for c in row_cells) + "</tr>")
                     t.append("</table></div>")
                     out.append("".join(t))
                 continue
