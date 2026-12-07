@@ -2131,9 +2131,11 @@ class HwpTools:
         (필드 이름, 같은 소제목을 이미 글에 단 절들) 또는 None. 이미 있는 필드면 None."""
         from zzaimy.app import webhwp_fields as wf
         try:
-            if field in {x["name"] for x in self._fields()}:
+            data_ = Path(f["path"]).read_bytes()
+            from zzaimy.app import webhwp_write as ww_
+            if field in {x["name"] for x in ww_.fields(data_)}:   # 이 작업본 파일 기준(대화 상태 없이도)
                 return None
-            got = wf.add_heading_slot(Path(f["path"]).read_bytes(), field[2:])
+            got = wf.add_heading_slot(data_, field[2:])
         except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             return None
         if not got:
