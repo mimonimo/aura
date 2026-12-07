@@ -11,11 +11,23 @@ import time
 from pathlib import Path
 
 _started = {"on": False}
+_extra: list = []          # 모델 호출 밖에서도 진행 중인 일을 세는 함수(돌고 있는 대화 요청 수) — register 로 단다
+
+
+def register(count) -> None:
+    """진행 중인 일 수를 돌려주는 함수를 단다 — 에이전트가 도구만 쓰며 모델을 90초 넘게 부르지 않는 동안(그림 넣기·표 정리)에도
+    요청은 돌고 있다. 모델 호출만 세니 배포가 「조용하다」 며 재시작해 요청을 끊었다(12-07 v4 7번)."""
+    _extra.append(count)
 
 
 def snapshot(last: float) -> dict:
     from zzaimy.generate import llm_gate
     run, wait = llm_gate.running(), llm_gate.waiting()
+    for f in _extra:
+        try:
+            run += int(f() or 0)
+        except Exception:
+            pass
     now = time.time()
     if run or wait:
         last = now

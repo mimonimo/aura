@@ -1402,6 +1402,7 @@ def create_app(
     app.state.data_dir = Path(db_path).parent      # 부서 목록(user_admin.known_depts)이 RAG 공간 설정을 읽는 자리
     if password is not None:                       # 운영 — 배포 스크립트가 진행 중인 요청을 보고 재시작을 미룬다(busy_beacon)
         from zzaimy.app import busy_beacon
+        busy_beacon.register(lambda: len(_chat_running))   # 도구만 쓰는 동안의 대화 요청도 진행 중으로
         busy_beacon.start(app.state.data_dir)
         from zzaimy.app import profile_sampler as _ps
         _ps.start_watch(app.state.data_dir)          # 서버 셸에서 느린 곳 재기(.profile_request)
