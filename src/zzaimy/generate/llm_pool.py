@@ -50,6 +50,20 @@ def twins(cfg: dict, connections: list[dict], resolve_key) -> list[str]:
             out.append(u)
     if base not in out:
         out.insert(0, base)
+    # 서빙 이름이 같아도 실제로 올린 가중치(vLLM root)가 다르면 같은 모델이 아니다 — 토르 02 를 Qwen4 로 바꾼 뒤 토르 03(27B)도
+    # 「zzaimy-writer」 라 부하 나누기가 에이전트 걸음을 27B 로 보내 회차에 두 모델이 섞였다(12-07). 가중치를 읽지 못한 서버는 그대로 둔다
+    try:
+        from zzaimy.generate import model_info as _mi
+        mine = (_mi.describe_url(base, model, key, timeout=2.0) or {}).get("base", "")
+        if mine:
+            keep = []
+            for u in out:
+                w = mine if u == base else (_mi.describe_url(u, model, key, timeout=2.0) or {}).get("base", "")
+                if u == base or not w or w == mine:
+                    keep.append(u)
+            out = keep
+    except Exception:
+        pass
     return out
 
 

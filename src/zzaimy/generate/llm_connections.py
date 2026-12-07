@@ -399,6 +399,7 @@ def _failover(data: dict, conn: dict, model: str) -> dict:
         if other.get("id") == conn.get("id") or other.get("external") or KINDS.get(other.get("kind", ""), {}).get("external", True):
             continue
         if _serves(other, want):
+            # 예비로 넘기는 것은 이름이 같은 모델이면 다른 가중치(27B)여도 넘긴다 — 멈춘 것보다 낫다. 기록에는 넘긴 곳이 남는다(source)
             import logging
             logging.getLogger(__name__).warning("연결 넘김: %s 응답 없음 → %s", conn.get("name"), other.get("name"))
             return dict(other, model=want or other.get("model", ""), failover_from=conn.get("name", ""))

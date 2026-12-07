@@ -1598,6 +1598,47 @@ def _sample_text(t: str) -> bool:
     return bool(re.search(r"[OＯ○◯]{2,}|(?<![\d,.])0{3,}(?![\d,.])|입력\s*$", t or ""))
 
 
+_TERMS_SAID: dict = {}       # 작업본마다 마지막으로 알린 「첨부에 있는데 작업본에 없는 낱말」 목록(되풀이하지 않게)
+
+def _fit_visible_cells(tb: "_Table", r0: int, c0: int, values: list) -> tuple[list, str]:
+    """값 줄을 눈에 보이는 칸 차례로 맞춘다 — (격자 열에 맞춘 값 줄, 알림).
+    사람은 합친 칸이 많은 표에서 칸을 「보이는 칸」 으로 센다. 값 수가 그 행의 보이는 칸 수(start 열부터, 합친 칸은 하나)와 같고
+    격자 열 수와는 다르면 값 k 를 k 번째 보이는 칸에 놓는다. 위 행에서 내려 합친 칸 자리의 값은 비었거나 그 칸 글과 같을 때만 건너뛴다.
+    표 밖으로 넘친 끝자리 빈 값은 뗀다. 12-07 캡스톤 표지: 「전두용 | 조교수 | 2437030 | 서원준」 을 한 줄로 넣지 못해 칸마다 따로 넣다
+    걸음 한도에 걸려 본문을 못 썼다."""
+    out, notes = [], 0
+    for i, row in enumerate(values):
+        r = r0 + i
+        if not isinstance(row, list) or not (0 <= r < tb.nr):
+            out.append(row)
+            continue
+        while len(row) > tb.nc - c0 and row and (row[-1] is None or str(row[-1]).strip() == ""):
+            row = row[:-1]                                   # 표 밖 끝자리 빈 값
+        cells, seen = [], set()
+        for c in range(c0, tb.nc):
+            cell = tb.covering(r, c)
+            if cell is not None and id(cell) not in seen:
+                seen.add(id(cell))
+                cells.append(cell)
+        if len(row) != len(cells) or len(row) == tb.nc - c0 or len(cells) == tb.nc - c0:
+            out.append(row)
+            continue
+        grid = [None] * (tb.nc - c0)
+        ok = True
+        for v, cell in zip(row, cells):
+            if cell["r"] < r:                                 # 위 행에서 내려 합친 칸 — 빈 값·같은 글만(덮어쓰지 않는다)
+                if v is not None and str(v).strip() and str(v).strip() != _text(cell["xml"]).strip():
+                    ok = False
+                    break
+                continue
+            grid[cell["c"] - c0] = v
+        if not ok:
+            out.append(row)
+            continue
+        out.append(grid)
+        notes += 1
+    return out, (f"합친 칸이 있는 행 {notes}개는 값을 보이는 칸 차례로 넣었다" if notes else "")
+
 def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | None = None) -> dict:
     """set_cells 값 → {(칸 첫 행, 첫 열): 넣을 글}. 합친 칸은 그 칸의 첫 값만 받는다.
     빈 값(「」)은 글을 지우지 않는다 — 원본 표를 옮긴 값 줄에서 합친 칸의 나머지 자리가 빈 값으로 와 방금 넣은 값을 지웠다(10차: 대구광역시·472명이 사라짐).
@@ -2239,6 +2280,9 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                 r0, c0 = fix_[0], fix_[1]
         r0, values, headnote = _skip_head(tb, r0, values, bool(a.get("overwrite")))   # 머리줄 위에 값을 넣으려 했으면 그 아래부터
         values, c0, realigned = _realign_row(tb, r0, c0, values)   # 행 칸 수와 꼭 맞는 값 줄을 한 칸 밀려 짚었으면 첫 칸부터
+        values, fitted_ = _fit_visible_cells(tb, r0, c0, values)   # 합친 칸이 있는 행은 보이는 칸 차례로(사람이 세는 방식)
+        if fitted_:
+            realigned += f" · {fitted_}"
         if not a.get("overwrite"):
             _check_label_rows(tb, r0, c0, values)          # 첫 열 라벨이 다른 행 라벨이면 넣지 않고 맞는 행을 알린다(overwrite 면 그대로)
         aligned_, c0_, ragged = _right_align_ragged(tb, r0, c0, values)
@@ -4246,6 +4290,13 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None =
                 if sid_t is not None and len(_text(" ".join(_Doc(new).secs.values()))) > 300:
                     from zzaimy.app.attach_terms import attachment_terms_missing as _atm
                     miss_t = _atm(db, sid_t, new)
+                    # 같은 목록을 걸음마다 되풀이하지 않는다 — 표 칸을 고칠 때마다 「작업 내역」「문서 쓰자」(첨부 논문 속 화면 글) 같은 낱말이
+                    # 붙어 판단을 흐렸다(12-07 캡스톤 21걸음 중 12번). 목록이 바뀌었을 때(새로 들어갔거나 빠졌을 때)만 다시 알린다
+                    key_t = (int(fid), tuple(miss_t[:8]))
+                    if miss_t and _TERMS_SAID.get(int(fid)) == key_t:
+                        miss_t = []
+                    elif miss_t:
+                        _TERMS_SAID[int(fid)] = key_t
                     if miss_t:
                         summary = (summary or "") + (" [이 대화 자료에 있는데 아직 작업본에 없는 낱말: " + ", ".join(f"「{x}」" for x in miss_t[:8])
                                                      + " — 요청이 그 자료로 쓰라는 것이면 본문에 넣는다]")
