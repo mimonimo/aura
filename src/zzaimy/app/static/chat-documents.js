@@ -156,6 +156,8 @@
  const paneSwitch=document.createElement('div');
  paneSwitch.className='chat-pane-switch';paneSwitch.setAttribute('role','group');paneSwitch.setAttribute('aria-label','대화와 문서 전환');
  paneSwitch.innerHTML='<button type="button" data-pane="chat" aria-pressed="false">대화</button><button type="button" data-pane="doc" aria-pressed="true">문서</button>';
+ let lastGesture=0;
+ ['pointerdown','keydown'].forEach(t=>document.addEventListener(t,()=>{lastGesture=Date.now();},true));
  function setPane(which){
    main.dataset.pane=which;
    paneSwitch.querySelectorAll('[data-pane]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pane===which)));
@@ -222,7 +224,9 @@
    main.classList.remove('chat-doc-closing');
    setRatio(currentRatio(),false);
    panel.hidden=false;main.classList.add('chat-doc-open');
-   if(main.dataset.pane!=='chat')setPane('doc');
+   // 좁은 화면: 사람이 막 눌러 연 때만 문서 쪽으로 — 대화를 열 때 연결 문서가 저절로 열리면 대화 쪽을 그대로 둔다(12-07 화면 점검:
+   // 대화를 열자 「문서 여는 중」 만 보였다)
+   if(main.dataset.pane!=='chat')setPane(Date.now()-lastGesture<1500?'doc':(main.dataset.pane||'chat'));
  }
  function conceal(){
    if(!panel||panel.hidden||closing)return;
