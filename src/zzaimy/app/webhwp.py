@@ -325,13 +325,19 @@ def _save_locked(db, fid: int, f: dict, p: Path, data: bytes, *, user: str, quie
     m.update(saved_by=user, saved=datetime.now().isoformat(timespec="seconds"))
     db.set_setting(f"webhwp_meta:{int(fid)}", json.dumps(m, ensure_ascii=False))
     if not quiet:
-        try:
-            from zzaimy.app import webhwp_coedit
-            webhwp_coedit.emit(db, fid, "doc-saved", {"by": user, "saved": m["saved"]})
-        except Exception:
-            import logging
-            logging.getLogger("zzaimy.app.webhwp").exception("저장 알림 실패")
+        announce(db, fid, user=user, saved=m["saved"])
     return p
+
+
+def announce(db, fid: int, *, user: str, saved: str = "") -> None:
+    """열린 편집 화면에 「새 판」 을 알린다(doc-saved). 조용히(quiet) 저장한 뒤 나중에 한 번만 알릴 때도 쓴다 :
+    저장을 잇따라 할 때 알림마다 화면이 문서를 다시 열지 않게."""
+    try:
+        from zzaimy.app import webhwp_coedit
+        webhwp_coedit.emit(db, fid, "doc-saved", {"by": user, "saved": saved or datetime.now().isoformat(timespec="seconds")})
+    except Exception:
+        import logging
+        logging.getLogger("zzaimy.app.webhwp").exception("저장 알림 실패")
 
 
 def get(db, fid: int) -> dict | None:

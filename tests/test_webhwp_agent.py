@@ -379,3 +379,50 @@ def test_write_with_cell_address_goes_to_set_cells_with_gates(tmp_path, monkeypa
     hw.edit_tools._streak, hw.edit_tools._streak_told = ("", 0), set()
     outs = [hw.edit_tools.run("hwp_table_edit", {"table": no2, "op": "set_cells", "start": [r, 2], "values": [["확인 필요"]]}) for r in (2, 3, 4, 5)]
     assert "[한 번에 넣기]" not in outs[1] and "[한 번에 넣기]" in outs[2] and "[한 번에 넣기]" not in outs[3]
+
+
+def _count_doc_saved(monkeypatch):
+    from zzaimy.app import webhwp_coedit as ce
+    seen = []
+    real = ce.emit
+
+    def spy(db, fid, kind, data, conn=None):
+        if kind == "doc-saved":
+            seen.append(data)
+        return real(db, fid, kind, data, conn=conn)
+    monkeypatch.setattr(ce, "emit", spy)
+    return seen
+
+
+def _fake_box_drop(monkeypatch):
+    """빈 작성 상자를 뗀 것처럼: 바이트만 달라진(zip 설명 줄) 같은 문서를 돌려준다."""
+    import io
+    import zipfile
+
+    def drop(data, name):
+        buf = io.BytesIO(data)
+        with zipfile.ZipFile(buf, "a") as z:
+            z.comment = b"box-dropped"
+        return buf.getvalue(), True
+    monkeypatch.setattr(ww, "drop_empty_box", drop)
+
+
+def test_first_write_with_box_drop_announces_new_version_once(tmp_path, monkeypatch):
+    """절을 처음 쓸 때 빈 상자 떼기 저장과 표째 저장이 잇따라도 열린 화면에 「새 판」 알림은 한 번: 알림마다 편집기가
+    문서를 통째로 다시 열어 쪽 사이가 하얗게 깜빡이던 것(12-07). 글만 든 절(칸 길)도 상자를 뗀 판을 한 번 알린다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 78, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "2차년도 예산 변경 신청서"})
+    _fake_box_drop(monkeypatch)
+    seen = _count_doc_saved(monkeypatch)
+    assert "썼다" in hw.write({"field": "1. 변경 사유", "text": "1) 단가 상승\n| 비목 | 금액 |\n|---|---|\n| 기자재 | 120 |"})
+    assert len(seen) == 1 and seen[0]["by"] == "AURA"
+    del seen[:]
+    names = [x["name"] for x in hw._fields() if x["kind"] == "절" and x["name"] != "절:1. 변경 사유"]
+    if names:
+        monkeypatch.setattr(hw, "_stream_plain", lambda fid, field, text: True)
+        hw.write({"field": names[0], "text": "단가가 올라 일정을 바꾼다."})
+        assert len(seen) == 1

@@ -21,6 +21,8 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 router = APIRouter()
 
 SUMMARY_KEY = "project_activity_summary:{pid}:{user}"
@@ -284,6 +286,7 @@ def _client(request: Request):
     return VllmClient(role="review")
 
 
+@_llm_purpose("프로젝트 활동 요약")
 def summarize(request: Request, proj: dict, user: str) -> dict:
     st = request.app.state
     db = st.db

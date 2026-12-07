@@ -335,3 +335,23 @@ def test_rag_pick_shows_short_names_and_bulk_buttons(staff):
     got = kim.post("/api/chat/answer-mode", data={"rags_pick": "1", "rags": [answer_pref.OWN, "공통"]}).json()
     assert got["chip"] == "프로젝트 외 1" and got["picked"] == [answer_pref.OWN, "공통"]
     assert 'id="ragPickLabel">프로젝트 외 1<' in kim.get("/chat").text
+
+
+def test_finished_answer_shows_folded_thoughts_with_counts(staff, monkeypatch):
+    """끝난 답의 생각 과정: 되풀이는 하나로(×3), 도구 코드 이름은 우리말, 요지 한 줄 + 눌러서 전문, 0초 걸음은 시간 없이(12-07)."""
+    import json as _json
+    app, r, login = staff
+    monkeypatch.setattr(web_search, "answer_from_model", lambda q, **kw: {"answer": "구구단은 for 문 두 개", "offer_web": False})
+    kim = login("kim", "kim-pass")
+    sid = int(kim.post("/chat/send", data={"question": "구구단 짜 줘", "web": "model"}, follow_redirects=False)
+              .headers["location"].rsplit("/", 1)[1])
+    db = app.state.db
+    assert _wait(lambda: db.list_chats(sid)[-1]["role"] == "assistant")
+    mid = db.list_chats(sid)[-1]["id"]
+    assert _wait(lambda: bool(db.get_setting(f"chat_steps:{mid}", "")))
+    same = "담당자가 자료를 차차 주겠다고 했으니 hwp_start 로 작업본만 만들어 두고 마무리한다."
+    db.set_setting(f"chat_cot:{mid}", "\n".join(f"[{n}단계: 마무리] {same}" for n in (3, 4, 5)))
+    db.set_setting(f"chat_steps:{mid}", _json.dumps({"steps": [["요청 확인 중", 0.0], ["답변 작성 중", 192.4]], "total": 1029}))
+    part = kim.get(f"/chat/{sid}").text.split(f'data-message-id="{mid}"', 1)[1]
+    assert "3~5단계 · 마무리" in part and "×3" in part and "hwp_start" not in part and "작업본 만들기" in part
+    assert "작업 내역 · 17분 9초" in part and "3분 12초" in part and "0.0초" not in part

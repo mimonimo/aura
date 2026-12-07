@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from zzaimy.app.db import Database
+from zzaimy.app.llm_budget import purpose as _llm_purpose
 from zzaimy.app.pii_audit import record_mask_events
 from zzaimy.ingest.pii import PiiMasker, RawDocument
 
@@ -399,6 +400,7 @@ def hwpml_text(path: Path) -> str:
 
 
 
+@_llm_purpose("서류 갈래 판정")
 def _kind_complete(messages: list[dict]) -> str:
     """갈래 판정에 쓰는 27B — 반입 검토와 같은 연결(review). 짧은 답이라 출력 상한을 작게 둔다."""
     from zzaimy.generate.client import VllmClient
@@ -807,6 +809,7 @@ class DocumentProcessor:
                 mds.append(got)
         return mds, read
 
+    @_llm_purpose("그림 글 읽기")
     def _vlm_transcribe(self, image_path: Path) -> str | None:
         """비전 모델로 사진 속 문서 전사 — 손글씨·도장 문구까지 읽는다.
 
@@ -1076,6 +1079,7 @@ class DocumentProcessor:
             c["content"] = self._finish_table_payload(data)
         return True
 
+    @_llm_purpose("판독 글 바로잡기")
     def _correct_texts(self, texts: list[str]) -> list[str] | None:
         """텍스트 목록의 OCR 오타 교정 — 실패·훼손 배치는 원문 유지, 전체 실패면 None.
 
@@ -1275,6 +1279,7 @@ class DocumentProcessor:
             log.warning("저신뢰 줄 재판독 실패 — 원문 유지", exc_info=True)
         return lines
 
+    @_llm_purpose("그림 글 읽기")
     def _vlm_read_line(self, image_path: Path) -> str | None:
         """짧은 이미지 조각 한 줄 전사 — 설명·교정 없이 보이는 그대로."""
         if _vision_off():
@@ -1317,6 +1322,7 @@ class DocumentProcessor:
         "장식·로고뿐이면 '장식'이라고만 답하라."
     )
 
+    @_llm_purpose("그림 설명")
     def _vlm_figure(self, image_path: Path) -> str | None:
         """그림 한 장의 글자·한 줄 설명 — 비전 모델. 장식이거나 실패하면 None.
 
@@ -2490,6 +2496,7 @@ class DocumentProcessor:
         log.warning("doc %d 검토 의견 생성 실패(색인은 유지): %s", doc_id, last)
         return "(검토 의견 생성 대기 — 모델 서버가 응답하지 않았습니다. 색인·분류는 끝났습니다)"
 
+    @_llm_purpose("반입 문서 확인")
     def ask_review(self, prompt: str) -> str:
         """반입 검토 모델에 질문 한 덩어리를 던진다 — 제목 짚기처럼 짧고 검증 가능한 일에 쓴다."""
         from zzaimy.generate.client import VllmClient
@@ -2508,6 +2515,7 @@ class DocumentProcessor:
     REVIEW_MAX_TOKENS = 2048
     REVIEW_CUT_NOTE = "(검토 의견이 길이 상한에서 끊겼습니다)"
 
+    @_llm_purpose("반입 문서 검토")
     def _review(self, masked_text: str, doc_type: str, image: bool = False) -> str:
         from zzaimy.generate.client import VllmClient
         from zzaimy.ingest.parsers.html_table import flatten_html_tables
@@ -2993,6 +3001,7 @@ class DocumentProcessor:
 추출 내용:
 {text}"""
 
+    @_llm_purpose("반입 문서 분석")
     def analyze(self, db: Database, doc_id: int) -> None:
         """추출된 조각을 근거로 문서 맥락 분석/요약 — OCR 도구·기준 문서 공용."""
         doc = db.get_document(doc_id)

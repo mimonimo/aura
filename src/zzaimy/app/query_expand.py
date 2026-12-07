@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import re
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 PROMPT = (
     "다음은 대학 행정 담당자의 질문이다. 이 질문에 답하는 교내 규정·공고 조항을 찾기 위한 검색어를 "
     "규정 문서에 쓰일 법한 용어로 3~6개 뽑아라. 쉼표로만 구분해 한 줄로 출력한다. 설명 금지.\n\n질문: {q}"
@@ -36,6 +38,7 @@ def configured() -> tuple[str, str] | str | None:
 _clients: dict = {}
 
 
+@_llm_purpose("검색어 넓히기")
 def expand(query: str, base_url: str | None = None, model: str | None = None) -> str:
     """원 질의 + 확장 검색어. 설정이 없거나 실패하면 원 질의 그대로."""
     conf = (base_url, model) if base_url and model else configured()

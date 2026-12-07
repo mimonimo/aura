@@ -22,6 +22,8 @@ from pathlib import Path
 from fastapi import BackgroundTasks, APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 router = APIRouter()
 
 # 칸 → (계정 아이디, 보일 이름)
@@ -503,6 +505,7 @@ class DemoRun:
     def _sys(self, text: str) -> str:
         return text.replace("{doc}", self.doc).replace("{kind}", self.kind)
 
+    @_llm_purpose("시연 문서 쓰기")
     def ask(self, system: str, user: str, out_tokens: int = 1400, temperature: float = 0.4) -> str:
         from zzaimy.app import llm_budget
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]

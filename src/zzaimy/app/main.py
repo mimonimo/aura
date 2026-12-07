@@ -40,6 +40,8 @@ from zzaimy.app import grades as _gr
 from zzaimy.app import answer_pref as _answer_pref
 from zzaimy.app import storage
 from zzaimy.app import korean_text as _ko
+from zzaimy.app import cot_view as _cot_view
+from zzaimy.app.llm_budget import purpose as _llm_purpose
 from zzaimy.app.read_failure import resolve_linked as _rf_linked
 from zzaimy.app.chat_history import display_title as _chat_title
 from zzaimy.app.db import Database
@@ -1624,6 +1626,8 @@ def create_app(
     templates.env.globals["status_labels"] = STATUS_LABELS
     templates.env.globals["steps_of"] = _steps_of                   # 끝난 답의 작업 내역(단계·걸린 초)
     templates.env.globals["cot_of"] = lambda mid: (db.get_setting(f"chat_cot:{int(mid)}", "") or "") if mid else ""   # 답 앞 단계 추론
+    # 생각 과정 보이는 꼴(app/cot_view): 되풀이 묶기·도구 이름 우리말·요지 한 줄. 저장된 글은 그대로, 단계 이름표는 작업 내역과 같은 표
+    templates.env.globals["cot_view"] = lambda cot: _cot_view.entries(cot, _TOOL_LABELS)
     from zzaimy.app import chat_preview as _cp_tpl                 # 답에 단 선택 카드·반영 미리 보기
     templates.env.globals["choice_of"] = lambda mid: _cp_tpl.card_of(db, int(mid)) if mid else {}
     templates.env.globals["done_of"] = lambda mid: _cp_tpl.done_of(db, int(mid)) if mid else []
@@ -5647,6 +5651,7 @@ def create_app(
             db_.set_doc_identity(doc_id, r["identity"])
         return r
 
+    @_llm_purpose("문서 정체 읽기")
     def _identity_call(prompt: str) -> str:
         """정체 파악에 쓰는 모델 호출 — 반입 뒤 단계라 검토 연결(review)을 쓴다. 답변 연결(answer)은 채팅에 비워 둔다."""
         from zzaimy.generate.client import VllmClient

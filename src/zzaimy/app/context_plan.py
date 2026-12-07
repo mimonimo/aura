@@ -16,6 +16,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 MAX_NEEDS = 6
 PER_NEED = 3
 MAX_SNIPPETS = 14
@@ -53,6 +55,7 @@ def _doc_list(docs: list[dict], title_of, limit: int = 12) -> str:
     return ", ".join(f"「{n[:40]}」" for n in names) or "(없음)"
 
 
+@_llm_purpose("작성 맥락 계획")
 def plan(client, *, doc_title: str, heading: str, guide: str, intent: str, project_docs: str, criteria_docs: str) -> dict:
     """Writer 의 찾기 계획 — {thinking, needs:[{what,source,query}], ask:[{name,why}]}. 실패하면 needs 가 빈 계획."""
     empty = {"thinking": "", "needs": [], "ask": [], "ok": False}

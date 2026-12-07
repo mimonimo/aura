@@ -181,7 +181,7 @@
       const now0 = Number.isFinite(progress.now) ? progress.now : Date.now() / 1000;
       panel.dataset.startedAt = String(progress.started_at);
       panel.dataset.clockSkew = String(Date.now() / 1000 - now0);          // 서버·브라우저 시계 차이를 빼고 센다
-      panel.querySelector('[data-progress-time]').textContent = Math.max(0, Math.floor(now0 - progress.started_at)) + '초';
+      panel.querySelector('[data-progress-time]').textContent = AuraTime.elapsed(now0 - progress.started_at);
     }
     const list = panel.querySelector('ol');
     // 작업 내역은 끝난 단계만(걸린 초와 함께) — 지금 단계와 경과 초는 머리 줄에 이미 있어 같은 글이 두 번 보이던 것(12-07)
@@ -190,10 +190,10 @@
     list.replaceChildren(...done.map((text, index) => {
       const item = document.createElement('li');
       item.textContent = text;
-      if (at && Number.isFinite(at[index]) && Number.isFinite(at[index + 1])) {
+      if (at && Number.isFinite(at[index]) && Number.isFinite(at[index + 1]) && at[index + 1] - at[index] >= 0.1) {   // 「0.0초」 처럼 뜻 없는 시간은 빼고
         const sec = document.createElement('span');
         sec.className = 'chat-step-sec';
-        sec.textContent = ' · ' + Math.max(0, at[index + 1] - at[index]).toFixed(1) + '초';
+        sec.textContent = ' · ' + AuraTime.elapsed(at[index + 1] - at[index], 1);
         item.append(sec);
       }
       return item;
@@ -261,7 +261,7 @@
     if (!panel || panel.hidden) return;
     const time = panel.querySelector('[data-progress-time]');
     const started = Number(panel.dataset.startedAt), skew = Number(panel.dataset.clockSkew || 0);
-    if (time && Number.isFinite(started) && started > 0) time.textContent = Math.max(0, Math.floor(Date.now() / 1000 - skew - started)) + '초';
+    if (time && Number.isFinite(started) && started > 0) time.textContent = AuraTime.elapsed(Date.now() / 1000 - skew - started);
   }, 1000);
   // 앞 답이 「필요한 값 입력」을 가리키면 그 카드로 데려간다(카드는 마지막 답 아래, 받지 못한 값이 있는 동안 늘 있다)
   scroller.addEventListener('click', event => {

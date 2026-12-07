@@ -857,7 +857,10 @@ def test_follow_person_aura_requester_and_short_offline_blip():
     assert "classList.add('following')" in ui and ".co-av.following" in css
     assert "' 님 따라가는 중', [['그만'" not in ui and "function showFollow() { if (barKind === 'follow') hide('follow'); drawAvatars(); }" in ui   # 11-15: 띠 없이 아바타 고리로
     assert "hwp.scrollBy(" in ui and "hwp.moveTo(" not in ui                     # 따라가기는 커서를 옮기지 않는다(내 칸 임대가 풀렸다)
-    assert "e.type === 'keydown' || e.type === 'pointerdown' || e.type === 'wheel')) stopFollow();" in ui
+    assert "e.type === 'keydown' || e.type === 'pointerdown' || e.type === 'wheel')) {" in ui and "if (following) stopFollow();" in ui
+    # 12-07: 손대 멈추면 이번 AURA 작성 동안 저절로 다시 붙지 않고, 따라가기는 묶어서(0.5초마다 굴리지 않는다)
+    assert "if (auraState.field) autoOff = true;" in ui and "!autoOff && Date.now() - hwp.lastInputAt() > AUTO_IDLE_MS" in ui
+    assert "Date.now() - followAt < FOLLOW_GAP_MS" in ui and "FOLLOW_GAP_MS = 2500" in ui
     assert "function scrollBy(dy)" in w and "scrollBy: scrollBy" in w and "m['28675'] + dy * 75" in w
     assert "if (hwp.isComposing()) return; try { measure(false); render(); followStep(); }" in ui   # 조합 중에는 따라가기도 쉰다
     assert "if (was === 'follow') { if (following) stopFollow(); }" in ui        # 띠를 닫으면 멈추고, 다른 안내가 끝나면 띠를 다시
@@ -1038,8 +1041,12 @@ def test_reload_keeps_previous_view_instead_of_blank():
     h = (root / "templates/hwp_edit.html").read_text()
     assert "function freeze()" in w and "freeze: freeze" in w
     body = h[h.index("function reloadWhenSafe"):h.index("function thawNow")]
-    assert "hwp.freeze" in body and body.index("hwp.freeze") < body.index("loadFile()")
+    assert "hwp.freeze" in body and body.index("hwp.freeze") < body.index("openBlob(")
     assert "thawNow()" in body                                 # 실패해도 덮개를 걷는다
+    # 12-07: 받은 판이 지금 보는 판이면 열지 않고, 알림은 묶어서 한 번, 덮개는 마지막 되돌리기가 끝난 뒤 걷는다
+    assert "got.sha === baseSha" in body and body.index("got.sha === baseSha") < body.index("hwp.freeze")
+    assert "RELOAD_QUIET" in h and "nowT - reloadLastAt < RELOAD_QUIET" in body and "|| reloading)" in body
+    assert "setTimeout(thawNow, 700)" not in body and ".then(function () { setTimeout(thawNow, 250); })" in body
 
 
 def test_reload_by_aura_scrolls_to_changed_field_and_ignores_synthetic_input():
@@ -1050,9 +1057,10 @@ def test_reload_by_aura_scrolls_to_changed_field_and_ignores_synthetic_input():
     h = (root / "templates/hwp_edit.html").read_text()
     c = (root / "static/webhwp-collab.js").read_text()
     body = h[h.index("function reloadWhenSafe"):h.index("function thawNow")]
-    assert "snapFields()" in body and body.index("snapFields()") < body.index("loadFile()")
+    assert "snapFields()" in body and body.index("snapFields()") < body.index("fetchFile()")
     assert "changedField(before)" in body and "keepCursor(cur, " in body
     keep = h[h.index("function keepCursor"):h.index("function reloadWhenSafe")]
+    assert "followingAura() && showField(target)" in keep                      # 내가 굴려 따라가기를 멈췄으면 AURA 칸으로 끌고 가지 않는다(12-07)
     assert "showField(target)" in keep and "function showField" in keep and "hwp.scrollBy" in keep
     assert "isTrusted === false" in w and "synthetic: true" in w
     edit = w[w.index("isTrusted === false"):w.index("isTrusted === false") + 200]

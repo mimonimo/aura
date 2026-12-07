@@ -9,6 +9,8 @@ import logging
 import re
 import threading
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 log = logging.getLogger(__name__)
 
 PROMPT = ("다음은 대학 행정 업무 도우미에게 보낸 첫 요청이다. 대화 목록에 보일 제목을 한국어 명사구 하나로 짓는다.\n"
@@ -40,6 +42,7 @@ def fallback(question: str, limit: int = 24) -> str:
     return (cut[:sp] if sp >= limit // 2 else cut).rstrip(" .,·@#(「") + "…"
 
 
+@_llm_purpose("대화 제목 줄이기")
 def shorten(db, sid: int, question: str, original: str, client=None) -> str:
     """제목을 지어 바꾼다 — 바꾼 제목(못 바꾸면 빈 글)."""
     q = re.sub(r"\s+", " ", question or "").strip()

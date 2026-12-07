@@ -343,18 +343,26 @@
   setTimeout(fit, 300);
   // 연 판(바탕)을 기억한다 — 다른 사람이 새 판을 저장해 다시 열어야 할 때, 내 화면이 칸 밖에 쓴 글을 세 판 합치기로 지금 판에 옮긴다(11-10)
   var baseBlob = null, baseSha = '', outsidePending = false;
-  function loadFile() {
+  // 파일 받기와 열기를 나눈다: 새 판 알림이 와도 받은 판이 지금 보는 판(지문 같음)이면 열지 않는다
+  function fetchFile() {
     return fetch(fileUrl, {credentials: 'same-origin', cache: 'no-store'}).then(function (r) {
       if (!r.ok) throw new Error('파일을 받지 못했습니다(' + r.status + ')');
       return r.blob();
     }).then(function (blob) {
-      baseBlob = blob; baseSha = '';
-      try { blob.arrayBuffer().then(function (b) { return crypto.subtle.digest('SHA-256', b); }).then(function (h) {
-        if (baseBlob === blob) baseSha = Array.from(new Uint8Array(h)).map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
-      }).catch(function () {}); } catch (e) {}
-      return hwp.open(blob, name);
+      var sha = Promise.resolve('');
+      try {
+        sha = blob.arrayBuffer().then(function (b) { return crypto.subtle.digest('SHA-256', b); })
+          .then(function (h) { return Array.from(new Uint8Array(h)).map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); })
+          .catch(function () { return ''; });
+      } catch (e) {}
+      return sha.then(function (h) { return {blob: blob, sha: h}; });
     });
   }
+  function openBlob(blob, sha) {
+    baseBlob = blob; baseSha = sha || '';
+    return hwp.open(blob, name);
+  }
+  function loadFile() { return fetchFile().then(function (got) { return openBlob(got.blob, got.sha); }); }
   // 칸 밖 고침 살리기 — 내 화면(mine)과 연 판(base)을 보내 서버가 지금 판에 옮긴다. 다른 사람이 문서 틀을 쥐고 있으면 놓을 때까지 기다린다.
   // 옮기지 못한 글은 서버가 충돌 사본으로 남기고, 이 화면도 「내 글 보기」 에 남긴다 — 어떤 경우에도 소리 없이 버리지 않는다
   function rescueOutside() {
@@ -491,15 +499,25 @@
   // 그사이 사람이 치지 않았으면 몇 번 더 되돌리고, AURA 를 따라가던 화면은 AURA 자리로
   // target: 방금 바뀐 칸(AURA 가 쓰는 칸, 없으면 글이 바뀐 첫 칸) — 커서는 그대로 두고 화면만 그 칸으로 굴린다. 공동 편집(칸) 모드에서는
   // followAura 가 커서를 옮기지 않으므로 이것이 없으면 보던 사람 커서(대개 1쪽)로 돌아갔다(11-09 시연: 표로 고친 뒤 1쪽으로 튐)
+  // 다 되돌린 뒤 덮개를 걷도록 끝(마지막 되돌리기)을 알린다: 덮개를 0.7초에 걷고 1.2·2.5초 되돌리기가 그 뒤에 보여 화면이 1쪽·보던 쪽·AURA 쪽을
+  // 오갔다(12-07 녹화: 4초 동안 세 번 튐). 따라가기는 지금 AURA 를 따라가는 화면만(내가 굴려 따라가기를 멈췄으면 보던 자리로)
+  var KEEP_STEPS = [150, 400, 1200, 2500];
+  function followingAura() {
+    if (eng && eng.fieldsMode && eng.fieldsMode()) return !!(cui && cui.following && cui.following() === 'AURA');
+    return follow;
+  }
   function keepCursor(cur, target) {
     hwp.restoreCursor(cur);
     var inp0 = hwp.lastInputAt();
-    [150, 400, 1200, 2500].forEach(function (ms) { setTimeout(function () {
-      if (hwp.lastInputAt() !== inp0) return;
-      if (target && follow && showField(target)) return;
-      if (ms === 150) return;
-      if (follow && auraNow) followAura(auraNow, true); else hwp.restoreCursor(cur);
-    }, ms); });
+    return new Promise(function (resolve) {
+      KEEP_STEPS.forEach(function (ms, i) { setTimeout(function () {
+        var last = i === KEEP_STEPS.length - 1;
+        if (hwp.lastInputAt() !== inp0) { if (last) resolve(); return; }   // 사람이 손댔다: 그 자리 그대로
+        if (target && followingAura() && showField(target)) { if (last) resolve(); return; }
+        if (ms !== KEEP_STEPS[0]) { if (follow && auraNow && !(eng && eng.fieldsMode && eng.fieldsMode())) followAura(auraNow, true); else hwp.restoreCursor(cur); }
+        if (last) resolve();
+      }, ms); });
+    });
   }
   function snapFields() { try { var fs = hwp.fields(); return fs.length ? hwp.readMany(fs) : null; } catch (e) { return null; } }
   function changedField(before) {
@@ -522,8 +540,14 @@
     hwp.scrollBy(a.y - (a.view.top + h * 0.3));
     return true;
   }
+  // 새 판 알림은 묶어서 한 번만 연다: AURA 가 절 하나를 쓰며 저장을 잇따라 내면(상자 떼기·표째 쓰기·안내 떼기) 알림마다 문서를 통째로 다시 열어
+  // 화면이 1쪽부터 다시 그려지며 하얗게 깜빡였다(12-07 녹화). 마지막 알림 뒤 RELOAD_QUIET 동안 더 오지 않으면, 늦어도 RELOAD_MAX 뒤에는 연다
+  var RELOAD_QUIET = 1500, RELOAD_MAX = 6000, reloadFirstAt = 0, reloadLastAt = 0;
   function reloadWhenSafe(d) {
     if (structMine) return;
+    var t = Date.now();
+    if (!reloadPending) reloadFirstAt = t;
+    reloadLastAt = t;
     if (mode === 'whole' && holding && dirty) {
       notice.querySelector('[data-notice-text]').textContent = (d.by === 'AURA' ? 'AURA가' : (d.by_name || d.by) + ' 님이') + ' 이 문서를 새로 저장했습니다. 내 변경을 저장하면 덮어쓰고, 다시 불러오면 내 변경은 사라집니다.';
       notice.hidden = false; return;
@@ -531,7 +555,9 @@
     reloadPending = d;
     (function wait() {
       if (!reloadPending) return;
-      if (hwp.isComposing() || Date.now() - hwp.lastInputAt() < 1500 || saving) { setTimeout(wait, 500); return; }
+      var nowT = Date.now();
+      if (hwp.isComposing() || nowT - hwp.lastInputAt() < 1500 || saving || reloading) { setTimeout(wait, 500); return; }
+      if (nowT - reloadLastAt < RELOAD_QUIET && nowT - reloadFirstAt < RELOAD_MAX) { setTimeout(wait, 300); return; }
       var flushed = eng ? eng.flush() : Promise.resolve();
       flushed.then(rescueOutside).then(function () {
         if (!reloadPending) return;                    // 살리기 저장이 새 판 알림을 다시 냈다 — 그 알림이 다시 연다
@@ -539,19 +565,24 @@
         var cur = hwp.getCursor(false, true);   // 보던 자리 기준점째 — 새 판에서 그 자리가 밀린 만큼 화면을 맞춘다
         var au0 = eng && eng.aura ? eng.aura() : {}, byAura0 = who.by === 'AURA' || (au0.field && au0.by && au0.by === who.by);
         var before = byAura0 ? snapFields() : null;   // AURA 가 고친 판이면 어느 칸이 바뀌었는지 견줄 앞 글
-        if (eng.suspend) eng.suspend();
-        thawNow();                                     // 앞 다시 열기의 덮개부터 걷는다 — 새 판 알림이 잇달아 오면 덮개가 겹쳐 앞 것이 영영 남았다(11-16 시연: 두 화면이 옛 판 그림에 멈춤)
-        thaw = hwp.freeze ? hwp.freeze() : function () {};   // 다시 여는 동안 흰 화면 대신 보던 화면(11-09)
         reloading = true;                              // 다시 여는 동안은 저장하지 않는다 — 비어 가는 편집기 내용이 파일을 덮었다(11-10 9명 시험, 36KB → 7KB)
-        return loadFile().then(function (x) { reloading = false; return x; }, function (e) { reloading = false; throw e; }).then(function () {
+        return fetchFile().then(function (got) {
+          if (got.sha && got.sha === baseSha) { reloading = false; return 'same'; }   // 이미 이 판을 보고 있다(내가 저장했거나 조용히 맞춘 판): 다시 열지 않는다
+          if (eng.suspend) eng.suspend();
+          thawNow();                                   // 앞 다시 열기의 덮개부터 걷는다: 새 판 알림이 잇달아 오면 덮개가 겹쳐 앞 것이 영영 남았다(11-16 시연: 두 화면이 옛 판 그림에 멈춤)
+          thaw = hwp.freeze ? hwp.freeze() : function () {};   // 다시 여는 동안 흰 화면 대신 보던 화면(11-09)
+          return openBlob(got.blob, got.sha);
+        }).then(function (x) { reloading = false; return x; }, function (e) { reloading = false; throw e; }).then(function (x) {
+          if (x === 'same') return 'same';
           fitZoom();                                   // 다시 불러와도 보던 배율 그대로(폭 맞춤으로 커지지 않게)
           if (readonly || (mode === 'whole' && !holding)) hwp.setReadOnly(true);
           return eng.reopened();
-        }).then(function () {
+        }).then(function (x) {
+          if (x === 'same') return;
           dirty = false; notice.hidden = true;
           var au1 = eng && eng.aura ? eng.aura() : {};
-          keepCursor(cur, byAura0 ? ((au1.field && hwp.fields().indexOf(au1.field) >= 0 && au1.field) || changedField(before)) : '');
-          setTimeout(thawNow, 700);                    // 보던 자리로 돌아가 그려진 뒤 걷는다
+          keepCursor(cur, byAura0 ? ((au1.field && hwp.fields().indexOf(au1.field) >= 0 && au1.field) || changedField(before)) : '')
+            .then(function () { setTimeout(thawNow, 250); });   // 마지막 되돌리기까지 끝나고 그려진 뒤 걷는다(그 사이는 보던 화면)
           // AURA 명령은 시킨 사람의 편집기에서 돌아 저장자가 그 사람으로 온다 — AURA 가 그 사람 일로 쓰는 중이면 AURA 판으로 알린다(10-26)
           var au = eng && eng.aura ? eng.aura() : {}, byAura = who.by === 'AURA' || (au.field && au.by && au.by === who.by);
           say(!who.by ? '최신 판을 불러왔습니다' : (byAura ? AuraCollab.auraLabel(eng, au.by ? au : {by: who.by}) : (who.by_name || who.by) + ' 님') + '의 새 판을 불러왔습니다', 'ok');

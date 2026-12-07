@@ -10,6 +10,8 @@ import os
 import re
 
 from zzaimy.app import llm_budget
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+from zzaimy.app.metrics import elapsed_text as _elapsed
 from zzaimy.app.db import Database
 from zzaimy.app.regulations import compose_review_context
 
@@ -282,6 +284,7 @@ def strip_emoji(text: str) -> str:
 _HAN = re.compile(r"[\u4e00-\u9fff]{2,}")
 
 
+@_llm_purpose("한자 섞임 고치기")
 def fix_foreign_han(answer: str, given: str, client) -> str:
     """답에 섞인 중국어 낱말(「인재缺口」)을 한국어로 — 건넨 글(질문·근거)에 없는 한자 줄만 골라 그 줄만 다시 쓰게 한다."""
     lines = answer.splitlines()
@@ -437,6 +440,7 @@ _RULE_QUERY_PROMPT = """교내 규정집에서 아래 질문의 근거 조항을
 - 담당자 개인 값(생년월·금액)은 검색어에 넣지 않는다."""
 
 
+@_llm_purpose("규정 검색어 만들기")
 def rule_queries(question: str, recent: list[dict] | None = None) -> list[str]:
     """규정 검색어 — 27B 가 질문과 최근 대화에서 만든다(주체·이어지는 조항). 실패하면 빈 목록(질문 그대로 찾는 길만 남는다)."""
     if os.environ.get("ZZAIMY_RULE_QUERIES", "1") == "0":
@@ -583,7 +587,7 @@ class AgentResponder:
                     if now_ - think_tick >= 2.0:
                         think_tick = now_
                         try:
-                            on_progress(f"생각하는 중 · {int(now_ - t_start)}초")
+                            on_progress(f"생각하는 중 · {_elapsed(now_ - t_start)}")
                         except Exception:
                             pass
                 piece = getattr(getattr(ch, "delta", None), "content", None)
@@ -605,7 +609,7 @@ class AgentResponder:
                 elif on_progress is not None and now - think_tick >= 2.0:     # 본문에 붙어 오는 생각(…</think>)이 끝나기 전
                     think_tick = now
                     try:
-                        on_progress(f"생각하는 중 · {int(now - t_start)}초")
+                        on_progress(f"생각하는 중 · {_elapsed(now - t_start)}")
                     except Exception:
                         pass
         if usage is not None and usage_out is not None:

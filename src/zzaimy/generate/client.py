@@ -16,6 +16,7 @@ try:
 except ImportError:  # 개발 장비에 openai 가 없어도 앱·테스트는 뜬다(생성 서버 호출 때만 필요)
     OpenAI = None  # type: ignore[assignment]
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
 from zzaimy.generate.schema import AnnouncementSchema
 from zzaimy.retrieve.stub import Evidence
 
@@ -580,6 +581,7 @@ class VllmClient:
         except Exception:
             return {"name": self.model}
 
+    @_llm_purpose("공고 구조 읽기")
     def extract_schema(self, announcement_text: str) -> AnnouncementSchema:
         resp = self.client.chat.completions.create(
             model=self.model,
@@ -601,6 +603,7 @@ class VllmClient:
             _strip_fences(resp.choices[0].message.content or "")
         )
 
+    @_llm_purpose("절 초안 쓰기")
     def generate_section(
         self,
         section_name: str,

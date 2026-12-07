@@ -14,6 +14,8 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 PROMPT = (
     "당신은 대학 행정 문서 검색의 채점자다. 질의에 답하는 근거로 이 조각이 얼마나 쓸모 있는지 "
     "0~3 중 숫자 하나로만 답하라.\n"
@@ -41,6 +43,7 @@ def make_scorer(base_url: str, model: str, *, workers: int = 4, body_chars: int 
     vc = _cl.VllmClient(base_url=base_url, model=model, timeout=60, max_retries=1)   # 생각 끄기 인자는 VllmClient 가 정한다
     client, extra = vc.client, vc._extra
 
+    @_llm_purpose("검색 결과 다시 매기기")
     def one(q: str, c: dict) -> int:
         try:
             r = client.chat.completions.create(

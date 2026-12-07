@@ -2256,15 +2256,23 @@ class HwpTools:
         written = m.get("written") or {}
         self._mark(fid, field)
         from zzaimy.app import webhwp_dress
+        box_quiet = False
         if not written.get(field) and field.startswith("절:"):
             try:                                             # 절 제목 아래 빈 작성 상자 — 본문이 그 자리에 들어가므로 처음 쓰기 전에 뗀다(8차 4-4)
                 raw0 = Path(f["path"]).read_bytes()
                 raw1, box_ = ww.drop_empty_box(raw0, field)
                 if box_:
-                    webhwp.save(self.db, self.base, fid, raw1, user="AURA")
+                    # 조용히 저장하고 알림은 한 번만: 바로 뒤 표째 저장이 다시 알려 열린 화면이 문서를 두 번 통째로 다시 열었다(12-07 깜빡임)
+                    webhwp.save(self.db, self.base, fid, raw1, user="AURA", quiet=True)
+                    box_quiet = True
             except (OSError, KeyError, zipfile.BadZipFile):
                 pass
+
+        def _late_announce() -> None:                      # 표째 저장 없이 끝나는 길: 상자를 뗀 판을 열린 화면에 한 번 알린다
+            if box_quiet:
+                webhwp.announce(self.db, fid, user="AURA")
         if not written.get(field) and self._stream_plain(fid, field, text):   # 글만 든 절 — 사람이 칠 때와 같은 칸 길로(앞서 칸 밖에 쓴 표가 없을 때)
+            _late_announce()
             return self._after_write(fid, field, text, written, [], by)
         if not written.get(field):                          # 표·상자 든 절 — 글을 먼저 칸 길로 흘려 보이고, 아래에서 표째 다시 넣는다(11-09)
             self._stream_preview(fid, field, text)
@@ -2275,6 +2283,7 @@ class HwpTools:
             held = next((w for k in have if ww.is_cont(k) and ww.section_of(k) == field
                          and (w := ce.holder(self.db, fid, k)) and w != ce.AGENT), None)
             if held:
+                _late_announce()
                 return f"쓰지 않았다 — {held} 님이 지금 「{field}」 의 이어 쓰기 칸을 쓰는 중이다. 다른 절을 먼저 쓰고 나중에 다시 한다."
             others = [v for k, v in have.items() if ww.section_of(k) != field]
             items, look = webhwp_dress.dress_items(ww.parse_body(text), others)   # 참고 상자(> 줄)·표 제목(<표> 줄)은 꾸밈 스타일로
@@ -2286,6 +2295,7 @@ class HwpTools:
             # 다 쓴 절(이번 절과 앞서 흘려 쓴 절)의 작성방법 안내 상자는 같은 저장에서 뗀다 — 결과보고서에 안내 줄이 남던 것(11-10)
             data, guides = ww.drop_guides(data, [k for k, v in ww.field_values(data).items() if str(v).strip()])
         except KeyError:
+            _late_announce()
             names = [x["name"] for x in self._fields() if x["kind"] == "절"]
             return missing_section_note(field, names)
         webhwp.save(self.db, self.base, fid, data, user="AURA")

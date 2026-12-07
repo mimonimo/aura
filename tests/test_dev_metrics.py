@@ -280,3 +280,40 @@ def test_shared_small_button_and_page_head_classes_are_defined_once_in_base():
     base = (Path(metrics.__file__).parent / "templates" / "base.html").read_text(encoding="utf-8")
     assert ".mini-btn, .h-link {" in base and ".page-head {" in base and ".page-head-actions {" in base
     assert ".metric-pop {" in base and 'closest(".metric[aria-describedby]")' in base
+
+
+@pytest.mark.parametrize("sec,digits,want", [
+    (0, 0, "0초"), (45, 0, "45초"), (59.9, 0, "59초"), (60, 0, "1분"), (192, 0, "3분 12초"), (1029, 0, "17분 9초"),
+    (3600, 0, "1시간"), (3900, 0, "1시간 5분"), (3912, 0, "1시간 5분"), (7260.4, 0, "2시간 1분"),
+    (3.24, 1, "3.2초"), (59.97, 1, "59초"), (75.5, 1, "1분 15초"), (-3, 0, "0초"), (None, 0, ""), ("x", 0, ""),
+])
+def test_elapsed_text(sec, digits, want):
+    """화면의 경과 시간: 60초 미만 초, 1시간 미만 분·초, 그 뒤 시간·분(12-07: 「요청 확인 중 1029초」)."""
+    assert metrics.elapsed_text(sec, digits) == want
+
+
+def test_elapsed_js_matches_python():
+    """브라우저 쪽 static/aura-time.js 가 같은 규칙인지: node 가 있으면 같은 값들을 견준다."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node 없음")
+    src = (Path(metrics.__file__).parent / "static" / "aura-time.js").read_text(encoding="utf-8")
+    cases = [(0, 0), (45, 0), (60, 0), (192, 0), (1029, 0), (3600, 0), (3912, 0), (3.24, 1), (75.5, 1), (-3, 0)]
+    js = "var window={};" + src + ";console.log(JSON.stringify(" + json.dumps(cases) + ".map(function(c){return window.AuraTime.elapsed(c[0],c[1]);})))"
+    out = json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout)
+    assert out == [metrics.elapsed_text(s, d) for s, d in cases]
+
+
+def test_chat_templates_use_the_shared_elapsed_format():
+    """대화 화면의 경과 시간은 공통 함수로만: 「N초」 를 손으로 붙이는 곳이 다시 생기지 않게."""
+    from pathlib import Path
+    app = Path(metrics.__file__).parent
+    js = (app / "static" / "chat-workspace.js").read_text(encoding="utf-8")
+    tpl = (app / "templates" / "chat_workspace.html").read_text(encoding="utf-8")
+    assert "+ '초'" not in js and "AuraTime.elapsed(" in js
+    assert "| elapsed" in tpl and "}}초" not in tpl
+    assert "aura-time.js" in (app / "templates" / "base.html").read_text(encoding="utf-8")

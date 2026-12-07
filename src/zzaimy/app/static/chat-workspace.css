@@ -266,7 +266,14 @@ body #chatScroll .chat-cot-btn span { color:#285f95; }
 body #chatScroll .chat-cot-btn:hover { background:#e8ecf1; }
 body #chatScroll .chat-cot-btn:focus-visible { outline:2px solid #497bfb; outline-offset:1px; }
 body #chatScroll .chat-cot-body { margin-top:6px; padding:8px 12px; border-left:2px solid #e3e8ef; color:#6b7686; font-size:12.5px; line-height:1.7; }
-body #chatScroll .chat-cot-text { white-space:pre-wrap; }
+body #chatScroll .chat-cot-text { white-space:pre-wrap; margin:2px 0 4px; }
+body #chatScroll .chat-cot-list { margin:0; padding:0; list-style:none; }
+body #chatScroll .chat-cot-item + .chat-cot-item { margin-top:4px; }
+body #chatScroll .chat-cot-head { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+body #chatScroll .chat-cot-step { color:#44546a; font-weight:600; white-space:nowrap; }
+body #chatScroll .chat-cot-count { color:#285f95; font-size:11px; white-space:nowrap; }
+body #chatScroll .chat-cot-gist { flex:1 1 auto; min-width:0; }
+body #chatScroll .chat-cot-more { border:0; background:none; padding:0 2px; color:#285f95; font:inherit; font-size:11.5px; cursor:pointer; }
 body #chatScroll .chat-cot-steps { margin:0 0 6px; padding-left:18px; }
 body #chatScroll .chat-cot-label { margin-top:6px; font-weight:600; color:#5b6b80; }
 

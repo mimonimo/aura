@@ -819,7 +819,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             try:
                 t_run = time.monotonic()
                 try:
-                    data = str(tool.run(args) or "")
+                    # 도구 안의 모델 호출(찾기·검토·맡겨 쓰기 등)도 어느 걸음의 무슨 일인지 이름표를 단다: 없으면 문맥 관리 창에 「기타」 로 쌓였다(12-07)
+                    with llm_budget.label(f"에이전트 · {_i + 1}단계 · {_step_label(name, args)}"):
+                        data = str(tool.run(args) or "")
                 finally:
                     run_s = round(time.monotonic() - t_run, 1)
                 done = True

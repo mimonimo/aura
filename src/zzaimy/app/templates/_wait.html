@@ -62,7 +62,7 @@
     <li data-step="{{ key }}" class="{{ state }}"><span class="mark" aria-hidden="true">{{ '✓' if state == 'done' else ('!' if state == 'failed' else '') }}</span><span>{{ label }}</span></li>
     {% endfor %}
   </ol>
-  <p class="wait-time" id="waitTime">{% if not error %}{{ elapsed }}초 지났습니다{% endif %}</p>
+  <p class="wait-time" id="waitTime">{% if not error %}{{ elapsed | elapsed }} 지났습니다{% endif %}</p>
   <p class="wait-error" id="waitError" role="alert" {% if not error %}hidden{% endif %}>{{ error }}</p>
   <div class="wait-actions">
     <a class="btn primary" id="waitRetry" href="{{ retry_url }}" {% if not error %}hidden{% endif %}>다시 시도</a>
@@ -70,6 +70,7 @@
     <a class="btn" href="{{ back_url }}">문서 보기로 돌아가기</a>
   </div>
 </main>
+<script src="/static/aura-time.js?v={{ asset_v }}"></script>
 <script>
 (function () {
   var card = document.getElementById('waitCard');
@@ -89,7 +90,7 @@
   function clock() {
     if (stopped) return;
     var s = elapsed + Math.floor((Date.now() - base) / 1000);
-    timeEl.textContent = (s >= 60 ? Math.floor(s / 60) + '분 ' + (s % 60) + '초' : s + '초') + ' 지났습니다';
+    timeEl.textContent = AuraTime.elapsed(s) + ' 지났습니다';
   }
   function poll() {
     if (stopped) return;

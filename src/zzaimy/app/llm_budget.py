@@ -315,6 +315,45 @@ class label:
         return False
 
 
+class use:
+    """with llm_budget.use("검색어 넓히기"): …: 그 안의 모델 호출에 용도를 붙인다. 바깥 이름표가 있으면 뒤에 덧붙여(「에이전트 · 3단계 · … · 검색어
+    넓히기」) 어느 걸음에서 무엇에 썼는지가 함께 보이고 묶음(메인·서브)도 바깥을 따른다. 바깥이 없으면 용도만. label 은 이름표를 바꾸고, use 는 덧붙인다."""
+
+    def __init__(self, name: str):
+        self.name, self._tok = str(name or "").strip(), None
+
+    def __enter__(self):
+        cur = _LABEL.get()
+        if not self.name or cur == self.name or cur.endswith(" · " + self.name):
+            new = cur or self.name
+        else:
+            new = f"{cur} · {self.name}" if cur else self.name
+        self._tok = _LABEL.set(new)
+        return self
+
+    def __exit__(self, *exc):
+        _LABEL.reset(self._tok)
+        return False
+
+
+def purpose(name: str):
+    """함수에 다는 용도 표시: @llm_budget.purpose("질문 읽기"). 그 함수 안의 모델 호출이 「기타」 대신 이 용도로 기록된다(use 와 같은 규칙)."""
+    def deco(fn):
+        import functools
+
+        @functools.wraps(fn)
+        def wrapped(*a, **kw):
+            with use(name):
+                return fn(*a, **kw)
+        return wrapped
+    return deco
+
+
+def current_label() -> str:
+    """지금 실행 흐름의 이름표(없으면 빈 글): 시험·진단용."""
+    return _LABEL.get()
+
+
 def group_of(name: str) -> str:
     return "서브" if name.startswith("서브") else "메인"
 

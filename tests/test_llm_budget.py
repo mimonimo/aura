@@ -461,3 +461,61 @@ def _legacy_budget(monkeypatch):
     """이 파일의 시험은 호출부 한도·자르기 동작을 본다 — 유연한 출력 한도와 압축은 test_flex_output.py 에서 따로 본다."""
     monkeypatch.setenv("ZZAIMY_FLEX_OUTPUT", "0")
     monkeypatch.setenv("ZZAIMY_COMPRESS", "0")
+
+
+def test_usage_items_carry_purpose_names_not_other():
+    """문맥 관리 창의 「이번 답의 모델 호출」: 용도 표시(purpose·use)를 단 호출은 그 이름으로, 바깥 이름표가 있으면 뒤에 덧붙고
+    묶음은 바깥을 따른다. 아무 표시가 없을 때만 「기타」(12-07: 거의 다 「기타」 로 나오던 것)."""
+    import contextvars
+    fake = _Fake(max_len=6000)
+
+    @llm_budget.purpose("검색어 넓히기")
+    def expand():
+        llm_budget.create_fitted(fake, [{"role": "user", "content": "q"}], 64)
+
+    def run():
+        u = llm_budget.track()
+        expand()
+        with llm_budget.label("에이전트 · 2단계 · 「개요」 찾는 중"):
+            expand()
+        with llm_budget.label("서브 · 절 맡기기 · 개요"):
+            with llm_budget.use("자기 점검"):
+                llm_budget.note_direct(fake, [{"role": "user", "content": "q"}], 32)   # create_fitted 를 거치지 않은 호출도
+        llm_budget.create_fitted(fake, [{"role": "user", "content": "q"}], 64)
+        return u
+    u = contextvars.copy_context().run(run)
+    got = [(x["label"], x["group"]) for x in u["items"]]
+    assert got == [("검색어 넓히기", "메인"), ("에이전트 · 2단계 · 「개요」 찾는 중 · 검색어 넓히기", "메인"),
+                   ("서브 · 절 맡기기 · 개요 · 자기 점검", "서브"), ("기타", "메인")]
+    assert llm_budget.current_label() == ""                                # 나가면 이름표가 걷힌다
+
+
+def test_agent_tool_model_calls_are_named_after_the_step():
+    """에이전트 도구 안에서 부른 모델 호출은 「에이전트 · N단계 · <하는 일>」 로 기록된다(기타가 아니라)."""
+    import contextvars
+    fake = _Fake(max_len=6000, replies=[_step("search", query="예산"), _step("finish", message="끝")])
+    inner = _Fake(max_len=6000)
+
+    def search(a):
+        llm_budget.create_fitted(inner, [{"role": "user", "content": "검색어"}], 32)
+        return "근거 한 줄"
+    tools = [doc_agent.Tool("search", "찾기", search), doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+
+    def run():
+        u = llm_budget.track()
+        doc_agent.run(fake, "요청", lambda: "상태", tools)
+        return u
+    u = contextvars.copy_context().run(run)
+    labels = [x["label"] for x in u["items"]]
+    assert "기타" not in labels
+    assert labels[0] == "에이전트 · 1단계"
+    assert any(lb.startswith("에이전트 · 1단계 · ") and "찾는 중" in lb for lb in labels)
+
+
+def test_chat_path_model_callers_declare_a_purpose():
+    """대화 답 경로에서 모델을 직접 부르는 함수들이 용도를 단다: 새 호출부가 이름 없이 「기타」 로 쌓이지 않게."""
+    from zzaimy.app import context_plan, form_choice, query_expand, responder, web_search
+    from zzaimy.graph import question_read
+    for fn in (question_read.read, query_expand.expand, context_plan.plan, form_choice.decide, web_search.search_query,
+               web_search._complete, responder.fix_foreign_han, responder.rule_queries):
+        assert hasattr(fn, "__wrapped__"), fn.__qualname__

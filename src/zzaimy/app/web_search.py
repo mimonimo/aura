@@ -13,6 +13,8 @@ import html
 import re
 from urllib.parse import parse_qs, unquote, urlparse
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 SEARCH_URL = "https://html.duckduckgo.com/html/"
 _UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) ZZAIMY/1.0"}
 MAX_PAGE_BYTES = 2_000_000          # 쪽 본문 크기 상한
@@ -313,6 +315,7 @@ def _only_user_words(query: str, user_text: str) -> bool:
     return True
 
 
+@_llm_purpose("외부 검색어 만들기")
 def search_query(question: str, client, history: dict | None = None, org: str = "") -> str:
     """이어진 질문의 웹 검색어를 27B 가 만든다 — 담당자가 쓴 말의 낱말만으로(아니면 질문 그대로). 기관 이름은 넣지 않는다(밖으로
     보낼 때 기관 이름을 가리는 반출 규칙 app/egress 와 같게 — 담당자가 직접 쓴 이름만 그대로 나간다)."""
@@ -330,6 +333,7 @@ def search_query(question: str, client, history: dict | None = None, org: str = 
     return q[:200]
 
 
+@_llm_purpose("외부 검색 답 쓰기")
 def _complete(client, messages: list[dict], temperature: float, max_tokens: int, on_partial=None) -> str:
     """답 글 한 번 받기. on_partial 을 주면 조각 응답으로 받아 0.4초마다 지금까지 쓴 글을 넘긴다 — 일반·인터넷 모드도
     쓰는 대로 화면에(11-25 사용자: 일반 모드 답이 17초 동안 아무것도 없다가 한꺼번에 옴). 끝 표시 줄([인터넷 확인: …])은 넘기지 않는다.
@@ -413,6 +417,7 @@ def answer_with_web(question: str, client=None, k: int = 6, http=None, max_token
     if not sources:
         return {"answer": "", "sources": [], "searched": len(results), "query": query if query != question else ""}
 
+    @_llm_purpose("외부 검색어 다시 만들기")
     def _ask(srcs: list[dict]) -> str:
         packed = "\n\n".join(f"[{s['n']}] {s['title']} ({s['url']})\n{s['text'][:3800]}" for s in srcs)
         prompt = _PROMPT.format(question=question.strip(), sources=packed)

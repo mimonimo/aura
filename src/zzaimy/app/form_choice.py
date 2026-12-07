@@ -14,6 +14,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 _FORM_TITLE = re.compile(r"서식|양식")
 _POINTER = re.compile(r"(?:위|앞|이|그|방금|정한|잡은|만든)\s*(?:의\s*)?(?:목차|구성|개요|틀)|목차\s*(?:대로|에\s*따라|에\s*맞춰|를\s*바탕)")
 
@@ -99,6 +101,7 @@ def render_candidates(cands: list[dict]) -> str:
     return "\n".join(f"- id={c['id']} · {c['label']} — {c['note']}" for c in cands)
 
 
+@_llm_purpose("양식 고르기")
 def decide(client, request: str, cands: list[dict]) -> dict:
     """{choice, why, by(model|rule), rule} — 모델이 후보 밖을 고르거나 실패하면 규칙."""
     rule = rule_choice(cands, request)

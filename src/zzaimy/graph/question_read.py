@@ -18,6 +18,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from zzaimy.app.llm_budget import purpose as _llm_purpose
+
 log = logging.getLogger(__name__)
 
 # 따라갈 수 있는 관계 — 그래프의 관계 종류(kg_edges.kind)와 그 관계를 묻는 질문의 뜻. 모델에게 그대로 보여 준다
@@ -104,6 +106,7 @@ _lock = threading.Lock()
 CACHE_SEC = 600
 
 
+@_llm_purpose("질문 읽기")
 def read(client, question: str, programs: list[dict], timeout: float | None = None) -> Reading | None:
     """client: generate.client.VllmClient(또는 같은 꼴). 같은 질문은 10분 동안 다시 묻지 않는다."""
     q = " ".join((question or "").split())[:600]

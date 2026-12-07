@@ -1315,10 +1315,13 @@
     eng.on('locks', function () { drawAvatars(); soon(); });
     eng.on('people', function () { drawAvatars(); soon(); });
     // AURA 가 쓰기 시작하면 가만히 보고 있던 화면은 저절로 그 자리로(안내 띠 없이) — 다 쓰거나 내가 손대면 멈춘다(10-26 시연: 쓰는 절이 화면 밖이었다)
-    var autoAura = false;
+    // 담당자가 손대 따라가기를 멈췄으면(굴리기·누르기·키) 이번 AURA 작성이 끝날 때까지 저절로 다시 붙지 않는다: 3초 뒤 다음 「쓰는 중」 알림에
+    // 다시 붙어 굴려 둔 화면을 AURA 쪽으로 끌고 갔다(12-07 녹화). 직접 아바타를 누르면 언제든 다시 따라간다
+    var autoAura = false, autoOff = false;
     eng.on('aura', function (a) {
       auraState = a || {};
-      if (auraState.field && !following && Date.now() - hwp.lastInputAt() > 3000) { following = 'AURA'; followAt = 0; autoAura = true; }
+      if (!auraState.field) autoOff = false;
+      if (auraState.field && !following && !autoOff && Date.now() - hwp.lastInputAt() > AUTO_IDLE_MS) { following = 'AURA'; followAt = 0; autoAura = true; }
       if (following === 'AURA' && !auraState.field) { if (autoAura) { following = ''; autoAura = false; } else stopFollow('AURA가 다 써서 따라가기를 멈췄어요'); }
       else if (following === 'AURA' && barKind === 'follow') showFollow();
       drawAvatars(); soon();
@@ -1333,6 +1336,7 @@
     // 화면만 굴리고 내 커서는 옮기지 않는다 — 커서를 옮기면 내 칸 임대가 풀리고 남이 쓰는 칸에서는 「쓰는 중」 안내가 떴다.
     // 자리는 칸 자리 재기(geo)로, 아직 모르는 칸(빈 칸 등)은 그 사람이 있는 쪽으로. 내가 치거나 문서를 누르거나 직접 굴리면 바로 멈춘다
     var following = '', followAt = 0;
+    var FOLLOW_GAP_MS = 2500, FOLLOW_SETTLE_MS = 800, AUTO_IDLE_MS = 5000;
     if (eng.setPassive) eng.setPassive(function () { return !!following; });   // 따라가는 화면은 보기만 — 남의 글 넣은 뒤 내 커서를 되돌리지 않는다
     function personOf(u) { var l = eng.people(); for (var i = 0; i < l.length; i++) if (l[i].user === u) return l[i]; return null; }
     function followName(u) { return u === 'AURA' ? auraLabel() : eng.nameOf(u); }
@@ -1366,8 +1370,11 @@
       following = u; followAt = 0; autoAura = false;
       showFollow(); drawAvatars(); soon();
     }
+    // 따라가기는 묶어서: 칸 끝이 화면 밖으로 나간 것이 FOLLOW_SETTLE_MS 넘게 이어질 때만, 한 번 굴린 뒤 FOLLOW_GAP_MS 안에는 다시 굴리지 않는다.
+    // 0.5초마다 굴리면 AURA 가 한 줄 쓸 때마다 화면이 튀었다(12-07 녹화)
+    var outSince = 0;
     function followStep() {
-      if (!following || Date.now() - followAt < 500 || Date.now() - hwp.lastInputAt() < 1500) return;
+      if (!following || Date.now() - followAt < FOLLOW_GAP_MS || Date.now() - hwp.lastInputAt() < 1500) { outSince = 0; return; }
       var f = followField(), g = f && geo[f], y = null, view = null, a;
       if (g) { a = hwp.toScreen(g.page2, g.x2, g.y2); if (a) { y = a.y; view = a.view; } }      // 칸 끝 — 그 사람이 이어 쓰는 자리
       if (y === null) {                                                                      // 자리를 아직 모른다 — 그 사람이 있는 쪽 머리로
@@ -1376,12 +1383,17 @@
       }
       if (y === null || !view) return;
       var h = view.bottom - view.top;
-      if (y > view.top + h * 0.15 && y < view.bottom - h * 0.25) return;                     // 이미 잘 보인다 — 굴리지 않는다(화면이 떨리지 않게)
-      followAt = Date.now();
+      if (y > view.top + h * 0.15 && y < view.bottom - h * 0.25) { outSince = 0; return; }   // 이미 잘 보인다: 굴리지 않는다(화면이 떨리지 않게)
+      if (!outSince) outSince = Date.now();
+      if (followAt && Date.now() - outSince < FOLLOW_SETTLE_MS) return;                       // 처음 붙을 때는 바로, 그 뒤로는 잠깐 모아서
+      followAt = Date.now(); outSince = 0;
       if (hwp.scrollBy) hwp.scrollBy(y - (view.top + h * 0.35));          // 쪽 좌표(geo)는 굴려도 그대로라 다시 재지 않는다
     }
     hwp.onActivity(function (e) {                         // 내가 손대면 멈춘다 — 굴리기(wheel)·누르기·키. 따라가며 굴린 화면의 scroll 사건은 빼고
-      if (following && e && (e.type === 'keydown' || e.type === 'pointerdown' || e.type === 'wheel')) stopFollow();
+      if (e && (e.type === 'keydown' || e.type === 'pointerdown' || e.type === 'wheel')) {
+        if (auraState.field) autoOff = true;
+        if (following) stopFollow();
+      }
     });
 
     // 안내 띠 — 한 번에 하나, 단추는 키보드로도(Esc 로 닫기)

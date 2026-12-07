@@ -300,6 +300,27 @@ def num(value) -> str:
         return str(value if value is not None else "")
 
 
+def elapsed_text(value, digits: int = 0) -> str:
+    """경과 시간(초) → 「45초」「3분 12초」「1시간 5분」. 화면의 경과 시간은 모두 이 꼴(브라우저 쪽은 static/aura-time.js 가 같은 규칙).
+    digits 를 주면 60초 미만에 소수 자리(작업 내역 걸음 시간 「3.2초」). 값이 없거나 숫자가 아니면 빈 글."""
+    try:
+        sec = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if sec != sec:                                           # NaN
+        return ""
+    sec = max(0.0, sec)
+    if sec < 60:
+        t = f"{sec:.{digits}f}" if digits > 0 else str(int(sec))
+        return ("59" if float(t) >= 60 else t) + "초"
+    whole = int(sec)
+    h, rem = divmod(whole, 3600)
+    m, s_ = divmod(rem, 60)
+    if h:
+        return f"{h}시간 {m}분" if m else f"{h}시간"
+    return f"{m}분 {s_}초" if s_ else f"{m}분"
+
+
 def duration_ms(value) -> str:
     """걸린 시간(ms) → 「3시간 35분」「12초」「850ms」."""
     try:
@@ -308,14 +329,7 @@ def duration_ms(value) -> str:
         return ""
     if ms < 1000:
         return f"{ms}ms"
-    sec = ms // 1000
-    h, rem = divmod(sec, 3600)
-    m, s_ = divmod(rem, 60)
-    if h:
-        return f"{h}시간 {m}분" if m else f"{h}시간"
-    if m:
-        return f"{m}분 {s_}초" if s_ else f"{m}분"
-    return f"{s_}초"
+    return elapsed_text(ms // 1000)
 
 
 def install(env) -> None:
@@ -326,8 +340,9 @@ def install(env) -> None:
     env.filters["kst"] = kst
     env.filters["num"] = num
     env.filters["duration"] = duration_ms
+    env.filters["elapsed"] = elapsed_text
 
 
-__all__ = ["DEFS", "Metric", "SOURCE_LABEL", "audit", "definition", "duration_ms", "get", "install", "kst", "label_html", "live", "num",
+__all__ = ["DEFS", "Metric", "SOURCE_LABEL", "audit", "definition", "duration_ms", "elapsed_text", "get", "install", "kst", "label_html", "live", "num",
            "tip", "values"]
 

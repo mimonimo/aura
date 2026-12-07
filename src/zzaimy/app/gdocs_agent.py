@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 from zzaimy.app import korean_text as _ko
+from zzaimy.app.llm_budget import purpose as _llm_purpose
 from zzaimy.ingest import gdocs
 from zzaimy.generate import model_info as _model_info
 
@@ -174,6 +175,7 @@ def _outline_lines(info: dict) -> str:
     return "\n".join(f"{s['index']} · {s['heading']} · {s['chars']}자" for s in info["sections"])
 
 
+@_llm_purpose("독스 편집 계획")
 def plan(client, command: str, info: dict, evidence: list[dict] | None = None, max_text: int = 12000,
          materials: str = "", focus: dict | None = None) -> dict:
     """27B 에게 편집 계획을 받는다. client 는 VllmClient(.client 는 OpenAI 호환, .model, ._extra).
@@ -614,6 +616,7 @@ def run(db, session_id: int, owner: str, command: str, link: dict, *, client, da
     return (p["reply"] + "\n\n적용됨:\n" + "\n".join(f"- {ln}" for ln in pre + lines)), p["ops"]
 
 
+@_llm_purpose("독스 빈 제목 채우기")
 def fill_placeholder_heading(client, info: dict, focus: dict, ops: list[dict], materials: str, link: dict, *,
                              user: str, data_dir: Path, http=None) -> list[str]:
     """쓴 절의 위 제목에 자리 표시(「1. (추진 과제 1) ○○○○」)가 남았으면 이름만 따로 묻는다. 절을 쓰는 큰 요청 안에서는
