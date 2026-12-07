@@ -382,6 +382,26 @@ def _siblings(xml: str, at: int) -> tuple[tuple[int, int, int], list[tuple[int, 
 _GUIDE_BOX = re.compile(r"^\s*【\s*(작성\s*방법|작성\s*요령|작성\s*가이드|유의\s*사항|작성\s*예시)")
 
 
+_CELL_GUIDE_END = re.compile(r"(?:기술|작성|기재|입력|서술|제시|요약)(?:하시오|하세요|할\s*것|함|바람)?\s*[.)]?\s*$")
+
+
+def _strip_guide_lead(old: str, new) -> str | None:
+    """칸의 작성 안내 글(「본 사업을 통해 … 추진목표를 요약 기술」)을 값 앞 머리말로 남긴 새 값이면 안내를 뺀 값 — 아니면 None.
+    27B 가 안내를 지우지 않고 「본 사업을 통해 달성하고자 하는 추진배경 및 추진목표: 코어기업 …」 처럼 이어 붙였다(12-07 v4 4번, 요약본 5칸 중 4칸).
+    안내 글로 보는 것은 칸 글 끝이 「기술·작성·기재…」 인 것만, 떼는 것은 「안내 앞부분: 값」 꼴로 쌍점 앞이 안내 첫머리와 같을 때만."""
+    if not isinstance(new, str) or not old or len(old) < 12 or not _CELL_GUIDE_END.search(old.strip()):
+        return None
+    head, sep, rest = new.partition(":")
+    if not sep or not rest.strip() or len(head) > len(old) + 5:
+        return None
+    sq = lambda s: re.sub(r"\s+", "", s)
+    h, o = sq(head), sq(old)
+    k = 0
+    while k < min(len(h), len(o)) and h[k] == o[k]:
+        k += 1
+    return rest.strip() if k >= 10 and k >= 0.6 * len(h) else None
+
+
 def _is_guide_para(seg: str) -> bool:
     """작성방법 상자(한 칸 표)를 든 문단 — 절 제목과 절 필드 사이에 놓인다(제목 → 안내 → 쓸 자리)."""
     return "<hp:tbl" in seg and bool(_GUIDE_BOX.match(_text(seg)))
@@ -2214,6 +2234,12 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                                     "긴 글 칸의 한 문단만 고치려면 hwp_table_view {table, cell: [행, 열]} 로 그 칸 글 전체를 본 뒤 칸 전체를 고친 글로 다시 넣거나 "
                                     "hwp_replace 로 그 문단만 바꾼다. 정말 이 칸을 바꾸는 것이면 overwrite: true.")
         before = {rc: _cell_text(tb, rc[0], rc[1]) for rc in plan} if len(plan) <= 4 else {}
+        guide_cut = 0
+        for (r, c), v in list(plan.items()):
+            cut_ = _strip_guide_lead(_cell_text(tb, r, c), v)
+            if cut_ is not None:
+                plan[(r, c)] = cut_
+                guide_cut += 1
         for (r, c), v in plan.items():
             tb.set_text(r, c, v, doc.ids, ink=doc.hdr.char_plain)
             n += 1
@@ -2230,6 +2256,8 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         merged = _merge_dittos(tb, r0, c0, values)
         merged += _merge_lefts(tb, r0, c0, values)
         msg = f"칸 {n}개에 값을 넣었다" + (f"(모자란 {grown}행을 표 끝에 늘림)" if grown else "") + (f", 「〃」·「←」 칸 {merged}개는 위·왼쪽 칸과 합침" if merged else "")
+        if guide_cut:
+            msg += f" · 칸 {guide_cut}개는 값 앞에 붙인 그 칸의 작성 안내 글(「…요약 기술」 같은)을 빼고 값만 넣었다 — 안내 글은 채울 때 지운다"
         try:
             # 바꾼 수의 옛 값이 문서의 다른 곳(개요 글·다른 표)에 남았으면 알린다 — 합계 177→180 을 고치고 1절 「참여 인원 177명」 이 남았다(12-03 30차 F)
             rest_txt = _text(" ".join(doc.secs.values()).replace(_table_xml(doc, t), " ")) if before else ""

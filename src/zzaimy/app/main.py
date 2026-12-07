@@ -4274,9 +4274,11 @@ def create_app(
                     secs_w = []
                 empty_w = [x["name"][2:] for x in secs_w if not str(x.get("text") or "").strip()]
                 if len(secs_w) >= 4 and len(empty_w) * 2 > len(secs_w):
-                    raise doc_agent.Retry(f"끝내기 전에: 담당자는 문서 전체를 써 달라고 했는데 절 {len(secs_w)}개 가운데 {len(empty_w)}개가 비었다 — "
+                    # 요청이 문서 전체인지는 에이전트가 판단한다 — 정규식이 「사업계획 요약본 써 줘」 도 전체 요청으로 보고 단정해 걸음을 썼다(12-07 v4 4번)
+                    raise doc_agent.Retry(f"끝내기 전에: 절 {len(secs_w)}개 가운데 {len(empty_w)}개가 비었다. 담당자 요청이 문서 전체를 쓰라는 것이었다면 "
                                           "자료로 쓸 수 있는 빈 절은 delegate_section(여러 절을 한 번에)이나 hwp_write 로 채우고, 자료가 정말 없는 절만 비워 둔 채 "
-                                          "끝맺음에 어느 절이 왜 비었는지 알린다.", data="빈 절: " + ", ".join(empty_w[:12]))
+                                          "끝맺음에 어느 절이 왜 비었는지 알린다. 요청이 일부(요약본·특정 절·표지)였다면 그대로 끝낸다.",
+                                          data="빈 절: " + ", ".join(empty_w[:12]))
             if touched_ and not empty_tbl_checked:
                 # 글이 하나도 없는 표 — 다시 읽기 후보로 보여도 그대로 마쳤다(12-03 19차 D: 「2. 추진 내용」 일정 표가 통째로 빔). 한 번 돌려보낸다
                 empty_tbl_checked.append(1)
@@ -4330,8 +4332,10 @@ def create_app(
                         left_g = [n_ for n_ in left_g if _ww_g.section_of_field(raw_g, n_) in new_secs][:12]
                         if left_g:
                             gap_checked["done"] = True
-                            raise doc_agent.Retry("끝내기 전에: 이번에 채운 절의 표에 빈 칸이 남았다 — 요청 글에 그 값(합계·소계·날짜 등)이 있으면 hwp_fill 로 넣고, "
-                                                  "없으면 그대로 두고 끝내는 말에 비운 칸을 적는다.", data="빈 칸: " + ", ".join(left_g))
+                            # 「요청 글에 있으면」 만 말하니 자료에 값이 있는 요약표 칸(성과지표 목표값·연차별 사업비)을 「범위 밖」 이라며 비웠다(12-07 v4 4번)
+                            raise doc_agent.Retry("끝내기 전에: 이번에 채운 절의 표에 빈 칸이 남았다 — 같은 표의 칸은 이번 요청 범위다. 요청 글이나 "
+                                                  "프로젝트 자료(search·read_found 로 찾기, 합계·비율은 [셈]처럼 계산)에서 값을 찾을 수 있으면 hwp_fill 로 넣고, "
+                                                  "찾아도 없을 때만 그대로 두고 끝내는 말에 비운 칸과 까닭을 적는다.", data="빈 칸: " + ", ".join(left_g))
                 except doc_agent.Retry:
                     raise
                 except Exception:
