@@ -2126,6 +2126,22 @@ class HwpTools:
                 + (f"② 표를 뺀 글은 hwp_write {{field: {a.get('field')!r}, text: …}} 로 — 글: 「{left[:600]}」 " if left.strip() else "")
                 + "서식과 다른 새 표가 맞으면 new_table: true 로 다시 쓴다.")
 
+    def _heading_slot(self, fid: int, f: dict, field: str) -> tuple[str, list[str]] | None:
+        """「절:X」 필드가 없는데 본문에 같은 글의 번호 제목 문단(표 밖)이 있으면 그 뒤에 빈 절 필드를 만들어 저장한다(12-07 결과보고서 「4)」 절).
+        (필드 이름, 같은 소제목을 이미 글에 단 절들) 또는 None. 이미 있는 필드면 None."""
+        from zzaimy.app import webhwp_fields as wf
+        try:
+            if field in {x["name"] for x in self._fields()}:
+                return None
+            got = wf.add_heading_slot(Path(f["path"]).read_bytes(), field[2:])
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            return None
+        if not got:
+            return None
+        data, name, dup = got
+        webhwp.save(self.db, self.base, fid, data, user="AURA")     # 열린 화면이 새 필드를 가진 판을 다시 불러오게 알린다
+        return name, dup
+
     def write(self, a: dict, by: str = "메인") -> str:
         from zzaimy.app import webhwp_write as ww
         g = self._guard()
@@ -2164,6 +2180,16 @@ class HwpTools:
             except Exception:
                 names_ = []
             return missing_section_note(field, names_)
+        if field.startswith("절:") and not a.get("_slot_made"):
+            made_ = self._heading_slot(fid, f, field)
+            if made_:
+                name_, dup_ = made_
+                res_ = self.write({**a, "field": name_, "_slot_made": True}, by=by)
+                note_ = (f" [절 자리 만듦] 양식의 「{name_[2:]}」 제목 아래 절 필드가 없어 그 제목 바로 뒤에 새로 만들었다(이 필드 이름으로 쓴다).")
+                if dup_:
+                    note_ += (f" 「{'」·「'.join(d_.removeprefix('절:') for d_ in dup_)}」 절 글에도 같은 소제목 「{name_[2:]}」 이 있다 — "
+                              "그 글은 건드리지 않았다. 되풀이면 그 절에서 덜어 낸다.")
+                return res_ + note_
         pick = self.place_check(field, a)                   # 같은 이름 칸(#n) 가운데 요청한 절 아래 것인가, 서식에 없는 소제목인가
         if pick.startswith("쓰지 않았다"):
             return pick

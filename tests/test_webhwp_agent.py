@@ -426,3 +426,32 @@ def test_first_write_with_box_drop_announces_new_version_once(tmp_path, monkeypa
         monkeypatch.setattr(hw, "_stream_plain", lambda fid, field, text: True)
         hw.write({"field": names[0], "text": "단가가 올라 일정을 바꾼다."})
         assert len(seen) == 1
+
+
+def test_write_makes_missing_section_field_under_form_heading(tmp_path, monkeypatch):
+    # 12-07 결과보고서: 양식에 제목 문단은 있는데 절 필드가 빠진 작업본 — 「그런 절 필드가 없다」 로 막지 않고 제목 뒤에 만들어 쓴다
+    import io
+    import re
+    import zipfile
+    from zzaimy.app import webhwp_fields as wf
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 79, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "2차년도 예산 변경 신청서"})
+    f = webhwp.get(db, wa.bound(db, 79))
+    raw = Path(f["path"]).read_bytes()
+    name = next(x["name"] for x in ww.fields(raw) if x["kind"] == "절")
+    zin = zipfile.ZipFile(io.BytesIO(raw))
+    sec = next(n for n in zin.namelist() if re.match(r"Contents/section\d+\.xml$", n) and f'name="{name}"' in zin.read(n).decode())
+    x = zin.read(sec).decode()
+    y = re.sub(r'<hp:p\b[^>]*>(?:(?!<hp:p\b).)*?name="%s"(?:(?!<hp:p\b).)*?</hp:p>' % re.escape(name), "", x, count=1, flags=re.S)
+    Path(f["path"]).write_bytes(wf._rezip(zin, {sec: y}))
+    assert name not in {x_["name"] for x_ in ww.fields(Path(f["path"]).read_bytes())}
+    out = hw.write({"field": name, "text": "단가가 올라 비목을 조정한다."})
+    assert "[절 자리 만듦]" in out and "썼다" in out
+    vals = {x_["name"]: x_["text"] for x_ in ww.fields(Path(webhwp.get(db, f["id"])["path"]).read_bytes())}
+    assert vals[name] == "단가가 올라 비목을 조정한다."
+    # 제목 문단이 없는 절은 예전처럼 「그런 절 필드가 없다」
+    assert "그런 절 필드가 없다" in hw.write({"field": "절:9. 없는 절", "text": "아무 글."})

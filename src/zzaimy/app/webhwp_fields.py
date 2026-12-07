@@ -412,10 +412,7 @@ def fieldize_xml(xml: str, ids: _Ids, names: _Names, slots: Slots | None = None,
         buf.append(xml[pos:])
         xml = "".join(buf)
     # 2) 절 제목 — 번호 붙은 제목 문단(어디에 있든) 다음에 빈 문단 + 필드. 본문 글자 모양은 제목이 아닌 문단에서 가장 흔한 것
-    from collections import Counter as _C
-    cps = _C(re.search(r'charPrIDRef="(\d+)"', p).group(1) for p in _LEAF_P.findall(xml)
-             if 'charPrIDRef="' in p and _text(p) and not _is_heading(_text(p)))
-    body_cp = cps.most_common(1)[0][0] if cps else "0"
+    body_cp = _body_cp(xml)
 
     guides = _guide_spans(xml)
     tables = [(m.start(), m.end()) for m in re.finditer(r"<hp:tbl\b.*?</hp:tbl>", xml, re.S)]
@@ -432,6 +429,8 @@ def fieldize_xml(xml: str, ids: _Ids, names: _Names, slots: Slots | None = None,
                 return not (me == 0 and (_num_rank(t) or 0) > me)   # 로마 숫자 장 제목 바로 아래 하위 절만(「2.」 아래 「2.1」 은 예전처럼 쓸 자리)
             if _inside(a, guides) or not t:
                 return True
+            if _NOTE_LINE.match(t) or re.fullmatch(r"\s*[(（<〈\[].*[)）>〉\]]\s*", t):
+                continue                                         # 「※ …」「(…)」 줄은 제목에 달린 작성 안내다 — 제목인지 판단은 그 뒤 문단으로(12-07 결과보고서 「4)」 절 필드 빠짐)
             if len(t) >= 20 and _INSTRUCT.search(t):            # 작성·제출 지시 글이 먼저 오면 서식 안내의 번호 줄이다
                 return False
         return True
@@ -472,6 +471,76 @@ def fieldize_xml(xml: str, ids: _Ids, names: _Names, slots: Slots | None = None,
         pos = at
     buf.append(xml[pos:])
     return "".join(buf), out
+
+
+def _body_cp(xml: str) -> str:
+    """본문 글자 모양 — 제목이 아닌 글 문단에서 가장 흔한 charPr(절 필드 새 문단이 제목의 굵은 글자를 물려받지 않게)."""
+    from collections import Counter as _C
+    cps = _C(re.search(r'charPrIDRef="(\d+)"', p).group(1) for p in _LEAF_P.findall(xml)
+             if 'charPrIDRef="' in p and _text(p) and not _is_heading(_text(p)))
+    return cps.most_common(1)[0][0] if cps else "0"
+
+
+def _field_spans(xml: str) -> list[tuple[int, int, str]]:
+    """누름틀 범위 [(여는 자리, 닫는 자리, 이름)] — 문단을 넘는 절 필드 안의 글인지 가르는 데 쓴다."""
+    open_: dict[str, tuple[int, str]] = {}
+    out = []
+    for m in re.finditer(r'<hp:fieldBegin\b([^>]*)>|<hp:fieldEnd\b([^>]*)/>', xml):
+        if m.group(1) is not None:
+            i = re.search(r'\bid="(\d+)"', m.group(1))
+            nm = re.search(r'\bname="([^"]*)"', m.group(1))
+            if i:
+                open_[i.group(1)] = (m.start(), nm.group(1) if nm else "")
+        else:
+            r = re.search(r'\bbeginIDRef="(\d+)"', m.group(2))
+            if r and r.group(1) in open_:
+                a, nm = open_.pop(r.group(1))
+                out.append((a, m.end(), nm.replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")))
+    return out
+
+
+def add_heading_slot(data: bytes, title: str) -> tuple[bytes, str, list[str]] | None:
+    """절 필드가 없는 제목 문단 뒤에 빈 절 필드 문단을 만든다(이미 만든 작업본에서 쓸 때 고치기, 12-07).
+    제목 글(띄어쓰기 무시)이 같고 번호 제목 꼴(_is_heading)이며 표 밖·다른 절 필드 글 밖인 문단 — 그 뒤에 fieldize 와 같은 꼴
+    (제목 문단 모양 + 본문 글자 모양)의 「절:<제목>」 문단. 돌려주는 것은 (새 바이트, 필드 이름, 같은 소제목을 이미 글에 단 절 이름들).
+    그런 제목이 없거나 같은 이름 필드가 이미 있으면 None."""
+    key = re.sub(r"\s+", "", str(title or ""))
+    if not key:
+        return None
+    try:
+        zin = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return None
+    check_zip(zin)
+    secs = sorted((n for n in zin.namelist() if _SEC.search(n)), key=lambda s: int(re.search(r"(\d+)", s.rsplit("/", 1)[-1]).group(1)))
+    xmls = {n: zin.read(n).decode("utf-8") for n in secs}
+    name = ("절:" + re.sub(r"\s+", " ", str(title)).strip())[:40]
+    if any(nm == name for x in xmls.values() for *_, nm in _field_spans(x)):
+        return None
+    hit, dup = None, []
+    for n in secs:
+        xml = xmls[n]
+        tables = _all_tables(xml)
+        spans = [(a, b, nm) for a, b, nm in _field_spans(xml) if not nm.startswith(PARA)]
+        for m in _LEAF_P.finditer(xml):
+            t = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", m.group(0), flags=re.S))
+            if re.sub(r"\s+", "", t) != key or not _is_heading(t) or _inside(m.start(), tables):
+                continue
+            own = next((nm for a, b, nm in spans if a < m.start() and m.end() <= b), None)
+            if own:                                          # 앞 절 글에 소제목으로 단 같은 제목 — 건드리지 않고 알리기만
+                if own not in dup:
+                    dup.append(own)
+                continue
+            if hit is None:
+                hit = (n, m)
+    if hit is None:
+        return None
+    n, m = hit
+    xml = xmls[n]
+    ids = _Ids(list(xmls.values()))
+    para = _empty_para_after(m.group(0), field_xml(name, "본문 입력", ids), ids, _body_cp(xml))
+    new = {n: xml[:m.end()] + para + xml[m.end():]}
+    return _rezip(zin, new), name, dup
 
 
 _EMPTY_P = re.compile(r"\s*<hp:p\b[^>]*>(?:(?!<hp:p\b|</hp:p>|<hp:tbl\b|<hp:pic\b|<hp:ctrl\b).)*</hp:p>", re.S)

@@ -164,3 +164,62 @@ def test_pua_placeholder_cell_becomes_field():
     t = ('<hp:tbl id="5" rowCnt="1" colCnt="2"><hp:tr>' + _tc(0, 0, 1, _pp("단위과제명")) + _tc(0, 1, 1, _pp("\U000f02b1-1")) + "</hp:tr></hp:tbl>")
     out, names = wf.bullet_slots(f'<hs:sec><hp:p id="0"><hp:run charPrIDRef="0">{t}</hp:run></hp:p></hs:sec>', ids, set())
     assert names == ["칸:단위과제명"] and "\U000f02b1" not in out and "-1" not in wf._text(out)
+
+
+def test_heading_with_note_line_still_gets_section_field():
+    # 12-07 결과보고서: 제목 바로 아래 「※ …작성」 안내 줄이 있으면 그 번호 줄을 서식 안내로 보고 절 필드를 빠뜨렸다
+    sec = (_p("1) 첫 제목", 11) + _p("", 12)
+           + _p("2) 둘째 제목", 13) + _p("※ 검토한 방법과 결과를 표와 함께 구체적으로 작성", 14) + _p("", 15)
+           + _p("3) 셋째 제목", 16) + _p("", 17))
+    names = _names(wf.fieldize(_hwpx(sec))[0])
+    assert {"절:1) 첫 제목", "절:2) 둘째 제목", "절:3) 셋째 제목"} <= set(names)
+    # 번호 줄 뒤 긴 작성 지시 글(※ 없이)은 예전처럼 서식 안내의 번호 줄 — 절이 아니다
+    sec2 = _p("1) 제출 서류", 21) + _p("사업계획서는 정해진 서식에 맞추어 작성하여야 하며 기한 안에 제출한다", 22) + _p("", 23)
+    assert "절:1) 제출 서류" not in _names(wf.fieldize(_hwpx(sec2))[0])
+
+
+def _drop_section_field(data: bytes, name: str) -> bytes:
+    """절 필드 문단을 뺀 작업본(필드를 빠뜨린 채 만든 작업본 꼴)."""
+    zin = zipfile.ZipFile(io.BytesIO(data))
+    x = zin.read("Contents/section0.xml").decode()
+    y = re.sub(r'<hp:p\b[^>]*>(?:(?!<hp:p\b).)*?name="%s"(?:(?!<hp:p\b).)*?</hp:p>' % re.escape(name), "", x, count=1, flags=re.S)
+    assert y != x
+    return wf._rezip(zin, {"Contents/section0.xml": y})
+
+
+def test_add_heading_slot_makes_missing_section_field_after_heading():
+    from zzaimy.app import webhwp_write as ww
+    sec = (_p("1) 첫 제목", 11) + _p("", 12) + _p("2) 둘째 제목", 13) + _p("", 14) + _p("3) 셋째 제목", 15) + _p("", 16))
+    data = _drop_section_field(wf.fieldize(_hwpx(sec))[0], "절:2) 둘째 제목")
+    assert "절:2) 둘째 제목" not in _names(data)
+    got = wf.add_heading_slot(data, "2)  둘째 제목")                     # 띄어쓰기가 달라도
+    assert got
+    d2, name, dup = got
+    assert name == "절:2) 둘째 제목" and dup == []
+    x = zipfile.ZipFile(io.BytesIO(d2)).read("Contents/section0.xml").decode()
+    paras = wf._LEAF_P.findall(x)
+    at = next(i for i, p in enumerate(paras) if wf._text(p) == "2) 둘째 제목")
+    assert 'name="절:2) 둘째 제목"' in paras[at + 1]                      # 제목 바로 뒤
+    head = lambda p: re.search(r'paraPrIDRef="(\d+)"', p).group(1)
+    other = next(p for p in paras if 'name="절:1) 첫 제목"' in p)
+    assert head(paras[at + 1]) == head(paras[at]) == head(other)          # 다른 절 필드와 같은 문단 모양
+    assert wf.add_heading_slot(d2, "2) 둘째 제목") is None                 # 이미 있으면 그대로
+    assert wf.add_heading_slot(d2, "9) 없는 제목") is None
+    d3, put = ww.write_section(d2, name, ww.parse_body("둘째 절 본문."), {})
+    assert {f["name"]: f["text"] for f in ww.fields(d3)}[name] == "둘째 절 본문."
+
+
+def test_add_heading_slot_leaves_subheading_written_in_earlier_section():
+    # 앞 절 글에 같은 소제목을 달아 쓴 꼴(12-07) — 그 글 안의 제목은 쓸 자리가 아니다. 양식 제목 뒤에 만들고, 앞 절은 알리기만
+    from zzaimy.app import webhwp_write as ww
+    sec = (_p("1) 첫 제목", 11) + _p("", 12) + _p("2) 둘째 제목", 13) + _p("", 14))
+    data = _drop_section_field(wf.fieldize(_hwpx(sec))[0], "절:2) 둘째 제목")
+    data, _ = ww.write_section(data, "절:1) 첫 제목", ww.parse_body("첫 절 본문.\n\n2) 둘째 제목\n\n잘못 붙인 둘째 절 글."), {})
+    d2, name, dup = wf.add_heading_slot(data, "2) 둘째 제목")
+    assert dup == ["절:1) 첫 제목"]
+    vals = {f["name"]: f["text"] for f in ww.fields(d2)}
+    assert "잘못 붙인 둘째 절 글." in vals["절:1) 첫 제목"]                  # 앞 절 글은 그대로
+    x = zipfile.ZipFile(io.BytesIO(d2)).read("Contents/section0.xml").decode()
+    paras = wf._LEAF_P.findall(x)
+    at = [i for i, p in enumerate(paras) if wf._text(p) == "2) 둘째 제목"]
+    assert len(at) == 2 and 'name="절:2) 둘째 제목"' in paras[at[1] + 1] and 'name="절:2)' not in paras[at[0] + 1]
