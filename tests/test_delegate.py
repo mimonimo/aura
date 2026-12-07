@@ -539,6 +539,6 @@ def test_brief_lists_sibling_gists_so_sections_do_not_repeat():
 def test_diagram_asks_pulled_from_evidence():
     """근거 속 도식 계획 줄을 따로 뽑는다(12-07: 메모의 「도식: … 새로 작성」 을 지시로 여겨 그리지 않음)."""
     from zzaimy.app.delegate import diagram_asks
-    ev = "방향: 코어기업 채용 연계\\n도식: 비전 체계도, 추진체계도 — 새로 작성\\n그림: 수급 전망 인포그래픽\\n본문 글"
+    ev = "방향: 코어기업 채용 연계\n도식: 비전 체계도, 추진체계도 — 새로 작성\n그림: 수급 전망 인포그래픽\n본문 글"
     assert diagram_asks(ev) == ["비전 체계도, 추진체계도 — 새로 작성", "수급 전망 인포그래픽"]
     assert diagram_asks("도식 블록이 없다") == []

@@ -4729,8 +4729,10 @@ def create_app(
                                     if re.match(r"\s*(?:도식|그림)\s*[:：]", ln_) and ln_.strip() not in asks_:
                                         asks_.append(ln_.strip()[:120])
                         if asks_:
-                            out_ = (str(out_) + " [도식 요청] 이 절 자료에 「" + "」·「".join(asks_[:3]) + "」 가 있는데 쓴 글에 도식이 없다 — "
-                                    "그 내용으로 ```도식 블록(「제목:」「단계:」「열:」「순환:」「위계:」 갈래 줄)을 이 절에 append 로 넣거나 hwp_diagram 으로 그린다.")
+                            # 자료 글은 지시 자리에 넣지 않는다(보안 검토) — 어느 자료에 도식 계획 줄이 있는지만 알리고, 내용은 읽는 길(read_found)로
+                            out_ = (str(out_) + " [도식 계획] 이 절 자료 " + ", ".join(f"《{d_['title']}》" for d_ in named_[:3])
+                                    + " 에 「도식:」 계획 줄이 있는데 쓴 글에 도식이 없다 — 그 자료의 계획이 이 절에 맞으면 ```도식 블록을 이 절에 "
+                                    "append 로 넣거나 hwp_diagram 으로 그린다(칸 내용은 근거로).")
                 except Exception:
                     pass
                 return out_
