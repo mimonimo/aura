@@ -302,3 +302,14 @@ def test_cell_width_skips_nested_table_cells():
            '<hp:cellSz width="47600" height="1"/></hp:tc></hp:tr></hp:tbl>')
     assert _cell_width(xml, xml.index("FIELD")) == 47000
     assert _cell_width(xml, xml.index(">a<")) == 13600
+
+
+def test_column_alignment_is_uniform_when_column_has_long_value():
+    # 12-07 캡스톤 표5: 같은 열에서 「Qwen3.8-27B」 는 왼쪽, 「QLoRA」·「HNSW」 는 가운데로 갈렸다
+    rows = [["구성 요소", "기술/모델", "주요 파라미터/성능"],
+            ["베이스 모델", "Qwen3.8-27B", "-"],
+            ["SFT", "QLoRA", "학습 데이터 4,434쌍"],
+            ["색인", "HNSW", "halfvec 1,024차원, 청크 벡터 약 156만"]]
+    tbl, hdr = _last_table(_doc(rows))
+    col = {_align_of(tbl, hdr, t) for t in ("Qwen3.8-27B", "QLoRA", "HNSW")}
+    assert len(col) == 1

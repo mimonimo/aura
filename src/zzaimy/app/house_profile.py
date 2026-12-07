@@ -236,7 +236,9 @@ def apply_to(data: bytes, pids, prof: dict | None = None, text: bool = True, ski
                 if role and _hf.marker_of(t_) not in (skip_marks or set()):    # 양식이 그 부호의 본문 견본(검정)을 둔 줄은 양식대로
                     # 양식이 다른 단계 본문 모양을 정한 절이면 크기는 양식 쪽 그대로(글꼴·굵기만) — 「1)」·「가)」 는 양식 10pt, 견본 없는
                     # 「(1)」 만 기관 13pt 가 되어 장 제목보다 본문이 커 보였다(12-07 캡스톤 2) 주제 선정)
-                    frag = restyle(frag, role, keep_size=bool(skip_marks))
+                    # 글 꼴 역할은 크기를 바꾸지 않는다(글꼴·굵기만) — 역할을 글 길이로 가르니(40자 넘으면 본문) 같은 「가)」 줄이 13pt·10pt 로
+                    # 섞였고(12-07 캡스톤 3) 설계내용), 본문이 양식 제목보다 커졌다. 크기는 양식(이 절 본문 글자)이 정한다
+                    frag = restyle(frag, role, keep_size=True)
             out.append(xml[last:a] + frag)
             last = b
         new[n] = "".join(out) + xml[last:]

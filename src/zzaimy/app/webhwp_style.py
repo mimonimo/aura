@@ -430,6 +430,13 @@ def style_table(tbl: str, hdr: _Header, opts: dict | None = None) -> str:
     totals = {r for r, t in first_text.items() if r >= head_last and hs.is_total(t)} if ncols > 1 else set()
     marks = {(int(r), int(c)) for r, c in (o.get("marks") or [])}
     rule = str(o.get("head_bottom") or "SOLID").upper()
+    # 열마다 정렬 하나 — 칸마다 값 길이로 가르니 같은 열에서 「Qwen3.8-27B」 는 왼쪽, 「QLoRA」·「HNSW」 는 가운데로 갈렸다(12-07 캡스톤 표5).
+    # 열에 긴 글 칸(가운데·오른쪽 갈래가 아닌 값)이 하나라도 있으면 그 열 값 칸은 모두 왼쪽
+    left_cols: set[int] = set()
+    for c_ in cells:
+        if rl.get((c_["r"], c_["c"]), "body") == "body" and c_["cs"] == 1 and str(c_["text"] or "").strip() \
+                and not hs.value_align(c_["text"], heads.get(c_["c"], "")) and (c_["r"], c_["c"]) not in marks:
+            left_cols.add(c_["c"])
     out, pos = [], 0
     for c in cells:
         role = rl.get((c["r"], c["c"]), "body")
@@ -497,6 +504,8 @@ def style_table(tbl: str, hdr: _Header, opts: dict | None = None) -> str:
                     # 긴 글 칸도 왼쪽 — 문단 기본(양쪽·배분)을 두면 좁은 칸에서 줄이 꺾일 때 글자 사이가 벌어진다
                     # (「N C S 기 반」「[ 확 인 필요]」, 11-09 결과보고서). 쓸 자리(누름틀) 칸의 안내 글도 같은 까닭
                     align = "LEFT"
+            if role == "body" and c["c"] in left_cols and align in ("CENTER", "") and not (total and c["c"] == 0):
+                align = "LEFT"
             # 칸 여백 — 학교 표의 절반이 510/510/141/141(좌우 1.8mm). 좁으면 글이 선에 붙는다
             x = re.sub(r'(<hp:tc\b[^>]*\bhasMargin=")0', r"\g<1>1", x, count=1)
             m_ = hs.CELL_MARGIN

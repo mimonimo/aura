@@ -33,4 +33,4 @@ def test_keep_form_size_when_form_set_other_levels(monkeypatch):
     out = hp.apply_to(_zip(), ["11"], prof=prof, skip_marks={"1)"})
     assert _sizes(out) == 1000
     out2 = hp.apply_to(_zip(), ["11"], prof=prof, skip_marks=set())
-    assert _sizes(out2) == 1300
+    assert _sizes(out2) == 1000                                       # 글 꼴 역할은 늘 크기 그대로(같은 단계 줄이 길이로 갈리지 않게)
