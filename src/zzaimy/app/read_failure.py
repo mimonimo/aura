@@ -225,18 +225,25 @@ def resolve_linked(db, docs: list[dict]) -> list[dict]:
     """문서 목록에서 기존 문서와 연결된 반입을 그 기존 문서(다 읽은 것)로 바꾼다 — 같은 문서는 한 번만, 순서는 그대로.
     기존 문서를 찾지 못했거나 아직 다 읽지 않았으면 원래 줄을 둔다."""
     out: list[dict] = []
-    seen: set[int] = set()
+    seen: dict[int, int] = {}
     for d in docs:
+        up = d.get("filename") or ""
         tid = twin_of(db, d)
         if tid is not None:
             t = db.get_document(tid) if db is not None else None
             if t and t.get("status") == "reviewed":
                 # 기존 문서 이름이 올린 파일과 다를 수 있다(처음 반입 때 붙은 이름이 「blank」 처럼 뜻 없는 것) — 이 프로젝트에 올린
                 # 파일 이름을 함께 넘겨 목록이 「03 … 작성 서식」 으로도 보이게 한다(11-14 9차: 서식을 찾지 못해 1단계가 멈춤)
-                d = {**t, "uploaded_as": d.get("filename") or ""}
+                d = {**t, "uploaded_as": up}
         if int(d["id"]) in seen:
+            # 같은 내용의 파일을 이름만 바꿔 둘 올렸다 — 한 줄로 합치되 두 번째 이름도 남긴다. 12-07 v4: image_006.jpg·image_022.jpg 가
+            # 같은 파일이라 image_022 가 목록에서 사라져 「내용을 읽을 수 없다」 며 담당자에게 물었다
+            prev = out[seen[int(d["id"])]]
+            names = [n for n in (prev.get("same_files") or []) if n]
+            if up and up not in names and up != prev.get("uploaded_as") and up != prev.get("filename"):
+                prev["same_files"] = names + [up]
             continue
-        seen.add(int(d["id"]))
+        seen[int(d["id"])] = len(out)
         out.append(d)
     return out
 

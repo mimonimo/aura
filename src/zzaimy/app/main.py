@@ -3288,6 +3288,11 @@ def create_app(
                     other_ = foreign_of[int(d["id"])]
                     if other_:
                         tags.append(f"다른 사업 「{other_[:30]}」 · 참고만, 이 사업의 값으로 쓰지 않음")
+                    up_ = storage.title_of(str(d.get("uploaded_as") or ""))
+                    if up_ and up_ != storage.title_of(d.get("filename") or ""):
+                        tags.append(f"올린 파일 「{up_[:40]}」")
+                    if d.get("same_files"):
+                        tags.append("같은 파일을 다른 이름으로도 올림: " + "·".join(f"「{storage.title_of(x)[:30]}」" for x in d["same_files"][:3]))
                     rows_.append(f"「{storage.title_of(d.get('filename') or '')[:50]}」({', '.join(tags)})")
                 lines.append("프로젝트 문서(괄호 안은 search 의 source): " + (", ".join(rows_) or "(없음)")
                              + (f" … 외 {len(docs) - 16}개(모두 {len(docs)}개 — 여기 안 보인 문서도 search·collect_facts 가 다 다룬다)" if len(docs) > 16 else ""))
