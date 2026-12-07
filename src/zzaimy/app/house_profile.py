@@ -169,13 +169,15 @@ def apply_to(data: bytes, pids, prof: dict | None = None, text: bool = True, ski
     hdr = ws._Header(z.read("Contents/header.xml").decode("utf-8"))
     run_cp = re.compile(r'(<hp:run\b[^>]*\bcharPrIDRef=")(\d+)')
 
-    def restyle(frag: str, role: str, delta: float = 0.0) -> str:
+    def restyle(frag: str, role: str, delta: float = 0.0, keep_size: bool = False) -> str:
         st = style(prof, role)
         if not st:
             return frag
         bs = st.get("bold_share")
         bold = True if (bs if bs is not None else (1 if st.get("bold") else 0)) >= 0.6 else False if (bs if bs is not None else 0) <= 0.2 else None
         pt = max(7.0, float(st["pt"]) + delta) if st.get("pt") else st.get("pt")
+        if keep_size:
+            pt = None
         return run_cp.sub(lambda m: m.group(1) + hdr.char_like(m.group(2), st["font"], pt, bold), frag)
 
     def kind_delta(frag: str) -> dict[str, float]:
@@ -232,7 +234,9 @@ def apply_to(data: bytes, pids, prof: dict | None = None, text: bool = True, ski
                 from zzaimy.ingest import hwpx_fill as _hf
                 role = role_of(t_)
                 if role and _hf.marker_of(t_) not in (skip_marks or set()):    # 양식이 그 부호의 본문 견본(검정)을 둔 줄은 양식대로
-                    frag = restyle(frag, role)
+                    # 양식이 다른 단계 본문 모양을 정한 절이면 크기는 양식 쪽 그대로(글꼴·굵기만) — 「1)」·「가)」 는 양식 10pt, 견본 없는
+                    # 「(1)」 만 기관 13pt 가 되어 장 제목보다 본문이 커 보였다(12-07 캡스톤 2) 주제 선정)
+                    frag = restyle(frag, role, keep_size=bool(skip_marks))
             out.append(xml[last:a] + frag)
             last = b
         new[n] = "".join(out) + xml[last:]
