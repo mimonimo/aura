@@ -915,13 +915,18 @@
   var closeBtn = document.getElementById("asideClose");
   var openBtn = null;
   var panelBtn = null;                 // 패널은 오른쪽 단추로만 연다
+  // 넓은 화면에서는 원문 보기·작업 패널이 대화 옆에 놓이는 참고 창이다 — 막(회색)을 씌우고 대화를 잠그면 원문을 보며 이어 묻지 못했다(12-07 사용자
+  // 「누르니까 전체가 회색톤으로」). 패널이 대화를 덮는 좁은 화면에서만 막·잠금
+  var narrowMq = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
+  function asideModal() { return !!(narrowMq && narrowMq.matches); }
   function setAside(open) {
     if (!aside) return;
+    var modal = open && asideModal();
     aside.classList.toggle("closed", !open);
     aside.inert = !open;
     aside.setAttribute('aria-hidden', String(!open));
-    document.getElementById('chatPanelBackdrop').hidden = !open;
-    document.getElementById('chatWorkspace').inert = open;
+    document.getElementById('chatPanelBackdrop').hidden = !modal;
+    document.getElementById('chatWorkspace').inert = modal;
     if (open) closeBtn.focus();
     else if (aside.contains(document.activeElement)) document.getElementById('attachButton').focus();
     if (openBtn) openBtn.hidden = open;
@@ -930,7 +935,7 @@
   document.addEventListener('keydown', function(event) {
     if (aside.classList.contains('closed') || document.querySelector('.modal-back.open, dialog[open]')) return;
     if (event.key === 'Escape') { setAside(false); document.getElementById('attachButton').focus(); }
-    if (event.key === 'Tab') {
+    if (event.key === 'Tab' && asideModal()) {            // 막을 씌운 좁은 화면에서만 패널 안에 초점을 가둔다
       var focusable = Array.from(aside.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),[tabindex="0"]'))
         .filter(function(el) { return el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'; });
       var first = focusable[0], last = focusable[focusable.length - 1];
