@@ -27,3 +27,17 @@ def test_caption_and_heading_keep_with_next_but_not_cells_or_sentences():
     assert pp["2"] not in keep_ids and pp["4"] not in keep_ids       # 문장
     assert pp["10"] not in keep_ids                                   # 표 칸 글
     assert ww.keep_with_next({"Contents/section0.xml": x}, hdr)[2] == 0
+
+
+def test_trim_blank_after_written_section():
+    """12-07 캡스톤: 양식의 제목 아래 빈 줄 2개가 절 필드와 따로 남아 쓴 절 뒤가 두 줄씩 벌어졌다 — 쓴 절 뒤 빈 줄은 하나만."""
+    from zzaimy.app.webhwp_write import trim_blank_after_sections
+    P = lambda inner: f'<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{inner}</hp:run></hp:p>'
+    fb = lambda i, n: f'<hp:ctrl><hp:fieldBegin id="{i}" type="CLICK_HERE" name="{n}"></hp:fieldBegin></hp:ctrl>'
+    fe = lambda i: f'<hp:ctrl><hp:fieldEnd beginIDRef="{i}"/></hp:ctrl>'
+    blank = P(fb(9, "문단:9") + fe(9) + "<hp:t/>")
+    x = ("<hs:sec>" + P("<hp:t>1) 배경</hp:t>") + P(fb(1, "절:1) 배경") + "<hp:t>본문이다.</hp:t>" + fe(1)) + blank + blank
+         + P("<hp:t>2) 선정</hp:t>") + P(fb(2, "절:2) 선정") + fe(2)) + blank + blank + P("<hp:t>3) 설계</hp:t>") + "</hs:sec>")
+    y, n = trim_blank_after_sections(x)
+    assert n == 1
+    assert y.count("문단:9") == 3                                              # 쓴 절 뒤는 1줄, 아직 안 쓴 절 뒤 2줄은 그대로

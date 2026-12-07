@@ -1230,8 +1230,8 @@ def _block_kind(xml: str, a: int, b: int, guides: list[tuple[int, int]]) -> str 
         return None
     if not t:
         return None
-    if _FORM_NO.match(t) and len(t) <= 60:
-        return "서식 번호 머리"
+    if _FORM_NO.match(t) and len(t) <= 60 and not re.match(r"^\s*[\[【〔<(]\s*(?:붙임|별첨)", t):
+        return "서식 번호 머리"                             # 「[붙임 1]」「[별첨 2]」 머리는 제출본에도 남는다(12-07 캡스톤: 사람이 쓴 완성본에 그대로)
     if _NOTE_LINE.match(t) and (_INSTRUCT.search(t) or _FORM_NOTE.search(t) or "예시" in t) and len(t) <= 300:
         return "안내 줄"
     if re.match(r"^\s*#\s*\S", t) and len(t) <= 30:
@@ -1347,6 +1347,15 @@ def submission_clean(data: bytes) -> tuple[bytes, dict[str, str], list[str]]:
                 xml = xml[:a] + head + (re.sub(r"<hp:tbl\b.*</hp:tbl>", "", sec.group(0), flags=re.S) if sec else "") + "</hp:p>" + xml[b:]
             else:
                 xml = xml[:a] + xml[b:]
+                # 뺀 문단이 쪽·단 나누기를 품었으면 다음 문단이 이어받는다 — 12-07 캡스톤: 「[붙임 1]」 머리의 쪽 나누기가 함께 빠져
+                # 경비 내역서 제목·표가 갈리고 [붙임 3] 표지 상자가 잘리며 「1. 개요」 가 앞 쪽과 겹쳤다
+                head_ = re.match(r"<hp:p\b[^>]*>", frag)
+                if head_:
+                    for attr_ in ("pageBreak", "columnBreak"):
+                        if f'{attr_}="1"' in head_.group(0):
+                            m_ = re.compile(r"<hp:p\b[^>]*>").match(xml, a)
+                            if m_ and f'{attr_}="0"' in m_.group(0):
+                                xml = xml[:a] + m_.group(0).replace(f'{attr_}="0"', f'{attr_}="1"', 1) + xml[m_.end():]
         xml, boxes = _drop_inner_boxes(xml)
         _keep_guides(boxes, xml, xmls, order, si, guides_out, removed)
         new[name] = xml

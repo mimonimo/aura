@@ -211,3 +211,23 @@ def test_roman_chapter_headings_become_sections_even_after_table_in_same_para():
             zo.writestr(i, xml.encode() if i.filename == "Contents/section0.xml" else z.read(i.filename))
     out, _ = wf.fieldize(buf.getvalue())
     assert _secs(out) == ["절:Ⅰ. 사업 개요", "절:Ⅱ. 과제별 추진 실적"]
+
+
+def test_submission_clean_keeps_attachment_heads_and_page_breaks():
+    """12-07 캡스톤: 「[서식 2]」 머리(쪽 나누기 품음)를 빼며 쪽 나누기가 함께 사라져 붙임 쪽이 앞 쪽에 붙었다.
+    「[붙임 1]」 머리는 제출본에도 남고, 뺀 문단의 쪽 나누기는 다음 문단이 이어받는다."""
+    brk = lambda t, pid: _p(t, pid).replace('pageBreak="0"', 'pageBreak="1"', 1)
+    sec = (_p("표지", 10) + brk("[서식 2]", 11) + _p("결과 보고서", 12) + _p("", 13)
+           + brk("[붙임 1]", 14) + _p("경비 지급 내역서", 15))
+    data, _ = wf.fieldize(_hwpx(sec))
+    clean, _g, removed = wf.submission_clean(data)
+    import io, re, zipfile
+    xml = "".join(zipfile.ZipFile(io.BytesIO(clean)).read(n).decode() for n in zipfile.ZipFile(io.BytesIO(clean)).namelist() if n.startswith("Contents/section"))
+    assert any(r.startswith("서식 번호 머리: [서식 2]") for r in removed)
+    assert "[붙임 1]" in xml and not any("[붙임 1]" in r for r in removed)
+    heads = re.findall(r"<hp:p\b[^>]*>", xml)
+    texts = [re.sub(r"<[^>]+>", "", p) for p in re.findall(r"<hp:p\b.*?</hp:p>", xml, re.S)]
+    i = next(k for k, t in enumerate(texts) if "결과 보고서" in t)
+    assert 'pageBreak="1"' in heads[i]                                        # 뺀 「[서식 2]」 의 쪽 나누기를 이어받음
+    j = next(k for k, t in enumerate(texts) if "[붙임 1]" in t)
+    assert 'pageBreak="1"' in heads[j]

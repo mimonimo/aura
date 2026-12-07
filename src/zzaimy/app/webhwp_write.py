@@ -455,9 +455,66 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
             for k_, v_ in got.items():
                 new[k_] = v_
             hdr_new, n = hdr5, n + k5
+        # 쓴 절 뒤 빈 줄은 하나만 — 양식의 쓸 자리 빈 줄(제목 아래 2줄)이 절 필드와 따로 남아 절 사이가 두 줄씩 벌어졌다(12-07 캡스톤)
+        cur = {k: new.get(k, v) for k, v in secs.items()}
+        for k_, v_ in cur.items():
+            x6, k6 = trim_blank_after_sections(v_)
+            if k6:
+                new[k_], n = x6, n + k6
     if hdr_new is not None and new and hdr_new != hdr:
         new["Contents/header.xml"] = hdr_new
     return (_pack(zin, new) if new else data), n
+
+
+def _sec_paras(x: str) -> list[tuple[int, int]]:
+    """구역 바로 아래 문단 자리(표·글상자 안 문단 제외)."""
+    out, depth, st = [], 0, 0
+    for t in re.finditer(r"<hp:p\b[^>]*>|</hp:p>", x):
+        if t.group(0) == "</hp:p>":
+            depth -= 1
+            if depth == 0:
+                out.append((st, t.end()))
+        else:
+            if depth == 0:
+                st = t.start()
+            depth += 1
+    return out
+
+
+def _blank_para(p: str) -> bool:
+    """글·표·그림·구역 설정이 없고, 든 필드가 빈 「문단:N」 뿐인 빈 줄."""
+    if re.search(r"<hp:(?:tbl|pic|secPr|colPr|rect|container|equation|footNote|endNote)\b", p):
+        return False
+    if _unq("".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", _PARAMS.sub("", p)))).strip():
+        return False
+    return all(nm.startswith("문단:") for nm in _FIELD_NAME.findall(p))
+
+
+def trim_blank_after_sections(x: str) -> tuple[str, int]:
+    """글을 쓴 「절:」 필드가 끝난 문단 뒤 빈 줄이 둘 이상이고 그 뒤에 글이 이어지면 하나만 남긴다. (새 구역 xml, 지운 줄 수)."""
+    paras = _sec_paras(x)
+    ends = []
+    for m in re.finditer(r'<hp:fieldBegin\b[^>]*\bid="(\d+)"[^>]*\bname="절:[^"]*"', x):
+        e = re.search(rf'<hp:fieldEnd\b[^>]*beginIDRef="{m.group(1)}"', x[m.end():])
+        if not e:
+            continue
+        body = _PARAMS.sub("", x[m.start():m.end() + e.start()])
+        if not _unq("".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", body))).strip():
+            continue                                         # 아직 안 쓴 절은 양식 빈 줄 그대로
+        ends.append(m.end() + e.start())
+    cut = []
+    for pos in ends:
+        i = next((k for k, (a, b) in enumerate(paras) if a <= pos < b), None)
+        if i is None:
+            continue
+        j = i + 1
+        while j < len(paras) and _blank_para(x[paras[j][0]:paras[j][1]]) and 'pageBreak="1"' not in x[paras[j][0]:paras[j][0] + 300]:
+            j += 1
+        if j - (i + 1) > 1 and j < len(paras):
+            cut.extend(paras[i + 2:j])
+    for a, b in sorted(set(cut), reverse=True):
+        x = x[:a] + x[b:]
+    return x, len(set(cut))
 
 
 # ── 표·그림 캡션 정리 ── 「<표 1>」·「<표>」 가 섞이고 같은 번호가 두 번 나오고 정렬도 갈렸다(12-06 서식 검토 — 양식 표 캡션과
