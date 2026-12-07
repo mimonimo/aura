@@ -253,6 +253,28 @@ class Materials:
         self._sink(out, "프로젝트 문서")
         return out
 
+    def named_in(self, text: str) -> list[dict]:
+        """요청 글·필드 이름이 짚은 절(「Ⅰ장 1.1 대외 여건 분석」)과 제목이 맞는 프로젝트 자료 — [{doc_id, title}].
+        절 번호(1.1·2.3.1)가 글과 제목에 함께 있고 제목 낱말(갈래 표시 「메모_」 「자료_」 뺀 것) 두 개 넘게가 글에 있을 때.
+        직접 쓰기(hwp_write)가 이 자료를 읽지 않고 기준 문서만 보고 일반론을 써서(12-07 v4 8번: 메모의 메가프로젝트·인력 수요가 통째로 빠짐)
+        쓰기 전에 짚어 주려고 쓴다."""
+        from zzaimy.app import storage as _st
+        nums = set(re.findall(r"(?<![\d.])\d+(?:\.\d+)+", text or ""))
+        if not nums:
+            return []
+        words = set(re.findall(r"[가-힣A-Za-z]{2,}", text or ""))
+        out = []
+        for d in self.past_docs(forms=True):
+            title = _st.title_of(d.get("filename") or "")
+            core = re.sub(r"^[^_\s]{1,6}_", "", title)
+            tn = set(re.findall(r"(?<![\d.])\d+(?:\.\d+)+", core))
+            if not (tn & nums):
+                continue
+            tw = set(re.findall(r"[가-힣A-Za-z]{2,}", core))
+            if len(tw & words) >= 2:
+                out.append({"doc_id": int(d["id"]), "title": title})
+        return out
+
     def section_docs(self, section: str, max_chars: int = 12000) -> list[dict]:
         """쓰려는 절과 제목이 맞는 프로젝트 자료의 글 전체 — 사람이 그 절 자료 파일을 열어 두고 쓰듯 조각 검색·압축 없이 통째로.
         12-06 특성화 원인 분석: 12-01 판은 절마다 검색 조각(500~1500자)만 보고 써 자료 표의 수치 수십 개가 압축에서 빠졌다(정답 수치 재현 40%→18%).

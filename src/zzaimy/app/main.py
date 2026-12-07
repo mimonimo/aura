@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from urllib.parse import quote as _q, urlencode
+import dataclasses
 import logging
 import re
 import json
@@ -4655,6 +4656,44 @@ def create_app(
             if text_ and not text_.startswith("이 대화에 이어진 한글 작업본이 없다"):
                 db.add_chat(session_id, "assistant", text_)
             return text_
+
+        # 직접 쓰기 전에 이 절 자료를 읽었나 — 요청·필드가 짚은 절과 제목이 맞는 프로젝트 자료(메모_·자료_)를 이번 요청에서 한 번도
+        # 보지 않고 쓰면 한 번 돌려보낸다. 12-07 v4 8번: 기준 문서(기본계획)만 찾아 학령인구 일반론을 쓰고, 「메모_Ⅰ 1.1」 의
+        # 메가프로젝트·인력 수요·대경권·우리 공급 수치가 통째로 빠졌다. 읽을지·어떻게 쓸지는 에이전트가 정한다(코드는 짚기만)
+        _seen_docs: set[int] = set()
+        _gate_said: set[int] = set()
+
+        def _watch(fn_):
+            def w_(a_):
+                out_ = fn_(a_)
+                try:
+                    _seen_docs.update(int(x) for x in re.findall(r"\(문서 (\d+)\)", str(out_)))
+                except Exception:
+                    pass
+                return out_
+            return w_
+
+        def _gate_write(fn_):
+            def w_(a_):
+                try:
+                    named_ = mats().named_in(q + " " + str((a_ or {}).get("field") or "")) if project else []
+                except Exception:
+                    named_ = []
+                miss_ = [d_ for d_ in named_ if d_["doc_id"] not in _seen_docs and d_["doc_id"] not in _gate_said]
+                if miss_:
+                    _gate_said.update(d_["doc_id"] for d_ in miss_)
+                    return ("쓰지 않았다 — 이 절과 제목이 맞는 프로젝트 자료를 이번 요청에서 아직 읽지 않았다: "
+                            + ", ".join(f"《{d_['title']}》(문서 {d_['doc_id']})" for d_ in miss_[:4])
+                            + ". read_found 로 읽고 그 수치·항목을 살려 다시 쓰거나, delegate_section 으로 맡긴다(자료 전체가 함께 간다). "
+                              "기준 문서(공고·기본계획)는 배경일 뿐, 우리 대학 내용은 이 자료에서 온다.")
+                return fn_(a_)
+            return w_
+
+        for i_, t_ in enumerate(tools):
+            if t_.name in ("search", "read_found", "read_document", "collect_facts"):
+                tools[i_] = dataclasses.replace(t_, run=_watch(t_.run))
+            elif t_.name == "hwp_write":
+                tools[i_] = dataclasses.replace(t_, run=_gate_write(t_.run))
 
         def on_json(step_: dict) -> None:                       # 걸음 JSON 에 덧붙인 받지 못한 값의 갈래(한 번)
             if isinstance(step_.get("ask_kinds"), dict):
