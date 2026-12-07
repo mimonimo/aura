@@ -147,7 +147,7 @@ def test_kind_change_alone_triggers_graph_rebuild(sync_job, monkeypatch):
     assert len(calls) == 1                                   # 그대로면 다시 짓지 않는다
     import json
     m = data / "kg_marker.json"
-    m.write_text(json.dumps({**json.loads(m.read_text(encoding="utf-8")), "at": 0}), encoding="utf-8")   # 15분 간격 풀기
+    m.write_text(json.dumps({**json.loads(m.read_text(encoding="utf-8")), "at": 0, "done": 0}), encoding="utf-8")   # 재구축 간격 풀기
     db.set_document_kind(did, "agreement")
     job.post_if_changed(db)
     assert len(calls) == 2
@@ -164,7 +164,7 @@ def test_program_or_ledger_change_alone_triggers_graph_rebuild(sync_job, monkeyp
     m = data / "kg_marker.json"
 
     def unthrottle():
-        m.write_text(json.dumps({**json.loads(m.read_text(encoding="utf-8")), "at": 0}), encoding="utf-8")
+        m.write_text(json.dumps({**json.loads(m.read_text(encoding="utf-8")), "at": 0, "done": 0}), encoding="utf-8")
 
     job.post_if_changed(db, dirty=False)
     assert len(calls) == 1
@@ -178,3 +178,29 @@ def test_program_or_ledger_change_alone_triggers_graph_rebuild(sync_job, monkeyp
     (data / "kg_external.json").write_text('{"programs": {}}', encoding="utf-8")
     job.post_if_changed(db, dirty=False)
     assert len(calls) == 3
+
+
+def test_graph_rebuild_waits_gap_after_last_build_finished(sync_job, monkeypatch):
+    """전체 재구축은 지난 재구축이 끝난 뒤 ZZAIMY_KG_MIN_GAP_MIN 분이 지나야 다시 — 25분 걸리는 재구축이 쉬지 않고 이어지지 않게(12-07)."""
+    import json
+    import time
+    job, db, data, lock = sync_job
+    archive.sync(db, [dict(rel="a/plan.pdf", size=1, mtime=1)])
+    calls = []
+    monkeypatch.setattr(job.subprocess, "call", lambda *a, **k: ("164" in str(a) and calls.append(a)) or 0)
+    monkeypatch.setattr(job, "mark", lambda *a, **k: None, raising=False)
+    monkeypatch.setenv("ZZAIMY_KG_MIN_GAP_MIN", "60")
+    job.post_if_changed(db, dirty=False)
+    assert len(calls) == 1
+    m = data / "kg_marker.json"
+    mk = json.loads(m.read_text(encoding="utf-8"))
+    assert mk["done"] >= mk["at"]
+    # 시작은 오래전이어도 끝난 지 얼마 안 됐으면 기다린다
+    m.write_text(json.dumps({**mk, "at": 0, "done": time.time() - 30 * 60}), encoding="utf-8")
+    with db._conn() as conn:
+        conn.execute("UPDATE archive_files SET program = 'program:x' WHERE rel = 'a/plan.pdf'")
+    job.post_if_changed(db, dirty=False)
+    assert len(calls) == 1
+    m.write_text(json.dumps({**json.loads(m.read_text(encoding="utf-8")), "done": time.time() - 61 * 60}), encoding="utf-8")
+    job.post_if_changed(db, dirty=False)
+    assert len(calls) == 2

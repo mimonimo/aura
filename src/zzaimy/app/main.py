@@ -2074,6 +2074,40 @@ def create_app(
                 _popt_cache.update(at=_t.time(), v=[])
         return _popt_cache["v"]
 
+    @app.on_event("startup")
+    def _warm_graph_caches() -> None:
+        """그래프가 다시 지어지면(kg_store.version 이 바뀌면) 그래프 캐시를 뒤에서 한 번 미리 채운다 — 재구축 뒤 첫 화면 요청들이
+        저마다 노드 수십만을 다시 읽느라 1분 가까이 모든 화면이 3~4초씩 걸렸다(12-07 측정). 실패해도 화면이 그때 읽는다(지금과 같음)."""
+        import threading
+        import time as _t
+
+        def _once() -> None:
+            from zzaimy.app import answer_flow as _af
+            from zzaimy.app import kg_explore as _ke
+            from zzaimy.app import kg_view as _kv
+            from zzaimy.graph import retrieve as _gr
+            for fn in (lambda: _kv._skeleton(db), lambda: _ke.programs(db, None), lambda: _ke.schema(db),
+                       lambda: _gr._programs(db), lambda: _af._edge_counts(db), _program_groups, _program_options):
+                try:
+                    fn()
+                except Exception as e:
+                    logging.getLogger("zzaimy.app").warning("그래프 캐시 미리 채우기 실패: %s", type(e).__name__)
+
+        def _loop() -> None:
+            from zzaimy.graph import kg_store as _ks
+            seen = None
+            while True:
+                try:
+                    v = _ks.version(db)
+                    if v and v != seen:
+                        seen = v
+                        _once()
+                except Exception:
+                    pass
+                _t.sleep(30)
+        if os.environ.get("ZZAIMY_WARM_GRAPH", "1") != "0":
+            threading.Thread(target=_loop, name="warm-graph", daemon=True).start()
+
     _units_cache: dict = {"at": 0.0, "v": []}
 
     def _business_units() -> list[str]:

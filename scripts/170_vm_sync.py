@@ -395,7 +395,7 @@ def post_if_changed(db, dirty: bool = True) -> int:
         now = graph_inputs(conn)
     mpath = ROOT / "data" / "platform" / "kg_marker.json"
     old = json.loads(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
-    same = {k: v for k, v in old.items() if k != "at"} == now
+    same = {k: v for k, v in old.items() if k not in ("at", "done")} == now
     if same and not dirty:
         return 0
     _prune_outscope(db)
@@ -420,8 +420,11 @@ def post_if_changed(db, dirty: bool = True) -> int:
         (Path(db.path).parent / ".kg-dirty").touch()     # 임베딩 서비스가 돌아오면 다음 회차에 다시
     if same:
         return 0
-    # 그래프 전체 재구축은 15분에 한 번까지 — 1분마다 다시 지으면 쉬지 않고 돈다. 그 사이 바뀐 것은 지문이 계속 다르니 다음 회차가 모아서
-    if time.time() - float(old.get("at", 0)) < 15 * 60:
+    # 그래프 전체 재구축은 지난 재구축이 「끝난」 뒤 ZZAIMY_KG_MIN_GAP_MIN 분(기본 60)이 지나야 — 한 번에 25분 남짓 걸려서
+    # 「시작 뒤 15분」이면 문서가 바뀌는 동안 쉬지 않고 돌았다(12-07: 시험 자료를 올리는 내내 재구축·앱 캐시 다시 읽기로 화면이 느려짐).
+    # 그 사이 바뀐 것은 지문이 계속 다르니 다음 회차가 모아서 짓는다
+    gap = float(os.environ.get("ZZAIMY_KG_MIN_GAP_MIN", "60")) * 60
+    if time.time() - float(old.get("done") or old.get("at") or 0) < gap:
         return 0
     now["at"] = time.time()
     print(f"문서함 바뀜 {old} → {now} — 그래프·양식 다시 짓기", flush=True)
@@ -430,6 +433,7 @@ def post_if_changed(db, dirty: bool = True) -> int:
     lockf.close()
     rc = subprocess.call([sys.executable, str(ROOT / "scripts" / "164_sync_apply.py"), "--post-only"], cwd=ROOT)
     if rc == 0:
+        now["done"] = time.time()
         mpath.write_text(json.dumps(now), encoding="utf-8")
         mark("graph", f"문서 {now['docs']} · 조각 {now['chunks']}")
         # 연동 점검(원본 → 문서함 → 색인 → 그래프 빈틈)도 같은 때로 — 화면의 연동 수치가 다음 장부 동기화까지 옛것으로 남지 않게
