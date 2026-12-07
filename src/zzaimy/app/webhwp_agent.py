@@ -2137,7 +2137,11 @@ class HwpTools:
         field = self.resolve(field) or (field if field.startswith(("절:", "칸:", "표")) else "절:" + field)
         if not text:
             return "text 가 비었다."
-        text = drop_guide_echo(text, (webhwp.meta(self.db, fid).get("guides") or {}).get(field, ""))
+        try:
+            guide_ = (webhwp.meta(self.db, fid).get("guides") or {}).get(field, "") if self.db is not None else ""
+        except Exception:
+            guide_ = ""
+        text = drop_guide_echo(text, guide_)
         if not text:
             return "쓰지 않았다 — 글이 그 절의 양식 작성 안내를 옮긴 것뿐이다. 안내는 문서에 넣지 않는다 — 안내가 시키는 내용(값·사진·표)을 근거로 채우거나, 근거가 없으면 비워 두고 끝맺음에 알린다."
         if re.fullmatch(r"표\s*\d+\s*[:：]\s*\d+\s*,\s*\d+", field):
@@ -2176,9 +2180,10 @@ class HwpTools:
                         emp_ = None if hit_ or dup_ else _eo3.empty_form_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
                         col_ = None if hit_ or dup_ or emp_ else _eo3.columns_form_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
                         if col_:
-                            return (f"쓰지 않았다 — 이 표의 열({'·'.join(col_['common'][:4])})이 「{str(col_['section']).removeprefix('절:')}」 의 빈 서식 표 "
-                                    f"표{col_['no']}({col_['head']})와 같다 — 그 값의 자리는 그 서식 표다. 값은 hwp_table_edit set_cells 로 표{col_['no']}의 "
-                                    "열 머리에 맞춰 넣고(행이 모자라면 늘어난다), 이 절에는 글만 쓴다(이 절에 다른 표가 꼭 필요하면 new_table: true).")
+                            # 막지 않고 알린다 — 요약 절의 비목·금액 표처럼 일부러 다른 절 표와 열이 겹치는 표도 있다. 판단은 에이전트
+                            self._col_note = (f" [서식 표 확인] 이 표의 열({'·'.join(col_['common'][:4])})이 「{str(col_['section']).removeprefix('절:')}」 의 "
+                                              f"빈 서식 표 표{col_['no']}({col_['head']})와 겹친다 — 같은 값(예: 참여 학생 명단)이면 그 서식 표에도 "
+                                              f"hwp_table_edit set_cells 로 넣고, 이 절의 표가 되풀이일 뿐이면 지운다.")
                         if emp_:
                             return (f"쓰지 않았다 — 하위 절 「{str(emp_['section']).removeprefix('절:')}」 에 첫 열이 같은 빈 서식 표 표{emp_['no']}"
                                     f"({emp_['head']})가 있다 — 작년 짜임의 그 표가 이 값의 자리다. 값은 hwp_table_edit set_cells 로 표{emp_['no']}의 열 머리에 "
@@ -2501,6 +2506,10 @@ class HwpTools:
         self.db.set_setting(f"webhwp_meta:{fid}", json.dumps(m, ensure_ascii=False))
         self.writes += 1
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
+        note_ = getattr(self, "_col_note", "")
+        if note_:
+            msg += note_
+            self._col_note = ""
         f_ = webhwp.get(self.db, fid) or {}
         yr_ = year_mismatch(text, Path(str(f_.get("name") or f_.get("path") or "")).name)
         if yr_:

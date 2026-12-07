@@ -56,8 +56,18 @@ def _run(client, monkeypatch, sid, steps, question):
 
 
 def _obs(tmp_path, action):
-    ep = [json.loads(x) for x in (tmp_path / "doc_agent_episodes.jsonl").read_text(encoding="utf-8").splitlines()][-1]
-    return [s["observation"] for s in ep["steps"] if s.get("action") == action], ep
+    # 답은 뒤 스레드에서 끝난다 — 시험을 여럿 함께 돌려 느릴 때 기록이 아직 안 써졌으면 잠깐 기다린다(전체 스위트에서만 가끔 빈 목록)
+    import time as _t
+    path = tmp_path / "doc_agent_episodes.jsonl"
+    ep, obs = {}, []
+    for _ in range(100):
+        if path.exists():
+            ep = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()][-1]
+            obs = [s["observation"] for s in ep["steps"] if s.get("action") == action]
+            if obs and ep.get("finished", True):
+                break
+        _t.sleep(0.05)
+    return obs, ep
 
 
 NOTICE = _hit("모집 공고", "본신청 접수 7.28.~8.6. 15:00 까지. 신청 자격: 재학생")
