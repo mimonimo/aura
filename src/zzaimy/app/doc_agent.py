@@ -464,13 +464,25 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
             on_draft("")
         except Exception:
             pass
+        # 멈춤 감시 — 글자 없는 조각만 오며 한참 지나면 끊는다. 12-07 Qwen4+MTP: 서버가 요청을 쥔 채 GPU 0% 로 15분 넘게
+        # 아무 글도 내지 않았는데(빈 조각만 와 읽기 제한 시간도 안 걸림) 에이전트는 그냥 기다렸다
+        stall_s = float(os.environ.get("ZZAIMY_STREAM_STALL_S", "240"))
+        got_at = time.monotonic()
         for chunk in stream:
             for ch in getattr(chunk, "choices", None) or []:
                 piece = getattr(getattr(ch, "delta", None), "content", None)
+                if piece or getattr(getattr(ch, "delta", None), "reasoning_content", None):
+                    got_at = time.monotonic()
                 if piece:
                     parts.append(piece)
                 if getattr(ch, "finish_reason", None):
                     finish = ch.finish_reason
+            if time.monotonic() - got_at > stall_s:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+                raise StreamStalled(f"{int(stall_s)}초 동안 글이 오지 않음")
             now = time.monotonic()
             if parts and now - last >= 0.4:
                 last = now
@@ -483,12 +495,16 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
         raw = "".join(parts)
         if raw:
             return _NS(choices=[_NS(message=_NS(content=raw, tool_calls=None), finish_reason=finish)])
-    except llm_budget.ContextOverflow:
+    except (llm_budget.ContextOverflow, StreamStalled):
         raise
     except Exception:
         pass
     return llm_budget.create_fitted(client, messages, out_tokens, cuts, floor=300, temperature=temperature,
                                     extra_body=getattr(client, "_extra", {}))
+
+
+class StreamStalled(RuntimeError):
+    """조각 응답이 글 없이 멈췄다 — 한 번에 받기로 다시 부르면 같은 서버에서 또 멈출 수 있어 그대로 올린다(걸음 실패로 다룬다)."""
 
 
 def steady_draft(on_draft: Callable[[str], None]) -> Callable[[str], None]:
