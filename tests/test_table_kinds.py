@@ -310,6 +310,8 @@ def test_column_alignment_is_uniform_when_column_has_long_value():
             ["베이스 모델", "Qwen3.8-27B", "-"],
             ["SFT", "QLoRA", "학습 데이터 4,434쌍"],
             ["색인", "HNSW", "halfvec 1,024차원, 청크 벡터 약 156만"]]
-    tbl, hdr = _last_table(_doc(rows))
+    data = _doc(rows)
+    no = ws.tables(data)[-1]["no"]
+    tbl, hdr = _last_table(ws.apply(data, [no], {"kind": "none"}))       # 갈래 디자인 없이 — 칸 값 길이 규칙만 도는 길
     col = {_align_of(tbl, hdr, t) for t in ("Qwen3.8-27B", "QLoRA", "HNSW")}
     assert len(col) == 1
