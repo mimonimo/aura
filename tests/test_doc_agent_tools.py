@@ -948,3 +948,12 @@ def test_successful_read_document_does_not_end_the_request(agent_app, tmp_path, 
     assert len(ep["steps"]) >= 2 and ep["steps"][1]["action"] == "finish"
     msgs = [m["content"] for m in db.list_chats(sid) if m["role"] == "assistant"]
     assert msgs and msgs[-1].startswith("발표 자료 그림 쪽까지") and not any("작성을 요청할 수 있습니다" == m[-14:] for m in msgs)
+
+
+def test_scratch_talk_in_finish_is_caught():
+    """12-07 v4: 끝맺음에 「6+6+8+8+6+6=40… 아니, 자료에 42로」 처럼 셈하다 고친 말이 그대로 나왔다."""
+    from zzaimy.app.doc_agent import scratch_talk
+    assert scratch_talk("교양 6+6+8+8+6+6=40… 아니, 자료에 42로 기재된 값과 같다")
+    assert scratch_talk("합계는 40 아니 42입니다")
+    assert not scratch_talk("표9 합계는 42로 두었습니다. 아니면 알려 주세요")
+    assert not scratch_talk("빠진 칸은 없습니다.")

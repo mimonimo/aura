@@ -790,6 +790,11 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                     "담당자에게 바꿀지 묻지 않고 지금 바꾼다 — 이번 자료에 그 라벨 값(행사·사업 이름, 기간, 문서 제목)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) 「확인 필요」 로. "
                     "hwp_table_edit 를 칸마다: " + " / ".join(calls_)
                     + ". 끝맺음에는 바꾼 칸과 「확인 필요」 로 둔 칸을 담당자에게 알린다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
+        elif name == "finish" and not meta_checked and scratch_talk(str(args.get("message") or "")):
+            # 한 번 — 12-07 v4 7회차 요청 5: 끝맺음에 「교양 6+6+8+8+6+6=40… 아니, 자료에 42로 기재된 값과 …」 처럼 셈하다 고치는 생각이 그대로 나왔다
+            meta_checked = True
+            note = ("끝맺음에 셈하던 과정·스스로 고쳐 말하는 대목(「… 아니,」「잠깐」)이 들어 있다 — 담당자에게는 확인한 결과만 한 문장으로 알린다"
+                    "(예: 「표9 교양 합계는 자료에 적힌 42로 두었고, 학과별 값을 더하면 40이라 확인이 필요합니다」). 다시 적어 마친다.")
         elif name == "finish" and not meta_checked and meta_talk(str(args.get("message") or "")):
             # 한 번 — 12-05 58차 A: 끝맺음이 「본문에 … 이미 들어 있어 빠진 것이 아닙니다」 처럼 내부 점검 알림에 답하는 말로 시작했다
             meta_checked = True
@@ -983,6 +988,14 @@ def absent_claims(message: str, review_txt: str) -> list[str]:
 _META = re.compile(r"다시 읽기(?:에서|가|로)|다시 읽은 결과|(?:양식\s*)?예시\s*값이 아닙|코드가 (?:본|짚)|짚(?:은|어 준|어준) (?:칸|값|두|세|것|곳|부분)|빠진 것이 아닙|빠지지 않았습|"
                    r"(?:점검|알림|관문)(?:에서|이|으로) (?:짚|알린|말한)|"
                    r"(?:것|형태|꼴)이 정상(?:입니다|이다)|(?:오류|문제)가 아닙|일부러\s*(?:비워|남겨|그대로)")   # 73차 G: 「표1(표지)은 … 일부러 비워 두었습니다」   # 72차 E 2단계: 「표3 은 흐름도라 같은 이름이 여러 행에 걸친 것이 정상입니다」
+
+
+_SCRATCH = re.compile(r"(?:…|\.\.\.|\d)\s*아니[,\s]|(?:^|[\s(])(?:잠깐|아 아니|다시 계산하면|정정하면)[,\s]")
+
+
+def scratch_talk(message: str) -> bool:
+    """끝맺음에 셈·생각하다 스스로 고치는 대목이 남았는가 — 「=40… 아니, 자료에 42로」(12-07 v4 7회차)."""
+    return bool(_SCRATCH.search(message or ""))
 
 
 def meta_talk(message: str) -> bool:
