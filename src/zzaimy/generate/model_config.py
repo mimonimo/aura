@@ -122,6 +122,7 @@ def status(ttl: float = 60.0) -> dict:
     r = _status_cache["result"]
     model = cfg["model"] or (r["models"][0] if r["models"] else "")
     return {"ok": r["ok"], "configured": True, "model": model, "models": r["models"], "error": r["error"],
+            "weights": (r.get("roots") or {}).get(model, ""),      # 실제로 올린 모델(가중치 이름) — 별칭과 다를 때만
             "external": bool(cfg.get("external")), "source": cfg["source"]}
 
 
@@ -137,8 +138,13 @@ def probe(base_url: str | None = None, timeout: float = 3.0) -> dict:
         from openai import OpenAI
 
         client = OpenAI(base_url=url, api_key=cfg["api_key"], timeout=timeout, max_retries=0)
-        models = [m.id for m in client.models.list().data]
-        return {"ok": True, "models": models, "error": ""}
+        data = client.models.list().data
+        models = [m.id for m in data]
+        # vLLM 은 별칭(served-model-name, 「zzaimy-writer」) 말고 실제로 올린 가중치 경로(root)도 준다 — 화면이 별칭만 보여
+        # 모델을 바꿔도 「27B」 로 남았다(12-07 사용자 「왜 항상 고정이지」). 경로 끝 이름만(「Qwen3.8-27B-NVFP4」)
+        roots = {m.id: str(getattr(m, "root", None) or (getattr(m, "model_extra", None) or {}).get("root") or "").rstrip("/").rsplit("/", 1)[-1]
+                 for m in data}
+        return {"ok": True, "models": models, "roots": {k: v for k, v in roots.items() if v and v != k}, "error": ""}
     except Exception as e:  # 연결 실패·인증 실패 등 — 화면에는 사유 한 단어만
         name = type(e).__name__
         if "Connection" in name or "Timeout" in name:

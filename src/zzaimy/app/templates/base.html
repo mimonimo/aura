@@ -747,7 +747,8 @@ document.addEventListener('submit', function(event) {
       <span class="side-connection-status"><span style="color:var(--green);" aria-hidden="true">●</span> AI 연결됨</span>
       {% elif llm_status.ok %}{# 서버·모델 이름은 개발자에게만 — 한 줄로, 전체 이름은 마우스를 올리면(10-27) #}
       {% set _dev_src = llm_status.source[4:] if (llm_status.source is defined and llm_status.source.startswith('연결: ')) else (llm_status.source | default('서버명 미등록')) %}
-      <span class="side-connection-line" title="기본 AI 서버 · {{ _dev_src }}{{ (' · ' ~ llm_status.model) if llm_status.model }}"><span style="color:var(--green);" aria-hidden="true">●</span> {{ _dev_src }}{% if llm_status.model %} · {{ llm_status.model }}{% endif %}</span>
+      {% set _dev_model = llm_status.weights or llm_status.model %}{# 실제로 올린 모델(가중치 이름)을 먼저 — 별칭 「zzaimy-writer」 만 보이면 모델을 바꿔도 그대로다 #}
+      <span class="side-connection-line" title="기본 AI 서버 · {{ _dev_src }}{{ (' · ' ~ _dev_model) if _dev_model }}{{ (' (별칭 ' ~ llm_status.model ~ ')') if llm_status.weights }}"><span style="color:var(--green);" aria-hidden="true">●</span> {{ _dev_src }}{% if _dev_model %} · {{ _dev_model }}{% endif %}</span>
       {% else %}<span class="side-connection-line"><span style="color:var(--amber);" aria-hidden="true">●</span> AI 미연결 · 답변 대기</span>{% endif %}</div>
     {% endif %}
   </div>
