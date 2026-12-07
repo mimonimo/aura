@@ -99,8 +99,8 @@
       <div class="hb-head"><span>{% if here.files %}<input type="checkbox" class="hb-pick" data-pick-all aria-label="모두 선택" title="모두 선택">{% endif %}</span><span>이름</span><span>수정일</span><span class="hb-col-who">수정한 사람</span><span></span></div>
       {% for d in here.folders %}
       <div class="hb-row" data-kind="folder" data-path="{{ d.path }}" role="listitem"><iconify-icon icon="solar:folder-bold" aria-hidden="true"></iconify-icon>
-        <span class="hb-cell"><a class="hb-name" href="/hwp?dept={{ here.dept|urlencode }}&folder={{ d.path|urlencode }}" data-aura="hwp-folder">{{ d.name }}</a></span>
-        {{ when(d) }}<span class="hb-meta hb-count">{{ '비어 있음' if not d.count else '문서 ' ~ d.count ~ '개' }}</span><div class="hb-act">{% if here.may_make %}<button type="button" class="hb-ib" data-rename-folder title="이름 바꾸기" aria-label="「{{ d.name }}」 이름 바꾸기"><iconify-icon icon="solar:pen-linear" aria-hidden="true"></iconify-icon></button>{% endif %}{{ star(here.dept, d.path, d.name) }}</div></div>
+        <span class="hb-cell"><a class="hb-name" href="/hwp?dept={{ here.dept|urlencode }}&folder={{ d.path|urlencode }}" data-aura="hwp-folder">{{ d.name }}</a><span class="hb-count">{{ '비어 있음' if not d.count else '문서 ' ~ d.count ~ '개' }}</span></span>
+        {{ when(d) }}<span class="hb-meta hb-who">—</span><div class="hb-act">{% if here.may_make %}<button type="button" class="hb-ib" data-rename-folder title="이름 바꾸기" aria-label="「{{ d.name }}」 이름 바꾸기"><iconify-icon icon="solar:pen-linear" aria-hidden="true"></iconify-icon></button>{% endif %}{{ star(here.dept, d.path, d.name) }}</div></div>
       {% endfor %}
       {% for f in here.files %}
       {% set deletable = not f.locked or request.state.role == 'dev' %}

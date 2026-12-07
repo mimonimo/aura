@@ -267,13 +267,13 @@
       dList0.prepend(head);
     }
     var row = el('div', 'hb-row'); row.dataset.kind = 'folder'; row.setAttribute('role', 'listitem');
-    row.append(icon('solar:folder-bold'), el('span', 'hb-cell'), el('span', 'hb-meta hb-when', '—'), el('span', 'hb-meta hb-count'), el('div', 'hb-act'));
+    row.append(icon('solar:folder-bold'), el('span', 'hb-cell'), el('span', 'hb-meta hb-when', '—'), el('span', 'hb-meta hb-who', '—'), el('div', 'hb-act'));
     head.after(row);
     editName(row, freeName(), function (v) {
       return postJSON('/hwp/folder', folderForm({folder: box.dataset.folder || '', name: v})).then(function (j) {
         var a = el('a', 'hb-name', j.name); a.href = j.href;
         row.querySelector('.hb-cell').prepend(a); row.dataset.path = j.path;
-        var metas = row.querySelectorAll('.hb-meta'); metas[0].textContent = '—'; metas[0].classList.remove('hb-err'); metas[1].textContent = '비어 있음';
+        var metas = row.querySelectorAll('.hb-meta'); metas[0].textContent = '—'; metas[0].classList.remove('hb-err'); row.querySelector('.hb-cell').append(el('span', 'hb-count', '비어 있음'));
         var act = row.querySelector('.hb-act'), rb = iconBtn('solar:pen-linear', '이름 바꾸기'); rb.setAttribute('data-rename-folder', '');
         act.append(rb, makeStar(box.dataset.dept || '', j.path, j.name));
         bindFolderRow(row);

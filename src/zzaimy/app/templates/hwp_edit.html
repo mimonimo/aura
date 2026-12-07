@@ -57,7 +57,7 @@
   .doc .sub .state [data-msg] { overflow:hidden; text-overflow:ellipsis; }
   .doc .sub .state .dot { flex:none; }
   .doc .sub .state .dot { width:6px; height:6px; }
-  .doc .where { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .doc .where { flex:0 50 auto; min-width:1.6em; font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }   /* 폭이 모자라면 경로부터 줄이고 「저장됨」 같은 상태는 끝까지 보인다 */
   .state { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); white-space:nowrap; }
   .state .dot { width:8px; height:8px; border-radius:50%; background:var(--faint); }
   .state[data-kind=ok] .dot { background:var(--ok); }

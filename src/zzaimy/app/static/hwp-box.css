@@ -95,7 +95,8 @@ main:has(> .hb){max-width:none;padding:0;display:flex;flex-direction:column;min-
 a.hb-name:hover{color:var(--navy);text-decoration:underline}
 .hb-meta{min-width:0;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hb-when{font-variant-numeric:tabular-nums}
-.hb-count{color:var(--faint)}
+.hb-count{flex:none;color:var(--faint);font-size:12px;white-space:nowrap}
+.hb-row.editing .hb-count{display:none}
 /* 수정한 사람 — 이름 첫 글자 동그라미 + 이름(본인이면 「나」) */
 .hb-who{display:flex;align-items:center;gap:6px}
 .hb-who .t{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -172,7 +173,7 @@ button.hb-row:hover{border:0;background:#f6f7f8}
 /* 행 목록 폭이 좁으면 수정한 사람 열을 빼고 수정 시각만 — 열 자리는 줄마다 같다 */
 @container hblist (max-width:600px){
   .hb-head,.hb-row{grid-template-columns:28px minmax(0,1fr) 84px 92px;gap:8px}
-  .hb-col-who,.hb-row>.hb-who,.hb-row>.hb-count{display:none}
+  .hb-col-who,.hb-row>.hb-who{display:none}
   .hb-drive .hb-row,.hb-drive .hb-head{grid-template-columns:28px minmax(0,1fr) auto}
   .hb-drive .hb-row .hb-meta,.hb-drive .hb-head>span:nth-child(3){display:none}
 }

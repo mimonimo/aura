@@ -253,13 +253,14 @@ def test_repath_files_treats_underscore_and_percent_literally(tmp_path):
 
 
 def test_list_wording_and_quiet_row_actions(tmp_path, monkeypatch):
-    """목록 말·꼴 — 수정일·수정한 사람, 빈 폴더는 사람 열에 「비어 있음」·시각 「—」, 줄 동작은 아이콘 단추(이름은 title·aria-label), 드라이브 아래 안내 줄 없음."""
+    """목록 말·꼴 — 수정일·수정한 사람, 폴더의 문서 수(빈 폴더는 「비어 있음」)는 이름 옆, 사람 열·시각은 「—」, 줄 동작은 아이콘 단추(이름은 title·aria-label), 드라이브 아래 안내 줄 없음."""
     app, kim, _ = _two(tmp_path, monkeypatch)
     kim.post("/hwp/folder", data={"dept": "기획처", "folder": "", "name": "결과보고서"})
     _up(kim, app, "기획처", "협조문.hwpx", _hwpx())
     page = kim.get("/hwp?dept=기획처").text
     assert '<span>수정일</span><span class="hb-col-who">수정한 사람</span>' in page and "고친 때" not in page and "고친 사람" not in page
-    assert '<span class="hb-meta hb-when">—</span><span class="hb-meta hb-count">비어 있음</span>' in page
+    assert '<span class="hb-count">비어 있음</span></span>' in page              # 문서 수는 이름 칸 — 「수정한 사람」 열에 넣지 않는다(12-07)
+    assert '<span class="hb-meta hb-when">—</span><span class="hb-meta hb-who">—</span>' in page
     assert "두 번 눌러" not in page and 'aria-label="「결과보고서」 이름 바꾸기"' in page
     assert 'aria-label="「협조문.hwpx」 내려받기"' in page and 'aria-label="「협조문.hwpx」 지우기"' in page
     assert ">내려받기</a>" not in page and ">지우기</button></form>" not in page

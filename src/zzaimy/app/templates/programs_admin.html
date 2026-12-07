@@ -62,7 +62,8 @@
   .pa-main[aria-busy=true] [data-pa-wrap] { cursor:progress; }
   /* 조작부 */
   .pa-ctl { display:flex; align-items:center; gap:6px; margin:0 0 6px; flex-wrap:wrap; }
-  .pa-search { position:relative; flex:1 1 320px; min-width:200px; }
+  .pa-search { position:relative; flex:1 1 14rem; min-width:min(12rem,100%); }
+  .pa-ctl-end { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-left:auto; }   /* 보기·가져오기·내보내기·줄 추가는 한 묶음으로 줄을 옮긴다 */
   .pa-search iconify-icon { position:absolute; left:10px; top:8px; color:var(--faint); font-size:15px; }
   .pa-search input { width:100%; height:var(--pa-h); padding:0 30px 0 31px; border:1px solid var(--pa-line); border-radius:var(--pa-r); font:inherit; font-size:13px; background:#fff; }
   .pa-search input:focus { outline:0; border-color:var(--blue); box-shadow:0 0 0 3px rgba(73,123,251,.12); }
@@ -99,8 +100,7 @@
   .pa-strip .sp { flex:1; }
   /* 요약 띠·연도 막대 */
   .pa-ysum { display:flex; flex-wrap:wrap; margin:0 0 6px; border:1px solid var(--pa-line); border-radius:10px; overflow:hidden; background:#fff; }
-  .pa-ysum > div { flex:1 1 150px; padding:9px 14px; border-right:1px solid var(--pa-line); min-width:0; }
-  .pa-ysum > div:last-child { border-right:0; }
+  .pa-ysum > div { flex:1 1 9.5rem; padding:9px 14px; min-width:0; border:solid var(--pa-line); border-width:0 1px 1px 0; margin:0 -1px -1px 0; }   /* 줄이 바뀌어도 칸 사이 선만 — 바깥 끝 선은 상자가 잘라 낸다 */
   .pa-ysum .k { display:block; font-size:11.5px; color:var(--muted); }
   .pa-ysum .v { font-size:16px; color:var(--ink); font-variant-numeric:tabular-nums; }
   .pa-ysum .u { margin-left:4px; font-size:11.5px; color:var(--muted); }
@@ -403,7 +403,7 @@
       <h4>출처</h4><label class="pa-sw">엑셀에 없는 사업만<input type="checkbox" data-pa-src></label>
     </div>
   </div>
-  <span style="flex:1;"></span>
+  <div class="pa-ctl-end">
   <div class="pa-pop-host">
     <button type="button" class="pa-b" data-pa-pop="view" aria-expanded="false"><iconify-icon icon="solar:eye-linear" aria-hidden="true"></iconify-icon>보기</button>
     <div class="pa-pop right" data-pa-popbox="view" hidden>
@@ -431,6 +431,7 @@
     </div>
   </div>
   {% if can_add %}<button type="button" class="pa-b primary" data-pa-new><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon>줄 추가</button>{% endif %}
+  </div>
 </div>
 <div class="pa-applied" data-pa-applied></div>
 

@@ -388,8 +388,11 @@
       var lt = h('div', {class: 'list-tools control-row'}, [tools, bb.el]);
       var all = h('input', {type: 'checkbox', 'aria-label': '보이는 사람 모두 고르기'});
       var body = h('tbody');
-      var table = h('table', {class: 'om-table'}, [h('thead', {}, [h('tr', {}, [h('th', {class: 'pick-cell'}, [all]), h('th', {text: '사람'}),
-        h('th', {text: '등급'}), h('th', {class: 'wide', text: '추가 권한'}), h('th', {})])]), body]);
+      // 고를 줄이 없거나(보기만) 보일 추가 권한이 없으면 그 열을 빈칸으로 두지 않고 뺀다(12-07)
+      var canPick = acts.length > 0 && (m.can_place || m.rows.some(function (r) { return r.editable; }));
+      var showPerms = m.rows.some(function (r) { return r.editable || (r.perms || []).length; });
+      var table = h('table', {class: 'om-table'}, [h('thead', {}, [h('tr', {}, [canPick ? h('th', {class: 'pick-cell'}, [all]) : null, h('th', {text: '사람'}),
+        h('th', {text: '등급'}), showPerms ? h('th', {class: 'wide', text: '추가 권한'}) : null, h('th', {})])]), body]);
       var none = h('p', {class: 'om-none', hidden: true});
       function ids() { return Object.keys(chosen); }
       function shown() {
@@ -409,9 +412,9 @@
             m.can_place && r.primary ? {label: '다른 부서로 옮기기', run: function () { moveMembers(n, m, [r.uid]); }} : null,
             m.can_place ? {label: r.primary ? '이 부서에서 빼기' : '겸직 풀기', danger: true, disabled: r.primary && !m.can_primary,
               title: r.primary && !m.can_primary ? '소속 비우기는 관리자만 합니다. 다른 부서로 옮기세요' : '', run: function () { removeMembers(n, m, [r.uid]); }} : null];
-          return h('tr', {'data-uid': r.uid}, [h('td', {class: 'pick-cell'}, [cb]),
+          return h('tr', {'data-uid': r.uid}, [canPick ? h('td', {class: 'pick-cell'}, [cb]) : null,
             h('td', {}, [h('span', {class: 'om-who', text: r.name}), h('small', {class: 'om-sub', text: r.uid + (r.home ? ' · 겸직(소속 ' + r.home + ')' : '')})]),
-            h('td', {class: 'om-nw', text: r.grade_label}), perms,
+            h('td', {class: 'om-nw', text: r.grade_label}), showPerms ? perms : null,
             h('td', {class: 'om-act'}, [items.some(Boolean) ? rowMenu(r.name, items) : null])]);
         }));
         none.hidden = !!rows.length;
