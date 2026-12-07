@@ -402,6 +402,43 @@ def _strip_guide_lead(old: str, new) -> str | None:
     return rest.strip() if k >= 10 and k >= 0.6 * len(h) else None
 
 
+def _mask_memos(x: str) -> tuple[str, list[str]]:
+    """칸 XML 의 메모(주석) 필드 덩어리 — 메모 시작 ctrl(속에 누름틀 든 subList 를 품음)과 그 끝 ctrl — 를 자리표(\\x00M<i>\\x00)로 바꾼다.
+    (자리표 박은 XML, 덩어리 목록). 메모가 없으면 (x, [])."""
+    if 'type="MEMO"' not in x:
+        return x, []
+    spans: list[tuple[int, int]] = []
+    for m in re.finditer(r'<hp:ctrl><hp:fieldBegin\b[^>]*\btype="MEMO"[^>]*\bid="(\d+)"|<hp:ctrl><hp:fieldBegin\b[^>]*\bid="(\d+)"[^>]*\btype="MEMO"', x):
+        mid = m.group(1) or m.group(2)
+        depth, pos = 0, m.start() + len("<hp:ctrl>")
+        for t in re.finditer(r"<hp:fieldBegin\b[^>]*?(/?)>|</hp:fieldBegin>", x[pos:]):
+            if t.group(0).startswith("</"):
+                depth -= 1
+            elif not t.group(1):
+                depth += 1
+            if depth == 0:
+                close = x.find("</hp:ctrl>", pos + t.end())
+                if close < 0:
+                    break
+                spans.append((m.start(), close + len("</hp:ctrl>")))
+                fe = re.search(rf'<hp:ctrl><hp:fieldEnd\b[^>]*beginIDRef="{mid}"[^>]*/></hp:ctrl>', x[close:])
+                if fe:
+                    spans.append((close + fe.start(), close + fe.end()))
+                break
+    if not spans:
+        return x, []
+    spans.sort()
+    out, memos, last = [], [], 0
+    for a, b in spans:
+        if a < last:
+            continue
+        out.append(x[last:a])
+        out.append(f"\x00M{len(memos)}\x00")
+        memos.append(x[a:b])
+        last = b
+    out.append(x[last:])
+    return "".join(out), memos
+
 def _is_guide_para(seg: str) -> bool:
     """작성방법 상자(한 칸 표)를 든 문단 — 절 제목과 절 필드 사이에 놓인다(제목 → 안내 → 쓸 자리)."""
     return "<hp:tbl" in seg and bool(_GUIDE_BOX.match(_text(seg)))
@@ -818,7 +855,24 @@ class _Table:
         """칸 글 바꾸기. ink(글자 모양 id → id)를 주면 넣는 값의 글자 모양을 그것으로 — 견본 글의 파랑·빨강을 물려받지 않게(char_black)."""
         self._check_rc(r, c)
         cell = self.covering(r, c)
-        x = cell["xml"]
+        x, memos = _mask_memos(cell["xml"])
+        if memos:
+            # 칸에 단 메모(주석)는 통째로 비켜 두고 칸 글만 바꾼 뒤 그대로 돌려 놓는다 — 메모 속 누름틀을 칸 누름틀로 알고 메모 안쪽부터
+            # 칸 끝까지 잘라 바꿔 XML 이 깨졌다(12-07 캡스톤 표지 「과 제 명」: 고친 파일 점검 실패로 표지 칸을 하나도 못 채움)
+            cell["xml"] = x
+            self.set_text(r, c, text, ids, ink)
+            y = cell["xml"]
+            keep = "".join(memos)
+            if not all(f"\x00M{i}\x00" in y for i in range(len(memos))):
+                ro = re.search(r"<hp:run\b[^>]*>", y)
+                y = (y[:ro.end()] + keep + y[ro.end():]) if ro else y
+                for i in range(len(memos)):
+                    y = y.replace(f"\x00M{i}\x00", "")
+            else:
+                for i, m_ in enumerate(memos):
+                    y = y.replace(f"\x00M{i}\x00", m_)
+            cell["xml"] = y
+            return
         fb = re.search(r'<hp:fieldBegin\b[^>]*\bid="(\d+)"', x)
         if fb:                                               # 칸에 누름틀이 있으면 그 안에 — 필드 이름은 그대로 둔다
             end = re.search(rf'<hp:ctrl><hp:fieldEnd\b[^>]*beginIDRef="{fb.group(1)}"[^>]*/></hp:ctrl>', x)
