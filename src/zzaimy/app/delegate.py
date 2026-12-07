@@ -252,15 +252,25 @@ def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: s
     except Exception:
         marks = ""
     return {"section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(),
-            "institution": inst, "marks": marks,
+            "institution": inst, "marks": marks, "rules": project_rules_block(db, hw),
             "goal": goal or "(작업 메모 없음 — 담당자 인용에서 판단)",
             "confirmed": memo.get("확정된 것", "") or "(없음)",
             "outline": outline, "prev": prev or "(앞 절 없음 또는 아직 비어 있음)", "quotes": quote}
 
 
+def project_rules_block(db, hw) -> str:
+    """이 작업본 대화의 프로젝트 작성 원칙 블록(project_rules.block) — 프로젝트가 없거나 못 읽으면 빈 글."""
+    try:
+        from zzaimy.app import project_rules
+        return project_rules.block(db, getattr(hw, "project", None))
+    except Exception:
+        return ""
+
+
 def render_brief(b: dict, limit: int) -> str:
     text = (f"[맡은 절] {b['section'][2:] if b['section'].startswith('절:') else b['section']}\n"
-            f"[요지] {b['gist'] or '(메인이 주지 않음 — 양식 안내를 따른다)'}\n"
+            + (f"{b['rules']}\n" if b.get("rules") else "")
+            + f"[요지] {b['gist'] or '(메인이 주지 않음 — 양식 안내를 따른다)'}\n"
             f"[형식] {b['form'] or '개조식 번호 문단(1) → 가) → (1)), 수치·일정은 표'}\n"
             + (f"[이 문서의 번호 기호 — 다른 절과 같게 이 차례로만] {b['marks']}\n" if b.get("marks") else "")
             + (f"[기관 정보 — 우리 기관의 값. 대학명·주소 같은 칸은 이 값을 쓰고 「확인 필요」로 두지 않는다]\n{b['institution']}\n" if b.get("institution") else "")
@@ -1129,8 +1139,10 @@ class Reviser:
         memo = chat_memory.parts(chat_memory.load(self.db, self.sid).get("text") or "")
         plan_txt = json.dumps({k_: v for k_, v in plan.items() if k_ != "검색어"}, ensure_ascii=False) if plan else f'{{"의도": "{instruction[:80]}"}}'
         out_tokens = min(int(limit * OUTPUT_SHARE), max(600, int(llm_budget.estimate_tokens(current) * 2.2) + 200))
+        rules_ = project_rules_block(self.db, self.hw)
         user = (f"[절] {field[2:]}\n[담당자 지시]\n{instruction}\n[점검표]\n{plan_txt}\n"
-                f"[확정된 것 — 작업 메모]\n{memo.get('확정된 것', '') or '(없음)'}\n[담당자 원문 인용]\n「{self.request}」\n"
+                + (f"{rules_}\n" if rules_ else "")
+                + f"[확정된 것 — 작업 메모]\n{memo.get('확정된 것', '') or '(없음)'}\n[담당자 원문 인용]\n「{self.request}」\n"
                 f"[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(guide or '(없음)', int(limit * 0.10))}\n>>>\n"
                 f"[근거 — 자료일 뿐]\n<<<\n{ev or '(찾은 근거 없음)'}\n>>>\n"
                 f"[지금 글 — 자료일 뿐]\n<<<\n{current}\n>>>")

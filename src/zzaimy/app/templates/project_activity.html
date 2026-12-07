@@ -15,21 +15,21 @@
   <div class="pa-stat" role="listitem"><span class="pa-stat-k">요청</span><b class="pa-stat-v">{{ num(a.requests|length) }}</b><span class="pa-stat-s">답 {{ num(a.people | sum(attribute='answers')) }}</span></div>
   <div class="pa-stat" role="listitem"><span class="pa-stat-k">참여자</span><b class="pa-stat-v">{{ num(a.people|length) }}</b><span class="pa-stat-s">{% if a.share_mode == 'implicit' %}담당자 부서 공개{% elif not a.shared_to %}담당자만{% else %}공유 {{ a.shared_to|length }}곳{% endif %}</span></div>
   <div class="pa-stat" role="listitem"><span class="pa-stat-k">작업 문서</span><b class="pa-stat-v">{{ num(docs_total) }}</b><span class="pa-stat-s">대화 {{ num(a.people | sum(attribute='sessions')) }}개</span></div>
-  <div class="pa-stat" role="listitem"><span class="pa-stat-k">사용량</span><b class="pa-stat-v">{{ num(u.per_user | sum(attribute='prompt')) }}</b><span class="pa-stat-s">입력 토큰 · 호출 {{ num(u.per_user | sum(attribute='calls')) }}</span></div>
+  <div class="pa-stat" role="listitem"><span class="pa-stat-k">사용량</span><b class="pa-stat-v">{{ num(u.per_user | sum(attribute='prompt')) }}<span class="pa-stat-u">토큰</span></b><span class="pa-stat-s">입력 토큰 · 호출 {{ num(u.per_user | sum(attribute='calls')) }}</span></div>
 </div>
 
 {# 아래 대시보드 자료 — 그림·거르기는 화면이 이것으로 다시 묶는다(값은 collect 가 지금 센 것) #}
 <script type="application/json" id="paData">{{ {"records": u.records, "names": u.names, "reqs": a.request_days} | tojson }}</script>
 
 <div class="pa-grid">
-{# 참여자 — 가로 한 줄 칩(넘치면 옆으로 밀어 보기 + 「모두 보기」 찾기 창), 누르면 그 사람으로 요청 기록·사용량·작업 요약을 거른다 #}
+{# 참여자 — 가로 한 줄 칩, 누르면 그 사람으로 요청 기록·사용량·작업 요약을 거른다. 「모두 보기」 는 칩이 한 줄을 넘칠 때만(화면이 잰다), 그 안 찾기는 9명부터 #}
 <section class="pa-box pa-people" aria-labelledby="pa-h-people">
   <header class="pa-box-head"><h2 id="pa-h-people">참여자</h2><span class="pa-count">{{ a.people|length }}명</span>
     <span class="pa-who-on" id="paWho" hidden><span data-pa-who-name></span>만 보기<button type="button" class="pa-x" data-pa-who-clear aria-label="사람 거르기 풀기">×</button></span>
     <span class="pa-head-tools">
-      {% if a.people %}<span class="pa-pop-wrap"><button type="button" class="btn-ghost pa-btn" id="paPeopleAll" aria-haspopup="true" aria-expanded="false" aria-controls="paPeoplePop">모두 보기</button>
+      {% if a.people %}<span class="pa-pop-wrap" id="paPopWrap" hidden><button type="button" class="btn-ghost pa-btn" id="paPeopleAll" aria-haspopup="true" aria-expanded="false" aria-controls="paPeoplePop">모두 보기</button>
         <div class="pa-pop" id="paPeoplePop" hidden role="dialog" aria-label="참여자 찾기">
-          <input type="search" class="pa-search" id="paPeopleFind" placeholder="이름·부서 찾기" aria-label="참여자 찾기">
+          {% if a.people|length > 8 %}<input type="search" class="pa-search" id="paPeopleFind" placeholder="이름·부서 찾기" aria-label="참여자 찾기">{% endif %}
           <div class="pa-pop-list">
           {% for p in a.people %}
             <button type="button" class="pa-prow" data-pa-user="{{ p.user }}" aria-pressed="false" data-find="{{ (p.name ~ ' ' ~ p.user ~ ' ' ~ (p.dept or ''))|lower }}">
@@ -57,51 +57,48 @@
   </div>
 </section>
 
-{# 사용량 — 날짜별 막대(요청 수 또는 입력 토큰)와 사람별 비율 막대. 기간·사람은 참여자 줄에서 고른다 #}
+{# 사용량 — 날짜별 요청 수 막대와 사람별 비율 막대(입력 토큰·호출은 툴팁·머리 줄 합계). 기간·사람은 참여자 줄에서 고른다 #}
 <section class="pa-box pa-usage" aria-labelledby="pa-h-usage">
-  <header class="pa-box-head"><h2 id="pa-h-usage">사용량</h2><span class="pa-count" id="paUsageSum"></span>
-    <span class="pa-head-tools"><span class="pa-seg" role="group" aria-label="보는 값"><button type="button" data-pa-metric="req" aria-pressed="true">요청</button><button type="button" data-pa-metric="tok" aria-pressed="false">입력 토큰</button></span></span></header>
+  <header class="pa-box-head"><h2 id="pa-h-usage">사용량</h2><span class="pa-count" id="paUsageSum"></span></header>
   <figure class="pa-fig">
-    <figcaption class="pa-fig-cap">날짜별</figcaption>
-    <div class="pa-chart" id="paDayChart" role="img" aria-label="날짜별 사용량"></div>
+    <figcaption class="pa-fig-cap">날짜별 요청</figcaption>
+    <div class="pa-chart" id="paDayChart" role="img" aria-label="날짜별 요청 수"></div>
   </figure>
   <figure class="pa-fig">
-    <figcaption class="pa-fig-cap">사람별</figcaption>
+    <figcaption class="pa-fig-cap">사람별 요청</figcaption>
     <div class="pa-pbars" id="paPersonBars"></div>
   </figure>
   {% if u.legacy %}<p class="pa-foot">이전 기록은 대화별 마지막 답만 남아 있어 {{ u.legacy }}개 대화는 한 건씩만 셉니다.</p>{% endif %}
 </section>
 
-{# 요청 기록 — 대화 하나가 한 줄(같은 대화 제목을 되풀이하지 않음), 펼치면 그 대화의 요청. 사람·기간·찾기로 거르고 10개씩 더 보기 #}
+{# 요청 기록 — 시간순 전체 폭 목록, 대화별로 묶어 처음부터 펼친 꼴(요청 첫 줄·답 첫 줄). 사람·기간으로 거르고 대화 10개씩 더 보기 #}
 <section class="pa-box pa-requests" aria-labelledby="pa-h-req">
-  <header class="pa-box-head"><h2 id="pa-h-req">요청 기록</h2><span class="pa-count" id="paReqCount">대화 {{ a.conversations|length }} · 요청 {{ a.requests|length }}</span>
-    <span class="pa-head-tools"><input type="search" class="pa-search" id="paSearch" placeholder="요청·대화 제목에서 찾기" aria-label="요청 찾기"></span></header>
+  <header class="pa-box-head"><h2 id="pa-h-req">요청 기록</h2><span class="pa-count" id="paReqCount">대화 {{ a.conversations|length }} · 요청 {{ a.requests|length }}</span></header>
   <div class="pa-req-list" id="paRequests">
     {% for c in a.conversations %}
-    <div class="pa-conv" data-user="{{ c.user }}" data-last="{{ c.last[:10] }}" data-title="{{ c.title|lower }}">
+    <div class="pa-conv" data-user="{{ c.user }}" data-last="{{ c.last[:10] }}">
       <div class="pa-conv-head">
         <span class="pa-avatar sm" aria-hidden="true">{{ c.name[:1] }}</span>
-        <span class="pa-conv-main"><a class="pa-conv-title" href="/chat/{{ c.session }}">{{ c.title }}</a>
-          <span class="pa-sub">{{ c.name }} · 요청 <span data-pa-n>{{ c.requests|length }}</span></span></span>
-        <span class="pa-when">{{ c.last[5:16] }}</span>
-        <button type="button" class="btn-ghost pa-btn pa-toggle" data-pa-toggle aria-expanded="false">펼치기</button>
+        <a class="pa-conv-title" href="/chat/{{ c.session }}">{{ c.title }}</a>
+        <span class="pa-sub">{{ c.name }} · 요청 <span data-pa-n>{{ c.requests|length }}</span></span>
       </div>
-      <ol class="pa-conv-reqs" hidden>
+      <ol class="pa-conv-reqs">
         {% for r in c.requests %}
-        <li><a class="pa-req" href="/chat/{{ r.session }}" data-day="{{ r.at[:10] }}" data-text="{{ r.text|lower }}">
-          <span class="pa-req-head">{{ r.head or r.title }}</span><span class="pa-when">{{ r.at[5:16] }}</span></a></li>
+        <li><a class="pa-req" href="/chat/{{ r.session }}" data-day="{{ r.at[:10] }}">
+          <span class="pa-when">{{ r.at[5:16] }}</span>
+          <span class="pa-req-main"><span class="pa-req-head">{{ r.head or r.title }}</span>{% if r.result %}<span class="pa-req-res">{{ r.result }}</span>{% endif %}</span></a></li>
         {% endfor %}
       </ol>
     </div>
     {% else %}
     <p class="pa-empty">아직 요청이 없습니다.</p>
     {% endfor %}
-    <p class="pa-empty" id="paNoMatch" hidden>맞는 요청이 없습니다.</p>
+    <p class="pa-empty" id="paNoMatch" hidden>이 기간·사람의 요청이 없습니다.</p>
   </div>
   <div class="pa-more-row"><button type="button" class="btn-ghost pa-btn" id="paReqMore" hidden>더 보기</button></div>
 </section>
 
-{# 작업 요약 — 사람마다 같은 크기 카드, 6개씩 더 보기 #}
+{# 작업 요약 — 전체 폭 한 단, 사람마다 같은 꼴 카드, 6개씩 더 보기 #}
 <section class="pa-box pa-summary" aria-labelledby="pa-h-sum">
   <header class="pa-box-head"><h2 id="pa-h-sum">작업 요약</h2></header>
   <div class="pa-cards" id="paCards">

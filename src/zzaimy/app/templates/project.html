@@ -80,18 +80,19 @@
 {# 작성 원칙 — 이 프로젝트의 검토·작성·대화에 늘 적용. 관련 지난 사업은 그 아래 작은 줄 #}
 <section id="projectContext" class="project-side-card" aria-labelledby="projectGuideHeading">
   <div id="paneGuide">
-    <h3 class="project-side-title" id="projectGuideHeading">작성 원칙 <span class="project-doc-count">{{ project_notes|length }}</span></h3>
+    <div class="pn-head"><h3 class="project-side-title" id="projectGuideHeading">작성 원칙 <span class="project-doc-count">{{ project_notes|length }}</span></h3>
+      {% if can_add %}<button type="button" class="pn-open" id="noteOpen" aria-expanded="false" aria-controls="noteForm">직접 추가</button>{% endif %}</div>
     <ul id="noteList" class="pn-list">
       {% for n in project_notes %}
       <li class="pn-row"><span class="pn-text">{{ n.content }}</span>
         {% if can_add %}<form action="/project/{{ project.id }}/notes/{{ n.id }}/delete" method="post" class="pn-del-form" data-confirm="이 작성 원칙을 지울까요?">
           <button type="submit" class="pn-del" title="지우기" aria-label="지우기"><iconify-icon icon="solar:close-circle-linear" aria-hidden="true"></iconify-icon></button></form>{% endif %}</li>
       {% else %}
-      <li class="pn-empty">아직 작성 원칙이 없습니다</li>
+      <li class="pn-empty">대화에서 「앞으로는 …」처럼 말하면 여기에 저장</li>
       {% endfor %}
     </ul>
-    {% if can_add %}<form action="/project/{{ project.id }}/notes" method="post" class="pn-add">
-      <input type="text" name="content" id="noteInput" maxlength="300" required autocomplete="off" aria-label="원칙 추가" placeholder="원칙 추가(예: 근거 조항 함께 적기)">
+    {% if can_add %}<form action="/project/{{ project.id }}/notes" method="post" class="pn-add" id="noteForm" hidden>
+      <input type="text" name="content" id="noteInput" maxlength="300" required autocomplete="off" aria-label="원칙 추가" placeholder="예: 근거 조항 함께 적기">
       <button type="submit" class="secondary" id="noteSave" disabled>추가</button>
     </form>{% endif %}
   </div>
@@ -636,8 +637,17 @@
     });
   }
 
-  // 작성 원칙 — 빈 칸이면 추가를 끈다
+  // 작성 원칙 — 보통은 대화에서 저장된다. 「직접 추가」 를 누를 때만 입력칸, 빈 칸이면 추가를 끈다
   var note = document.getElementById("noteInput"), noteSave = document.getElementById("noteSave");
+  var noteOpen = document.getElementById("noteOpen"), noteForm = document.getElementById("noteForm");
+  if (noteOpen && noteForm) {
+    noteOpen.addEventListener("click", function () {
+      var show = noteForm.hidden;
+      noteForm.hidden = !show;
+      noteOpen.setAttribute("aria-expanded", show ? "true" : "false");
+      if (show && note) note.focus();
+    });
+  }
   if (note && noteSave) {
     var syncNote = function () { noteSave.disabled = !note.value.trim(); };
     note.addEventListener("input", syncNote); syncNote();

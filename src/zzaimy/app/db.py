@@ -733,6 +733,16 @@ class Database:
             )
             return int(getattr(cur, "lastrowid", 0) or 0)
 
+    def append_chat_line(self, message_id: int, line: str) -> None:
+        """글 끝에 한 줄 덧붙이기 — 에이전트가 작성 원칙을 저장했을 때 그 요청의 답에 알림 한 줄(project_rules.saved_line)."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT content FROM chat_messages WHERE id = ?", (message_id,)).fetchone()
+            if row is None:
+                return
+            cur = str(dict(row).get("content") or "")
+            conn.execute("UPDATE chat_messages SET content = ? WHERE id = ?",
+                         ((cur.rstrip() + "\n\n" + line) if cur.strip() else line, message_id))
+
     def delete_chat_message(self, message_id: int) -> None:
         """대화 한 줄 삭제 — 답변 다시 받기에서 직전 답변을 지울 때 쓴다."""
         with self._conn() as conn:

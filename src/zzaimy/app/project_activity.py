@@ -176,6 +176,12 @@ def collect(request: Request, proj: dict) -> dict:
 
     # 요청 줄
     requests: list[dict] = []
+    open_req: dict[int, dict] = {}                       # 대화마다 아직 답을 못 붙인 마지막 요청 — 바로 뒤 답 첫 줄이 그 요청의 결과
+    try:
+        from zzaimy.app.responder import strip_reasoning as _strip
+    except Exception:                                    # pragma: no cover - 답 글 그대로
+        def _strip(t: str) -> str:
+            return t
     for m in msgs:
         s = by_sid[int(m["session_id"])]
         p = person(s.get("owner") or "")
@@ -185,9 +191,13 @@ def collect(request: Request, proj: dict) -> dict:
             p["requests"] += 1
             requests.append({"id": int(m["id"]), "session": int(s["id"]), "title": s.get("title") or "대화", "user": p["user"],
                              "name": p["name"], "at": (m.get("created_at") or "")[:16].replace("T", " "),
-                             "head": _first_lines(m.get("content") or ""), "text": str(m.get("content") or "")[:2000]})
+                             "head": _first_lines(m.get("content") or ""), "text": str(m.get("content") or "")[:2000], "result": ""})
+            open_req[int(s["id"])] = requests[-1]
         else:
             p["answers"] += 1
+            r_ = open_req.pop(int(s["id"]), None)
+            if r_ is not None:
+                r_["result"] = _first_lines(_strip(str(m.get("content") or "")), n=1, cap=120)
     requests.reverse()                                   # 새 것부터
 
     # 대화 묶음 — 요청 기록은 대화 하나가 한 줄(펼치면 그 대화의 요청들), 마지막 요청이 새 것부터

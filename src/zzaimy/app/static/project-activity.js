@@ -1,6 +1,37 @@
-// 프로젝트 진행 현황 대시보드 — 참여자 줄(사람·기간 거르기), 사용량 그림(날짜별 막대 SVG·사람별 비율 막대),
-// 요청 기록(대화 묶음 펼치기/접기·찾기·더 보기), 작업 요약 카드(더 보기·요약 만들기). 값은 서버가 센 #paData 에서만 다시 묶는다.
+// 프로젝트 진행 현황 대시보드 — 참여자 줄(사람·기간 거르기), 사용량 그림(날짜별 요청 수 막대 SVG·사람별 비율 막대),
+// 요청 기록(대화별로 묶어 펼친 시간순 목록·더 보기), 작업 요약 카드(더 보기·요약 만들기). 값은 서버가 센 #paData 에서만 다시 묶는다.
+
+// 날짜별 막대 그림의 셈 — 화면 없이 시험한다(tests/test_project_activity_chart.py 가 node 로 부른다)
+const PA_CHART = (() => {
+  function niceMax(v) {
+    // 눈금 넷 — 요청 수(정수)라 한 칸은 1·2·2.5·5×10^k 가운데 정수
+    const raw = Math.max(v, 4) / 4, p = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= raw && Number.isInteger(k));
+    return step * 4;
+  }
+  // 막대 하나의 자리 — 칸 폭 band, 그림 높이 ph, 값 v, 눈금 끝 top, 값 있는 칸 수 filled.
+  // 값이 있으면 아무리 작아도 3px, 값 있는 칸이 적으면(7개 이하) 칸 폭 비율을 키워 가늘지 않게
+  function barBox(band, ph, v, top, filled) {
+    const ratio = filled <= 7 ? 0.8 : 0.68, cap = filled <= 7 ? 56 : 32;
+    const w = Math.min(cap, Math.max(3, band * ratio));
+    const h = v > 0 ? Math.min(ph, Math.max(3, ph * v / top)) : 0;
+    return {w, h, x: (band - w) / 2};
+  }
+  // 툴팁 자리 — 칸(x0~x0+band) 오른쪽 옆, 넘치면 왼쪽 옆. 칸 위는 덮지 않고, 위아래는 그림 상자 안에(W·H)
+  function tipPos(x0, band, tw, th, W, H, top) {
+    const gap = 6;
+    let left = x0 + band + gap;
+    if (left + tw > W) left = x0 - gap - tw;
+    if (left < 0) left = Math.max(0, Math.min(W - tw, x0 + band + gap));
+    const y = Math.max(0, Math.min(H - th, top));
+    return {left, top: y};
+  }
+  return {niceMax, barBox, tipPos};
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = PA_CHART;
+
 (() => {
+  if (typeof document === 'undefined') return;
   const root = document.querySelector('.pa-root');
   if (!root) return;
   const pid = root.dataset.project;
@@ -15,7 +46,7 @@
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
   const today = () => ymd(new Date());
 
-  const state = {who: '', days: parseInt($('paPeriod')?.value || '0', 10), metric: 'req', q: '', reqShown: 10, cardShown: 6};
+  const state = {who: '', days: parseInt($('paPeriod')?.value || '0', 10), reqShown: 10, cardShown: 6};
   const since = () => (state.days ? ymd(addDays(new Date(), 1 - state.days)) : '');
   const inPeriod = day => !state.days || ((day || '') >= since() && (day || '') <= today());
   const periodLabel = () => (state.days ? `최근 ${state.days}일` : '전체 기간');
@@ -38,7 +69,14 @@
   pickers.forEach(c => c.addEventListener('click', () => { pick(c.dataset.paUser); closePop(); }));
   root.querySelector('[data-pa-who-clear]')?.addEventListener('click', () => pick(state.who));
 
-  const popBtn = $('paPeopleAll'), pop = $('paPeoplePop'), find = $('paPeopleFind');
+  const popBtn = $('paPeopleAll'), pop = $('paPeoplePop'), find = $('paPeopleFind'), popWrap = $('paPopWrap'), strip = $('paStrip');
+  // 「모두 보기」 는 칩이 한 줄을 넘칠 때만
+  function syncPopWrap() {
+    if (!popWrap || !strip) return;
+    const over = strip.scrollWidth > strip.clientWidth + 1;
+    popWrap.hidden = !over;
+    if (!over) closePop();
+  }
   function closePop() { if (pop && !pop.hidden) { pop.hidden = true; popBtn.setAttribute('aria-expanded', 'false'); } }
   popBtn?.addEventListener('click', e => {
     e.stopPropagation();
@@ -54,14 +92,11 @@
     pop.querySelectorAll('.pa-prow').forEach(r => { const ok = !q || (r.dataset.find || '').includes(q); r.hidden = !ok; n += ok ? 1 : 0; });
     pop.querySelector('[data-pa-find-none]').hidden = n > 0;
   });
+  syncPopWrap();
+  if (window.ResizeObserver && strip) new ResizeObserver(syncPopWrap).observe(strip);
   $('paPeriod')?.addEventListener('change', e => { state.days = parseInt(e.target.value || '0', 10); state.reqShown = 10; render(); });
 
   // ── 사용량 그림
-  root.querySelectorAll('[data-pa-metric]').forEach(b => b.addEventListener('click', () => {
-    state.metric = b.dataset.paMetric;
-    root.querySelectorAll('[data-pa-metric]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-    drawUsage();
-  }));
 
   function buckets() {
     // 기간 칸 — 최근 n일은 하루씩, 전체 기간은 처음 기록부터 오늘까지(9주가 넘으면 주 단위)
@@ -84,13 +119,6 @@
     return {list: out, at: day => idx.get(day)};
   }
 
-  function niceMax(v, whole) {
-    // 눈금 넷 — 한 칸이 1·2·2.5·5×10^k(요청 수처럼 정수인 값은 2.5 를 건너뛰고 1 이상)
-    const raw = Math.max(v, whole ? 4 : 1) / 4, p = Math.pow(10, Math.floor(Math.log10(raw)));
-    const step = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= raw && (!whole || (Number.isInteger(k) && k >= 1)));
-    return step * 4;
-  }
-  const short = v => (v >= 1e6 ? `${+(v / 1e6).toFixed(1)}백만` : v >= 1e4 ? `${+(v / 1e4).toFixed(1)}만` : num(v));
   const svg = (tag, attrs, text) => {
     const e = document.createElementNS(SVG, tag);
     Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v));
@@ -102,53 +130,60 @@
     const box = $('paDayChart');
     if (!box) return;
     const W = Math.max(240, box.clientWidth), H = box.clientHeight || 200;
-    const vals = B.list.map(b => (state.metric === 'req' ? b.req : b.tok));
-    const top = niceMax(Math.max(0, ...vals), state.metric === 'req');
+    const vals = B.list.map(b => b.req);
+    const top = PA_CHART.niceMax(Math.max(0, ...vals));
     const ticks = [0, 1, 2, 3, 4].map(i => top * i / 4);
-    const padL = Math.max(...ticks.map(t => short(t).length)) * 7 + 10, padB = 22, padT = 8, padR = 4;
+    const padL = Math.max(...ticks.map(t => num(t).length)) * 7 + 12, padB = 22, padT = 12, padR = 4;
     const pw = W - padL - padR, ph = H - padT - padB;
     const band = pw / B.list.length;
+    const filled = vals.filter(v => v > 0).length;
     const s = svg('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': 'true'});
     ticks.forEach((t, i) => {
       const y = padT + ph - ph * i / 4;
       s.append(svg('line', {class: i ? 'gl' : 'base', x1: padL, x2: W - padR, y1: y, y2: y}));
-      s.append(svg('text', {class: 'ax', x: padL - 8, y: y + 4, 'text-anchor': 'end'}, short(t)));
+      s.append(svg('text', {class: 'ax', x: padL - 8, y: y + 4, 'text-anchor': 'end'}, num(t)));
     });
     const step = Math.max(1, Math.ceil(44 / band));
     const tip = box.querySelector('.pa-tip') || Object.assign(document.createElement('div'), {className: 'pa-tip', hidden: true});
+    const bars = [];
+    // 막대를 먼저, 그 위에 칸 전체 높이의 투명 영역 — 마우스는 늘 칸이 받는다(막대 위에서 빠지지 않음, 값 0인 날도)
     B.list.forEach((b, i) => {
       const x0 = padL + band * i, v = vals[i];
       if (i % step === 0) s.append(svg('text', {class: 'ax', x: x0 + band / 2, y: H - 6, 'text-anchor': 'middle'}, b.label));
+      const g = PA_CHART.barBox(band, ph, v, top, filled);
+      const bx = x0 + g.x, by = padT + ph - g.h, r = Math.min(3, g.w / 2, g.h);
+      const bar = svg('path', {class: 'bar', d: g.h ? `M${bx},${by + g.h}V${by + r}Q${bx},${by} ${bx + r},${by}H${bx + g.w - r}Q${bx + g.w},${by} ${bx + g.w},${by + r}V${by + g.h}Z` : ''});
+      s.append(bar); bars.push(bar);
+    });
+    B.list.forEach((b, i) => {
+      const x0 = padL + band * i;
       const hit = svg('rect', {class: 'hit', x: x0, y: padT, width: band, height: ph, tabindex: '0',
         'aria-label': `${b.label} 요청 ${b.req} 입력 토큰 ${b.tok}`});
       s.append(hit);
-      const bw = Math.min(28, Math.max(2, band * 0.68)), h = v ? Math.max(2, ph * v / top) : 0;
-      const bx = x0 + (band - bw) / 2, by = padT + ph - h, r = Math.min(3, bw / 2, h);
-      const bar = svg('path', {class: 'bar', d: h ? `M${bx},${by + h}V${by + r}Q${bx},${by} ${bx + r},${by}H${bx + bw - r}Q${bx + bw},${by} ${bx + bw},${by + r}V${by + h}Z` : ''});
-      s.append(bar);
       const show = () => {
         tip.replaceChildren();
         const head = document.createElement('b');
         head.textContent = b.weekly ? `${b.label} 주` : b.key;
         tip.append(head, `요청 ${num(b.req)} · 답 ${num(b.answers)}`, document.createElement('br'), `입력 토큰 ${num(b.tok)} · 호출 ${num(b.calls)}`);
         tip.hidden = false;
-        const tw = tip.offsetWidth, th = tip.offsetHeight;
-        tip.style.left = `${Math.min(W - tw, Math.max(0, x0 + band / 2 - tw / 2))}px`;
-        tip.style.top = `${Math.max(0, by - th - 8)}px`;
+        const p = PA_CHART.tipPos(x0, band, tip.offsetWidth, tip.offsetHeight, W, H, padT);
+        tip.style.left = `${p.left}px`; tip.style.top = `${p.top}px`;
+        bars.forEach((x, j) => x.classList.toggle('on', j === i));
       };
+      const hide = () => { tip.hidden = true; bars[i].classList.remove('on'); };
       hit.addEventListener('mouseenter', show); hit.addEventListener('focus', show);
-      hit.addEventListener('mouseleave', () => { tip.hidden = true; }); hit.addEventListener('blur', () => { tip.hidden = true; });
+      hit.addEventListener('mouseleave', hide); hit.addEventListener('blur', hide);
     });
     if (!vals.some(Boolean)) s.append(svg('text', {class: 'none', x: padL + pw / 2, y: padT + ph / 2, 'text-anchor': 'middle'}, '이 기간에는 기록이 없습니다'));
     tip.hidden = true;
     box.replaceChildren(s, tip);
-    box.setAttribute('aria-label', `날짜별 ${state.metric === 'req' ? '요청 수' : '입력 토큰'} · ${periodLabel()}`);
+    box.setAttribute('aria-label', `날짜별 요청 수 · ${periodLabel()}`);
   }
 
   function drawPeople(per) {
     const box = $('paPersonBars');
     if (!box) return;
-    const key = state.metric === 'req' ? 'req' : 'tok';
+    const key = 'req';
     const rows = [...per.values()].filter(p => p[key] > 0).sort((a, b) => b[key] - a[key]);
     const total = rows.reduce((a, p) => a + p[key], 0);
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -189,50 +224,28 @@
     drawDays(B);
     drawPeople(per);
     const sum = $('paUsageSum');
-    if (sum) sum.textContent = `${periodLabel()} · 요청 ${num(req)} · 입력 토큰 ${num(tok)}`;
+    if (sum) sum.textContent = `${periodLabel()} · 요청 ${num(req)} · 입력 토큰 ${num(tok)}`;   // 단위가 앞에 붙은 원래 숫자
   }
 
-  // ── 요청 기록: 대화 묶음, 사람·기간·찾기, 10개씩 더 보기
+  // ── 요청 기록: 대화별로 묶어 펼친 목록, 사람·기간으로 거르고 대화 10개씩 더 보기
   const convs = [...root.querySelectorAll('.pa-conv')];
-  const search = $('paSearch'), more = $('paReqMore'), none = $('paNoMatch'), count = $('paReqCount');
-  convs.forEach(c => {
-    const btn = c.querySelector('[data-pa-toggle]'), list = c.querySelector('.pa-conv-reqs');
-    btn.addEventListener('click', () => {
-      const open = list.hidden;
-      c.dataset.open = open ? '1' : '';
-      setOpen(c, open);
-    });
-  });
-  function setOpen(c, open) {
-    c.querySelector('.pa-conv-reqs').hidden = !open;
-    const btn = c.querySelector('[data-pa-toggle]');
-    btn.textContent = open ? '접기' : '펼치기';
-    btn.setAttribute('aria-expanded', String(open));
-  }
-  search?.addEventListener('input', () => { state.q = search.value.trim().toLowerCase(); state.reqShown = 10; drawRequests(); });
+  const more = $('paReqMore'), none = $('paNoMatch'), count = $('paReqCount');
   more?.addEventListener('click', () => { state.reqShown += 10; drawRequests(); });
   function drawRequests() {
-    const q = state.q;
     let shownConv = 0, shownReq = 0, matched = 0;
     convs.forEach(c => {
-      const titleHit = !!q && (c.dataset.title || '').includes(q);
-      let n = 0, textHit = false;
+      let n = 0;
       c.querySelectorAll('.pa-conv-reqs li').forEach(li => {
-        const a = li.firstElementChild;
-        const hit = !q || titleHit || (a.dataset.text || '').includes(q);
-        const ok = (!state.who || c.dataset.user === state.who) && inPeriod(a.dataset.day) && hit;
+        const ok = (!state.who || c.dataset.user === state.who) && inPeriod(li.firstElementChild.dataset.day);
         li.hidden = !ok; n += ok ? 1 : 0;
-        if (ok && q && !titleHit) textHit = true;
       });
       c.querySelector('[data-pa-n]').textContent = String(n);
-      const ok = n > 0;
-      if (ok) { matched++; shownReq += n; }
-      c.hidden = !ok || matched > state.reqShown;
+      if (n > 0) { matched++; shownReq += n; }
+      c.hidden = !n || matched > state.reqShown;
       if (!c.hidden) shownConv++;
-      setOpen(c, textHit || c.dataset.open === '1');               // 찾은 글이 요청 안에 있으면 펼쳐 보인다
     });
     if (none) none.hidden = !convs.length || matched > 0;
-    if (more) { more.hidden = matched <= state.reqShown; more.textContent = `더 보기 (${matched - shownConv}개 남음)`; }
+    if (more) { more.hidden = matched <= state.reqShown; more.textContent = `더 보기 (${matched - shownConv}개 대화 남음)`; }
     if (count) count.textContent = `대화 ${matched} · 요청 ${shownReq}`;
   }
 

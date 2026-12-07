@@ -5,7 +5,8 @@ def test_project_context_and_unified_intake(client):
     client.post('/projects', data={'sector': 'grant', 'name': '화면 검수'})
     client.post('/project/1/notes', data={'content': '첫 줄\n두 번째 줄'})
     page = client.get('/project/1?bundle=2+3').text
-    assert 'class="pn-add"' in page and 'aria-label="원칙 추가"' in page   # 작성 원칙은 오른쪽 열 아래 얇은 카드, 한 줄 입력
+    assert 'class="pn-add" id="noteForm" hidden' in page and 'aria-label="원칙 추가"' in page   # 작성 원칙은 대화에서 저장, 손 입력은 「직접 추가」 를 누를 때만
+    assert 'id="noteOpen"' in page and '직접 추가' in page
     assert '첫 줄\n두 번째 줄' in page
     assert page.index('id="projectDocuments"') < page.index('id="projectContext"') < page.index('id="noteInput"')
     assert 'id="intakeFile" multiple' in page

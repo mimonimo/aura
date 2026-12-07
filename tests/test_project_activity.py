@@ -89,6 +89,11 @@ def test_people_and_requests_per_person(tmp_path):
     assert len(convs[ids["s1"]]["requests"]) == 2 and convs[ids["s1"]]["user"] == "kim"
     assert d["conversations"][0]["session"] == ids["s2"] and page.count(">계획서 초안</a>") == 1
     assert [u for u, _ in d["request_days"]] == ["lee", "kim", "kim"] and all(len(day) == 10 for _, day in d["request_days"])
+    by_text = {r["text"]: r for r in d["requests"]}
+    assert by_text["성과 지표 표도"]["result"] == "성과 지표 표입니다." and by_text["예산 항목 검토"]["result"] == "검토 의견입니다."   # 요청마다 바로 뒤 답 첫 줄
+    assert 'class="pa-req-res">성과 지표 표입니다.' in page
+    assert 'id="paSearch"' not in page and 'data-pa-toggle' not in page and 'data-pa-metric' not in page   # 찾기칸·펼치기·요청/토큰 전환 없음
+    assert 'id="paPopWrap" hidden' in page and 'id="paPeopleFind"' not in page          # 「모두 보기」 는 넘칠 때만, 찾기는 9명부터
 
 
 def test_usage_totals_per_answer_and_legacy(tmp_path):
@@ -102,6 +107,7 @@ def test_usage_totals_per_answer_and_legacy(tmp_path):
     assert sum(r["prompt"] for r in u["per_day"]) == 3400
     page = _client(app, "kim").get(f"/project/{pid}/activity").text
     assert "대화별 마지막 답만" in page
+    assert '3,400<span class="pa-stat-u">토큰</span>' in page and "입력 토큰 · 호출 7" in page   # 원래 숫자 그대로 + 단위
 
 
 class _FakeLLM:

@@ -73,6 +73,7 @@ SYSTEM = """당신은 대학 행정 문서 작성 에이전트다. 담당자의 
   찾지 않고 ask_user 로 묻는다. 상태에 「갈래 모름」 값이 있으면 이번 JSON 에 "ask_kinds": {{"이름": "사실" 또는 "결정"}} 을 함께 낸다(한 번).
   방금 검색 결과에 받지 못한 사실 값의 글이 있으면 다음 걸음에서 바로 resolve_from_evidence 로 남긴다.
 - 담당자가 이번 요청에서 값(받지 못한 값 등)을 알려 주면 remember_values 로 먼저 기억한다. 값은 담당자가 적은 그대로 넣는다.
+- 담당자가 앞으로도 늘 지키라는 작성 지시(문체·표기·단위·근거 적기 등)를 말하면 remember_rule 로 프로젝트 작성 원칙에 저장하고 하던 일을 이어 한다. 상태의 [이 프로젝트 작성 원칙] 은 늘 지킨다.
   입력은 채팅이 먼저다 — 「이름: 값」 꼴이 아니어도 대화 글의 답을 받지 못한 값 이름에 맞춰 넣는다(「확인 필요로 둬」·「자료 값으로」 도 적힌 그대로).
 - 담당자가 문서의 그림 쪽 판독을 청하면 read_document 를 쓴다.
 - 절은 하나씩 쓴다(write_section). 한 번의 요청에서 최대 {max_writes}개. 다 쓰면 finish 로 담당자에게 무엇을 했고 다음에 무엇을 할지 알린다.
@@ -1076,6 +1077,7 @@ def _step_label(name: str, args: dict) -> str:
               "open_project_document": lambda a: f"「{str(a.get('document', ''))[:30]}」 작업본 여는 중",
               "read_document": lambda a: f"「{str(a.get('document', ''))[:30]}」 그림 쪽 읽는 중",
               "remember_values": lambda a: "알려 준 값 기억하는 중",
+              "remember_rule": lambda a: "작성 원칙 저장하는 중",
               "resolve_from_evidence": lambda a: f"자료에서 찾은 「{str(a.get('name', ''))[:30]}」 값 기억하는 중",
               "edit_document": lambda a: "문서 고치는 중",
               "export_hwp": lambda a: "한글 완성본 만드는 중",

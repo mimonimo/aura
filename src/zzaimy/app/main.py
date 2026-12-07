@@ -906,6 +906,17 @@ def create_app(
         return _pa.access(proj, user=me, role=getattr(request.state, "role", ""), dept=getattr(request.state, "dept", "") or "",
                           also=tuple(_extra_depts(me)) if me else (), share=share)
 
+    def _project_writable(user: str, proj: dict | None) -> bool:
+        """대화 주인이 이 프로젝트에 쓸 수 있나 — 화면의 원칙 추가(project_routes._require_write)와 같은 확인을 화면 요청 없이(12-07 작성 원칙 도구)."""
+        from types import SimpleNamespace
+
+        from zzaimy.app import project_access as _pa
+        if not proj or proj.get("archived"):
+            return False
+        role_, dept_ = _acct_role_dept(user)
+        req_ = SimpleNamespace(state=SimpleNamespace(user=user, role=role_, dept=dept_ or "", view_as=_view_as(user) or None))
+        return _pa.can_write(_project_access(req_, proj))
+
     def _shared_project_ids(request: Request) -> list[int]:
         """나에게 공유된 진행 중 프로젝트(내 것 제외) — 사이드바 「공유받은 프로젝트」·프로젝트 찾기."""
         me = "" if getattr(request.state, "view_as", None) else getattr(request.state, "user", "")
@@ -1133,6 +1144,7 @@ def create_app(
     from zzaimy.app.gzip_text import GzipText
     app.add_middleware(GzipText)                   # 화면 글 압축 — 가장 안쪽(다른 미들웨어보다 먼저 넣어야 한 덩어리 응답을 본다)
     app.state.project_access = _project_access     # 프로젝트 권한(보기·함께 작업) — 대화 라우터가 프로젝트 안 새 대화를 열 때
+    app.state.project_writable = _project_writable  # 화면 요청 없이 계정이 프로젝트에 쓸 수 있나 — 에이전트의 작성 원칙 저장(12-07)
     app.state.shared_project_ids = _shared_project_ids
     app.state.dept_peers = _dept_peers           # 같은 부서 동료 — 프로젝트 찾기(project_search)가 읽기 전용으로 함께 보인다
 
@@ -3158,6 +3170,7 @@ def create_app(
 
         from zzaimy.app import asks as _asks
         from zzaimy.app import chat_documents, doc_agent, drafting, form_choice, section_context
+        from zzaimy.app import project_rules as _prules
         from zzaimy.app.access_guard import reg_kwargs as _reg_kwargs
         from zzaimy.app.regulations import extract_nouns, find_relevant
         from zzaimy.generate.client import VllmClient
@@ -3244,6 +3257,9 @@ def create_app(
 
         def state() -> str:
             lines = [f"프로젝트: {project['name'] if project else '(없음 — 일반 대화)'}"]
+            _rules_ = _prules.block(db, project)                 # 이 프로젝트 작성 원칙(대화에서 저장·화면에서 추가) — 걸음마다 다시 읽어 방금 저장한 것도 든다
+            if _rules_:
+                lines.append(_rules_)
             docs = _project_doc_candidates(project, session_id)
             if project or docs:
                 # 열거나 판독할 문서는 이 제목으로 짚는다(open_project_document·read_document). 양식은 작성 서식, 판독 대기는 그림 쪽이 남은 문서
@@ -3929,6 +3945,15 @@ def create_app(
             db.add_chat(session_id, "assistant", text)
             return text
 
+        rules_saved: list[str] = []                             # 이번 요청에 저장한 작성 원칙 — 답 끝에 한 줄로 알린다
+
+        def t_remember_rule(a: dict) -> str:
+            rule_ = str(a.get("rule") or "")
+            ok_, obs_ = _prules.save(db, project, rule_, _project_writable(owner, project))
+            if ok_:
+                rules_saved.append(_prules.clean(rule_))
+            return obs_
+
         def t_remember(a: dict) -> str:
             vals = a.get("values") if isinstance(a.get("values"), dict) else {}
             asked = {x["name"] for x in _asks.pending(db, session_id)}
@@ -4432,6 +4457,12 @@ def create_app(
                            "args {document: 상태의 프로젝트 문서 제목}", t_read_doc, final=True),
             doc_agent.Tool("remember_values", "담당자가 이번 요청에서 알려 준 값(받지 못한 값 등)을 기억해 이후 절·기입란에 쓰기. "
                            "args {values: {이름: 담당자가 적은 값 그대로}}", t_remember),
+            doc_agent.Tool("remember_rule", "담당자가 이번 한 번이 아니라 앞으로도 늘 지키라고 한 작성 지시(문체·표기·단위·근거 적기 같은 것, "
+                           "예: 「앞으로는 개조식으로」 「금액은 천원 단위로」 「항상 근거 조항 같이 적어」)를 이 프로젝트 작성 원칙으로 저장하기. "
+                           "이번 요청에만 해당하는 지시·값·내용은 저장하지 않는다. 상태의 작성 원칙에 이미 있으면 부르지 않는다. "
+                           "저장한 뒤에도 하던 일은 이어 하고, 지시는 이번 요청에도 바로 지킨다. "
+                           f"args {{rule: 원칙 한 줄({_prules.RULE_MAX}자 이하, 「앞으로는」 같은 말은 빼고 지킬 내용만 — 예: 「본문은 개조식으로 쓴다」)}}",
+                           t_remember_rule),
             doc_agent.Tool("resolve_from_evidence", "받지 못한 값을 이번 search 결과에서 찾았을 때 출처와 함께 기억하기(값은 결과 글에 적힌 그대로). "
                            "args {name: 받지 못한 값 이름, value: 결과 글에 적힌 그대로 복사(띄어쓰기·기호까지, 바꿔 쓰지 않는다), source_title: 결과의 《제목》}", t_resolve),
             doc_agent.Tool("rewrite_section", "이미 쓴 절을 비우고 다시 작성(담당자가 다시 쓰라고 했을 때만). args {section, reason: 무엇을 고칠지}",
@@ -4742,6 +4773,14 @@ def create_app(
             if left:
                 msg += f" 남은 빈 절은 {len(left)}개이고, 다음은 「{left[0]['heading']}」입니다. 「계속 써 줘」라고 하면 이어 씁니다."
             db.add_chat(session_id, "assistant", _scrub_internal(msg))
+        if rules_saved:
+            # 작성 원칙을 저장했으면 답 끝에 한 줄 — 이번 요청의 마지막 답에 붙이고, 답이 없으면 그 한 줄을 답으로 남긴다
+            line_ = _prules.saved_line(rules_saved)
+            last_ = [m_ for m_ in db.list_chats(session_id, limit=20) if m_.get("role") == "assistant" and int(m_["id"]) > _before_id]
+            if last_ and line_ not in str(last_[-1].get("content") or ""):
+                db.append_chat_line(int(last_[-1]["id"]), line_)
+            elif not last_:
+                db.add_chat(session_id, "assistant", line_)
         if db.last_chat_id(session_id) > before:
             return True                                          # 무엇이든 남겼다(쓰기 결과·답·물음)
         if ep.may_fall_back:

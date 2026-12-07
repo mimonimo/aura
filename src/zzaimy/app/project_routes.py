@@ -673,8 +673,10 @@ def project_note_add(request: Request, project_id: int, content: str = Form(...)
     if proj is None:
         raise HTTPException(404)
     _require_write(request, proj)
-    if content.strip():
-        db.add_project_note(project_id, content.strip()[:300])
+    from zzaimy.app import project_rules
+    rule = content.strip()[:project_rules.RULE_MAX]
+    if rule and project_rules.duplicate_of(rule, db.list_project_notes(project_id)) is None:
+        db.add_project_note(project_id, rule)
     return RedirectResponse(f"/project/{project_id}#projectContext", status_code=303)
 
 
