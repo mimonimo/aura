@@ -447,6 +447,14 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
             for k_, v_ in got.items():
                 new[k_] = v_
             hdr_new, n = hdr4, n + k4
+        # 표 제목·소제목은 「다음 문단과 함께」 — 쪽 끝에 제목만 남고 표·본문이 다음 쪽으로 넘어가던 것(12-07 캡스톤). 쪽을 억지로 나누지 않고
+        # 사람이 한글에서 하듯 문단 속성만 — 나누는 자리는 편집기가 정한다
+        cur = {k: new.get(k, v) for k, v in secs.items()}
+        got, hdr5, k5 = keep_with_next(cur, hdr_new)
+        if k5:
+            for k_, v_ in got.items():
+                new[k_] = v_
+            hdr_new, n = hdr5, n + k5
     if hdr_new is not None and new and hdr_new != hdr:
         new["Contents/header.xml"] = hdr_new
     return (_pack(zin, new) if new else data), n
@@ -533,6 +541,61 @@ def tidy_captions(secs: dict[str, str], header: str) -> tuple[dict[str, str], st
         out[sec] = x
     return out, hdr.xml, n
 
+
+_HEAD_LINE = re.compile(r"^(?:[IVXⅠ-Ⅹ]+\.|\d+(?:\.\d+)*\.?|[가-하]\.|\d+\)|[가-하]\)|\(\d+\)|[□■○●▪◦❏])\s*\S")
+
+
+def keep_with_next(secs: dict[str, str], header: str) -> tuple[dict[str, str], str, int]:
+    """표·그림 제목(바로 뒤가 표·그림)과 짧은 소제목(부호로 시작, 40자 이하, 문장 끝 없음, 바로 뒤에 글·표)에 「다음 문단과 함께」.
+    (바뀐 구역, 새 header, 바꾼 문단 수)."""
+    from zzaimy.app import webhwp_style as ws
+    hdr = ws._Header(header)
+    keep = {m.group(1) for m in re.finditer(r'<hh:paraPr\b[^>]*\bid="(\d+)".*?</hh:paraPr>', header, re.S)
+            if re.search(r'keepWithNext="1"', m.group(0))}
+    out: dict[str, str] = {}
+    n = 0
+    for name in _sec_order(secs):
+        x = secs[name]
+        edits = []
+        spans, depth, st = [], 0, 0                          # 표 안 칸 문단은 빼다 — 칸 글(학번·날짜·□ 갈래)은 쪽 넘김과 상관없다
+        for t in re.finditer(r"<hp:tbl\b|</hp:tbl>", x):
+            if t.group(0) == "</hp:tbl>":
+                depth -= 1
+                if depth == 0:
+                    spans.append((st, t.end()))
+            else:
+                if depth == 0:
+                    st = t.start()
+                depth += 1
+        for m in _LEAF_P.finditer(x):
+            p = m.group(0)
+            if "<hp:tbl" in p or "<hp:pic" in p or any(a_ <= m.start() < b_ for a_, b_ in spans):
+                continue
+            plain = _unq("".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", _PARAMS.sub("", p)))).strip()
+            if not plain or len(plain) > CAPTION_MAX:
+                continue
+            nxt = x[m.end():m.end() + 2500]
+            t_at = re.search(r"<hp:t\b[^>]*>[^<\s][^<]*</hp:t>", nxt)
+            o_at = re.search(r"<hp:tbl\b|<hp:pic\b", nxt)
+            obj_next = bool(o_at) and (not t_at or o_at.start() < t_at.start())
+            is_cap = bool(_CAP_RE.match(_unq(plain))) or bool(re.match(r"^[<〈\[]\s*(?:표|그림)", plain))
+            is_head = (len(plain) <= 40 and bool(_HEAD_LINE.match(plain)) and not re.search(r"[다함음임됨][.。]?\s*$", plain)
+                       and bool(t_at or o_at))
+            if not ((is_cap and obj_next) or is_head):
+                continue
+            pp = (re.match(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', p) or [None, None])[1]
+            if not pp or pp in keep:
+                continue
+            np_ = hdr.para_style(pp, keep_next=True)
+            if np_ == pp:
+                continue
+            edits.append((m.start(), m.end(), re.sub(r'(<hp:p\b[^>]*\bparaPrIDRef=")\d+', rf"\g<1>{np_}", p, count=1)))
+        if edits:
+            for a_, b_, p_ in sorted(edits, reverse=True):
+                x = x[:a_] + p_ + x[b_:]
+            out[name] = x
+            n += len(edits)
+    return out, hdr.xml, n
 
 _FRAG_TOK = re.compile(r"<[^>]+>|[^<]+")
 _PLAIN_FRAG_TAGS = re.compile(r"<(/?)(hp:t|hp:run|hp:p|hp:linesegarray|hp:lineseg)\b[^>]*?(/?)>")
