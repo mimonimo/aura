@@ -4235,7 +4235,31 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                         + " / ".join(f"「…{x}…」" for x in dict.fromkeys(broke_[:4]))
                         + (f". 그 글뿐인 표 칸을 비우려는 것이면 hwp_clear {json.dumps({'ids': ids_[:12]}, ensure_ascii=False)} 로 그 칸만 비운다."
                            if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다."))
-    return doc.pack(), f"「{find[:30]}」 → 「{rep[:30]}」 {total}곳을 바꿨다."
+    renamed = _rename_heading_fields(doc, find, rep)
+    return doc.pack(), f"「{find[:30]}」 → 「{rep[:30]}」 {total}곳을 바꿨다." + (
+        f" 절 이름도 함께 바꿨다: " + ", ".join(f"「{x}」" for x in renamed[:4]) if renamed else "")
+
+
+def _rename_heading_fields(doc: "_Doc", find: str, rep: str) -> list[str]:
+    """절 제목 글을 바꾸면 그 제목에서 딴 절 필드 이름(「절:2.2.1. 자율성과지표-1 : OOO」)도 같이 바꾼다 — 12-07 v4 7회차 요청 1:
+    본문 제목은 바뀌었는데 필드 목록·다시 읽기가 옛 이름(OOO)을 보여 에이전트가 「못 바꿨다」 고 여겨 기안기 명령으로 네 번 되풀이했다.
+    양식 자리표시(OOO·○○·00·XX)를 채운 바꾸기만 — 낱말 바꾸기(「변경」→「조정」)로는 필드 이름을 흔들지 않는다(이름은 걸음 사이 참조).
+    새 이름이 이미 있는 필드 이름과 겹치면 바꾸지 않는다."""
+    if not find.strip() or not rep.strip() or not re.search(r"[OＯ○◯ㅇXx×]{2,}|(?<![\d,.])0{2,}(?![\d,.])", find):
+        return []
+    a_, b_ = escape(find, {'"': "&quot;"}), escape(rep, {'"': "&quot;"})
+    names = {m.group(1) for n in doc.sec_names for m in re.finditer(r'<hp:fieldBegin\b[^>]*\bname="([^"]*)"', doc.secs[n])}
+    out = []
+    for old in sorted(names):
+        if not old.startswith("절:") or a_ not in old:
+            continue
+        new = old.replace(a_, b_)
+        if new in names or new == old:
+            continue
+        for n in doc.sec_names:
+            doc.secs[n] = doc.secs[n].replace(f'name="{old}"', f'name="{new}"')
+        out.append(new[2:])
+    return out
 
 
 _EMPTY_PAREN = re.compile(r"[(（\[]\s*[)）\]]")

@@ -223,3 +223,14 @@ def test_add_heading_slot_leaves_subheading_written_in_earlier_section():
     paras = wf._LEAF_P.findall(x)
     at = [i for i, p in enumerate(paras) if wf._text(p) == "2) 둘째 제목"]
     assert len(at) == 2 and 'name="절:2) 둘째 제목"' in paras[at[1] + 1] and 'name="절:2)' not in paras[at[0] + 1]
+
+
+def test_replacing_heading_text_renames_its_section_field():
+    """12-07 v4: 제목의 「OOO」 를 바꿨는데 절 필드 이름은 옛 이름이라 에이전트가 못 바꾼 줄 알고 되풀이했다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    data, _ = wf.fieldize(_hwpx(_p("Ⅲ. 성과", 1) + _p("2.2.1. 지표-1 : OOO", 2) + _p("", 3) + _p("2.2.2. 지표-2 : OOO", 4) + _p("", 5)))
+    assert "절:2.2.1. 지표-1 : OOO" in _names(data)
+    out, msg = eo.replace_text(data, {"find": "지표-1 : OOO", "replace": "지표-1 : 취업률"})
+    names = _names(out)
+    assert "절:2.2.1. 지표-1 : 취업률" in names and "절:2.2.1. 지표-1 : OOO" not in names
+    assert "절:2.2.2. 지표-2 : OOO" in names and "절 이름도 함께" in msg
