@@ -542,3 +542,37 @@ def test_diagram_asks_pulled_from_evidence():
     ev = "방향: 코어기업 채용 연계\n도식: 비전 체계도, 추진체계도 — 새로 작성\n그림: 수급 전망 인포그래픽\n본문 글"
     assert diagram_asks(ev) == ["비전 체계도, 추진체계도 — 새로 작성", "수급 전망 인포그래픽"]
     assert diagram_asks("도식 블록이 없다") == []
+
+
+def test_redo_reuses_same_plan_and_queries_prompt(tmp_path, monkeypatch):
+    """관문에 막혀 다시 맡긴 절 — 검색어·계획 지시가 똑같으면 앞 답을 쓰고 다시 부르지 않는다(12-08 v4: 맡김마다 같은 계획을 다시 받음).
+    쓰기는 메인의 검토(redo_note)를 붙여 새로 한다."""
+    monkeypatch.delenv("ZZAIMY_RERANK_URL", raising=False)
+    monkeypatch.setattr(delegate.effort, "self_check", lambda: False)
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=98)
+    plan = "[요구]\n- 대상\n[분석]\n- 대상 1학년\n[짜임]\n- 1) 대상\n[표·도식]\n- 없음\n[모자람]\n- 없음"
+    client = FakeClient(['{"검색어": ["지원 대상"]}', plan, "[개요]\n요지\n[본문]\n1) 학생 4,500명 교육함\n[확인 필요]\n- 없음",
+                         "[개요]\n요지\n[본문]\n1) 1학년 교육 운영함\n[확인 필요]\n- 없음"])
+    hw.client, hw.evidence, hw.delegating = client, (lambda: ["써 줘"]), True
+    search = lambda q: [{"title": "기본계획", "text": "지원 대상은 1학년 학생임.", "doc_id": None, "chunk_id": None}]
+    dlg = delegate.Delegator(client, db, hw.sid, hw, "써 줘", search=search, quality=True)
+    assert "관문에서 막혔다" in dlg.run({"section": secs[0], "gist": "대상"})
+    assert len(client.sent) == 3                                        # 검색어 · 계획 · 쓰기
+    dlg.run({"section": secs[0], "gist": "대상", "redo_note": "수치 빼기"})
+    assert len(client.sent) == 4                                        # 다시 맡김은 쓰기 한 번만
+    assert "수치 빼기" in client.sent[3][1]["content"] and "먼저 세운 분석·작성 계획" in client.sent[3][1]["content"]
+    assert {x["name"]: x["text"] for x in hw._fields()}[secs[0]] == "1) 1학년 교육 운영함"
+    assert set(delegate.load_log(db, hw.sid)[-1]["reused"]) == {"검색어", "계획"}
+
+
+def test_write_records_stage_times(tmp_path, monkeypatch):
+    """걸음 기록의 단계별 시간(step_timing) — 그릇을 열면 쓰기의 관문·저장 같은 단계가 남고, 열지 않으면 아무것도 하지 않는다."""
+    from zzaimy.app import step_timing
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=99)
+    hw.evidence = lambda: ["써 줘"]
+    monkeypatch.setattr(step_timing, "_clock", iter(range(0, 10_000, 1)).__next__)   # 단계마다 1초씩 흐른 셈
+    tk = step_timing.begin()
+    assert hw.write({"field": secs[0], "text": "| 구분 | 내용 |\n|---|---|\n| 대상 | 1학년 |"}).startswith("「")
+    got = step_timing.end(tk)
+    assert {"쓰기 · 관문", "쓰기 · 채우기", "쓰기 · 저장"} <= set(got)
+    assert hw.write({"field": secs[1], "text": "1) 운영함"}).startswith("「")      # 그릇 없이도 그대로

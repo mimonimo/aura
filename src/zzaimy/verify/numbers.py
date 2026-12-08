@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -201,10 +202,18 @@ def _allowed(evidence_texts: list[str]) -> tuple[set[str], set[str], set[str]]:
     canon: set[str] = set()
     money: set[str] = set()
     for ev in evidence_texts:
-        surface |= extract_numbers(ev)
-        canon |= canonical_values(ev)
-        money |= scaled_values(ev)
+        s_, c_, m_ = _allowed_one(str(ev or ""))
+        surface |= s_
+        canon |= c_
+        money |= m_
     return surface, canon, money
+
+
+@lru_cache(maxsize=64)
+def _allowed_one(ev: str) -> tuple[frozenset, frozenset, frozenset]:
+    """근거 글 하나의 값 집합 — 같은 근거 글(작업본 글·찾은 근거)을 칸 값마다 관문에 다시 대는 일(hwp_fill 값 여럿·표 칸)이 잦아
+    글마다 한 번만 셈한다. 숫자 글자만 담아 가볍다."""
+    return frozenset(extract_numbers(ev)), frozenset(canonical_values(ev)), frozenset(scaled_values(ev))
 
 
 def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str]) -> bool:
@@ -311,6 +320,7 @@ _COUNTER_RUN = re.compile(r"[가-힣]{1,10}")                 # 단위+끝말(�
 _WORD = re.compile(r"[가-힣]+")
 
 
+@lru_cache(maxsize=65536)
 def _strip_particle(w: str) -> str:
     changed = True
     while changed and len(w) > 1:
@@ -381,7 +391,7 @@ def _same_counter(a: str, b: str) -> bool:
     return a == b or a + "간" == b or b + "간" == a              # 「2주」 = 「2주간」
 
 
-def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, after: int = 10) -> set[str]:
+def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, after: int = 10, memo: dict | None = None) -> set[str]:
     """숫자 둘레(같은 줄 앞 before 글자·단위 뒤 after 글자)의 내용 낱말 — 낱말 앞 두 글자(어간)로 견준다(「참여자」≈「참여」).
     표 칸이면 그 행 첫 칸과 열 머리 칸도 둘레로 본다."""
     ls = text.rfind("\n", 0, start) + 1
@@ -405,18 +415,41 @@ def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, af
         if depth == 0 and k < min(len(tail), 40):
             a0 += k + 1 + re.match(r"[\s:：\-—–]*", tail[k + 1:]).end()
     seg = text[max(ls, start - before):start] + " " + text[end + len(unit):a0] + " " + text[a0:min(le, a0 + after)]
-    line = text[ls:le]
-    piped = line.lstrip().startswith("|")
-    if piped or line.count(" | ") >= 2:          # 읽은 자료의 표 줄은 앞 「|」 없이 「a | b | c」 꼴이다(특성화 v3 5번: 교원 수 표 10명·5명이 둘레 없이 막힘)
+    # 줄 단위 사실(표 줄인가·칸 낱말)은 같은 줄의 숫자마다 같다 — memo 가 있으면 줄마다 한 번만 셈한다. 작업본 글(form_text)은 문서 전체가
+    # 한 줄이라, 숫자마다 그 줄 전체(13만 자)의 낱말을 다시 뽑아 쓰기 관문 한 번에 4~5분이 걸렸다(12-08 v4 요청 16~18)
+    info = memo.get(("line", ls)) if memo is not None else None
+    if info is None:
+        line = text[ls:le]
+        piped = line.lstrip().startswith("|")
+        tabled = piped or line.count(" | ") >= 2
+        info = (line, piped, tabled)
+        if memo is not None:
+            memo[("line", ls)] = info
+    line, piped, tabled = info
+    extra = ""
+    if tabled:          # 읽은 자료의 표 줄은 앞 「|」 없이 「a | b | c」 꼴이다(특성화 v3 5번: 교원 수 표 10명·5명이 둘레 없이 막힘)
         # 표 한 행은 한 대상이다 — 행 이름 칸의 「2일차」 는 같은 행의 「데이터 분석 실습」 이 둘레다(12-06 68차 D: 자료 「2일차 데이터
         # 분석 실습」 을 일정 표 행으로 옮기자 둘레가 단위(일차)와 열 머리(구분)뿐이라 막혀 절을 끝내 못 씀). 단위는 여전히 같아야 한다
-        cells = line.strip().strip("|").split("|")
-        seg += " " + " ".join(cells) + " " + (_table_head_cell(text, start) if piped else "")
+        seg += " " + (_table_head_cell(text, start) if piped else "")
     else:
         # 「이름: 값, 값」 줄(모으기 결과 「지역 연계 강좌: 기록 14개, 활동 5개」)은 줄 머리 이름이 그 값들의 대상이다
         colon = line.find(":")
         if 0 < colon <= 30 and ls + colon < start and not re.search(r"\d", line[:colon]):
             seg += " " + line[:colon]
+    out = _seg_words(seg, unit)
+    if tabled:
+        key = ("cells", ls, unit)
+        got = memo.get(key) if memo is not None else None
+        if got is None:
+            got = _seg_words(" ".join(line.strip().strip("|").split("|")), unit)
+            if memo is not None:
+                memo[key] = got
+        out |= got
+    return out
+
+
+def _seg_words(seg: str, unit: str) -> set[str]:
+    """글 조각의 내용 낱말(앞 두 글자) — 조사를 떼고, 어림·기능어와 셈 단위 자신은 뺀다. 조각마다 따로 셈해 합쳐도 같다(낱말마다 따로 본다)."""
     out = set()
     for raw in _WORD.findall(seg):
         w = _strip_particle(raw)
@@ -456,16 +489,21 @@ def _date_before(text: str, start: int, window: int) -> str:
 def _occurrences(evidence_texts: list[str]) -> dict[str, list[_Occ]]:
     """근거 글의 맨숫자(억·만 같은 큰 단위가 붙지 않은 것) 자리마다 (값, 셈 단위, 둘레 낱말, 담당자 글인가)."""
     idx: dict[str, list[_Occ]] = {}
+    seen: set[tuple[bool, str]] = set()
     for ev in evidence_texts:
         is_given = isinstance(ev, Given)
+        if (is_given, str(ev or "")) in seen:
+            continue                                  # 같은 근거 글이 두 번(작업본 글·요청 시작 때 글) — 자리가 같아 판정이 같다
+        seen.add((is_given, str(ev or "")))
         src = _LIST_MARKER.sub("\n", str(ev or ""))
+        memo: dict = {}
         for m in _NUM_UNIT.finditer(src):
             if m.group(2):
                 continue
             ls = src.rfind("\n", 0, m.start()) + 1
             unit = _counter_at(src, m.end())
             head = src[ls:m.start()].lstrip()
-            occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit)),
+            occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit, memo=memo)),
                        is_given or src[ls:].lstrip().startswith("◇ 집계"),
                        head.startswith("|"), _date_before(src, m.start(), 40),
                        head.startswith("[셈]") and "항목 수" in head)
@@ -946,7 +984,12 @@ def code_spans(text: str) -> list[tuple[int, int]]:
 def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, context: bool = False) -> tuple[str, list[str]]:
     # 줄 머리 절 번호(「2.2 분야별 추진 실적」)는 값의 근거가 아니다 — 「달성률 2.2%」 가 절 번호 2.2 로 통과했다(11-23)
     allowed_surface, allowed_canonical, allowed_money = _allowed([_SEC_HEAD.sub(r"\1§\3", e or "") for e in evidence_texts])
-    occ = _occurrences(evidence_texts) if context else {}
+    occ_box: list[dict] = []
+
+    def occ() -> dict:                                   # 맥락 대조가 실제로 필요한 숫자가 나올 때만 근거 자리를 모은다(숫자 없는 칸 값은 건너뜀)
+        if not occ_box:
+            occ_box.append(_occurrences(evidence_texts) if context else {})
+        return occ_box[0]
     out, masked, last = [], [], 0
     src = text or ""
     spans, derived = derived_spans(src)                  # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
@@ -1009,11 +1052,11 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         if small:
             if not context or Decimal(surface) <= 1 or _counter_at(src, m.end()) in _STRUCTURAL:
                 continue                                      # 구조 숫자·날짜 단위·「1」 은 예전처럼 보지 않는다
-            ctx_label = _context_fail(src, m, occ, small=True)
+            ctx_label = _context_fail(src, m, occ(), small=True)
             if ctx_label is None:
                 continue
         elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money):
-            ctx_label = _context_fail(src, m, occ, small=False) if context else None
+            ctx_label = _context_fail(src, m, occ(), small=False) if context else None
             if ctx_label is None:
                 continue
         if mark:

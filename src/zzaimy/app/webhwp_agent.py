@@ -32,6 +32,7 @@ from pathlib import Path
 
 from zzaimy.app import storage, webhwp
 from zzaimy.app import webhwp_blocks as _wb
+from zzaimy.app.step_timing import stage as _stage
 
 # 합계·비율이 막혔을 때 갈 길 — 11-22 8차: 예산 표 비목 합계를 손으로 더해 열 번 넣다 막히고 「확인 필요」 로 끝났다(집계 도구는 쓰지 않음)
 SUM_HINT = ("합계·건수·비율은 aggregate_facts 결과로 나온 값이 근거다 — 손으로 더하거나 나눈 값은 근거가 아니다"
@@ -2321,13 +2322,15 @@ class HwpTools:
         text = strip_reasoning(text).strip()                # 본문에 섞인 영어 생각 줄 — 메인·서브 모든 쓰기가 지나는 이 자리에서(10-28)
         if not text:
             return "text 가 생각 글뿐이었다 — 문서에 넣을 본문만 다시 쓴다."
-        why = self.room_problem(field, text) or self.gate(text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
+        with _stage("쓰기 · 관문"):
+            why = self.room_problem(field, text) or self.gate(text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
         if why:
             return "쓰지 않았다 — " + why
         if by == "메인" and field.startswith("절:") and field not in self.repeat_notes:
             # 다른 절과 같은 문장을 여럿 되풀이했으면 한 번 돌려준다(막지는 않는다 — 같은 field 로 다시 쓰면 그대로 넣는다). 서브는 자기 점검·보고에서
             try:
-                reps = self.repeat_lines(field, text, Path(f["path"]).read_bytes())
+                with _stage("쓰기 · 되풀이 점검"):
+                    reps = self.repeat_lines(field, text, Path(f["path"]).read_bytes())
             except OSError:
                 reps = []
             if len(reps) >= REPEAT_COUNT:
@@ -2358,11 +2361,15 @@ class HwpTools:
         def _late_announce() -> None:                      # 표째 저장 없이 끝나는 길: 상자를 뗀 판을 열린 화면에 한 번 알린다
             if box_quiet:
                 webhwp.announce(self.db, fid, user="AURA")
-        if not written.get(field) and self._stream_plain(fid, field, text):   # 글만 든 절 — 사람이 칠 때와 같은 칸 길로(앞서 칸 밖에 쓴 표가 없을 때)
+        with _stage("쓰기 · 흘려 쓰기"):
+            plain_ = not written.get(field) and self._stream_plain(fid, field, text)   # 글만 든 절 — 사람이 칠 때와 같은 칸 길로(앞서 칸 밖에 쓴 표가 없을 때)
+        if plain_:
             _late_announce()
-            return self._after_write(fid, field, text, written, [], by)
+            with _stage("쓰기 · 뒷점검"):
+                return self._after_write(fid, field, text, written, [], by)
         if not written.get(field):                          # 표·상자 든 절 — 글을 먼저 칸 길로 흘려 보이고, 아래에서 표째 다시 넣는다(11-09)
-            self._stream_preview(fid, field, text)
+            with _stage("쓰기 · 흘려 보기"):
+                self._stream_preview(fid, field, text)
         try:
             raw = Path(f["path"]).read_bytes()
             have = ww.field_values(raw)
@@ -2374,18 +2381,22 @@ class HwpTools:
                 return f"쓰지 않았다 — {held} 님이 지금 「{field}」 의 이어 쓰기 칸을 쓰는 중이다. 다른 절을 먼저 쓰고 나중에 다시 한다."
             others = [v for k, v in have.items() if ww.section_of(k) != field]
             items, look = webhwp_dress.dress_items(ww.parse_body(text), others)   # 참고 상자(> 줄)·표 제목(<표> 줄)은 꾸밈 스타일로
-            data, put = ww.write_section(raw, field, items, written)
+            with _stage("쓰기 · 채우기"):
+                data, put = ww.write_section(raw, field, items, written)
             from zzaimy.app import webhwp_profile as _wp2
-            data = _wp2.plain_runs(data, put, [field])              # 서식 규격: 쓴 글은 본문 꼴(검정·기울임 없음) — 견본 글 꼴을 물려받지 않게
-            data = webhwp_dress.apply(data, put, look, field)
-            data = _house_tables(data, put)
+            with _stage("쓰기 · 서식 손질"):
+                data = _wp2.plain_runs(data, put, [field])              # 서식 규격: 쓴 글은 본문 꼴(검정·기울임 없음) — 견본 글 꼴을 물려받지 않게
+                data = webhwp_dress.apply(data, put, look, field)
+                data = _house_tables(data, put)
             # 다 쓴 절(이번 절과 앞서 흘려 쓴 절)의 작성방법 안내 상자는 같은 저장에서 뗀다 — 결과보고서에 안내 줄이 남던 것(11-10)
-            data, guides = ww.drop_guides(data, [k for k, v in ww.field_values(data).items() if str(v).strip()])
+            with _stage("쓰기 · 안내 떼기"):
+                data, guides = ww.drop_guides(data, [k for k, v in ww.field_values(data).items() if str(v).strip()])
         except KeyError:
             _late_announce()
             names = [x["name"] for x in self._fields() if x["kind"] == "절"]
             return missing_section_note(field, names)
-        webhwp.save(self.db, self.base, fid, data, user="AURA")
+        with _stage("쓰기 · 저장"):
+            webhwp.save(self.db, self.base, fid, data, user="AURA")
         self._keep_guides(fid, guides)
         # 절 필드와 이어 쓰기 필드의 글을 칸 글 표에 — 써 넣기(overlay)가 AURA 글을 옛 글로 되돌리지 않고, 다시 불러온 편집 화면의
         # 칸 글이 표와 같게(지문 대조가 서로 덮지 않게). 이번에 없어진 이어 쓰기 필드의 줄은 지운다
@@ -2395,7 +2406,8 @@ class HwpTools:
             ce.put(self.db, fid, ce.AGENT, mine, client="aura-agent")
         ce.forget(self.db, fid, [k for k in ce.state(self.db, fid, with_text=False)
                                  if ww.is_cont(k) and ww.section_of(k) == field and k not in vals])
-        return self._after_write(fid, field, text, written, put, by, data)
+        with _stage("쓰기 · 뒷점검"):
+            return self._after_write(fid, field, text, written, put, by, data)
 
     def cross_fill(self) -> str:
         """표 사이 같은 값 맞추기(table_consistency) — 절을 나눠 쓴 뒤 한 표에만 「확인 필요」로 남은 같은 행·열 칸을 문서 안 값으로.
@@ -2706,6 +2718,11 @@ class HwpTools:
         from zzaimy.verify.numbers import context_check_on, mask_unsupported
         if self.evidence is None:
             return None
+        with _stage("수치 관문"):
+            return self._numbers_gate(text)
+
+    def _numbers_gate(self, text: str) -> str | None:
+        from zzaimy.verify.numbers import context_check_on, mask_unsupported
         ev = self._gate_evidence()
         if ev is None:
             return GATE_UNREAD

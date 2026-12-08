@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 from zzaimy.app import korean_text as _ko
+from zzaimy.app import step_timing
 
 import json
 import os
@@ -728,6 +729,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 pass
         decide_s = round(time.monotonic() - t_decide, 1)
         run_s = 0.0
+        stages: dict[str, float] = {}
         name, args = step["action"], step.get("args") if isinstance(step.get("args"), dict) else {}
         tool = reg[name]
         if (tool.final and tool.needs_evidence and not tool.writes and not searched and "finish" in reg
@@ -905,12 +907,14 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 args = dict(args, message=failure_message(ep) if ep.failures else _fallback_finish(log))
             try:
                 t_run = time.monotonic()
+                tk_ = step_timing.begin()                              # 도구 안 단계별 시간(관문·채우기·저장·서브 호출) — 걸음 기록 stages
                 try:
                     # 도구 안의 모델 호출(찾기·검토·맡겨 쓰기 등)도 어느 걸음의 무슨 일인지 이름표를 단다: 없으면 문맥 관리 창에 「기타」 로 쌓였다(12-07)
                     with llm_budget.label(f"에이전트 · {_i + 1}단계 · {_step_label(name, args, tool)}"):
                         data = str(tool.run(args) or "")
                 finally:
                     run_s = round(time.monotonic() - t_run, 1)
+                    stages = step_timing.end(tk_)
                 done = True
                 _act(on_act, name, args, "done")
                 if tool.final and name != "finish" and not data.strip() and name not in empty_asked:
@@ -969,7 +973,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             repeats = 0
         obs = "\n".join(x for x in (note, data) if x)                # 기록용(episodes) — 모델에는 아래처럼 나눠 건넨다
         ep.steps.append({"thought": str(step.get("thought") or "")[:500], "action": name, "args": args, "observation": obs[:OBS_CHARS],
-                         "decide_s": decide_s, "run_s": run_s, **({"changed": True} if len(changed) > n_changed else {})})
+                         "decide_s": decide_s, "run_s": run_s, **({"stages": stages} if stages else {}),
+                         **({"changed": True} if len(changed) > n_changed else {})})
         outcome = ("같은 걸음 — 거절" if duplicate else "막음 — 잇달아 바꾼 것 없음" if blocked else _summary(data) if done
                    else "실패" if name in [f_["action"] for f_ in ep.failures[-1:]] and data else "하지 않음")
         log.append(_log_line(len(log) + 1, name, args, outcome))

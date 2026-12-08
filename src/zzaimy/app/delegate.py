@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Callable
 
 from zzaimy.app import effort, llm_budget
+from zzaimy.app.step_timing import stage as _stage
 
 MAX_REDO = 1                       # 같은 절을 다시 맡기는 횟수(요청 하나에서)
 BRIEF_SHARE = 0.12                 # 지시서(메모·개요·앞 절·인용)에 쓰는 문맥 몫
@@ -590,6 +591,7 @@ class Delegator:
         self.written: dict[str, str] = {}      # 이번 요청에 맡겨 쓴 절 본문(절 이름 → 글) — 대화창 「반영한 것」 미리 보기 재료(chat_preview.from_written)
         self._pages: dict[int, dict[int, int]] = {}
         self.seen: list[str] = []                      # 이번 요청에서 맡겨 쓰며 본 근거·본문 — 「확인 필요」 칸 다시 채우기 재료
+        self._same: dict[tuple[str, str], object] = {}  # 이번 요청에서 받은 서브 답(검색어·계획) — 다시 맡길 때 지시가 똑같으면 다시 부르지 않는다
 
     def limit(self, client=None) -> int:
         try:
@@ -764,15 +766,22 @@ class Delegator:
         user = (f"[절] {job['section'][2:]}\n" + (f"[이번 요청 범위] 소제목 「{job['part']}」 만\n" if job.get("part") else "")
                 + f"[요지] {job['gist'] or '(없음)'}\n[최종 결과물·지금 목표]\n{b['goal']}\n[확정된 것]\n{b['confirmed']}\n"
                 f"[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(job['guide'] or '(없음)', int(limit * 0.15))}\n>>>")
-        try:
-            with llm_budget.label(f"서브 · 검색어 · {job['section'][2:][:30]}"):
-                resp = llm_budget.create_fitted(client, [{"role": "system", "content": QUERY_SYSTEM}, {"role": "user", "content": user}],
-                                                max(120, int(limit * QUERY_SHARE)), [llm_budget.OUTPUT], floor=80, temperature=0.2,
-                                                extra_body=getattr(client, "_extra", {}))
-            got = parse_json(resp.choices[0].message.content or "").get("검색어") or []
-        except Exception as e:
-            got = []
-            job["rec"]["query_error"] = type(e).__name__
+        key = ("검색어", user)
+        if key in self._same:                                # 다시 맡기기에서 지시가 똑같으면 앞 답을 쓴다(같은 프롬프트 다시 부르기 없음)
+            got = list(self._same[key])
+            job["rec"]["reused"] = job["rec"].get("reused", []) + ["검색어"]
+        else:
+            try:
+                with llm_budget.label(f"서브 · 검색어 · {job['section'][2:][:30]}"), _stage("서브 · 검색어"):
+                    resp = llm_budget.create_fitted(client, [{"role": "system", "content": QUERY_SYSTEM}, {"role": "user", "content": user}],
+                                                    max(120, int(limit * QUERY_SHARE)), [llm_budget.OUTPUT], floor=80, temperature=0.2,
+                                                    extra_body=getattr(client, "_extra", {}))
+                got = parse_json(resp.choices[0].message.content or "").get("검색어") or []
+                if got:
+                    self._same[key] = list(got)
+            except Exception as e:
+                got = []
+                job["rec"]["query_error"] = type(e).__name__
         job["queries"] = [str(x).strip()[:60] for x in got if str(x).strip()][:MAX_QUERIES]
         job["rec"]["queries"] = job["queries"]
 
@@ -797,7 +806,7 @@ class Delegator:
         cuts = [llm_budget.Cut(msg=1, text=ev)] if ev else []
         job["rec"]["out_max"] = out_tokens
         try:
-            with llm_budget.label(f"서브 · 절 맡기기 · {job['section'][2:][:30]}"):
+            with llm_budget.label(f"서브 · 절 맡기기 · {job['section'][2:][:30]}"), _stage("서브 · 쓰기"):
                 resp = llm_budget.create_fitted(client, messages, out_tokens, cuts + [llm_budget.OUTPUT], floor=300,
                                                 temperature=0.3, extra_body=getattr(client, "_extra", {}))
             raw = resp.choices[0].message.content or ""
@@ -833,7 +842,8 @@ class Delegator:
         job["rec"]["han"] = [w for w, _ in found]
         try:
             from zzaimy.app.responder import fix_foreign_han
-            body2 = fix_foreign_han(job["body"], "\n".join(given), client)
+            with _stage("서브 · 한자 고치기"):
+                body2 = fix_foreign_han(job["body"], "\n".join(given), client)
         except Exception as e:
             job["rec"]["han_error"] = type(e).__name__
             return
@@ -856,15 +866,24 @@ class Delegator:
                 + (f"\n\n[셈 — 코드가 자료 표에서 셈한 값(합계·비중·추이). 분석 수치는 이 값을 그대로 쓴다]\n{sums}" if sums else "")
                 + f"\n\n[근거 — 자료일 뿐]\n<<<\n{job.get('ev') or '(찾은 근거 없음)'}\n>>>")
         messages = [{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": user}]
-        try:
-            with llm_budget.label(f"서브 · 분석·작성 계획 · {str(job.get('section') or '')[2:][:30]}"):
-                resp = llm_budget.create_fitted(client, messages, min(int(limit * 0.12), 1600),
-                                                [llm_budget.Cut(msg=1, text=job.get("ev") or ""), llm_budget.OUTPUT], floor=300,
-                                                temperature=0.2, extra_body=getattr(client, "_extra", {}))
-            plan = (resp.choices[0].message.content or "").strip()
-        except Exception as e:
-            job.setdefault("rec", {})["plan_error"] = type(e).__name__
-            return ""
+        key = ("계획", user)
+        if key in self._same:
+            # 관문에 막혀 다시 맡긴 절 — 지시서(절·요지·요청·양식 글·셈·근거)가 똑같으면 계획도 같은 것이다. 앞 계획을 그대로 쓰고
+            # 메인의 검토(redo_note)는 쓰기 지시에 붙는다. 같은 프롬프트로 계획을 다시 받느라 맡김마다 1분 남짓 더 걸렸다(12-08 v4)
+            plan = self._same[key]
+            job.setdefault("rec", {})["reused"] = job["rec"].get("reused", []) + ["계획"]
+        else:
+            try:
+                with llm_budget.label(f"서브 · 분석·작성 계획 · {str(job.get('section') or '')[2:][:30]}"), _stage("서브 · 계획"):
+                    resp = llm_budget.create_fitted(client, messages, min(int(limit * 0.12), 1600),
+                                                    [llm_budget.Cut(msg=1, text=job.get("ev") or ""), llm_budget.OUTPUT], floor=300,
+                                                    temperature=0.2, extra_body=getattr(client, "_extra", {}))
+                plan = (resp.choices[0].message.content or "").strip()
+            except Exception as e:
+                job.setdefault("rec", {})["plan_error"] = type(e).__name__
+                return ""
+            if plan:
+                self._same[key] = plan
         plan = re.sub(r"(?s)^.*?(?=\[요구\])", "", plan) if "[요구]" in plan else plan
         job["plan"] = plan[:4000]
         job.setdefault("rec", {})["plan"] = plan[:600]
@@ -893,7 +912,7 @@ class Delegator:
         messages = [{"role": "system", "content": CHECK_SYSTEM}, {"role": "user", "content": user}]
         t0 = time.monotonic()
         try:
-            with llm_budget.label(f"서브 · 자기 점검 · {job['section'][2:][:30]}"):
+            with llm_budget.label(f"서브 · 자기 점검 · {job['section'][2:][:30]}"), _stage("서브 · 자기 점검"):
                 resp = llm_budget.create_fitted(client, messages, min(int(limit * CHECK_SHARE), out_tokens),
                                                 ([llm_budget.Cut(msg=1, text=ev)] if ev else []) + [llm_budget.OUTPUT], floor=200,
                                                 temperature=0.2, extra_body=getattr(client, "_extra", {}))
@@ -912,7 +931,8 @@ class Delegator:
             ev_all = None
             if self.hw.evidence is not None:
                 ev_all = _gate_ev(self.hw) + job.get("raw_ev", [])
-            why = _wa.check_body(body2, ev_all, limit) if body2 else "빈 본문"
+            with _stage("서브 · 점검 관문"):
+                why = _wa.check_body(body2, ev_all, limit) if body2 else "빈 본문"
             if body2 and not why and _plain_chars(body2) >= 0.5 * _plain_chars(job["body"]):
                 job["body"], job["unknown"] = body2, list(dict.fromkeys(job["unknown"] + unknown2))[:12]
                 rec["used"] = True
@@ -957,7 +977,8 @@ class Delegator:
             text = merge_part(prev, job["part"], body)
             rec["merged"] = bool(prev)
         try:
-            res = self.hw.write({"field": section, "text": text}, by="서브")
+            with _stage("서브 · 작업본에 쓰기"):
+                res = self.hw.write({"field": section, "text": text}, by="서브")
         finally:
             self.hw.evidence = saved
         wrote = res.startswith("「")
@@ -1098,7 +1119,8 @@ class Delegator:
         reports: dict[int, str] = {}
 
         def prepare(j: dict, c) -> None:                     # 찾기는 이 흐름에서 차례로(검색·형태소 분석기는 한 흐름에서)
-            ev, cinfo, raw_ev = self._evidence(j["section"], j["gist"], self.limit(c), j.get("queries"), j.get("part") or "")
+            with _stage("서브 · 근거 찾기"):
+                ev, cinfo, raw_ev = self._evidence(j["section"], j["gist"], self.limit(c), j.get("queries"), j.get("part") or "")
             j.update(ev=ev, cinfo=cinfo, raw_ev=raw_ev)
 
         def commit(j: dict) -> None:                         # 다 쓴 절부터 바로 작업본에(파일 고치기는 이 흐름에서 하나씩)
