@@ -3010,11 +3010,24 @@ def _target_para(doc: _Doc, a: dict) -> tuple[str, int, int]:
 @_guarded
 def page_break(data: bytes, a: dict) -> tuple[bytes, str]:
     doc = _Doc(data)
-    n, s, e = _target_para(doc, a)
+    n, s, e = _target_para(doc, a) if a.get("table") in (None, "") else (doc.sec_names[0], 0, 0)
     on = a.get("on", True) not in (False, "false", "0", 0)
     xml = doc.secs[n]
     p = xml[s:e]
     want = re.sub(r"\s+", "", str(a.get("text") or ""))
+    if a.get("table") not in (None, ""):
+        # {table: N} — 그 표를 품은 본문 문단에 건다(표째 새 쪽에서 시작: 붙임 쪽 표지 상자처럼 쪽 첫머리가 표인 경우)
+        no_ = int(str(a["table"]).lstrip("표").strip())
+        t_ = next((x for x in list_tables(doc) if x["no"] == no_), None)
+        if not t_:
+            raise EditError(f"표{no_} 가 없다 — hwp_tables 로 표 번호를 본다.")
+        n = t_["sec"]
+        xml = doc.secs[n]
+        s, e = next(((ps, pe) for ps, pe, depth in _paras(xml) if depth == 0 and ps <= t_["s"] < pe), (None, None))
+        if s is None:
+            raise EditError(f"표{no_} 를 품은 본문 문단을 찾지 못했다.")
+        p = xml[s:e]
+        a = {k: v for k, v in a.items() if k != "text"}
     in_cell = any(ps == s and depth > 0 for ps, _pe, depth in _paras(xml))
     if want and (in_cell or "<hp:tbl" in p and want not in re.sub(r"\s+", "", _text(re.sub(r"<hp:tbl\b.*</hp:tbl>", "", p, flags=re.S)))):
         # 짚은 글이 표 칸 안에 있다 — 그 표를 품은 문단에 쪽 나누기를 걸면 표 전체가 다음 쪽으로 밀린다(12-08 캡스톤: 첫 장 표의
@@ -3031,8 +3044,9 @@ def page_break(data: bytes, a: dict) -> tuple[bytes, str]:
             if hit:
                 break
         if not hit:
-            raise EditError(f"쪽을 나누지 않았다 — 「{a.get('text')}」 은 표 칸 안의 글이다(그 표를 품은 문단에 걸면 표째 다음 쪽으로 밀린다). "
-                            "새 쪽에서 시작할 표 밖 첫 문단(그 쪽 제목 글)을 text 로 짚는다.")
+            tno_ = next((x["no"] for x in list_tables(doc) if x["sec"] == n and x["s"] <= s < x["e"]), None)
+            raise EditError(f"쪽을 나누지 않았다 — 「{a.get('text')}」 은 표{tno_ or ''} 칸 안의 글이다. 그 표가 새 쪽의 첫머리(붙임 쪽 표지 상자 등)면 "
+                            f"hwp_page_break {{table: {tno_ or 'N'}}} 로 표째 새 쪽으로 보내고, 아니면(앞 쪽 표 안의 글) 새 쪽에서 시작할 표 밖 첫 문단 글을 text 로 짚는다.")
         n, s, e = hit
         xml = doc.secs[n]
         p = xml[s:e]
@@ -3079,7 +3093,8 @@ def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
         # 표 칸 번호(「표2:4,1」 — hwp_map·hwp_clear 가 쓰는 칸 이름)로 짚은 범위 = 그 칸 안 문단들. 12-06 63차 G: 본문이 큰 칸인 양식에서
         # 「들여쓰기」 를 {field: 「표2:4,1」} 로 주자 「필드가 없다」 로 막혀, 기안기 대기 명령만 거듭하다 반영되지 않았다
         no, r, c = (int(x) for x in cid.groups())
-        t = next((x for x in list_tables(doc) if x["no"] == no and not x.get("outer")), None)
+        # 안에 표를 품은 바깥 표도 칸 범위는 짚을 수 있다(12-08 대화 947: 제출 문구 칸에 작은 표가 든 표8 의 「표8:10,3」 이 「표8 가 없다」)
+        t = next((x for x in list_tables(doc) if x["no"] == no), None)
         if not t:
             raise EditError(f"표{no} 가 없다 — hwp_tables 로 표 번호를 본다.")
         txml = doc.secs[t["sec"]][t["s"]:t["e"]]
@@ -5684,8 +5699,8 @@ TOOLS: list[dict] = [
      "desc": "머리말·꼬리말 글(빈 글이면 뺌). args {header: 글, footer: 글, align: 가운데|왼쪽|오른쪽}",
      "args": {"header": "str", "footer": "str", "align": "str"}},
     {"name": "hwp_page_break", "writes": True, "label": "쪽 나누기", "doing": "쪽 나누는 중",
-     "desc": "그 문단 앞에서 새 쪽으로(절 필드면 그 절 제목 앞). args {field | text: 문단 글, on: true|false}",
-     "args": {"field": "str", "text": "str", "on": "bool"}},
+     "desc": "그 문단 앞에서 새 쪽으로(절 필드면 그 절 제목 앞). args {field | text: 표 밖 문단 글 | table: 표 번호(쪽 첫머리가 표일 때 표째), on: true|false}",
+     "args": {"field": "str", "text": "str", "table": "int", "on": "bool"}},
     {"name": "hwp_text_style", "writes": True, "label": "글자·문단 모양", "doing": "글자·문단 모양 다듬는 중",
      "desc": "글꼴·글자 크기·굵게·줄 간격·정렬·들여쓰기를 범위에 한꺼번에. args {scope: all | {field: 절·칸 필드·표2:4,1 꼴 칸} | {text: 문단 글}, "
              "role?: 제목|본문|표 제목|주석|상자|표 칸(범위 안에서 그 갈래 글만 — 「표 제목은 가운데」「주석은 9pt」), "

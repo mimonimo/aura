@@ -247,3 +247,27 @@ def test_page_break_text_inside_table_goes_outside_or_refuses():
     xml = zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
     tbl_p = re.search(r'<hp:p\b[^>]*>(?=<hp:run[^>]*><hp:tbl)', xml).group(0)
     assert 'pageBreak="0"' in tbl_p and xml.count('pageBreak="1"') == 1
+
+
+def _atbl(rows, base, inner_at=None, inner=""):
+    """칸 주소(cellAddr)가 있는 표 — list_tables 가 세는 꼴."""
+    trs = ""
+    for r, row in enumerate(rows):
+        tds = ""
+        for c, t in enumerate(row):
+            extra = inner if inner_at == (r, c) else ""
+            tds += (f'<hp:tc><hp:subList>{_p(t, base + r * 10 + c + 2)}{extra}</hp:subList><hp:cellAddr colAddr="{c}" rowAddr="{r}"/>'
+                    f'<hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="1000" height="1000"/></hp:tc>')
+        trs += f"<hp:tr>{tds}</hp:tr>"
+    return (f'<hp:p id="{base}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">'
+            f'<hp:tbl id="{base + 1}" rowCnt="{len(rows)}" colCnt="{len(rows[0])}">{trs}</hp:tbl></hp:run></hp:p>')
+
+
+def test_page_break_by_table_and_cell_scope_in_outer_table():
+    """12-08: 붙임 쪽 표지 상자(1×1 표)는 표째 새 쪽으로 — {table: N}. 안에 표를 품은 표의 칸 범위도 짚는다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    import io, re, zipfile
+    data = _hwpx(_p("앞 쪽", 10) + _atbl([["캡스톤 디자인 최종 결과보고서"]], 100) + _p("1. 개요", 11))
+    out, _ = eo.page_break(data, {"table": 1})
+    xml = zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
+    assert re.search(r'<hp:p\b[^>]*pageBreak="1"[^>]*><hp:run[^>]*><hp:tbl', xml)

@@ -495,7 +495,9 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                     finish = ch.finish_reason
             if seen - checked >= 2000:
                 checked = seen
-                if looping(tail):
+                # 걸음 하나는 보통 몇천 자 — 짧은 걸음의 비슷한 줄(표 값·생각 글)은 되풀이로 보지 않는다(12-08 대화 947: 4003자에서 끊겨 요청이 멈춤).
+                # 끝없는 생성은 수만 자를 넘으므로 LOOP_MIN 자부터 본다
+                if seen >= LOOP_MIN and looping(tail):
                     try:
                         stream.close()
                     except Exception:
@@ -528,6 +530,7 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
 
 
 LOOP_WINDOW = 6000
+LOOP_MIN = int(os.environ.get("ZZAIMY_LOOP_MIN_CHARS", "24000"))
 
 
 def looping(tail: str) -> bool:
