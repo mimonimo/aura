@@ -3029,7 +3029,7 @@ def page_break(data: bytes, a: dict) -> tuple[bytes, str]:
         p = xml[s:e]
         a = {k: v for k, v in a.items() if k != "text"}
     in_cell = any(ps == s and depth > 0 for ps, _pe, depth in _paras(xml))
-    if want and (in_cell or "<hp:tbl" in p and want not in re.sub(r"\s+", "", _text(re.sub(r"<hp:tbl\b.*</hp:tbl>", "", p, flags=re.S)))):
+    if on and want and (in_cell or "<hp:tbl" in p and want not in re.sub(r"\s+", "", _text(re.sub(r"<hp:tbl\b.*</hp:tbl>", "", p, flags=re.S)))):
         # 짚은 글이 표 칸 안에 있다 — 그 표를 품은 문단에 쪽 나누기를 걸면 표 전체가 다음 쪽으로 밀린다(12-08 캡스톤: 첫 장 표의
         # 「[붙임 1] 경비지급 내역서」 칸 글을 짚어 첫 장 표가 둘째 쪽으로). 표 밖에 같은 글로 시작하는 문단이 있으면 그 문단에, 없으면 알린다
         hit = None

@@ -271,3 +271,12 @@ def test_page_break_by_table_and_cell_scope_in_outer_table():
     out, _ = eo.page_break(data, {"table": 1})
     xml = zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
     assert re.search(r'<hp:p\b[^>]*pageBreak="1"[^>]*><hp:run[^>]*><hp:tbl', xml)
+
+
+def test_page_break_off_inside_table_is_allowed():
+    """12-08: 표 칸 글에 잘못 걸린 쪽 나누기를 풀려는데(on: false) 「표 칸 안의 글」 막기에 걸려 풀지 못했다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    cover = _atbl([["붙 임", "[붙임 1] 경비지급 내역서"]], 100).replace('pageBreak="0"', 'pageBreak="1"')
+    data = _hwpx(_p("결과 보고서", 10) + cover)
+    out, msg = eo.page_break(data, {"text": "[붙임 1] 경비지급 내역서", "on": False})
+    assert "나누지 않게" in msg
