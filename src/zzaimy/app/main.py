@@ -4928,10 +4928,19 @@ def create_app(
                 db.add_chat(session_id, "assistant", line_)
         if db.last_chat_id(session_id) > before:
             return True                                          # 무엇이든 남겼다(쓰기 결과·답·물음)
-        if ep.may_fall_back:
-            return False                                         # 모델에 닿지 못했거나 쓸 수 없는 답 — 대비 경로로
-        # 도구 실패·문맥 한도·단계 한도 — 낱말 규칙 경로로 문서를 건드리지 않고, 무엇이 안 됐는지 담당자에게 알린다
-        db.add_chat(session_id, "assistant", _scrub_internal(doc_agent.failure_message(ep)))
+        if ep.may_fall_back and not any(s_.get("action") for s_ in ep.steps):
+            return False                                         # 모델에 처음부터 닿지 못했거나 쓸 수 없는 답 — 대비 경로로
+        # 도구 실패·문맥 한도·단계 한도, 그리고 몇 걸음 일하다 끊긴 경우 — 대비 경로(문서를 모르는 답 모델)로 넘기지 않는다.
+        # 12-08 대화 947: 걸음 5에서 조각 응답이 끊기자 대비 경로가 「제목 복원·본문 이동·쪽 나누기 풀기를 처리했습니다」 라고
+        # 하지도 않은 일을 답했다. 무엇이 안 됐는지와 실제로 바뀐 것만 알린다
+        msg_ = doc_agent.failure_message(ep)
+        try:
+            done_ = _change_lines([s_ for s_ in ep.steps if s_.get("changed")])
+        except Exception:
+            done_ = []
+        if done_:
+            msg_ += "\n\n이번에 바뀐 것:\n" + "\n".join(f"- {x}" for x in done_[:12])
+        db.add_chat(session_id, "assistant", _scrub_internal(msg_))
         return True
 
     def _absent_note(fields: list[dict]) -> str:
