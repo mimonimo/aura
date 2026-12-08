@@ -119,7 +119,7 @@ LAST_STEP_WROTE = ("걸음 한도({max_steps})에 닿았다 — 이번이 마지
 NEAR_LIMIT = ("걸음이 {left}개 남았다(한도 {max_steps}) — 남은 요청 항목을 다 못 할 것 같으면 남은 걸음으로 가장 중요한 것부터 하고, "
               "마지막에는 finish 로 한 일과 아직 못 한 항목을 알린다.")
 STEP_EXTEND = 8                    # 한도에 닿았는데 최근 걸음이 작업본을 계속 바꾸고 있으면 이만큼 늘린다(step_ceiling 까지)
-EXTEND_WINDOW = 4                  # 「계속 바꾸고 있다」 를 보는 최근 걸음 수
+EXTEND_WINDOW = 8                  # 「계속 바꾸고 있다」 를 보는 최근 걸음 수(12-08: 4걸음은 보기·관문 거절 몇 번에 끊겼다)
 
 
 def last_step_tools(tools: list["Tool"]) -> list[str]:
@@ -613,8 +613,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     _i = -1
     while True:
         _i += 1
-        if (_i == max_steps and max_steps < ceiling and changed and repeats == 0
+        if (_i == max_steps and max_steps < ceiling and changed and repeats <= 2
                 and any(s_.get("changed") for s_ in ep.steps[-EXTEND_WINDOW:])):
+            # 같은 보기를 한두 번 되부른 것(되풀이 안내로 바로 다음 걸음을 골랐다)으로는 막지 않는다 — 12-08 대화 947 2차: 되부름 2번 때문에 늘리지 않고 끊겼다
             # 한도에 닿았지만 아직 작업본을 고쳐 가는 중이다 — 끊지 않고 늘린다(성능 설정은 최대로, 12-08 대화 947: 항목 열 가지 요청이 20걸음에서 끊김)
             max_steps = min(ceiling, max_steps + STEP_EXTEND)
             ep.extended = max_steps

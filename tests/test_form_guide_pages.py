@@ -231,3 +231,19 @@ def test_submission_clean_keeps_attachment_heads_and_page_breaks():
     assert 'pageBreak="1"' in heads[i]                                        # 뺀 「[서식 2]」 의 쪽 나누기를 이어받음
     j = next(k for k, t in enumerate(texts) if "[붙임 1]" in t)
     assert 'pageBreak="1"' in heads[j]
+
+
+def test_page_break_text_inside_table_goes_outside_or_refuses():
+    """12-08 캡스톤: 첫 장 표 칸의 「[붙임 1] 경비지급 내역서」 를 짚어 쪽을 나눠 첫 장 표가 둘째 쪽으로 밀렸다."""
+    import pytest
+    from zzaimy.app import webhwp_edit_ops as eo
+    cover = _tbl([["붙 임", "[붙임 1] 경비지급 내역서"], ["제출", "위와 같이"]], 100, 2)
+    data = _hwpx(_p("결과 보고서", 10) + cover + _p("", 11) + _p("경비 지급 내역서", 12) + _p("본문", 13))
+    with pytest.raises(eo.EditError, match="표 칸 안의 글"):
+        eo.page_break(data, {"text": "[붙임 1] 경비지급 내역서"})
+    data2 = _hwpx(_p("결과 보고서", 10) + _tbl([["붙 임", "경비 지급 내역서"]], 100, 2) + _p("경비 지급 내역서", 12))
+    out, msg = eo.page_break(data2, {"text": "경비 지급 내역서"})
+    import io, re, zipfile
+    xml = zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
+    tbl_p = re.search(r'<hp:p\b[^>]*>(?=<hp:run[^>]*><hp:tbl)', xml).group(0)
+    assert 'pageBreak="0"' in tbl_p and xml.count('pageBreak="1"') == 1

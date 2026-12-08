@@ -3014,6 +3014,28 @@ def page_break(data: bytes, a: dict) -> tuple[bytes, str]:
     on = a.get("on", True) not in (False, "false", "0", 0)
     xml = doc.secs[n]
     p = xml[s:e]
+    want = re.sub(r"\s+", "", str(a.get("text") or ""))
+    in_cell = any(ps == s and depth > 0 for ps, _pe, depth in _paras(xml))
+    if want and (in_cell or "<hp:tbl" in p and want not in re.sub(r"\s+", "", _text(re.sub(r"<hp:tbl\b.*</hp:tbl>", "", p, flags=re.S)))):
+        # 짚은 글이 표 칸 안에 있다 — 그 표를 품은 문단에 쪽 나누기를 걸면 표 전체가 다음 쪽으로 밀린다(12-08 캡스톤: 첫 장 표의
+        # 「[붙임 1] 경비지급 내역서」 칸 글을 짚어 첫 장 표가 둘째 쪽으로). 표 밖에 같은 글로 시작하는 문단이 있으면 그 문단에, 없으면 알린다
+        hit = None
+        for n2 in doc.sec_names:
+            x2 = doc.secs[n2]
+            for ps, pe, depth in _paras(x2):
+                if depth or "<hp:tbl" in x2[ps:pe]:
+                    continue
+                if want in re.sub(r"\s+", "", _text(x2[ps:pe])):
+                    hit = (n2, ps, pe)
+                    break
+            if hit:
+                break
+        if not hit:
+            raise EditError(f"쪽을 나누지 않았다 — 「{a.get('text')}」 은 표 칸 안의 글이다(그 표를 품은 문단에 걸면 표째 다음 쪽으로 밀린다). "
+                            "새 쪽에서 시작할 표 밖 첫 문단(그 쪽 제목 글)을 text 로 짚는다.")
+        n, s, e = hit
+        xml = doc.secs[n]
+        p = xml[s:e]
     p2 = re.sub(r'(<hp:p\b[^>]*\bpageBreak=")\d', rf"\g<1>{1 if on else 0}", p, count=1)
     doc.secs[n] = xml[:s] + _strip_ls(p2) + xml[e:]
     return doc.pack(), f"「{_text(p)[:30]}」 앞에서 쪽을 {'나눴다' if on else '나누지 않게 했다'}."
