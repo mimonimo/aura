@@ -36,3 +36,14 @@ def test_normal_stream_passes(monkeypatch):
     monkeypatch.setattr(llm_budget, "create_fitted", lambda *a, **k: gen())
     r = doc_agent._stream_step(NS(_extra={}), [], 100, [], 0.2, lambda t: None)
     assert '"finish"' in r.choices[0].message.content
+
+
+def test_looping_detects_repeated_tail_but_not_long_prose():
+    """12-08: 한 요청이 같은 글을 9시간 넘게 되풀이 생성 — 끝 덩이가 최근 창 안에 여러 번이면 끊는다."""
+    from zzaimy.app.doc_agent import looping
+    unit = "본교는 반도체 특성화를 위해 교육과정을 개편하고 산학협력을 강화한다. " * 3
+    assert looping((unit * 60)[-6000:])
+    prose = "".join(f"{i}번째 문장은 서로 다른 내용을 담고 있으며 숫자 {i * 7}을 포함한다. " for i in range(300))
+    assert not looping(prose[-6000:])
+    assert looping(("─" * 6000))
+    assert not looping("짧은 글")

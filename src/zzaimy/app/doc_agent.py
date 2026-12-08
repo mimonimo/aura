@@ -479,15 +479,28 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
         # 아무 글도 내지 않았는데(빈 조각만 와 읽기 제한 시간도 안 걸림) 에이전트는 그냥 기다렸다
         stall_s = float(os.environ.get("ZZAIMY_STREAM_STALL_S", "240"))
         got_at = time.monotonic()
+        tail, seen, checked = "", 0, 0                          # 되풀이 감시 — 글·생각 글 합친 끝부분
         for chunk in stream:
             for ch in getattr(chunk, "choices", None) or []:
                 piece = getattr(getattr(ch, "delta", None), "content", None)
-                if piece or getattr(getattr(ch, "delta", None), "reasoning_content", None):
+                think = getattr(getattr(ch, "delta", None), "reasoning_content", None)
+                if piece or think:
                     got_at = time.monotonic()
+                    add = (piece or "") + (think or "")
+                    tail = (tail + add)[-LOOP_WINDOW:]
+                    seen += len(add)
                 if piece:
                     parts.append(piece)
                 if getattr(ch, "finish_reason", None):
                     finish = ch.finish_reason
+            if seen - checked >= 2000:
+                checked = seen
+                if looping(tail):
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                    raise StreamStalled(f"같은 글을 되풀이함({seen}자째)")
             if time.monotonic() - got_at > stall_s:
                 try:
                     stream.close()
@@ -512,6 +525,21 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
         pass
     return llm_budget.create_fitted(client, messages, out_tokens, cuts, floor=300, temperature=temperature,
                                     extra_body=getattr(client, "_extra", {}))
+
+
+LOOP_WINDOW = 6000
+
+
+def looping(tail: str) -> bool:
+    """조각 응답 끝부분이 같은 덩이를 되풀이하는가 — 12-08 v4 7회차 요청 10: 한 요청이 9시간 넘게 생성만 이어 가
+    (서버 KV 74%, 초당 38토큰) 다음 요청·배포가 모두 막혔다. 끝 120자가 최근 6000자 안에 네 번 넘게 나오면 되풀이로 본다.
+    한도(max_tokens)를 줄이지 않고 되풀이만 끊는다 — 긴 답은 그대로 쓴다."""
+    if len(tail) < 2400:
+        return False
+    key = tail[-120:]
+    if len(set(key)) < 4:                                    # 「━━━」·공백 같은 한 글자 줄도 되풀이다
+        return tail[-2400:].count(key[:40]) > 20
+    return tail.count(key) > 4
 
 
 class StreamStalled(RuntimeError):
