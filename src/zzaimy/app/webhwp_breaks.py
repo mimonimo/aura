@@ -130,8 +130,12 @@ def hwp_sections(data: bytes) -> list[list[HwpPara]]:
         for e in names:
             raw = ole.openstream("/".join(e)).read()
             if flags & 1:
+                # 압축 폭탄 막기(보안 검토) — 구역 하나 64MB 까지만 풀고, 넘으면 쪽 첫머리 되살리기를 건너뛴다
                 try:
-                    raw = zlib.decompress(raw, -15)
+                    d_ = zlib.decompressobj(-15)
+                    raw = d_.decompress(raw, 64 * 1024 * 1024)
+                    if d_.unconsumed_tail:
+                        return []
                 except zlib.error:
                     return []
             out.append(section_paras(raw))
