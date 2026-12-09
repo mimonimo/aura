@@ -965,3 +965,22 @@ def test_unbacked_fixes_section_number_trailing_dot():
     review = "문서 전체다:\n3.1. [과제 1] YNC-CDMP 기반 초개인화 진로설계\n본문\n절별 모습:"
     msg = "3.1 과제1「YNC-CDMP 기반 초개인화 진로설계」 을 채웠습니다."
     assert unbacked_fixes(msg, review) == []
+
+
+def test_unbacked_figures_ignores_section_numbers():
+    """끝맺음의 절 번호(「1.1 전담조직」·「2.1~2.6」)는 채운 값이 아니다 — 금액·비율만 본다(12-09 v4 요청 29~31)."""
+    from zzaimy.app.doc_agent import unbacked_figures
+    review = "\\n이번에 쓴 절의 글:\\n특성화추진단을 둔다. 취업률 61.62% 이다."
+    msg = "1.1 전담조직 구축: 특성화추진단을 작성했습니다. 2.1~2.6 은 이미 채웠습니다. 취업률 61.62% 를 넣었습니다."
+    assert unbacked_figures(msg, review) == []
+    msg2 = "성과율 45.5% 로 채웠습니다."
+    assert unbacked_figures(msg2, review)                   # 문서에 없는 비율은 그대로 잡는다
+
+
+def test_kept_absent_left_skips_short_header_words():
+    from zzaimy.app.doc_agent import kept_absent_left
+    review = ("표5:7,5 「단위」(「지표명」) — 첨부 자료 글에 없는 값(양식 예시일 수 있다)\\n"
+              "표1:1,1 「2026. 9.」(문서 제목) — 첨부 자료 글에 없는 값(양식 예시일 수 있다)\\n"
+              "\\n이번에 쓴 절의 글:\\n지표명 단위 2026. 9.")
+    got = kept_absent_left(review)
+    assert got == ["표1:1,1 「2026. 9.」"]

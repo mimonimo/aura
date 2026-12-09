@@ -1083,6 +1083,10 @@ def kept_absent_left(review_txt: str) -> list[str]:
     out = []
     for m in re.finditer(r"(표\d+:\d+,\d+) 「([^」]{2,60})」\((?:문서 제목|「[^」]*」)\) — 첨부 자료 글에 없는", review_txt or ""):
         v = re.sub(r"\s+", "", m.group(2))
+        if not re.search(r"\d", v) and len(v) <= 6:
+            # 숫자 없는 짧은 낱말(「단위」·「모집정원」)은 표 머리말일 때가 많다 — 후보 목록으론 보이되 마치기를 막지 않는다
+            # (12-09 v4 요청 28~31: 같은 머리 칸 셋을 요청마다 짚어 걸음을 버렸다)
+            continue
         if v and v in doc:
             out.append(f"{m.group(1)} 「{m.group(2)[:30]}」")
     return list(dict.fromkeys(out))
@@ -1120,6 +1124,20 @@ def _doc_part(review_txt: str) -> str:
     return review_txt.split("문서 전체다:", 1)[-1].split("절별 모습:", 1)[0]
 
 
+_UNIT_AFTER = re.compile(r"\s*(?:명|원|만\s?원|천\s?원|억|%|퍼센트|배|점|개|건|곳|회|년|개월|월|일|시간|학점|호|조|항|p|㎡|m)")
+_SECNUM = re.compile(r"\d{1,2}(?:\.\d{1,2}){1,3}")
+
+
+def _section_ref(v: str, after: str) -> bool:
+    """수가 절 번호로 쓰였는가 — 「3.1.2」 꼴이고 바로 뒤가 단위가 아니라 범위(~)·글자(절 이름)·표 칸 경계."""
+    if not _SECNUM.fullmatch(v):
+        return False
+    rest = after.lstrip(".")
+    if _UNIT_AFTER.match(rest):
+        return False
+    return bool(re.match(r"\s*(?:~|∼|-\s*\d|[「\"'(]?[가-힣A-Za-zⅠ-Ⅻ]|\||$)", rest))
+
+
 def unbacked_figures(message: str, review_txt: str) -> list[str]:
     """끝맺음이 채웠다고 적은 금액·비율(자리 쉼표나 소수점이 든 수) 가운데 지금 작업본 글에 없는 것 — 그 수가 든 구절.
     11-29 46차 B 짧게: 「사업비 집행 현황(…합계 51,600천원)을 채웠고」 라고 마쳤지만 작업본엔 합계 행도 총 집행액 문장도 없었다.
@@ -1133,7 +1151,10 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
     for seg in re.split(r"[\n·(]|,\s|\s-\s|(?<=[다요])\.\s", (message or "")[:3000]):
         if re.search(r"확인 필요|알려|물|모르|없어|없다|못", seg):
             continue
-        for v in re.findall(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}\.\d+)(?![\d.,])", seg):
+        for vm in re.finditer(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}\.\d+)(?![\d,])", seg):
+            v = vm.group(0)
+            if _section_ref(v, seg[vm.end():]):
+                continue                                    # 「1.1 전담조직」·「2.1~2.6」 같은 절 번호는 채운 값이 아니다(12-09 v4 요청 29~31)
             k_ = re.sub(r"[,\s]", "", v)
             if k_ not in have and k_ + "000" not in have and k_ + "0000" not in have:   # 천원·만원으로 고쳐 적은 것은 같은 값
                 out.append(seg.strip()[:40])
