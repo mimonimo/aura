@@ -1277,6 +1277,10 @@ def create_app(
     async def _auth_redirect(request: Request, exc: _StarletteHTTPException):
         # 세션 없는 브라우저 접근은 로그인 페이지로 보낸다
         if exc.status_code == 401 and exc.detail == "login-required":
+            # 화면이 아닌 브라우저 요청(fetch·이벤트 스트림)에는 401 그대로 — 로그인이 끝난 기안기 화면의 주기 요청이 매번 로그인 화면으로
+            # 넘겨져 10분에 1천 번 넘게 로그인 쪽을 그렸다(12-10). 화면(static/aura-session.js)은 401 을 받으면 주기 요청을 멈춘다
+            if request.headers.get("sec-fetch-dest", "") == "empty":          # 브라우저의 fetch·XHR·EventSource(화면 열기는 document)
+                return JSONResponse({"detail": "login-required"}, status_code=401)
             return RedirectResponse("/login", status_code=_status.HTTP_303_SEE_OTHER)
         if exc.status_code == 401 and exc.detail == "password-change-required":
             return RedirectResponse("/settings?err=첫 비밀번호를 바꿔 주세요", status_code=_status.HTTP_303_SEE_OTHER)

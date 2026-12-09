@@ -177,7 +177,7 @@
       var reopened = !!again;
       heardAt = now();
       mine.onopen = function () { if (es !== mine) return; heardAt = now(); opened = true; out({t: 'open', again: reopened}); reopened = false; };
-      mine.onerror = function () { if (es !== mine) return; reopened = true; if (mine.readyState === 2) setTimeout(function () { if (es === mine && leading) open(true); }, 2000); };
+      mine.onerror = function () { if (es !== mine || window.AURA_LOGGED_OUT) return; reopened = true; if (mine.readyState === 2) setTimeout(function () { if (es === mine && leading) open(true); }, 2000); };
       KINDS.forEach(function (k) {
         mine.addEventListener(k, function (ev) { if (es === mine) out({t: 'ev', kind: k, data: ev.data, id: k === 'beat' ? 0 : (+ev.lastEventId || 0)}); });
       });

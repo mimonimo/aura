@@ -1325,3 +1325,16 @@ def test_help_manual_pdf_and_menu_link(client):
     r = client.get("/help/manual")
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF"
     assert 'href="/help/manual"' in client.get("/chat").text
+
+
+def test_login_required_fetch_gets_401_not_login_redirect(tmp_path):
+    """12-10: 로그인이 끝난 기안기 화면의 주기 요청이 매번 /login 으로 넘겨졌다 — 브라우저 fetch 는 401 을 받아 멈춘다."""
+    app = create_app(
+        db_path=tmp_path / "t.db", inbox_dir=tmp_path / "inbox",
+        processor=FakeProcessor(), drafter=FakeDrafter(), password="secret-1234",
+    )
+    c = TestClient(app)
+    r = c.get("/", headers={"sec-fetch-dest": "empty"}, follow_redirects=False)
+    assert r.status_code == 401 and r.json()["detail"] == "login-required"
+    r = c.get("/", headers={"sec-fetch-dest": "document"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
