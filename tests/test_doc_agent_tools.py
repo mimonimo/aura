@@ -957,3 +957,11 @@ def test_scratch_talk_in_finish_is_caught():
     assert scratch_talk("합계는 40 아니 42입니다")
     assert not scratch_talk("표9 합계는 42로 두었습니다. 아니면 알려 주세요")
     assert not scratch_talk("빠진 칸은 없습니다.")
+
+
+def test_unbacked_fixes_section_number_trailing_dot():
+    """작업본 「3.1. [과제 1] …」 을 끝맺음이 「3.1 과제1 …」 로 적어도 없는 값이 아니다(12-09 v4 요청 27)."""
+    from zzaimy.app.doc_agent import unbacked_fixes
+    review = "문서 전체다:\n3.1. [과제 1] YNC-CDMP 기반 초개인화 진로설계\n본문\n절별 모습:"
+    msg = "3.1 과제1「YNC-CDMP 기반 초개인화 진로설계」 을 채웠습니다."
+    assert unbacked_fixes(msg, review) == []

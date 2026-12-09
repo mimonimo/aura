@@ -1101,7 +1101,8 @@ def unbacked_fixes(message: str, review_txt: str) -> list[str]:
         doc = review_txt.split("문서 전체다:", 1)[-1].split("절별 모습:", 1)[0]
     if not doc.strip():
         return []
-    have = {re.sub(r"[,\s]", "", x) for x in re.findall(r"\d[\d,.]*", doc)} | _date_keys(doc)
+    # 끝 마침표는 양쪽 모두 뗀다 — 작업본 「3.1.」 과 끝맺음 「3.1」 이 달라 절 번호를 없는 값으로 두 번 돌려보냈다(12-09 v4 요청 27)
+    have = {re.sub(r"[,\s]", "", x).rstrip(".") for x in re.findall(r"\d[\d,.]*", doc)} | _date_keys(doc)
     out = []
     message = _FORMAT_NUM.sub("", message or "")      # 들여쓰기 5.6mm 같은 모양 값은 글에 없다(12-05 57차 G: 「첫 줄 들여쓰기(5.6mm)를 반영」 을 없는 값으로 돌려보냄)
     for m in _FIXED_TO.finditer((message or "")[:3000]):
