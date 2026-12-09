@@ -80,6 +80,12 @@ def to_hwpx(data: bytes, ext: str, http=None) -> bytes:
         out, _n = webhwp_breaks.restore_breaks(data, out)
     except Exception:
         pass
+    # 변환이 그림 칸의 연결을 비운 그림(캡스톤 표지 학교 휘장)은 원본 hwp 의 그림을 크기로 짝지어 붙인다(webhwp_bins, 12-09)
+    try:
+        from zzaimy.app import webhwp_bins
+        out, _k = webhwp_bins.relink(data, out)
+    except Exception:
+        pass
     return out
 
 

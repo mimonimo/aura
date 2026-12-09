@@ -157,3 +157,18 @@ def test_review_section_arg_reads_later_section():
     assert _review_scope({}, "요청 글") == "요청 글"
     assert doc_review.asked_sections(_review_scope({"section": 5}, "")) == {5}
     assert doc_review.asked_sections(_review_scope({"section": "4. 세부 프로그램"}, "")) == {4}
+
+
+def test_replace_absorbs_same_shape_tail_paren():
+    """바꿀 글 끝 괄호와 같은 꼴 괄호가 찾은 자리 뒤에 이미 있으면 함께 바꾼다 — 12-08 대화 947 운영기간 「(3개월) (4개월) (3개월)」."""
+    d = _plain_doc_with(" 2026. 03. 02. ~ 2026. 06. 13. (4개월) 운영")
+    d2, msg = eo.replace_text(d, {"find": "2026. 03. 02. ~ 2026. 06. 13.", "replace": "2026. 09. 01. ~ 2026. 12. 15. (3개월)"})
+    x = _sec(d2)
+    assert "2026. 09. 01. ~ 2026. 12. 15. (3개월) 운영" in x
+    assert "(4개월)" not in x
+
+
+def test_replace_keeps_other_shape_paren():
+    d = _plain_doc_with(" 2026. 03. 02. (월) 시작")
+    d2, _ = eo.replace_text(d, {"find": "2026. 03. 02.", "replace": "2026. 09. 01. (3개월)"})
+    assert "(3개월) (월) 시작" in _sec(d2)                 # 꼴이 다른 괄호는 그대로

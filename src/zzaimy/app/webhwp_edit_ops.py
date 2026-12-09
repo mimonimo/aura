@@ -4208,6 +4208,30 @@ def _replace_items(data: bytes, a: dict) -> tuple[bytes, str]:
     return data, f"{len(items)}곳 가운데 {done}곳을 바꿨다.\n" + "\n".join(lines)
 
 
+_PAREN_END = re.compile(r"\(([^()]{1,30})\)\s*$")
+
+
+def _skeleton(t: str) -> str:
+    return re.sub(r"\d+(?:\.\d+)?", "#", re.sub(r"\s+", "", t))
+
+
+def _same_tail(doc, a: dict, find: str, rep: str) -> str:
+    """rep 끝 괄호와 같은 꼴(수만 다른) 괄호가 문서의 find 바로 뒤마다 있으면 그 꼬리(앞 빈칸 포함)를 돌려준다. 자리마다 다르면 빈 글."""
+    m = _PAREN_END.search(rep or "")
+    if not m or _PAREN_END.search(find or ""):
+        return ""
+    want = _skeleton(m.group(1))
+    tails = set()
+    for n, s, e in _scope_spans(doc, a):
+        text = _text(doc.secs[n][s:e])
+        for k in [i.start() for i in re.finditer(re.escape(find), text)]:
+            t = re.match(r"(\s*\(([^()]{1,30})\))", text[k + len(find):])
+            if not t or _skeleton(t.group(2)) != want:
+                return ""
+            tails.add(t.group(1))
+    return tails.pop() if len(tails) == 1 else ""
+
+
 @_guarded
 def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     """문서 전체(또는 범위)에서 낱말 바꾸기 — 글 조각(<hp:t>) 안의 글만 바꾼다. 필드 이름·안내 글(parameters)은 건드리지 않는다.
@@ -4256,6 +4280,14 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
             raise
         except Exception:
             pass
+    tail_ = _same_tail(doc, a, find, rep)
+    if tail_ and not a.get("_tail"):
+        # 바꿀 글이 괄호로 끝나는데 찾은 자리 바로 뒤에 같은 꼴 괄호가 이미 있다 — 그 괄호까지 바꾼다. 12-08 대화 947: 「기간」 →
+        # 「새 기간 (4개월)」 을 두 번 하자 운영기간 칸이 「(3개월) (4개월) (3개월)」 로 쌓였다
+        try:
+            return replace_text(data, {**a, "find": find + tail_, "_tail": True})
+        except EditError:
+            pass                                            # 괄호가 다음 문단 등에 있어 함께 못 찾으면 원래대로 바꾼다
     want = escape(find)
     total = 0
     broke_: list[str] = []
