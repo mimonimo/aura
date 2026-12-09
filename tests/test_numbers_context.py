@@ -248,3 +248,16 @@ def test_numbers_gate_skips_text_without_digits():
     hw.evidence = lambda: ["총 사업비는 1억 2천만 원이다."]
     hw.form_text = lambda: ""
     assert "12,000천" in (hw.numbers_gate("| 총 사업비 | 12,000천원 |") or "")
+
+
+def test_scaled_values_memo_matches_plain_scan():
+    """12-10: 숫자마다 줄·덩이·표 머리를 다시 거스르던 것을 한 번 센 자리 목록으로 — 결과는 같아야 한다."""
+    from zzaimy.verify import numbers as n
+    text = ("(단위: 천원)\n\n| 구분 | 금액(천원) | 인원 |\n| 인건비 | 12,500 | 3명 |\n| 장학금 | 4,000 | 10명 |\n\n"
+            "본문 500 과 2,000 (단위 : 백만원)\n\n\n표 2026.04.07 | 홍보비 | 450000 | 비고\n2026.04.08 | 인쇄비 | 12000 | x\n"
+            + "긴 줄 " + " | ".join(str(i * 1000) for i in range(200)))
+    cleaned = n._LIST_MARKER.sub("\n", text)
+    memo: dict = {}
+    for m in n._NUM_UNIT.finditer(cleaned):
+        assert n._money_value(cleaned, m, memo=memo) == n._money_value(cleaned, m)
+        assert n._money_value(cleaned, m, draft=True, memo={}) == n._money_value(cleaned, m, draft=True)

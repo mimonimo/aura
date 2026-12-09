@@ -97,41 +97,82 @@ _DECLARED = re.compile(r"단위\s*[:：]?\s*(" + _UNIT_ALT + r")")
 _PAREN_UNIT = re.compile(r"\s*[(（]\s*(?:단위\s*[:：]?\s*)?(" + _UNIT_ALT + r")\s*[)）]")
 
 
-def _decl_at(text: str, pos: int) -> int | None:
+def _decl_at(text: str, pos: int, memo: dict | None = None) -> int | None:
     """그 숫자에 걸리는 단위 선언 — 같은 덩이(빈 줄로 나뉜 문단·표) 안에서 그 숫자와 가장 가까운 선언 하나(표 위·아래 어느 쪽이든).
     보안: 글 어딘가의 선언을 모두 곱해 보면, 선언을 여러 개 넣는 것만으로 아무 숫자나 근거 값과 맞출 수 있다."""
-    a = text.rfind("\n\n", 0, pos)
+    if memo is None:
+        a = text.rfind("\n\n", 0, pos)
+    else:
+        import bisect
+        bl = memo.get("bl")
+        if bl is None:
+            bl = memo["bl"] = [m_.start() for m_ in re.finditer(r"(?=\n\n)", text)]
+        k = bisect.bisect_left(bl, pos - 1)               # rfind(…, 0, pos) — 끝이 pos 안에 드는 마지막 자리
+        a = bl[k - 1] if k else -1
     start = 0 if a < 0 else a
-    b = text.find("\n\n", pos)
-    end = len(text) if b < 0 else b
+    decls = memo.get(("d", start)) if memo is not None else None
+    if decls is None:
+        b = text.find("\n\n", pos)
+        end = len(text) if b < 0 else b
+        decls = [(d.start(), d.group(1)) for d in _DECLARED.finditer(text, start, end)]
+        if memo is not None:
+            memo[("d", start)] = decls       # 같은 덩이의 숫자마다 덩이 전체를 다시 훑던 것(12-10 관문 칸마다 수 초)
     best, gap = None, None
-    for d in _DECLARED.finditer(text, start, end):
-        g = abs(d.start() - pos)
+    for d_at, d_unit in decls:
+        g = abs(d_at - pos)
         if gap is None or g < gap:
-            best, gap = _MONEY_UNIT[re.sub(r"\s", "", d.group(1))], g
+            best, gap = _MONEY_UNIT[re.sub(r"\s", "", d_unit)], g
     return best if best and best > 1 else None
 
 
-def _col_unit(text: str, pos: int, bare: bool = False) -> int | None:
+def _col_unit(text: str, pos: int, bare: bool = False, memo: dict | None = None) -> int | None:
     """표 칸 숫자의 열 머리 단위 — 같은 표(이어진 「|」 줄)의 첫 줄에서 같은 열 머리 칸이 「금액(천원)」 처럼 금액 단위를 품으면 그 배수.
     선언과 달리 그 열 하나에만 걸린다(다른 열·다른 표의 숫자에 번지지 않게)."""
-    ls = text.rfind("\n", 0, pos) + 1
-    le = text.find("\n", pos)
-    line = text[ls:len(text) if le < 0 else le]
-    lead = line.lstrip().startswith("|")
+    if memo is None:
+        ls = text.rfind("\n", 0, pos) + 1
+        le = text.find("\n", pos)
+        line = text[ls:len(text) if le < 0 else le]
+        lead = line.lstrip().startswith("|")
+        many = line.count(" | ") >= 2
+        before = text[ls:pos].count("|")
+    else:
+        # 같은 글의 숫자마다 줄 자리·줄 모양·「|」 수를 다시 세던 것 — 줄바꿈 없는 20만 자 작업본 글에서 숫자 4천 개 × 줄 전체(12-10)
+        import bisect
+        nl = memo.get("nl")
+        if nl is None:
+            nl = memo["nl"] = [i for i, ch in enumerate(text) if ch == "\n"]
+        k = bisect.bisect_left(nl, pos)
+        ls = nl[k - 1] + 1 if k else 0
+        info = memo.get(("l", ls))
+        if info is None:
+            le = nl[k] if k < len(nl) else len(text)
+            line = text[ls:le]
+            info = memo[("l", ls)] = (line.lstrip().startswith("|"), line.count(" | ") >= 2,
+                                      [ls + i for i, ch in enumerate(line) if ch == "|"])
+        lead, many, bars = info
+        before = bisect.bisect_left(bars, pos)
+    lead = bool(lead)
     # 앞 「|」 없이 칸을 「 | 」 로 이은 줄(엑셀·한글 표를 읽은 근거 글 「2026.04.07 | 홍보비 | 450000」)도 표 줄이다 — bare 는 근거 쪽만
-    if not lead and not (bare and line.count(" | ") >= 2):
+    if not lead and not (bare and many):
         return None
 
     def _row(t: str) -> bool:
         return t.lstrip().startswith("|") if lead else t.count(" | ") >= 2
-    col = text[ls:pos].count("|") - (1 if lead else 0)
-    head = ls
-    while head > 0:                                       # 표의 첫 줄(머리줄)까지 거슬러
-        prev = text.rfind("\n", 0, head - 1) + 1
-        if not _row(text[prev:head - 1]):
-            break
-        head = prev
+    col = before - (1 if lead else 0)
+    key = ("h", ls, lead)
+    head = memo.get(key) if memo is not None else None
+    if head is None:
+        head = ls
+        while head > 0:                                   # 표의 첫 줄(머리줄)까지 거슬러
+            if memo is not None and ("h", head, lead) in memo and head != ls:
+                head = memo[("h", head, lead)]            # 윗줄의 머리줄을 이미 찾았다 — 표의 행마다 맨 위까지 다시 거스르던 것
+                break
+            prev = text.rfind("\n", 0, head - 1) + 1
+            if not _row(text[prev:head - 1]):
+                break
+            head = prev
+        if memo is not None:
+            memo[key] = head
     if head == ls:
         return None                                       # 이 줄이 머리줄이면 단위를 매기지 않는다
     he = text.find("\n", head)
@@ -150,7 +191,7 @@ _WON_AFTER = re.compile(r"\s*원")
 _COUNTER_AFTER = re.compile(r"\s*(명|건|개|회|곳|%|퍼센트|년|월|일|시간|학점|과목|팀|기관|대|점|차|기|위|배|쪽|㎡|m)")
 
 
-def _money_value(text: str, m: re.Match, draft: bool = False) -> str | None:
+def _money_value(text: str, m: re.Match, draft: bool = False, memo: dict | None = None) -> str | None:
     """금액으로 읽히는 숫자의 원 단위 값 — 뒤에 「원」, 바로 뒤 괄호 금액 단위, 또는 덩이 안 단위 선언이 있을 때만."""
     num = Decimal(m.group(1).replace(",", "")) * _UNIT_VALUE.get(m.group(2) or "", 1)
     if _WON_AFTER.match(text, m.end()):
@@ -163,11 +204,11 @@ def _money_value(text: str, m: re.Match, draft: bool = False) -> str | None:
     if not m.group(2) and not _COUNTER_AFTER.match(text, m.end()):
         line_start = text.rfind("\n", 0, m.start()) + 1
         if text[line_start:m.start()].lstrip().startswith("|") or not draft:
-            cu = _col_unit(text, m.start(), bare=not draft)     # 열 머리 「금액(천원)」 — 11-17 예산 표 10배 오기를 놓치던 것
+            cu = _col_unit(text, m.start(), bare=not draft, memo=memo)     # 열 머리 「금액(천원)」 — 11-17 예산 표 10배 오기를 놓치던 것
             if cu:
                 return _fmt(num * cu)
         if not draft or text[line_start:m.start()].lstrip().startswith("|"):   # 근거 쪽은 믿는 글이라 문단 선언도
-            d = _decl_at(text, m.start())
+            d = _decl_at(text, m.start(), memo)
             if d:
                 return _fmt(num * d)
     return None
@@ -177,8 +218,9 @@ def scaled_values(text: str) -> set[str]:
     """근거 글의 금액 값(원 단위) — 단위 바꿈 비교는 금액끼리만 한다."""
     cleaned = _LIST_MARKER.sub("\n", text or "")
     out: set[str] = set()
+    memo: dict = {}
     for m in _NUM_UNIT.finditer(cleaned):
-        v = _money_value(cleaned, m)
+        v = _money_value(cleaned, m, memo=memo)
         if v:
             out.add(v)
     # 코드가 더한 집계 줄(「◇ 집계 홍보비 · 지출액: a+b=9,800,000」)의 큰 합계는 금액으로도 본다 — 기록 값에 「원」 이 없으면(엑셀 열 값)
