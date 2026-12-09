@@ -272,12 +272,22 @@ def broken_xml(data: bytes) -> str:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
         return "zip 이 아님"
-    for info in z.infolist():
-        if info.filename.endswith((".xml", ".hpf")) and info.file_size <= 256 * 1024 * 1024:
-            try:
-                _DET.fromstring(z.read(info.filename))
-            except Exception as e:                          # ParseError·defusedxml 거부(엔티티)
-                return f"{info.filename}: {str(e)[:80]}"
+    infos = z.infolist()
+    if len(infos) > 4096:
+        return "항목이 너무 많음"
+    left = 160 * 1024 * 1024                                # 풀어 읽는 XML 전체 상한 — 적힌 크기 말고 실제로 읽은 바이트로 센다
+    for info in infos:
+        if not info.filename.endswith((".xml", ".hpf")):
+            continue
+        with z.open(info) as f:
+            body = f.read(min(left, 128 * 1024 * 1024) + 1)
+        if len(body) > min(left, 128 * 1024 * 1024):
+            return f"{info.filename}: 너무 큼"
+        left -= len(body)
+        try:
+            _DET.fromstring(body)
+        except Exception as e:                              # ParseError·defusedxml 거부(엔티티)
+            return f"{info.filename}: {str(e)[:80]}"
     return ""
 
 
