@@ -15,6 +15,8 @@ import zlib
 HU_PER_PX = 75                  # 96dpi 기준 1픽셀 = 75 HWPUNIT
 TOL = 0.02
 MAX_BIN = 32 * 1024 * 1024      # 그림 하나 상한(압축 폭탄 막기)
+MAX_PIXELS = 20_000_000         # 픽셀 수 상한 — 작은 파일이 거대한 그림으로 풀리는 것 막기
+MAX_ENTRIES = 64                # 원본 그림 수 상한
 
 _IMG_EMPTY = re.compile(r'<hc:img binaryItemIDRef=""')
 _PIC = re.compile(r"<hp:pic\b.*?</hp:pic>", re.S)
@@ -42,7 +44,11 @@ def hwp_bins(data: bytes) -> list[tuple[str, bytes]]:
     out = []
     with olefile.OleFileIO(io.BytesIO(data)) as ole:
         for e in sorted(ole.listdir()):
+            if len(out) >= MAX_ENTRIES:
+                break
             if len(e) == 2 and e[0] == "BinData":
+                if ole.get_size(e) > MAX_BIN:
+                    continue
                 ext = e[1].rsplit(".", 1)[-1].lower()
                 if ext not in _MEDIA:
                     continue
@@ -55,8 +61,9 @@ def hwp_bins(data: bytes) -> list[tuple[str, bytes]]:
 def pixel_size(body: bytes) -> tuple[int, int] | None:
     try:
         from PIL import Image
-        with Image.open(io.BytesIO(body)) as im:
-            return im.size
+        with Image.open(io.BytesIO(body)) as im:      # 머리만 읽는다(풀지 않음)
+            w, h = im.size
+            return (w, h) if 0 < w * h <= MAX_PIXELS else None
     except Exception:
         return None
 
@@ -65,6 +72,8 @@ def _to_png(body: bytes) -> bytes:
     try:
         from PIL import Image
         with Image.open(io.BytesIO(body)) as im:
+            if im.size[0] * im.size[1] > MAX_PIXELS:
+                return b""
             buf = io.BytesIO()
             im.save(buf, "PNG")
             return buf.getvalue()
