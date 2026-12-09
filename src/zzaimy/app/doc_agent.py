@@ -531,6 +531,8 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
 
 
 LOOP_WINDOW = 6000
+LOOP_RETRY = ("[안내] 방금 걸음을 쓰다가 같은 글을 되풀이해 끊겼다. 다음 걸음을 JSON 하나로 짧게 다시 쓴다 — 생각은 짧게, "
+              "같은 값이 많은 표는 한 번에 다 넣지 말고 몇 행씩 나눠 넣는다.")
 LOOP_MIN = int(os.environ.get("ZZAIMY_LOOP_MIN_CHARS", "24000"))
 
 
@@ -661,6 +663,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         extra: list[dict] = []
         t_decide = time.monotonic()                                    # 걸음 기록에 시간을 남긴다 — 고르기(27B)와 도구 실행을 따로
         out_tokens = step_tokens(client)
+        looped = False
         for _try in range(3):                                  # 형식 오류는 꼴 예시를 붙여 두 번까지 다시 청한다
             messages = [{"role": "system", "content": system}, {"role": "user", "content": f"[담당자 요청]\n{request}"}]
             for call, res in turns:
@@ -677,10 +680,10 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             try:
                 with llm_budget.label(f"에이전트 · {_i + 1}단계"):
                     if on_draft is not None:
-                        resp = _stream_step(client, messages, out_tokens, cuts, 0.6 if repeats else 0.2, on_draft)
+                        resp = _stream_step(client, messages, out_tokens, cuts, 0.7 if looped else 0.6 if repeats else 0.2, on_draft)
                     else:
                         resp = llm_budget.create_fitted(client, messages, out_tokens, cuts, floor=300,
-                                                        temperature=0.6 if repeats else 0.2,     # 되풀이를 거절당한 뒤엔 조금 넓게
+                                                        temperature=0.7 if looped else 0.6 if repeats else 0.2,     # 되풀이를 거절당한 뒤엔 조금 넓게
                                                         extra_body=getattr(client, "_extra", {}))
                 msg_ = resp.choices[0].message
                 cut_ = getattr(resp.choices[0], "finish_reason", "") == "length"
@@ -692,6 +695,16 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             except llm_budget.ContextOverflow as e:
                 ep.steps.append({"error": f"문맥 한도: {str(e)[:160]}"})
                 ep.stop = "steps" if last else "overflow"
+                return ep
+            except StreamStalled as e:
+                # 생성이 같은 글을 되풀이하다 끊긴 것은 서버 끊김이 아니다 — 한 번은 안내를 붙여 다시 청한다. 12-10 v4 요청 33·41 이
+                # 24000자째 되풀이로 끊겨 「서버에 닿지 못함」 으로 요청째 끝났다(쓰던 표가 반쯤 남음). 글이 안 오는 멈춤은 그대로 끝낸다
+                if not looped and "되풀이" in str(e):
+                    looped = True
+                    extra = [{"role": "user", "content": LOOP_RETRY}]
+                    continue
+                ep.steps.append({"error": f"{type(e).__name__}: {str(e)[:120]}"})
+                ep.stop = "steps" if last else "unreachable"
                 return ep
             except Exception as e:                                     # 서버 끊김이면 호출부가 물러나고, 거절이면 담당자에게 알린다
                 ep.steps.append({"error": f"{type(e).__name__}: {str(e)[:120]}"})

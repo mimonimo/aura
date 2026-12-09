@@ -47,3 +47,30 @@ def test_looping_detects_repeated_tail_but_not_long_prose():
     assert not looping(prose[-6000:])
     assert looping(("─" * 6000))
     assert not looping("짧은 글")
+
+
+def test_repetition_stall_retries_step_once_then_continues(monkeypatch):
+    """12-10 v4 요청 33·41: 되풀이로 끊긴 걸음이 「서버에 닿지 못함」 으로 요청째 끝났다 — 한 번은 안내를 붙여 다시 청한다."""
+    import json
+    seen = []
+
+    def fake_stream(client, messages, out_tokens, cuts, temperature, on_draft):
+        seen.append((temperature, messages[-1]["content"]))
+        if len(seen) == 1:
+            raise doc_agent.StreamStalled("같은 글을 되풀이함(24018자째)")
+        msg = json.dumps({"thought": "t", "action": "finish", "args": {"message": "끝"}}, ensure_ascii=False)
+        return NS(choices=[NS(message=NS(content=msg, tool_calls=None), finish_reason="stop")])
+    monkeypatch.setattr(doc_agent, "_stream_step", fake_stream)
+    tools = [doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    ep = doc_agent.run(NS(model="m"), "써 줘", lambda: "상태", tools, on_draft=lambda t: None)
+    assert ep.finished and ep.final_message == "끝"
+    assert seen[1][0] == 0.7 and "되풀이" in seen[1][1]
+
+
+def test_silent_stall_still_ends_request(monkeypatch):
+    def fake_stream(*a, **k):
+        raise doc_agent.StreamStalled("240초 동안 글이 오지 않음")
+    monkeypatch.setattr(doc_agent, "_stream_step", fake_stream)
+    tools = [doc_agent.Tool("finish", "끝", lambda a: "", final=True)]
+    ep = doc_agent.run(NS(model="m"), "써 줘", lambda: "상태", tools, on_draft=lambda t: None)
+    assert ep.stop == "unreachable"
