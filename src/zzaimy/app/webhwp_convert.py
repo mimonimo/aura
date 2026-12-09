@@ -45,9 +45,12 @@ def convert(data: bytes, src_format: str, out_format: str, out_name: str, http=N
             raise RuntimeError(f"한글 변환 서버가 응답하지 않습니다({type(e).__name__}) — 잠시 뒤 다시 하거나 관리자에게 알립니다") from e
         if not j.get("json"):
             raise RuntimeError("기안기가 이 한글 파일을 열지 못했습니다(옛 판·암호 문서일 수 있습니다)")
+        # 그림은 저장 때 함께 보낸다 — 기안기 화면은 문서 데이터의 bi(그림 목록)마다 그림을 「images」 로 붙여 save 한다.
+        # 문서 데이터만 보내면 hwp 반입·한글/PDF 내보내기에서 그림이 모두 빠졌다(12-09 캡스톤 표지 휘장)
+        files = [("hwpj", ("hwpj.data", j["json"].encode("utf-8")))] + _images(http, base, j)
         try:
             s = http.post(f"{base}/webhwpctrl/save", headers={"AJAX": "true"},
-                          files={"hwpj": ("hwpj.data", j["json"].encode("utf-8"))},
+                          files=files,
                           data={"id": j["id"], "filename": out_name, "format": out_format, "args": ""}, timeout=240)
             s.raise_for_status()
             sj = s.json()
@@ -64,6 +67,35 @@ def convert(data: bytes, src_format: str, out_format: str, out_name: str, http=N
     finally:
         if own:
             http.close()
+
+
+_MAX_IMAGES = 200
+_MAX_IMAGE_BYTES = 64 * 1024 * 1024
+
+
+def _images(http, base: str, j: dict) -> list:
+    """열기 결과(j)의 그림 목록(bi)마다 기안기에서 그림을 받아 save 의 「images」 항목으로. 못 받은 그림은 건너뛴다."""
+    import json as _json
+    try:
+        doc = _json.loads(j.get("json") or "{}")
+    except ValueError:
+        return []
+    out, total = [], 0
+    for b in (doc.get("bi") or [])[:_MAX_IMAGES]:
+        sr = str((b or {}).get("sr") or "")
+        if not sr or "/" in sr or "\\" in sr or ".." in sr:
+            continue
+        try:
+            g = http.get(f"{base}/webhwpctrl/jsonimage/{j['id']}/{sr}", timeout=60)
+        except Exception:
+            continue
+        if g.status_code != 200 or not g.content:
+            continue
+        total += len(g.content)
+        if total > _MAX_IMAGE_BYTES:
+            break
+        out.append(("images", (sr, g.content, "application/octet-stream")))
+    return out
 
 
 def to_hwpx(data: bytes, ext: str, http=None) -> bytes:
