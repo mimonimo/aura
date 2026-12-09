@@ -27,6 +27,15 @@ def end(token: contextvars.Token) -> dict[str, float]:
     return {k: round(v, 1) for k, v in got.items() if v >= 0.1}
 
 
+def add(name: str, value: float) -> None:
+    """감싸지 않고 값만 더한다 — 모델 호출 수·생성 토큰처럼 시간이 아닌 셈(그릇이 없으면 아무것도 하지 않는다)."""
+    box = _CUR.get()
+    if box is None:
+        return
+    with _LOCK:
+        box[name] = box.get(name, 0.0) + float(value)
+
+
 @contextmanager
 def stage(name: str):
     """감싼 자리의 시간을 그 이름에 더한다(같은 이름이 여러 번이면 합)."""

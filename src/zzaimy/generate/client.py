@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json as _json
 import os
+import time
 
 try:
     from openai import OpenAI
@@ -480,8 +481,16 @@ class VllmClient:
                 try:
                     from zzaimy.generate import llm_gate as _gate     # 동시 호출 수 문 — 몰리면 차례를 기다린다(11-10)
                     from zzaimy.generate import llm_pool as _pool     # 서버별 처리 중 수 — 쌍둥이 서버 고르기(llm_pool.pick)
+                    from zzaimy.app import step_timing as _st  # 걸음 기록에 호출 수·기다림·생성 토큰(12-09: 서브 계획 654초가 어디서인지 몰랐다)
+                    _t0 = time.monotonic()
                     with _gate.slot(), _pool.track(getattr(self, "_base_url", "") or ""):
+                        _st.add("모델 · 차례 기다림", time.monotonic() - _t0)
+                        _st.add("모델 · 호출 수", 1)
                         resp = orig(*a, **kw)
+                    _st.add("모델 · 응답 기다림", time.monotonic() - _t0)
+                    _u = getattr(resp, "usage", None)
+                    if _u is not None and not kw.get("stream"):
+                        _st.add("모델 · 생성 토큰", getattr(_u, "completion_tokens", 0) or 0)
                 except TypeError:
                     raise
                 except Exception as e:

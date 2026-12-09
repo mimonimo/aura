@@ -591,7 +591,7 @@ class Delegator:
         self.written: dict[str, str] = {}      # 이번 요청에 맡겨 쓴 절 본문(절 이름 → 글) — 대화창 「반영한 것」 미리 보기 재료(chat_preview.from_written)
         self._pages: dict[int, dict[int, int]] = {}
         self.seen: list[str] = []                      # 이번 요청에서 맡겨 쓰며 본 근거·본문 — 「확인 필요」 칸 다시 채우기 재료
-        self._same: dict[tuple[str, str], object] = {}  # 이번 요청에서 받은 서브 답(검색어·계획) — 다시 맡길 때 지시가 똑같으면 다시 부르지 않는다
+        self._same_box: dict[tuple[str, str], object] = {}  # 이번 요청에서 받은 서브 답(검색어·계획) — 다시 맡길 때 지시가 똑같으면 다시 부르지 않는다
 
     def limit(self, client=None) -> int:
         try:
@@ -850,6 +850,11 @@ class Delegator:
         if body2 and body2 != job["body"]:
             job["body"] = body2
         job["rec"]["han_left"] = [w for w, _ in _wa.foreign_han(job["body"], given)]
+
+    @property
+    def _same(self) -> dict:
+        """이번 요청에서 받은 서브 답 — 시험처럼 __init__ 을 거치지 않고 만든 맡기기에도 빈 그릇을 둔다."""
+        return self.__dict__.setdefault("_same_box", {})
 
     def _plan_first(self, job: dict, client, limit: int) -> str:
         """쓰기 전 한 번 — 요구(작성방법·공고)·자료 분석·짜임·표/도식 계획을 먼저 세운다(12-06 사용자: 「분석을 AI 가 먼저 하고,
