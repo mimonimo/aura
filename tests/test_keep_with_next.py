@@ -41,3 +41,17 @@ def test_trim_blank_after_written_section():
     y, n = trim_blank_after_sections(x)
     assert n == 1
     assert y.count("문단:9") == 3                                              # 쓴 절 뒤는 1줄, 아직 안 쓴 절 뒤 2줄은 그대로
+
+
+def test_plain_title_right_before_table_keeps_with_next():
+    """12-09 캡스톤: 부호 없는 제목 「지출증빙서류」 이 윗 쪽에, 그 표는 아래 쪽에 — 바로 다음 문단이 표인 짧은 제목도 묶는다."""
+    blank = '<hp:p id="7" paraPrIDRef="3" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p>'
+    sec = (_p("지출증빙서류", 1) + TBL + _p("작성자 :", 2) + blank + TBL + _p("위와 같이 요청하오니 지급하여 주시기 바랍니다", 3) + TBL)
+    got, hdr, n = ww.keep_with_next({"Contents/section0.xml": sec}, HDR)
+    x = got["Contents/section0.xml"]
+    keep_ids = {m.group(1) for m in re.finditer(r'<hh:paraPr\b[^>]*\bid="(\d+)"(?:(?!</hh:paraPr>).)*keepWithNext="1"', hdr, re.S)}
+    pp = {m.group(1): m.group(2) for m in re.finditer(r'<hp:p id="(\d+)" paraPrIDRef="(\d+)"', x)}
+    assert pp["1"] in keep_ids                                         # 부호 없는 제목 + 바로 뒤 표
+    assert pp["2"] not in keep_ids                                     # 「:」 로 끝남 + 빈 줄 사이
+    assert pp["3"] not in keep_ids                                     # 문장
+    assert pp["10"] not in keep_ids                                    # 표 칸 글

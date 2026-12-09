@@ -74,6 +74,12 @@ def to_hwpx(data: bytes, ext: str, http=None) -> bytes:
     out = convert(data, "HWP", "HWPX", "x.hwpx", http)
     if out[:2] != b"PK":
         raise RuntimeError("변환 결과가 hwpx 가 아닙니다")
+    # 변환이 잃은 쪽 첫머리(빈 줄로 민 쪽·표지 표 뒤 쪽)를 원본 hwp 의 줄 배치에서 되살린다(webhwp_breaks, 12-09 캡스톤)
+    try:
+        from zzaimy.app import webhwp_breaks
+        out, _n = webhwp_breaks.restore_breaks(data, out)
+    except Exception:
+        pass
     return out
 
 

@@ -603,7 +603,8 @@ _HEAD_LINE = re.compile(r"^(?:[IVXⅠ-Ⅹ]+\.|\d+(?:\.\d+)*\.?|[가-하]\.|\d+\)
 
 
 def keep_with_next(secs: dict[str, str], header: str) -> tuple[dict[str, str], str, int]:
-    """표·그림 제목(바로 뒤가 표·그림)과 짧은 소제목(부호로 시작, 40자 이하, 문장 끝 없음, 바로 뒤에 글·표)에 「다음 문단과 함께」.
+    """표·그림 제목(바로 뒤가 표·그림)과 짧은 소제목(부호로 시작, 40자 이하, 문장 끝 없음, 바로 뒤에 글·표), 부호 없는 짧은 제목
+    (40자 이하, 문장 끝 없음, 바로 다음 문단이 표·그림)에 「다음 문단과 함께」.
     (바뀐 구역, 새 header, 바꾼 문단 수)."""
     from zzaimy.app import webhwp_style as ws
     hdr = ws._Header(header)
@@ -638,7 +639,11 @@ def keep_with_next(secs: dict[str, str], header: str) -> tuple[dict[str, str], s
             is_cap = bool(_CAP_RE.match(_unq(plain))) or bool(re.match(r"^[<〈\[]\s*(?:표|그림)", plain))
             is_head = (len(plain) <= 40 and bool(_HEAD_LINE.match(plain)) and not re.search(r"[다함음임됨][.。]?\s*$", plain)
                        and bool(t_at or o_at))
-            if not ((is_cap and obj_next) or is_head):
+            # 부호 없는 짧은 제목(「지출증빙서류」)도 바로 다음 문단이 표·그림이면 — 제목만 윗 쪽에 남고 표는 아래 쪽에 놓였다(12-09 캡스톤)
+            close_at = nxt.find("</hp:p>")
+            is_title = (len(plain) <= 40 and bool(o_at) and (close_at < 0 or o_at.start() < close_at)
+                        and not re.search(r"[다함음임됨요][.。]?\s*$|[.。:：]\s*$", plain))
+            if not ((is_cap and obj_next) or is_head or is_title):
                 continue
             pp = (re.match(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', p) or [None, None])[1]
             if not pp or pp in keep:
