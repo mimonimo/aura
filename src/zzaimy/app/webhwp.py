@@ -263,6 +263,24 @@ VERSION_GAP = 600        # 앞 판을 따로 남기는 최소 간격(초)
 VERSION_KEEP = 30        # 파일마다 남기는 앞 판 수
 
 
+def broken_xml(data: bytes) -> str:
+    """hwpx 안 XML 항목 가운데 웰폼드가 아닌 것 — 「항목: 까닭」, 모두 괜찮으면 빈 글. zip 이 아니면 그 말."""
+    import io
+    import zipfile
+    from defusedxml import ElementTree as _DET
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return "zip 이 아님"
+    for info in z.infolist():
+        if info.filename.endswith((".xml", ".hpf")) and info.file_size <= 256 * 1024 * 1024:
+            try:
+                _DET.fromstring(z.read(info.filename))
+            except Exception as e:                          # ParseError·defusedxml 거부(엔티티)
+                return f"{info.filename}: {str(e)[:80]}"
+    return ""
+
+
 def save(db, base: Path, fid: int, data: bytes, *, user: str, quiet: bool = False) -> Path:
     """기안기에서 고친 내용을 저장 — 앞 판은 .판/ 으로 옮기고 같은 자리에 쓴다. 고친 사람·시각을 남긴다.
     공동 편집 알림 줄에 「문서 저장」 을 남겨 열린 편집 화면이 새 판을 불러오게 한다(quiet=True 는 칸 글 써 넣기 — 화면은 이미 그 글을 가졌다)."""
@@ -272,6 +290,12 @@ def save(db, base: Path, fid: int, data: bytes, *, user: str, quiet: bool = Fals
     p = Path(f["path"])
     if not data or data[:2] != b"PK" and data[:4] != b"\xd0\xcf\x11\xe0":
         raise ValueError("한글 파일 형식이 아닙니다")
+    if data[:2] == b"PK":
+        broken = broken_xml(data)
+        if broken:
+            # 깨진 XML 은 저장하지 않는다 — 12-09 운영 정리 스크립트가 표 칸 글을 넣다 section0 을 깨뜨려 저장했고,
+            # 한글 필터·기안기가 그 작업본을 열지 못했다(앞 판으로 되돌림). 저장하는 모든 길의 마지막 문
+            raise ValueError(f"한글 파일 안의 XML 이 깨져 저장하지 않았습니다({broken})")
     with _save_lock(p):
         return _save_locked(db, fid, f, p, data, user=user, quiet=quiet)
 

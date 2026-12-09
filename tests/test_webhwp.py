@@ -16,7 +16,7 @@ def _hwpx(text: str = "본문") -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         # 고정 시각 — 바이트 비교 시험이 초가 바뀌는 순간(바쁜 기계)에 틀리지 않게
         z.writestr(zipfile.ZipInfo("mimetype", (2026, 1, 1, 0, 0, 0)), "application/hwp+zip")
-        z.writestr(zipfile.ZipInfo("Contents/section0.xml", (2026, 1, 1, 0, 0, 0)), f"<p>{text}</p>")
+        z.writestr(zipfile.ZipInfo("Contents/section0.xml", (2026, 1, 1, 0, 0, 0)), f"<p xmlns:hp=\"urn:hp\">{text}</p>")
     return buf.getvalue()
 
 

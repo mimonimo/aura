@@ -121,10 +121,11 @@ def relink(hwp: bytes, hwpx: bytes, report: dict | None = None) -> tuple[bytes, 
                 png = _to_png(body)
                 if png:
                     ext, body = "png", png
-            k = 1
-            while f"orig{k}" in hpf or f"BinData/orig{k}.{ext}" in names:
+            k = 1                                       # 한글이 쓰는 이름 꼴(image숫자) — diagram._new_bin 과 같게
+            while (f'id="image{k}"' in hpf or any(n.startswith(f"BinData/image{k}.") for n in names)
+                   or any(n.startswith(f"BinData/image{k}.") for n in added)):
                 k += 1
-            bid = f"orig{k}"
+            bid = f"image{k}"
             added[f"BinData/{bid}.{ext}"] = body
             hpf = hpf.replace("</opf:manifest>", f'<opf:item id="{bid}" href="BinData/{bid}.{ext}" '
                                                  f'media-type="{_MEDIA[ext]}" isEmbeded="1"/></opf:manifest>', 1)

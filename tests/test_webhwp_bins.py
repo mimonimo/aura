@@ -29,9 +29,9 @@ def test_relink_matches_by_pixel_size(monkeypatch):
     assert n == 1
     z = zipfile.ZipFile(io.BytesIO(out))
     sec = z.read("Contents/section0.xml").decode()
-    assert 'binaryItemIDRef="orig1"' in sec
-    assert "BinData/orig1.png" in z.namelist()
-    assert 'href="BinData/orig1.png"' in z.read("Contents/content.hpf").decode()
+    assert 'binaryItemIDRef="image1"' in sec
+    assert "BinData/image1.png" in z.namelist()
+    assert 'href="BinData/image1.png"' in z.read("Contents/content.hpf").decode()
 
 
 def test_relink_leaves_ambiguous_or_unmatched(monkeypatch):
