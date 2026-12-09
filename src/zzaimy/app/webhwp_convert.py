@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+import re
+from urllib.parse import quote
+
 import os
 
 
@@ -70,6 +73,8 @@ def convert(data: bytes, src_format: str, out_format: str, out_name: str, http=N
 
 
 _MAX_IMAGES = 200
+_SR_OK = re.compile(r"[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9]{1,8}")
+_ID_OK = re.compile(r"[A-Za-z0-9-]{1,64}")
 _MAX_IMAGE_BYTES = 64 * 1024 * 1024
 
 
@@ -80,13 +85,16 @@ def _images(http, base: str, j: dict) -> list:
         doc = _json.loads(j.get("json") or "{}")
     except ValueError:
         return []
+    doc_id = str(j.get("id") or "")
+    if not _ID_OK.fullmatch(doc_id):
+        return []
     out, total = [], 0
     for b in (doc.get("bi") or [])[:_MAX_IMAGES]:
         sr = str((b or {}).get("sr") or "")
-        if not sr or "/" in sr or "\\" in sr or ".." in sr:
+        if not _SR_OK.fullmatch(sr):                      # 기안기가 짓는 꼴(영숫자 이름.확장자)만 — 경로·쿼리 글자 거절
             continue
         try:
-            g = http.get(f"{base}/webhwpctrl/jsonimage/{j['id']}/{sr}", timeout=60)
+            g = http.get(f"{base}/webhwpctrl/jsonimage/{quote(doc_id, safe='')}/{quote(sr, safe='')}", timeout=60)
         except Exception:
             continue
         if g.status_code != 200 or not g.content:
