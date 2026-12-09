@@ -180,3 +180,24 @@ def test_general_document_kinds_from_title_words():
     }
     for name, kind in cases.items():
         assert guess_kind(name, "")[0] == kind, name
+
+
+def test_learn_sectors_skips_listing_within_ttl(monkeypatch):
+    """배운 무게가 있으면 LEARN_TTL_S 안에는 전체 문서 목록을 다시 읽지 않는다(12-09 반입 뒤처리 부하)."""
+    from zzaimy.app import doc_routing as dr
+
+    calls = []
+
+    class _Db:
+        def list_documents(self):
+            calls.append(1)
+            return []
+
+    db = _Db()
+    dr._LEARNED.pop(id(db), None)
+    dr.learn_sectors(db)
+    dr.learn_sectors(db)
+    assert len(calls) == 1
+    monkeypatch.setattr(dr, "LEARN_TTL_S", 0)
+    dr.learn_sectors(db)
+    assert len(calls) == 2

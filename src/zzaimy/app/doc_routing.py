@@ -18,7 +18,9 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+import time
 from collections import Counter, defaultdict
 
 _WORD = re.compile(r"[0-9A-Za-z가-힣]{2,}")
@@ -57,6 +59,9 @@ def _doc_words(db, doc: dict) -> set[str]:
 _LEARNED: dict = {}                     # {db 식별: (문서·영역 지문, 무게)} — 같은 문서 모음이면 다시 배우지 않는다
 
 
+LEARN_TTL_S = float(os.environ.get("ZZAIMY_SECTOR_LEARN_TTL_S", "600"))
+
+
 def learn_sectors(db) -> dict[str, dict[str, float]]:
     """이미 분류된 문서에서 낱말별 영역 치우침을 배운다.
 
@@ -64,13 +69,18 @@ def learn_sectors(db) -> dict[str, dict[str, float]]:
     분류된 문서(번호·영역)가 그대로면 앞서 배운 무게를 쓴다 — 11-25 운영 측정: 묶음 반입 27건마다 모든 문서 본문을
     다시 읽어 배우느라 반입 동안 서버 전체가 느려졌다(편집기 명령 확인 중앙값 1.8초).
     """
+    hit = _LEARNED.get(id(db))
+    if hit and len(hit) > 2 and time.monotonic() - hit[2] < LEARN_TTL_S:
+        # 12-09 운영 측정: 반입 뒤처리(_auto_route)가 문서마다 전체 문서 목록(3만여 건)을 읽어 지문을 셈 — 20초 표본의 40%.
+        # 몇 건 늘어도 무게는 거의 그대로라 LEARN_TTL_S 안에는 목록을 다시 읽지 않는다
+        return hit[1]
     docs = list(db.list_documents())
     finger = hash(tuple(sorted((int(d.get("id") or 0), d.get("sector") or "", d.get("filename") or "") for d in docs if d.get("sector"))))
-    hit = _LEARNED.get(id(db))
     if hit and hit[0] == finger:
+        _LEARNED[id(db)] = (finger, hit[1], time.monotonic())
         return hit[1]
     weights = _learn(db, docs)
-    _LEARNED[id(db)] = (finger, weights)
+    _LEARNED[id(db)] = (finger, weights, time.monotonic())
     return weights
 
 
