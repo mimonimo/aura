@@ -108,6 +108,10 @@ def page_margins_hu() -> dict[str, int]:
 TOTAL_LABEL = re.compile(r"^\s*(합\s*계|총\s*계|소\s*계|계)\s*$")
 MONEY_HEAD = re.compile(r"금액|예산|단가|집행액|사업비|비용|\((?:천|백만|억)?원\)|단위\s*:\s*(?:천|백만|억)?원")
 _AMOUNT = re.compile(r"[-+△▲▽]?\s*\d{1,3}(?:,\d{3})+(?:\.\d+)?|[-+△▲▽]?\s*\d{4,}(?:\.\d+)?")
+# 식별·코드 수 머리 — 학번·연번·전화·날짜처럼 더하지 않는 수. 이런 열은 네 자리가 넘어도 금액처럼 오른쪽에 두지 않는다(12-09 인적사항 표)
+ID_HEAD = re.compile(r"번호|학번|사번|순번|연번|일련|코드|(?<![A-Za-z])ID(?![A-Za-z])|아이디|전화|연락처|휴대|팩스|우편|"
+                     r"생년|일자|날짜|연도|년도|학년|기수|차수|회차")
+_ID_VALUE = re.compile(r"[\d][\d\-./() ]*")
 
 
 def short_value(t: str) -> bool:
@@ -147,6 +151,24 @@ def money_head(head: str) -> bool:
     return bool(MONEY_HEAD.search(head or ""))
 
 
+def id_head(head: str) -> bool:
+    """머리가 식별·코드 수 갈래(학번·연번·전화·날짜 …)이고 금액 머리는 아닌가."""
+    return bool(ID_HEAD.search(head or "")) and not money_head(head)
+
+
+def is_identifier(values: list[str], head: str = "") -> bool:
+    """열 값이 더하지 않는 식별·코드 수인가 — 머리가 식별 갈래이거나, 쉼표 없는 다섯 자리 이상 수가 모두 같은 자릿수이고
+    끝자리가 00 으로 고르지도 않을 때(2437030·2101087 같은 학번·사번). 금액·수량은 쉼표·단위가 붙거나 자릿수가 들쭉날쭉하다."""
+    vals = [(v or "").strip() for v in values if (v or "").strip()]
+    if not vals or not all(_ID_VALUE.fullmatch(v) for v in vals):
+        return False
+    if id_head(head):
+        return True
+    if money_head(head) or len(vals) < 2 or not all(v.isdigit() for v in vals):
+        return False
+    return len({len(v) for v in vals}) == 1 and len(vals[0]) >= 5 and not all(v.endswith("00") for v in vals)
+
+
 def thousands(text: str) -> str:
     """쉼표 없는 네 자리 이상 정수·소수에 천 단위 쉼표 — 값을 바꾸지 않고 꼴만(계산 없음). 다른 글은 그대로."""
     t = (text or "").strip()
@@ -161,6 +183,8 @@ def value_align(text: str, head: str = "") -> str:
     t = (text or "").strip()
     if not t:
         return ""
+    if id_head(head) and _ID_VALUE.fullmatch(t):
+        return "CENTER"                                     # 학번·연번·전화·날짜 — 큰 수라도 더하는 수가 아니다
     if is_amount(t) or (money_head(head) and re.fullmatch(r"[-+△▲▽]?[\d,.]+", t)):
         return TABLE["num_align"]
     if short_value(t):

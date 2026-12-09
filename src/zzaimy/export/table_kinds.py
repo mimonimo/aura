@@ -77,6 +77,8 @@ def value_type(text: str, head: str = "") -> str:
         return "date"
     if head and _SCHED_HEAD.search(head) and re.fullmatch(r"\d{1,2}\s*일\s*차|\d{1,2}\s*차시|오전|오후|종일|\d{1,2}\s*주\s*차", t):
         return "date"
+    if hs.is_amount(t) and hs.is_identifier([t], head):
+        return "number"                                     # 학번·사번 같은 식별 수는 네 자리가 넘어도 금액 갈래가 아니다(12-09)
     if hs.is_amount(t) or (hs.money_head(head) and re.fullmatch(r"[-+△▲▽]?[\d,.]+", t)):
         return "money"
     if _NUMBER.fullmatch(t):

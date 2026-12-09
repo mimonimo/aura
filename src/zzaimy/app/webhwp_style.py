@@ -805,6 +805,8 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
 # 1) 수·금액 열은 정렬을 하나로 — 양식 표(모양 보존)는 값 갈래별 정렬을 건너뛰어 같은 열이 왼쪽·양쪽·가운데로 섞였다.
 # 2) 합계 행 구분 — 머리줄에 음영이 있는 표의 마지막 「합계」 행에 음영이 없으면 합계 음영·굵게.
 # 3) 열 폭 — 좁은 열에 긴 글이 세 줄 넘게 꺾이는데 옆 열은 텅 빈 때만, 빈 열의 남는 폭을 넘겨 준다(표 전체 폭은 그대로).
+# 4) 값 칸 정렬 — 머리줄 아래 같은 열의 값 칸은 그 열의 다수 정렬로. 학번·연번·전화 같은 식별 수는 금액처럼 오른쪽에 두지 않는다(12-09).
+# 5) 값 칸 글꼴·크기 — 양식 빈 칸이 칸마다 다른 글자 모양을 들고 있어도 표 값 칸의 다수 글꼴·크기로(굵게·색은 칸 것). 머리·음영·굵은 칸·합계 행은 둔다.
 _NUM_VALUE = re.compile(r"[-+△▲▽]?\s*[\d,]+(?:\.\d+)?\s*(?:%|명|원|천원|백만원|억원|만원|회|건|시간|점|개|일|팀|과목|곳)?")
 _PLACEHOLDER = re.compile(r"[-–—·]|확인\s*필요|\[확인\s*필요\]|해당\s*없음")
 WRAP_LINES = 3            # 이 줄 수부터 「꺾인 열」
@@ -938,7 +940,9 @@ def _tidy_table(tbl: str, hdr: _Header) -> str:
                 and not hs.is_total(c["text"])]
         if len(vals) < 2 or not all(_NUM_VALUE.fullmatch(c["text"].strip()) for c in vals):
             continue
-        money = hs.money_head(heads.get(k, "")) or any(hs.is_amount(re.sub(r"[^\d,.\-+]", "", c["text"])) for c in vals)
+        # 학번·연번·전화 같은 식별 수는 네 자리가 넘어도 금액이 아니다 — 더하는 수(금액·수량)만 오른쪽(12-09 인적사항 표)
+        money = not hs.is_identifier([c["text"] for c in vals], heads.get(k, "")) and (
+            hs.money_head(heads.get(k, "")) or any(hs.is_amount(re.sub(r"[^\d,.\-+]", "", c["text"])) for c in vals))
         want = hs.TABLE["num_align"] if money else "CENTER"
         for c in body:
             if c["c"] == k and c["text"].strip():
@@ -951,11 +955,16 @@ def _tidy_table(tbl: str, hdr: _Header) -> str:
         if not any(_fill_of(hdr, (re.search(r'borderFillIDRef="(\d+)"', c["xml"]) or [0, ""])[1]) for c in last):
             for c in last:
                 plan.setdefault((c["r"], c["c"]), {})["total"] = True
+    # 3) 4) 값 칸 서식 하나로 — 양식의 빈 칸 문단이 저마다 다른 글자·문단 모양을 들고 있어(학년 칸만 11pt 다른 글꼴 따위)
+    # 채운 값이 칸마다 들쭉날쭉했다(12-09). 머리 칸·음영 칸·굵은 칸·합계 행은 사람이 일부러 다르게 둔 것이라 두고 센다.
+    _value_cell_plan(cells, rl, head_last, hdr, plan)
     out, pos = [], 0
     for c in cells:
         p_ = plan.get((c["r"], c["c"]))
         x = c["xml"]
         if p_:
+            if p_.get("chars"):
+                x = re.sub(r'(<hp:run\b[^>]*\bcharPrIDRef=")(\d+)(")', lambda m: f"{m.group(1)}{p_['chars'].get(m.group(2), m.group(2))}{m.group(3)}", x)
             if p_.get("align"):
                 x = re.sub(r'(<hp:p\b[^>]*\bparaPrIDRef=")(\d+)(")', lambda m: f"{m.group(1)}{hdr.para_style(m.group(2), align=p_['align'])}{m.group(3)}", x)
             if p_.get("total"):
@@ -968,6 +977,108 @@ def _tidy_table(tbl: str, hdr: _Header) -> str:
     out.append(tbl[pos:])
     t = "".join(out)
     return _rebalance(t, _cells(t), hdr)
+
+
+_CHAR_LOOK = ("fontRef", "ratio", "spacing", "relSz")      # 글꼴·크기로 보이는 것 — 굵게·색·밑줄은 칸 것을 둔다
+
+
+def _char_body(hdr: _Header, cid: str) -> str:
+    m = re.search(rf'<hh:charPr\b[^>]*?\bid="{cid}"[^>]*>.*?</hh:charPr>', hdr.xml, re.S)
+    return m.group(0) if m else ""
+
+
+def _char_sig(hdr: _Header, cid: str) -> tuple[str, str] | None:
+    """글자 모양 → (한글 글꼴 id, 크기). 읽지 못하면 None."""
+    b = _char_body(hdr, cid)
+    f = re.search(r'<hh:fontRef\b[^>]*\bhangul="(\d+)"', b)
+    h = re.search(r'\bheight="(\d+)"', b)
+    return (f.group(1), h.group(1)) if f and h else None
+
+
+def _char_like(hdr: _Header, base: str, model: str) -> str:
+    """글자 모양 base 의 굵게·색·밑줄은 두고 글꼴·크기(fontRef·height·ratio·spacing·relSz)만 model 것으로 바꾼 모양 id."""
+    key = ("cl", base, model)
+    if key in hdr.cache:
+        return hdr.cache[key]
+    b, mb = _char_body(hdr, base), _char_body(hdr, model)
+    if not b or not mb:
+        return base
+    body = re.sub(r'\bheight="\d+"', re.search(r'\bheight="\d+"', mb).group(0), b, count=1)
+    for tag in _CHAR_LOOK:
+        src = re.search(rf"<hh:{tag}\b[^>]*/>", mb)
+        if src:
+            body = re.sub(rf"<hh:{tag}\b[^>]*/>", lambda _m: src.group(0), body, count=1)
+    if hdr._norm(body) == hdr._norm(b):
+        hdr.cache[key] = base
+        return base
+    body = re.sub(r'\bid="\d+"', f'id="{hdr._next_id("charPr")}"', body, count=1)
+    i = hdr._append("charProperties", body)
+    hdr.cache[key] = i
+    return i
+
+
+def _value_cell_plan(cells: list[dict], rl: dict, head_last: int, hdr: _Header, plan: dict) -> None:
+    """머리줄 아래 값 칸을 같은 꼴로 — plan 에 (행, 열) → {"align": 열의 다수 정렬, "chars": {옛 글자 모양: 새 것}} 을 더한다.
+    정렬은 열마다(1) 수 열 정렬이 정한 칸은 두고), 글꼴·크기는 표 값 칸 전체의 다수로. 다수가 반을 넘을 때만 고친다."""
+    from collections import Counter
+    total_rows = {c["r"] for c in cells if hs.is_total(c["text"]) and c["c"] == min(d["c"] for d in cells if d["r"] == c["r"])}
+    aligns = {m.group(1): m.group(2) for m in re.finditer(
+        r'<hh:paraPr\b[^>]*?\bid="(\d+)".*?<hh:align\b[^>]*\bhorizontal="(\w+)"', hdr.xml, re.S)}
+    bold = {}
+
+    def is_bold(cid: str) -> bool:
+        if cid not in bold:
+            bold[cid] = "<hh:bold/>" in _char_body(hdr, cid)
+        return bold[cid]
+
+    vals = []
+    for c in cells:
+        if c["r"] < head_last or c["cs"] != 1 or c["r"] in total_rows or rl.get((c["r"], c["c"])) == "head" or not c["text"].strip():
+            continue
+        bid = re.search(r'borderFillIDRef="(\d+)"', c["xml"])
+        if bid and _fill_of(hdr, bid.group(1)):
+            continue                                        # 음영 칸 — 라벨·구분 칸으로 일부러 다르게 둔 것
+        runs = [(m.group(1), len(_text(m.group(2) or ""))) for m in re.finditer(
+            r'<hp:run\b[^>]*\bcharPrIDRef="(\d+)"[^>]*?(?:/>|>(.*?)</hp:run>)', c["xml"], re.S)]
+        runs = [(cid, n) for cid, n in runs if n]
+        if not runs or all(is_bold(cid) for cid, _ in runs):
+            continue                                        # 굵은 칸 — 소제목·강조 행
+        weight = Counter()
+        for cid, n in runs:
+            sig = _char_sig(hdr, cid)
+            if sig:
+                weight[(sig, cid)] += n
+        if not weight:
+            continue
+        (sig, cid), _ = weight.most_common(1)[0]
+        pp = re.search(r'<hp:p\b[^>]*\bparaPrIDRef="(\d+)"', c["xml"])
+        vals.append({"c": c, "sig": sig, "cid": cid, "runs": runs, "al": aligns.get(pp.group(1), "") if pp else ""})
+    if len(vals) < 3:
+        return
+    # 3) 열마다 다수 정렬
+    for k in sorted({v["c"]["c"] for v in vals}):
+        col = [v for v in vals if v["c"]["c"] == k and v["al"]]
+        if len(col) < 2 or any((v["c"]["r"], k) in plan and plan[(v["c"]["r"], k)].get("align") for v in col):
+            continue
+        cnt = Counter(v["al"] for v in col).most_common()
+        if len(cnt) < 2 or cnt[0][1] * 2 <= len(col):
+            continue
+        for v in col:
+            if v["al"] != cnt[0][0]:
+                plan.setdefault((v["c"]["r"], k), {})["align"] = cnt[0][0]
+    # 4) 표 값 칸 다수 글꼴·크기
+    cnt = Counter(v["sig"] for v in vals).most_common()
+    if len(cnt) < 2 or cnt[0][1] * 2 <= len(vals):
+        return
+    top = cnt[0][0]
+    model = next(v["cid"] for v in vals if v["sig"] == top)
+    for v in vals:
+        x = v["c"]["xml"]
+        swap = {cid: _char_like(hdr, cid, model) for cid in set(re.findall(r'<hp:run\b[^>]*\bcharPrIDRef="(\d+)"', x))
+                if _char_sig(hdr, cid) not in (top, None)}
+        swap = {a: b for a, b in swap.items() if a != b}
+        if swap:
+            plan.setdefault((v["c"]["r"], v["c"]["c"]), {})["chars"] = swap
 
 
 def tidy_tables(xml: str, hdr: _Header) -> tuple[str, int]:
