@@ -235,3 +235,16 @@ def test_duration_suffix_gan_reads_as_same_unit():
     ev = ["일시: 2026. 8. 4.(화) ~ 8. 6.(목), 3일, 매일 10:00~16:00, 강의 12시간"]
     assert mask_unsupported("3일간 체계적 교육 운영", ev, context=True)[1] == []
     assert mask_unsupported("15시간 운영", ev, context=True)[1]          # 없는 수는 여전히 막힌다
+
+
+def test_numbers_gate_skips_text_without_digits():
+    """12-10 v4 42요청: 「사업운영경비」 같은 숫자 없는 칸 값마다 근거 전체를 다시 읽어 칸마다 10~30초가 들었다."""
+    from zzaimy.app import webhwp_agent as wa
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    def _never():
+        raise AssertionError("근거를 읽지 않아야 한다")
+    hw.evidence = _never
+    assert hw.numbers_gate("| 비목 | 사업운영경비 |") is None
+    hw.evidence = lambda: ["총 사업비는 1억 2천만 원이다."]
+    hw.form_text = lambda: ""
+    assert "12,000천" in (hw.numbers_gate("| 총 사업비 | 12,000천원 |") or "")

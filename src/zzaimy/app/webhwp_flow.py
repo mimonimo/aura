@@ -385,14 +385,19 @@ def keep_headings(xml: str, header: str) -> tuple[str, str, int]:
     from zzaimy.app import webhwp_style as ws
     hdr = ws._Header(header)
     tops = list(re.finditer(r"<hp:p\b[^>]*>.*?</hp:p>", xml, re.S))
+    # 문단 앞에서 열린 칸 수 — 문단마다 앞쪽 글 전체를 다시 세던 것(문단 수×글 길이)이 저장마다 십수 초였다(12-10 v4 42요청).
+    # 고침은 뒤에서부터라 앞쪽 글은 처음 xml 과 같다
+    import bisect
+    opens = [m.start() for m in re.finditer(r"<hp:tc\b", xml)]
+    closes = [m.start() for m in re.finditer(r"</hp:tc>", xml)]
     n = 0
     out = xml
     for i in range(len(tops) - 1, -1, -1):
         p = tops[i].group(0)
         if "<hp:tbl" in p or "<hp:pic" in p:
             continue
-        head = out[:tops[i].start()]
-        if len(re.findall(r"<hp:tc\b", head)) != head.count("</hp:tc>"):
+        at = tops[i].start()
+        if bisect.bisect_left(opens, at) != bisect.bisect_left(closes, at):
             continue                                        # 표 칸 안
         txt = re.sub(r"<[^>]+>", "", re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", p, flags=re.S)).strip()
         if not txt or len(txt) > 40 or not _HEADING.match(txt):

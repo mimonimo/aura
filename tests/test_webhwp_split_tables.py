@@ -67,3 +67,24 @@ def test_new_table_page_break_by_size():
     long_rows = hf.table_xml([["구분", "내용"]] + [[str(i), "값"] for i in range(15)], "0", "0", 42000, "1", "", 902)
     long_cell = hf.table_xml([["구분", "내용"], ["가", "글" * 600]], "0", "0", 42000, "1", "", 903)
     assert 'pageBreak="NONE"' in short and 'pageBreak="CELL"' in long_rows and 'pageBreak="TABLE"' in long_cell
+
+
+def test_split_tables_skips_sections_unchanged_since_last_noop(monkeypatch):
+    """12-10 v4 42요청: 칸 하나 고칠 때마다 문서 전체 구역을 다시 다듬어 저장이 60초 가까이 — 바꿀 것이 없던 구역은 건너뛴다."""
+    import io
+    import zipfile
+    from zzaimy.app import webhwp_write as ww
+    ww._NOOP_SECS.clear()
+    calls = []
+    real = ww._split_tables_xml
+    monkeypatch.setattr(ww, "_split_tables_xml", lambda x, a: (calls.append(1), real(x, a))[1])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/hwp+zip")
+        z.writestr("Contents/header.xml", "<hh:head xmlns:hh='h'></hh:head>")
+        z.writestr("Contents/section0.xml", "<hs:sec xmlns:hs='s' xmlns:hp='p'><hp:p><hp:run><hp:t>글</hp:t></hp:run></hp:p></hs:sec>")
+    data = buf.getvalue()
+    a = ww.split_tables(data)
+    b = ww.split_tables(data)
+    assert a == b and a == (data, 0)
+    assert len(calls) == 1

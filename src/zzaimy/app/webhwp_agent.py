@@ -2718,6 +2718,8 @@ class HwpTools:
         from zzaimy.verify.numbers import context_check_on, mask_unsupported
         if self.evidence is None:
             return None
+        if not re.search(r"\d", str(text or "")):
+            return None                     # 숫자가 없는 글(「사업운영경비」)은 대조할 수치가 없다 — 근거를 다시 읽느라 칸마다 10~30초(12-10)
         with _stage("수치 관문"):
             return self._numbers_gate(text)
 

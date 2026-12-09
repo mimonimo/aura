@@ -401,6 +401,28 @@ def _split_tables_xml(xml: str, aligns: dict[str, str] | None = None) -> tuple[s
     return xml, len(hits)
 
 
+# 구역 다듬기(아래 split_tables 의 구역마다 사슬)는 (구역 글, 머리 글)만 보고 정해진다 — 바꿀 것이 없던 구역의 지문을 적어 두고 다음 저장에서
+# 건너뛴다. 칸 하나 고칠 때마다 문서 전체 11개 구역을 다시 다듬어 저장 한 번이 60초 가까이 걸렸다(12-10 v4 42요청, 칸 쓰기 25번).
+# 지문만 둔다(글은 두지 않음) — 바꾼 구역·처음 보는 구역은 언제나 새로 다듬는다
+_NOOP_SECS: dict[str, None] = {}
+_NOOP_MAX = 512
+
+
+def _noop_key(xml: str, hdr_now: str | None, hdr0: str | None) -> str:
+    import hashlib
+    h = hashlib.sha1()
+    for part in (xml, hdr_now or "", hdr0 or ""):
+        h.update(part.encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _remember_noop(key: str) -> None:
+    _NOOP_SECS[key] = None
+    while len(_NOOP_SECS) > _NOOP_MAX:
+        _NOOP_SECS.pop(next(iter(_NOOP_SECS)))
+
+
 def split_tables(data: bytes) -> tuple[bytes, int]:
     """글을 써 넣는 표가 쪽 경계에서 칸 안 글까지 나뉘게 한다. 바꿀 것이 없으면 같은 바이트. (새 바이트, 바꾼 표 수)."""
     zin, secs = _open(data)
@@ -415,6 +437,9 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
     from zzaimy.app import webhwp_flow
     hdr_new = hdr
     for name, xml in secs.items():
+        key = _noop_key(xml, hdr_new, hdr)
+        if key in _NOOP_SECS:
+            continue                                        # 지난 저장에서 바꿀 것이 없던 구역 그대로 — 다시 다듬지 않는다
         x2, k = _split_tables_xml(xml, aligns)
         if hdr_new is not None:
             # 긴 글 칸을 문단마다 행으로 — 기안기는 한 쪽에 들어가는 행을 쪼개지 않아 1쪽 칸이 비고 2쪽에만 글이 들어갔다(12-02)
@@ -439,6 +464,8 @@ def split_tables(data: bytes) -> tuple[bytes, int]:
                 x2, hdr_new, k = x6, h_.xml, k + k6
         if k:
             new[name], n = x2, n + k
+        else:
+            _remember_noop(key)
     if hdr_new is not None:
         # 본문 표 캡션 번호·정렬 맞추기 — 문서 전체를 한 번에(번호는 문서 차례)
         cur = {k: new.get(k, v) for k, v in secs.items()}
