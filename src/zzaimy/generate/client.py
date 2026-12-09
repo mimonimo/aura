@@ -490,7 +490,14 @@ class VllmClient:
                     _st.add("모델 · 응답 기다림", time.monotonic() - _t0)
                     _u = getattr(resp, "usage", None)
                     if _u is not None and not kw.get("stream"):
-                        _st.add("모델 · 생성 토큰", getattr(_u, "completion_tokens", 0) or 0)
+                        _ct = getattr(_u, "completion_tokens", 0) or 0
+                        _st.add("모델 · 생성 토큰", _ct)
+                        try:                                  # 호출 이름표별(계획·쓰기·점검…) — 어디서 길게 쓰는지
+                            from zzaimy.app import llm_budget as _lb2
+                            _nm = " · ".join(str(_lb2._LABEL.get() or "기타").split(" · ")[:2])
+                            _st.add(f"토큰 · {_nm}", _ct)
+                        except Exception:
+                            pass
                 except TypeError:
                     raise
                 except Exception as e:
