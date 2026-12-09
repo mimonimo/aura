@@ -410,6 +410,8 @@ def note_direct(client, messages, max_tokens) -> None:
 
 
 def _send(client, fitted, mt, kw):
+    if "_exact_max" in kw and not getattr(client, "flex_aware", False):
+        kw = {k: v for k, v in kw.items() if k != "_exact_max"}     # 출력 넓히기를 모르는 클라이언트(시험 가짜·외부)에는 보내지 않는다
     tok = _NOTED.set(True)
     try:
         return client.client.chat.completions.create(model=client.model, messages=fitted, max_tokens=mt, **kw)

@@ -48,3 +48,25 @@ def test_compress_falls_back_to_cut_when_summary_too_long(monkeypatch):
     block = "줄\n" * 5000
     out = lb._compress(c, block, len(block) - 1000, "…")
     assert len(out) <= 1100
+
+
+def test_exact_max_keeps_caller_limit():
+    """_exact_max 를 준 호출(앞부분만 쓰는 서브 계획)은 출력 한도를 넓히지 않고, 표시는 서버로 보내지 않는다(12-09)."""
+    from zzaimy.generate import client as gc
+    from types import SimpleNamespace
+    cli = SimpleNamespace(context_default=262144)
+    kw = gc._flex_output(cli, {"max_tokens": 2800, "messages": [{"role": "user", "content": "가"}], "_exact_max": True})
+    assert kw["max_tokens"] == 2800 and "_exact_max" not in kw
+
+
+def test_send_drops_exact_max_for_unaware_client():
+    from zzaimy.app import llm_budget as lb
+    from types import SimpleNamespace
+    got = {}
+
+    def create(**kw):
+        got.update(kw)
+        return "ok"
+    cli = SimpleNamespace(model="m", client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+    assert lb._send(cli, [{"role": "user", "content": "x"}], 10, {"_exact_max": True}) == "ok"
+    assert "_exact_max" not in got

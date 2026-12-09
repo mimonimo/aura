@@ -514,6 +514,7 @@ QUALITY_RULES = """
    쓴 근거는 [개요]의 근거 번호로 돌려준다 — 본문 문장에는 출처 꼬리를 달지 않는다(작성방법이 출처를 요구한 절만).
 답 꼴: [개요] … [본문] … [확인 필요] …"""
 
+PLAN_MAX_TOKENS = 2800             # 계획은 앞 4000자만 쓴다(job["plan"][:4000]) — 그보다 길게 받지 않는다
 PLAN_SYSTEM = """당신은 대학 행정 문서의 절 하나를 쓰기 전에, 자료를 먼저 분석하고 어떻게 쓸지 계획을 세운다. 본문은 아직 쓰지 않는다.
 사람은 짧게만 요청한다(「과제3 써 줘」). 정답 문장은 어디에도 없다 — 이 절이 무엇을 담아야 하는지는 양식 작성방법·공고·기본계획의 요구에서,
 담을 사실은 자료(엑셀 표·메모·첨부)에서 스스로 찾아 짠다.
@@ -880,9 +881,10 @@ class Delegator:
         else:
             try:
                 with llm_budget.label(f"서브 · 분석·작성 계획 · {str(job.get('section') or '')[2:][:30]}"), _stage("서브 · 계획"):
-                    resp = llm_budget.create_fitted(client, messages, min(int(limit * 0.12), 1600),
+                    resp = llm_budget.create_fitted(client, messages, min(int(limit * 0.12), PLAN_MAX_TOKENS),
                                                     [llm_budget.Cut(msg=1, text=job.get("ev") or ""), llm_budget.OUTPUT], floor=300,
-                                                    temperature=0.2, extra_body=getattr(client, "_extra", {}))
+                                                    temperature=0.2, extra_body=getattr(client, "_extra", {}),
+                                                    _exact_max=True)
                 plan = (resp.choices[0].message.content or "").strip()
             except Exception as e:
                 job.setdefault("rec", {})["plan_error"] = type(e).__name__

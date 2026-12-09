@@ -239,6 +239,9 @@ def _flex_output(cli, kw: dict) -> dict:
     한도에 막혀 답이 잘리거나(추론을 끈 긴 답) 생각이 한도를 다 먹어 답이 비던 것(추론 켬 2/24)을 없앤다. 끝없이 쓰는 일은
     한도가 아니라 시간 제한(연결 timeout — 끊으면 vLLM 이 생성을 멈춘다)으로 막는다. vLLM 은 출력 몫을 미리 잡지 않고 실제로
     쓴 만큼만 메모리를 쓰므로 한도를 크게 줘도 동시 호출(서브 에이전트 여럿)에 부담이 없다. ZZAIMY_FLEX_OUTPUT=0 이면 예전처럼."""
+    if kw.pop("_exact_max", False):
+        # 호출부가 결과 앞부분만 쓰는 호출(서브 계획은 4000자만 씀) — 넓힌 출력은 버려지고 시간만 든다(12-09 v4 요청 29: 계획 864초)
+        return kw
     if os.environ.get("ZZAIMY_FLEX_OUTPUT", "1") == "0" or not kw.get("max_tokens"):
         return kw
     try:
@@ -557,6 +560,7 @@ class VllmClient:
                 return resp
 
             self.client.chat.completions.create = _create
+            self.flex_aware = True                             # _create 가 _exact_max 를 받아 떼어 낸다(llm_budget._send)
             # with_options 로 만든 사본(시간 제한만 바꾼 호출)도 같은 규약을 거치게 — 사본의 생성 호출을 같은 방식으로 감싼다
             if hasattr(self.client, "with_options"):
                 _with = self.client.with_options
