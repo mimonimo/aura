@@ -179,3 +179,14 @@ def test_add_heading_slot_skips_toc_and_title_box():
     assert x.index('name="절:1. 사업 개요"') > x.index('id="50"')     # 목차 줄이 아니라 본문 제목 뒤
     got2 = wf.add_heading_slot(base, "Ⅰ. 사업 계획")
     assert got2 is not None and _in_shape(got2[0]) == []
+
+
+def test_page_tail_strip_is_linear():
+    """목차 쪽 번호 떼기 — 숫자 없는 아주 긴 점선·빈칸 줄도 곧 끝난다(중첩 반복 정규식 없이)."""
+    import time
+    t0 = time.perf_counter()
+    assert wf._strip_page_tail(" . " * 50_000) == " . " * 50_000
+    assert time.perf_counter() - t0 < 0.5
+    assert wf._strip_page_tail("1. 사업 개요 ........ 3") == "1. 사업 개요"
+    assert wf._strip_page_tail("Ⅱ. 사업추진 계획 12") == "Ⅱ. 사업추진 계획"
+    assert wf._strip_page_tail("2026") == "2026" and wf._strip_page_tail("제2") == "제2"

@@ -95,7 +95,7 @@ def snapshot(data: bytes) -> dict:
             rest = " ".join(re.sub(r"⟦[^⟧]*⟧", " ", t).split())
             if not rest and "<hp:tbl" not in blk:
                 continue
-            toc = bool(_TOC_LINE.search(rest)) or bool(_TOC_HEAD.match(rest))
+            toc = bool(_TOC_LINE.search(rest[-200:])) or bool(_TOC_HEAD.match(rest))
             paras.append((rest, region, "<hp:tbl" in blk or "<hp:pic" in blk, toc))
             for mk in marks:
                 where.setdefault(mk, region if not mk.startswith("절:") else mk)

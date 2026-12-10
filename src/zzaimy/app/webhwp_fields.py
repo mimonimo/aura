@@ -199,7 +199,23 @@ def _guide_spans(xml: str) -> list[tuple[int, int]]:
     return out
 
 
-_PAGE_TAIL = re.compile(r"(?:\s*(?:\.{2,}|·{2,}|…+|-{2,}|\s))+\s*\d{1,3}\s*$")
+_LEADER_CHARS = " \t\u00a0.·…-"
+
+
+def _strip_page_tail(t: str) -> str:
+    """목차 줄 끝의 쪽 번호와 앞 점선·빈칸을 뗀다(「1. 개요 ….. 3」 → 「1. 개요」). 정규식 중첩 반복 없이 뒤에서부터 잘라
+    아주 긴 점선·빈칸 줄에서도 곧 끝난다(12-11 보안 점검)."""
+    s = t.rstrip()
+    k = len(s)
+    while k > 0 and s[k - 1].isdigit() and len(s) - k < 3:
+        k -= 1
+    if k == len(s) or (k > 0 and s[k - 1].isdigit()):
+        return t                                         # 끝이 쪽 번호(1~3자리)가 아니다
+    head = s[:k]
+    lead = head.rstrip(_LEADER_CHARS)
+    if lead == head:
+        return t                                         # 번호 앞에 점선·빈칸이 없다 — 제목의 일부(「제2」 등)
+    return lead
 
 
 def _toc_spans(xml: str) -> list[tuple[int, int]]:
@@ -216,7 +232,7 @@ def _toc_spans(xml: str) -> list[tuple[int, int]]:
             while j < len(tops):
                 pa, pb = tops[j]
                 blk = xml[pa:pb]
-                t = _PAGE_TAIL.sub("", _text(blk)).strip()
+                t = _strip_page_tail(_text(blk)).strip()
                 if re.search(r"<hp:(?:tbl|pic|rect|ellipse|polygon|container|drawText|ole)\b", blk) or re.match(r'<hp:p\b[^>]*\bpageBreak="1"', blk):
                     break                                    # 표·그림·글상자·쪽 나눔 — 목차 쪽이 끝났다
                 if t and not (_num_rank(t) is not None and len(t) <= 60):
