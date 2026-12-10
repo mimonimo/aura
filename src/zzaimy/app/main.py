@@ -1121,8 +1121,8 @@ def create_app(
             request.state.user = "zzaimy"
             if request.url.path == "/login" or request.url.path.startswith("/static"):
                 return
-            if request.url.path.startswith("/api/claude-bridge/"):
-                return                      # 내 Claude 연결 프로그램 — 세션 대신 계정 열쇠(Bearer)를 그 경로가 직접 확인한다(app/claude_bridge)
+            if request.url.path.startswith("/api/claude-bridge/") or request.url.path == "/mcp":
+                return                      # 내 Claude 연결 프로그램·MCP — 세션 대신 계정 열쇠(Bearer)를 그 경로가 직접 확인한다(app/claude_bridge·mcp_server)
             user = _session_user(request.cookies.get("zz_session", ""))
             if user is None and cred is not None:
                 if _verify_pw(cred.username, cred.password):
@@ -6898,7 +6898,9 @@ def create_app(
                           "gimport": gst, "gimport_folder": _gimport.FOLDER_NAME,
                           "gimport_minutes": _gimport.interval_minutes(), "gimport_stalled": _gimport.stalled(gst),
                           "claude": None if is_student or not uid else _claude_bridge.status(db, uid),
-                          "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else ""}),
+                          "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else "",
+                          "mcp": None if is_student or not uid else __import__("zzaimy.app.mcp_server", fromlist=["status"]).status(db, uid),
+                          "mcp_token": (getattr(request.app.state, "mcp_token_once", {}) or {}).pop(uid, "") if uid else ""}),
         )
 
     @app.post("/settings")

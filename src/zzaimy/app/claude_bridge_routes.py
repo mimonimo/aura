@@ -72,3 +72,59 @@ async def bridge_result(request: Request):
         return JSONResponse({"detail": "bad json"}, status_code=400)
     ok = cb.put_result(user, str(data.get("id") or ""), data if isinstance(data, dict) else {})
     return JSONResponse({"ok": ok}, status_code=200 if ok else 404)
+
+
+# ---- AURA MCP 서버(app/mcp_server) — 계정 열쇠로 그 계정이 볼 수 있는 문서·프로젝트를 읽는다 ----
+
+from zzaimy.app import mcp_server as _mcp  # noqa: E402
+
+
+@router.post("/settings/mcp/token")
+def mcp_token(request: Request):
+    me = _me(request)
+    if not me or getattr(request.state, "role", "") == "student":
+        return RedirectResponse("/settings", status_code=303)
+    tok = _mcp.new_token(request.app.state.db, me)
+    request.app.state.mcp_token_once = {**(getattr(request.app.state, "mcp_token_once", {}) or {}), me: tok}
+    return RedirectResponse("/settings#myMcp", status_code=303)
+
+
+@router.post("/settings/mcp/revoke")
+def mcp_revoke(request: Request):
+    me = _me(request)
+    if me:
+        _mcp.revoke(request.app.state.db, me)
+    return RedirectResponse("/settings#myMcp", status_code=303)
+
+
+@router.get("/mcp")
+def mcp_get():
+    return Response(status_code=405, headers={"Allow": "POST"})       # 서버가 먼저 보내는 스트림은 두지 않는다
+
+
+@router.post("/mcp")
+async def mcp_post(request: Request):
+    auth = request.headers.get("authorization", "")
+    tok = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    st = request.app.state
+    accts = getattr(st, "accounts", {}) or {}
+    users = [u for u, a in accts.items() if (a or {}).get("active", True) and (a or {}).get("role") != "student"]
+    user = _mcp.user_of_token(st.db, tok, users)
+    if not user:
+        return JSONResponse({"error": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+    body = await request.body()
+    if len(body) > 1_000_000:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "too large"}}, status_code=413)
+    try:
+        import json as _json
+        msg = _json.loads(body or b"null")
+    except ValueError:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
+    from pathlib import Path as _P
+    ctx = _mcp.Ctx(st.db, getattr(st, "data_dir", None) or _P(getattr(st, "db_path", ".")).parent, user, accts.get(user) or {})
+    import anyio
+    if isinstance(msg, list):
+        outs = [o for o in [await anyio.to_thread.run_sync(_mcp.handle, ctx, m) for m in msg[:20]] if o is not None]
+        return JSONResponse(outs) if outs else Response(status_code=202)
+    out = await anyio.to_thread.run_sync(_mcp.handle, ctx, msg)
+    return JSONResponse(out) if out is not None else Response(status_code=202)

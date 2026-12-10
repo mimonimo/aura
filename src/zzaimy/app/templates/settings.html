@@ -243,6 +243,32 @@
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 </style>
 {% endif %}
+{% if mcp %}
+<section class="card reveal" id="myMcp"><div class="card-in">
+  <h2>MCP 연결</h2>
+  {# 12-10 사용자: 플랫폼에 MCP 기능 — Claude Code·Claude 데스크톱 같은 MCP 도구에서 내 계정 범위의 문서 찾기·읽기·내 프로젝트(읽기만) #}
+  <dl class="ms-rows">
+    <div class="ms-row"><dt>연결</dt>
+      <dd>{% if mcp.has_token %}<span class="ms-state" style="margin-left:0">열쇠 있음</span>{% if mcp.created %}<span class="ms-note">{{ mcp.created }} 만듦</span>{% endif %}{% else %}<span class="ms-state wait" style="margin-left:0">연결 전</span>{% endif %}
+        <span class="ms-note">내 계정이 볼 수 있는 문서 찾기·읽기와 내 프로젝트 목록을 MCP 도구에서 씁니다(읽기만)</span></dd>
+      <div class="ms-act">
+        <form action="/settings/mcp/token" method="post"{% if mcp.has_token %} data-confirm="새 MCP 열쇠를 만들면 지금 열쇠는 더 쓸 수 없습니다. 만들까요?"{% endif %}>
+          <button type="submit" class="secondary">{% if mcp.has_token %}열쇠 다시 만들기{% else %}MCP 열쇠 만들기{% endif %}</button></form>
+        {% if mcp.has_token %}<form action="/settings/mcp/revoke" method="post" data-confirm="MCP 연결을 끊을까요?"><button type="submit" class="secondary">연결 끊기</button></form>{% endif %}
+      </div></div>
+    {% if mcp_token %}
+    <div class="ms-row"><dt>MCP 열쇠</dt>
+      <dd><code style="word-break:break-all;">{{ mcp_token }}</code><span class="ms-note">지금 한 번만 보입니다</span></dd>
+      <div class="ms-act"></div></div>
+    {% endif %}
+    {% if mcp.has_token %}
+    <div class="ms-row"><dt>Claude Code 에서</dt>
+      <dd><code style="word-break:break-all;">claude mcp add --transport http aura {{ request.base_url }}mcp --header "Authorization: Bearer MCP열쇠"</code></dd>
+      <div class="ms-act"></div></div>
+    {% endif %}
+  </dl>
+</div></section>
+{% endif %}
 <script>
 // 저장 단추는 성명이 바뀌었을 때만 켠다
 (function () {
