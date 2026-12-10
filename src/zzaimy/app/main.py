@@ -7347,6 +7347,11 @@ def main() -> None:
     )
     # 끌 때 열린 알림 흐름(SSE)이 닫히기를 끝없이 기다려 systemd 가 90초 뒤에야 강제로 껐다(배포마다 1~2분 끊김, 10-27) — 5초만 기다린다.
     # 화면은 알림 흐름이 끊기면 스스로 다시 잇는다(webhwp-collab connect)
+    # 앞단 nginx(HTTP/2) 뒤에서 돌 때(ZZAIMY_BEHIND_PROXY=1, deploy/nginx/aura-https.conf) — 앱은 127.0.0.1 평문으로 받고, 원래 주소(https·호스트)는
+    # nginx 가 넘긴 전달 헤더로 안다. uvicorn 은 HTTP/1.1 뿐이라 브라우저가 출처당 연결 6개를 다 쓰면 화면 이동이 5초 넘게 줄을 섰다(12-10)
+    if os.environ.get("ZZAIMY_BEHIND_PROXY", "") == "1":
+        uvicorn.run(app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", timeout_graceful_shutdown=5)
+        return
     uvicorn.run(app, host=host, port=port, ssl_certfile=certfile, ssl_keyfile=keyfile, timeout_graceful_shutdown=5)
 
 
