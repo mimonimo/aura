@@ -1,5 +1,5 @@
 """글 자리 — 절을 쓰면 그 절 자리에만 들어가고, 목차·표지·작성방법 상자·장 제목 상자·다른 절은 그대로인지(12-11).
-점검 도구 scripts/238_placement_check.py 의 맞대기(compare)도 함께 시험한다."""
+점검 도구 scripts/242_placement_check.py 의 맞대기(compare)도 함께 시험한다."""
 from __future__ import annotations
 
 import importlib.util
@@ -12,7 +12,7 @@ from tests.test_webhwp_fields import _hwpx, _p, _table
 from zzaimy.app import webhwp_fields as wf
 from zzaimy.app import webhwp_write as ww
 
-_spec = importlib.util.spec_from_file_location("placement_check", Path(__file__).resolve().parents[1] / "scripts" / "238_placement_check.py")
+_spec = importlib.util.spec_from_file_location("placement_check", Path(__file__).resolve().parents[1] / "scripts" / "242_placement_check.py")
 pc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pc)
 

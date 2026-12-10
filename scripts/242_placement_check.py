@@ -13,9 +13,9 @@
 요청이 어느 필드를 가리키는지는 요청 글과 필드 이름(제목)의 낱말·번호 겹침으로 고른다(사례별 규칙 없음). 못 고르면 「?」 로 두고
 판정은 필드 밖 변화만으로 한다.
 
-  python scripts/238_placement_check.py data/eval_sets/특성화2026_v4            # 회차 전부(같은 대화의 이어 한 회차는 이어 붙임)
-  python scripts/238_placement_check.py data/eval_sets/특성화2026_v4 --runs 20261210-175439
-  python scripts/238_placement_check.py --pair a.hwpx b.hwpx --ask "과제3 써 줘"
+  python scripts/242_placement_check.py data/eval_sets/특성화2026_v4            # 회차 전부(같은 대화의 이어 한 회차는 이어 붙임)
+  python scripts/242_placement_check.py data/eval_sets/특성화2026_v4 --runs 20261210-175439
+  python scripts/242_placement_check.py --pair a.hwpx b.hwpx --ask "과제3 써 줘"
 """
 from __future__ import annotations
 
