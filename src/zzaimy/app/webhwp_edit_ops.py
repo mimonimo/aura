@@ -4536,6 +4536,7 @@ def _snapshot(db, base: Path, fid: int) -> str:
         k += 1
         dest = vdir / f"{p.stem} {datetime.now():%Y%m%d-%H%M%S}-{k}{p.suffix}"
     shutil.copy2(p, dest)
+    webhwp.retire_versions(db, base, p, fid)           # 남기기 규칙 밖의 오래된 판은 휴지통으로(remember 처럼 저장 없이 판만 남기는 길도)
     return str(dest)
 
 

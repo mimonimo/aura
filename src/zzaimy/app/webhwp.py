@@ -3,7 +3,8 @@
 - 기안기 서버는 운영 VM 의 Tomcat(127.0.0.1:8090, ~/opt/webhwp — 설치 스크립트·순서는 그 아래 README.txt)이고, 브라우저는
   플랫폼 주소 아래 /webhwpctrl/ 로 들어간다(webhwp_routes 의 프록시 — 로그인한 교직원·관리자만, nginx 설정 없이).
 - 문서는 부서 디렉터리에 둔다: documents/기안기/<부서>/<제목>.hwpx — 나중에 여러 사람이 같은 부서 문서를 함께 고치는 자리.
-  저장할 때마다 바로 앞 판을 documents/기안기/<부서>/.판/<제목> <시각>.hwpx 로 옮겨 둔다(되돌리기).
+  저장할 때마다 바로 앞 판을 documents/기안기/<부서>/.판/<제목> <시각>.hwpx 로 옮겨 둔다(되돌리기). 최근 판 수·기간(version_policy)
+  밖의 오래된 판은 부서 휴지통 .휴지통/.판/ 으로 옮긴다(지우지 않음).
   부서가 없는 계정의 문서는 「공통」. 볼 수 있는 부서 = 소속 부서 + 추가 부서(관리자는 전부), 「공통」 은 교직원 모두.
 - 파일 장부는 files 표(kind="webhwp") — 경로에 부서가 들어 있고, 올린 사람·제목은 설정 webhwp_meta:<id> 에.
 - 편집기 고르기: 설정 editor:<계정> = "gdocs"(기본) | "webhwp". 한글 완성본을 만들 때 기안기를 고른 사람은 기안기 링크를 받는다.
@@ -256,7 +257,18 @@ def add(db, base: Path, dept: str, filename: str, data: bytes, *, owner: str, so
 def _versions(vdir: Path, p: Path) -> list[Path]:
     """이 파일의 앞 판만 — 「<이름> YYYYMMDD-HHMMSS[-n].<확장자>」. 이름이 앞부분만 같은 다른 파일(「계획」 과 「계획 2」)의 판은 잡지 않는다."""
     pat = re.compile(re.escape(p.stem) + r" \d{8}-\d{6}(?:-\d+)?" + re.escape(p.suffix) + "$")
-    return sorted((x for x in vdir.iterdir() if pat.fullmatch(x.name)), key=lambda x: x.stat().st_mtime)
+    return _by_time(x for x in vdir.iterdir() if pat.fullmatch(x.name))
+
+
+def _by_time(paths) -> list[Path]:
+    """오래된 것부터(같은 시각이면 이름 — 찍은 시각). 세는 사이 다른 쪽이 휴지통으로 옮긴 판은 건너뛴다(저장이 「파일 없음」 으로 멈추지 않게)."""
+    rows = []
+    for x in paths:
+        try:
+            rows.append((x.stat().st_mtime, x.name, x))
+        except OSError:
+            continue
+    return [x for _, _, x in sorted(rows)]
 
 
 def versions(f: dict) -> list[dict]:
@@ -281,7 +293,106 @@ def version_path(f: dict, name: str) -> Path | None:
 
 
 VERSION_GAP = 600        # 앞 판을 따로 남기는 최소 간격(초)
-VERSION_KEEP = 30        # 파일마다 남기는 앞 판 수
+# 앞 판 남기기 규칙 — 문서마다 최근 VERSION_KEEP 개와 VERSION_KEEP_DAYS 일 안의 판은 모두 남기고, 그보다 오래된 판은 부서 휴지통
+# (.휴지통/.판/<폴더>/)으로 옮긴다(지우지 않음 — 되살릴 수 있게). 운영에서 바꾸려면 ZZAIMY_WEBHWP_VERSION_KEEP·ZZAIMY_WEBHWP_VERSION_DAYS.
+VERSION_KEEP = 20
+VERSION_KEEP_DAYS = 7.0
+VERSION_TRASH = ".판"    # 휴지통 안에서 옮긴 앞 판을 모으는 폴더
+_VERSION_NAME = re.compile(r"^(?P<stem>.+) \d{8}-\d{6}(?:-\d+)?(?P<ext>\.[^.]+)$")
+
+
+def version_policy() -> tuple[int, float]:
+    """(남길 최근 판 수, 남길 기간 일) — 환경 변수가 있으면 그 값, 잘못된 값이면 기본. 판 수는 1 이상(바로 앞 판은 늘 남는다)."""
+    keep, days = VERSION_KEEP, VERSION_KEEP_DAYS
+    try:
+        keep = int(os.environ.get("ZZAIMY_WEBHWP_VERSION_KEEP", "") or keep)
+    except ValueError:
+        pass
+    try:
+        days = float(os.environ.get("ZZAIMY_WEBHWP_VERSION_DAYS", "") or days)
+    except ValueError:
+        pass
+    return max(1, keep), max(0.0, days)
+
+
+def _version_trash_dir(base: Path, vdir: Path) -> Path:
+    """앞 판 폴더(<부서>/<폴더…>/.판)에 맞는 휴지통 자리 — <부서>/.휴지통/.판/<폴더…>. 문서함 뿌리 밖이면 그 폴더 옆 .휴지통/.판."""
+    parts = _rel_parts(base, str(vdir / "x"))             # (부서, 폴더…, .판, x)
+    if parts and len(parts) >= 3 and parts[-2] == ".판":
+        return root(base).joinpath(parts[0], ".휴지통", VERSION_TRASH, *parts[1:-2])
+    return vdir.parent / ".휴지통" / VERSION_TRASH
+
+
+def _undo_paths(db, fid: int | None) -> set[str]:
+    """AURA 되돌리기 목록(meta aura_undo)이 가리키는 판 — 오래돼도 옮기지 않는다."""
+    if db is None or fid is None:
+        return set()
+    return {str(x) for x in (meta(db, fid).get("aura_undo") or [])}
+
+
+def _retire(base: Path, olds: list[Path], *, db=None, protect: set[str] = frozenset(), dry_run: bool = False) -> list[Path]:
+    """한 문서의 앞 판들(오래된 것부터)에 남기기 규칙을 적용한다 — 옮긴 휴지통 경로 목록(dry_run 이면 옮길 판 목록만). 파일 장부(files)에
+    그 판을 가리키는 줄이 있으면 함께 뺀다(지우기는 모든 곳에)."""
+    keep, days = version_policy()
+    if len(olds) <= keep:
+        return []
+    cutoff = time.time() - days * 86400
+    moved = []
+    for old in olds[:-keep]:
+        try:
+            if str(old) in protect or old.stat().st_mtime >= cutoff:
+                continue
+            if dry_run:
+                moved.append(old)
+                continue
+            t = _version_trash_dir(base, old.parent)
+            t.mkdir(parents=True, exist_ok=True)
+            dest, n = t / old.name, 2
+            while dest.exists():                            # 같은 이름이 이미 휴지통에 — 덮지 않는다
+                dest, n = t / f"{old.stem}~{n}{old.suffix}", n + 1
+            shutil.move(str(old), str(dest))
+        except OSError:
+            continue
+        moved.append(dest)
+        if db is not None:
+            db.remove_files(path=str(old))
+    return moved
+
+
+def retire_versions(db, base: Path, p: Path, fid: int | None = None) -> list[Path]:
+    """이 문서(p)의 앞 판 가운데 남기기 규칙(version_policy) 밖인 것을 휴지통으로 — 판을 남기는 길(저장·AURA 고치기 전 판)이 부른다."""
+    vdir = p.parent / ".판"
+    if not vdir.is_dir():
+        return []
+    with _save_lock(p):                                     # 같은 파일 저장(앞 판 세기·옮기기)과 섞이지 않게
+        return _retire(base, _versions(vdir, p), db=db, protect=_undo_paths(db, fid))
+
+
+def sweep_versions(db, base: Path, *, dry_run: bool = False) -> list[Path]:
+    """문서함 전체의 앞 판에 남기기 규칙을 한 번 적용한다 — 그 뒤 저장이 없던 문서에 쌓인 판(규칙 전부터 남은 것)까지.
+    판 이름(「<이름> YYYYMMDD-HHMMSS[-n].<확장자>」)으로 문서별로 묶고, 되돌리기 목록이 가리키는 판은 남긴다."""
+    r = root(base)
+    if not r.is_dir():
+        return []
+    protect: set[str] = set()
+    for v in (db.settings_with_prefix("webhwp_meta:") or {}).values() if db is not None else ():
+        try:
+            protect |= {str(x) for x in (json.loads(v or "{}").get("aura_undo") or [])}
+        except (ValueError, AttributeError):
+            continue
+    moved: list[Path] = []
+    for vdir in r.rglob(".판"):
+        if not vdir.is_dir() or ".휴지통" in vdir.parts:
+            continue
+        groups: dict[tuple[str, str], list[Path]] = {}
+        for x in vdir.iterdir():
+            m = _VERSION_NAME.match(x.name)
+            if m and x.is_file():
+                groups.setdefault((m.group("stem"), m.group("ext")), []).append(x)
+        for (stem, ext), files in groups.items():
+            with _save_lock(vdir.parent / f"{stem}{ext}"):
+                moved += _retire(base, _by_time(files), db=db, protect=protect, dry_run=dry_run)
+    return moved
 
 
 def broken_xml(data: bytes) -> str:
@@ -328,7 +439,7 @@ def save(db, base: Path, fid: int, data: bytes, *, user: str, quiet: bool = Fals
             # 한글 필터·기안기가 그 작업본을 열지 못했다(앞 판으로 되돌림). 저장하는 모든 길의 마지막 문
             raise ValueError(f"한글 파일 안의 XML 이 깨져 저장하지 않았습니다({broken})")
     with _save_lock(p):
-        return _save_locked(db, fid, f, p, data, user=user, quiet=quiet)
+        return _save_locked(db, fid, f, p, data, user=user, quiet=quiet, base=base)
 
 
 _SAVE_LOCKS: dict[str, threading.Lock] = {}
@@ -341,14 +452,14 @@ def _save_lock(p: Path) -> threading.Lock:
         return _SAVE_LOCKS.setdefault(str(p), threading.Lock())
 
 
-def _save_locked(db, fid: int, f: dict, p: Path, data: bytes, *, user: str, quiet: bool) -> Path:
+def _save_locked(db, fid: int, f: dict, p: Path, data: bytes, *, user: str, quiet: bool, base: Path | None = None) -> Path:
     if p.exists():
         if p.read_bytes() == data:                          # 바뀐 것이 없는 자동 저장 — 쓰지도, 판을 남기지도 않는다
             return p
         vdir = p.parent / ".판"
         vdir.mkdir(exist_ok=True)
         olds = _versions(vdir, p)
-        # 자동 저장은 몇 초마다 돌므로 판은 VERSION_GAP 마다 하나만 남긴다(그 사이 저장은 같은 자리에 덮어쓴다), 판은 최근 VERSION_KEEP 개
+        # 자동 저장은 몇 초마다 돌므로 판은 VERSION_GAP 마다 하나만 남긴다(그 사이 저장은 같은 자리에 덮어쓴다), 판은 version_policy 대로
         recent = olds and (datetime.now() - datetime.fromtimestamp(olds[-1].stat().st_mtime)).total_seconds() < VERSION_GAP
         # 앞 판은 복사로 남기고 원래 자리는 새 글로 한 번에 바꾼다(os.replace) — 옮기거나 지운 뒤 쓰면 그 사이에 읽는 쪽(다른 절을 쓰는
         # 흐름·편집 화면)이 「파일 없음」 으로 멈췄다(11-09, 맡겨 쓰기 시험이 반쯤 실패)
@@ -359,8 +470,9 @@ def _save_locked(db, fid: int, f: dict, p: Path, data: bytes, *, user: str, quie
                 n += 1
                 dest = vdir / f"{p.stem} {datetime.now():%Y%m%d-%H%M%S}-{n}{p.suffix}"
             shutil.copy2(str(p), str(dest))
-            for old in _versions(vdir, p)[:-VERSION_KEEP]:
-                old.unlink(missing_ok=True)
+            olds = _versions(vdir, p)
+        if len(olds) > version_policy()[0]:                 # 남길 수보다 많을 때만 — 오래된 판은 휴지통으로(지우지 않음)
+            _retire(base if base is not None else p.parent, olds, db=db, protect=_undo_paths(db, fid))
     # 기안기는 HWPX 로 돌려준다 — 옛 hwp 를 고쳤으면 확장자를 hwpx 로 바꿔 쓴다(장부도 따라)
     old_path = p
     if data[:2] == b"PK" and p.suffix.lower() == ".hwp":
