@@ -1867,6 +1867,26 @@ def _cell_text(tb: "_Table", r: int, c: int) -> str:
     return _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip()
 
 
+def _col_head(tb: "_Table", r: int, c: int, cs: int = 1) -> str:
+    """칸 (r, c~c+cs-1) 위쪽 행에서 같은 열을 덮는 글 칸들 — 「재학생 › 정원 내」 꼴. 숫자·단위만 든 칸(값 칸)은 머리로 치지 않는다.
+    12-10 v4 요청 5: 머리 두 줄(7칸)과 값 줄(합친 칸 때문에 6칸)이 어긋난 대학 현황 표에서 어느 값 칸이 어느 머리 밑인지
+    칸을 하나씩 열어 보다(25걸음) 서식 칸을 쪼개고 걸음 한도에 닿았다."""
+    got: list[str] = []
+    for rr in range(r - 1, -1, -1):
+        for cc in range(c, c + cs):
+            x = tb.covering(rr, cc)
+            if x is None or x["r"] + x["rs"] > r:
+                continue
+            t_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)).strip()
+            if not t_ or re.fullmatch(r"[\d.,\s%()~\-명원개건회천만억]*", t_) or t_ in got:
+                continue
+            got.append(t_[:16])
+            break
+        if len(got) >= 2:
+            break
+    return " › ".join(reversed(got))
+
+
 def _covered_note(tb: "_Table", r: int, c: int) -> str:
     """짚은 자리가 합친 칸에 덮여 있으면 그 행의 실제 칸 목록 — 「학번」 라벨(1~2열 합침)의 2열을 짚어 라벨을 값으로 바꿨다(12-03 21차 B)."""
     cv = tb.covering(r, c)
@@ -1880,7 +1900,9 @@ def _covered_note(tb: "_Table", r: int, c: int) -> str:
             continue
         if x["r"] == r:
             t_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S))[:16] or "(빈 칸)"
-            cells.append(f"{x['c'] + 1}열 「{t_}」" + (f"(합침 {x['rs']}×{x['cs']})" if x["rs"] * x["cs"] > 1 else ""))
+            hd_ = _col_head(tb, r, x["c"], x["cs"])
+            cells.append(f"{x['c'] + 1}열 「{t_}」" + (f"(합침 {x['rs']}×{x['cs']})" if x["rs"] * x["cs"] > 1 else "")
+                         + (f"[머리 {hd_}]" if hd_ else ""))
         k = x["c"] + x["cs"]
     return (f"{r + 1}행 {c + 1}열은 {cv['r'] + 1}행 {cv['c'] + 1}열 칸(합침 {cv['rs']}×{cv['cs']})에 덮인 자리다 — 그 행의 칸: " + " · ".join(cells)
             + ". 값을 넣을 칸의 열 번호로 다시 짚는다.")
@@ -2692,8 +2714,22 @@ def table_view(data: bytes, a: dict) -> str:
         body = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)
         paras = [x for x in (_text(p_.group(0)) for p_ in _top_ps(body)) if x]
         paras = [re.sub(r"\x00T\d+\x00", "[칸 안에 든 표 — 글 문단 아님]", x).strip() for x in paras]   # 「 T0 」 으로 보여 글로 알고 지웠다(74차 G)
-        return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸 — 문단 {len(paras)}개\n"
+        hd_ = _col_head(tb, cv["r"], cv["c"], cv["cs"])
+        row_ = []
+        k_ = 0
+        while k_ < tb.nc:                                   # 그 행의 칸과 열 머리 — 칸을 하나씩 열어 보지 않게(12-10 v4 요청 5)
+            x_ = tb.covering(cv["r"], k_)
+            if x_ is None:
+                k_ += 1
+                continue
+            if x_["r"] == cv["r"]:
+                h_ = _col_head(tb, cv["r"], x_["c"], x_["cs"])
+                t_ = (_shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x_["xml"], flags=re.S)) or "(빈 칸)")[:14]
+                row_.append(f"{x_['c'] + 1}열 「{t_}」" + (f"[머리 {h_}]" if h_ else ""))
+            k_ = x_["c"] + x_["cs"]
+        return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸" + (f"(머리 {hd_})" if hd_ else "") + f" — 문단 {len(paras)}개\n"
                 + "\n".join(f"[{k}] {p_}" for k, p_ in enumerate(paras, 1))[:6000]
+                + f"\n그 행의 칸: " + " · ".join(row_)[:900]
                 + "\n(한 문단만 바꾸려면 hwp_table_edit {table, op: set_paragraph, cell: [행, 열], para: 문단 번호, text: 새 문단} — 다른 문단은 그대로)")
     lines = [f"표{t['no']} — {tb.nr}행×{tb.nc}열" + (f", 필드: {', '.join(t['fields'][:8])}" if t["fields"] else "")]
     # 긴 표는 from(1부터 행 번호)부터 60행 — 늘 1행부터 보여 표 끝을 볼 수 없었다(11-12 특성화 재현 3차, 155행 표)

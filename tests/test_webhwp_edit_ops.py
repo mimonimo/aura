@@ -919,3 +919,11 @@ def test_cells_gate_cannot_be_bypassed_by_op_spelling(tmp_path, monkeypatch):
         assert out.startswith("넣지 않았다"), out
     out = et.run("hwp_table_edit", {"table": no, "op": " delete_rows ", "row": 2, "count": 1})
     assert "op 는" not in out                                  # 빈칸 붙은 op 도 같은 op 로 읽고 같은 점검을 지난다
+
+
+def test_cell_view_shows_column_heads():
+    """12-10 v4 요청 5: 값 칸이 어느 머리 밑인지 칸을 하나씩 열어 보다 걸음 한도 — 칸 보기에 그 행 칸마다 열 머리를 붙인다."""
+    d, _ = eo.table_insert(_doc(), {"values": [["구분", "인원", "금액"], ["가", "3명", "1,000원"]], "at": {"after_text": "변경 사유"}})
+    t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
+    out = eo.table_view(d, {"table": t["no"], "cell": [2, 3]})
+    assert "(머리 금액)" in out and "2열 「3명」[머리 인원]" in out
