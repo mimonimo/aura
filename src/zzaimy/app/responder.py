@@ -281,27 +281,69 @@ def strip_emoji(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", _EMOJI.sub("", text or ""))
 
 
-_HAN = re.compile(r"[\u4e00-\u9fff]{2,}")
+# 한자 — CJK 통합·확장 A·호환 한자. 한 글자도 잡는다(「3章」「다음 节」: 두 글자 이상만 보던 때 한 글자 중국어가 그대로 나갔다, 12-11)
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+_HAN_NEIGHBOR = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ0-9]")
+
+
+def _attached(text: str, start: int, end: int) -> bool:
+    """한 글자 한자가 한글·숫자에 붙어 쓰였는가 — 바로 옆이나 빈칸 하나 건너(「3章」「다음 节」). 괄호 속 홀로 쓴 「(甲)」 은 아니다."""
+    for i, step in ((start - 1, -1), (end, 1)):
+        if 0 <= i < len(text) and text[i] in " \t":
+            i += step
+        if 0 <= i < len(text) and _HAN_NEIGHBOR.match(text[i]):
+            return True
+    return False
+
+
+def foreign_han_words(text: str, given: str | None = "") -> list[str]:
+    """글에 섞인 한자 낱말 가운데 건넨 글(질문·근거)에 없는 것 — 나온 차례, 겹침 없이.
+    두 글자 이상은 건넨 글에 없으면 모두, 한 글자는 한글·숫자에 붙어 쓰였을 때만(「3章」「다음 节」) 본다 —
+    근거에서 옮긴 한자 표기(「産學協力」)는 건넨 글에 있으니 그대로 둔다."""
+    given = given or ""
+    out: list[str] = []
+    for m in _HAN_RUN.finditer(text or ""):
+        w = m.group(0)
+        if w in given or w in out:
+            continue
+        if len(w) == 1 and not _attached(text, m.start(), m.end()):
+            continue
+        out.append(w)
+    return out
 
 
 @_llm_purpose("한자 섞임 고치기")
-def fix_foreign_han(answer: str, given: str, client) -> str:
-    """답에 섞인 중국어 낱말(「인재缺口」)을 한국어로 — 건넨 글(질문·근거)에 없는 한자 줄만 골라 그 줄만 다시 쓰게 한다."""
-    lines = answer.splitlines()
-    bad = [i for i, ln in enumerate(lines) if any(w not in given for w in _HAN.findall(ln))][:12]
+def fix_foreign_han(answer: str, given: str, client, words: list[str] | None = None) -> str:
+    """답에 섞인 중국어 낱말(「인재缺口」「3章」)을 한국어로 — 건넨 글(질문·근거)에 없는 한자 줄만 골라 그 줄만 다시 쓰게 한다.
+    출력 몫은 고칠 줄 길이에 맞춘다(900 토큰 고정이면 긴 표 줄 열두 개가 잘려 마지막 줄이 반토막으로 바뀌었다). 잘린 답의 마지막 줄,
+    원래 줄보다 크게 짧아진 줄은 쓰지 않는다."""
+    lines = (answer or "").splitlines()
+    # words: 호출부의 관문이 이미 고른 낱말(서브 본문 관문 webhwp_agent.foreign_han) — 같은 것을 고치게 그 낱말이 든 줄을 고른다
+    found = {i: ([w for w in words if w in ln] if words else foreign_han_words(ln, given)) for i, ln in enumerate(lines)}
+    bad = [i for i, ws in found.items() if ws][:12]
     if not bad:
         return answer
     try:
         numbered = "\n".join(f"{k}|{lines[i]}" for k, i in enumerate(bad))
+        words = sorted({w for i in bad for w in found[i]})
+        need = llm_budget.estimate_tokens(numbered) * 2 + 256
         resp = llm_budget.create_fitted(
             client, [{"role": "user", "content": (
-                "아래 줄들에 섞인 중국어 낱말을 뜻이 같은 한국어로 바꾸세요. 다른 글자·기호·서식은 그대로 두고, "
-                "「번호|줄」 꼴 그대로 줄마다 하나씩만 돌려주세요.\n\n" + numbered)}], 900, floor=900,
-            temperature=0.0, extra_body=getattr(client, "_extra", {}))
-        for row in (resp.choices[0].message.content or "").splitlines():
+                "아래 줄들에 섞인 중국어 낱말(" + ", ".join(words[:20]) + ")을 뜻이 같은 한국어로 바꾸세요"
+                "(예: 「3章」 → 「3장」). 다른 글자·기호·서식은 그대로 두고, 「번호|줄」 꼴 그대로 줄마다 하나씩만 돌려주세요.\n\n" + numbered)}],
+            need, floor=min(need, 900), temperature=0.0, extra_body=getattr(client, "_extra", {}))
+        rows = (resp.choices[0].message.content or "").splitlines()
+        if getattr(resp.choices[0], "finish_reason", "") == "length" and rows:
+            rows = rows[:-1]                                   # 잘린 마지막 줄은 버린다
+        for row in rows:
             k, _, body = row.partition("|")
-            if k.strip().isdigit() and int(k) < len(bad) and body.strip():
-                lines[bad[int(k)]] = body
+            if not (k.strip().isdigit() and int(k) < len(bad) and body.strip()):
+                continue
+            src = lines[bad[int(k)]]
+            if len(body.strip()) < 0.5 * len(src.strip()):
+                continue                                       # 줄이 반 넘게 사라졌다 — 고치기가 아니라 잘림
+            lines[bad[int(k)]] = body
     except Exception:
         return answer
     return "\n".join(lines)

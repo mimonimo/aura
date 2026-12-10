@@ -844,7 +844,7 @@ class Delegator:
         try:
             from zzaimy.app.responder import fix_foreign_han
             with _stage("서브 · 한자 고치기"):
-                body2 = fix_foreign_han(job["body"], "\n".join(given), client)
+                body2 = fix_foreign_han(job["body"], "\n".join(given), client, words=[w for w, _ in found])
         except Exception as e:
             job["rec"]["han_error"] = type(e).__name__
             return

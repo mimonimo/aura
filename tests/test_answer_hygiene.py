@@ -30,6 +30,27 @@ def test_fix_foreign_han_rewrites_only_lines_with_new_han():
     assert fix_foreign_han("한자 없음", "", fake) == "한자 없음"
 
 
+def test_single_han_attached_to_hangul_or_digit_is_caught():
+    """한 글자 중국어(「3章」「다음 节」)도 잡는다 — 근거에 있는 표기·홀로 선 괄호 표기는 둔다(12-11)."""
+    from zzaimy.app.responder import foreign_han_words
+    assert foreign_han_words("3章에서 다룬다", "") == ["章"]
+    assert foreign_han_words("다음 节 에서", "") == ["节"]
+    assert foreign_han_words("교육 철학 人 중심", "근거: 「人 중심」") == []          # 근거에서 옮긴 한자
+    assert foreign_han_words("계약 당사자 (甲)", "") == []                            # 홀로 선 괄호 표기
+    assert foreign_han_words("인재缺口 분석, 产学", "") == ["缺口", "产学"]
+    assert foreign_han_words("한자 없음", "") == []
+
+
+def test_fix_foreign_han_single_char_and_cut_reply():
+    fake = _Fake("0|1. 개요는 3장에서 다룬다")
+    out = fix_foreign_han("머리\n1. 개요는 3章에서 다룬다", "질문", fake)
+    assert out == "머리\n1. 개요는 3장에서 다룬다"
+    assert "章" in fake.sent[0]["messages"][0]["content"]                           # 무엇을 고칠지 짚어 준다
+    # 답이 반토막으로 오면(줄이 크게 짧아짐) 원래 줄을 둔다
+    fake = _Fake("0|1. 개")
+    assert fix_foreign_han("1. 개요는 3章에서 다룬다", "", fake) == "1. 개요는 3章에서 다룬다"
+
+
 def test_md_view_numbered_line_after_bullets_starts_new_block(tmp_path):
     from tests.test_accounts import _app
     md_view = _app(tmp_path).state.templates.env.filters["md_view"]
