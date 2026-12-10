@@ -28,9 +28,20 @@ _SEC = re.compile(r"Contents/section\d+\.xml$")
 _BEGIN = re.compile(r'<hp:ctrl><hp:fieldBegin\b[^>]*\bid="(\d+)"[^>]*type="CLICK_HERE"[^>]*\bname="([^"]*)"[^>]*>.*?</hp:fieldBegin></hp:ctrl>', re.S)
 
 
+# 같은 바이트를 여러 번 여는 일 — hwp_map 이 표마다(150여 번) 문서 전체를 풀고 긴 글 칸을 다시 합쳐 한 번에 13~33초(12-10).
+# 푼 구역 글은 바이트 지문으로 몇 개만 기억한다(부르는 쪽이 dict 를 고쳐도 되게 얕은 사본을 준다)
+_OPENED: dict[str, dict[str, str]] = {}
+_OPENED_MAX = 6
+
+
 def _open(data: bytes) -> tuple[zipfile.ZipFile, dict[str, str]]:
+    import hashlib
     zin = zipfile.ZipFile(io.BytesIO(data))
     wf.check_zip(zin)
+    key = hashlib.sha1(data).hexdigest()
+    got = _OPENED.get(key)
+    if got is not None:
+        return zin, dict(got)
     secs = {n: zin.read(n).decode("utf-8") for n in zin.namelist() if _SEC.search(n)}
     try:                                   # 쪽 넘김용으로 나눈 긴 글 칸은 한 칸으로 읽고 쓴다 — 필드 쓰기가 첫 문단만 바꾸지 않게(webhwp_flow)
         from zzaimy.app import webhwp_flow as _fl
@@ -38,6 +49,9 @@ def _open(data: bytes) -> tuple[zipfile.ZipFile, dict[str, str]]:
         secs = {n: _fl.unflow_xml(x, hdr)[0] if "<hp:tbl" in x else x for n, x in secs.items()}
     except Exception:
         pass
+    _OPENED[key] = dict(secs)
+    while len(_OPENED) > _OPENED_MAX:
+        _OPENED.pop(next(iter(_OPENED)))
     return zin, secs
 
 
