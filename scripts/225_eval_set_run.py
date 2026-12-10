@@ -125,7 +125,9 @@ class Client:
         time.sleep(3)
         while time.time() - t0 < limit:
             try:
-                st = self.http.get(f"/chat/{sid}/status").json()
+                # 상태 묻기는 짧게 — 맥이 잠든 사이 끊긴 연결에서 읽기 제한(120초, 깨어 있는 시간으로만 흐름)을 기다리며
+                # 서버에서 끝난 요청을 48분 동안 모르고 있었다(12-10 10회차 요청 11)
+                st = self.http.get(f"/chat/{sid}/status", timeout=20).json()
             except Exception:
                 st = {"waiting": True}
             if st.get("progress"):
