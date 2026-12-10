@@ -215,3 +215,32 @@ def test_loop_lets_held_call_run_when_repeated():
     assert ran == [3] and ep.writes == 1
     assert "요청 범위 밖" in ep.steps[0]["observation"] and "같은 도구를 같은 인자로" not in ep.steps[1]["observation"]
     assert not doc_agent.can_hold()                                     # 루프 밖으로 나오면 꺼진다
+
+
+def test_number_hint_for_missing_subsection():
+    """서식에 없는 절(「2.2.3 …」)을 짚으면 번호가 가리킬 수 있는 절을 「그런 절 필드가 없다」 앞에 보인다(12-11 v4 10회차 요청 36)."""
+    h = wa.number_hint(DATA, "2.2.3 운영 성과", "Ⅱ장 2.2.3 운영 성과 써 줘")
+    assert "2.2. 교육인프라 구축" in h and "아래 항목" in h and "특성화 계획" not in h
+    assert "특성화 계획" in wa.number_hint(DATA, "2.2.3 운영 성과", "", "Ⅰ") and "교육인프라" not in wa.number_hint(DATA, "2.2.3 운영 성과", "", "Ⅰ")
+    assert wa.number_hint(DATA, "운영 성과") == ""                       # 번호가 없으면 붙이지 않는다
+    note = wa.missing_section_note("절:2.2.3 운영 성과", ["절:2.2. 교육인프라 구축"], h)
+    assert note.startswith("그런 절 필드가 없다. 번호로 보면")
+
+
+def test_fields_list_shows_remaining_sections_when_cut():
+    """칸이 많아 목록이 잘려도 남은 절 이름은 보인다(12-11 v4 10회차 요청 36: 2.2.x 칸에서 잘려 「2.3.」 절이 안 보임)."""
+    class _L(wa.HwpTools):
+        def __init__(self):
+            self.db = None
+        def fid(self):
+            return 1
+        def _fields(self):
+            out = [{"name": "절:2. 성과관리", "kind": "절", "text": ""}]
+            for i in range(80):
+                out += [{"name": f"절:2.2.{i} 지표{i}", "kind": "절", "text": ""}, {"name": f"칸:목표값#{i}", "kind": "칸", "text": ""}]
+            return out + [{"name": "절:2.3. 성과 공유·확산", "kind": "절", "text": ""}]
+        def _paths(self):
+            ps = {x["name"]: ["Ⅲ. 성과관리", x["name"][2:]] for x in self._fields()}
+            return ps
+    out = _L().fields({"under": "Ⅲ"})
+    assert "나머지 필드" in out and "남은 절" in out and "절:2.3. 성과 공유·확산" in out

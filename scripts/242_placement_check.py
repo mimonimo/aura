@@ -9,7 +9,8 @@
 - 정확: 바뀐 것이 모두 요청이 가리킨 필드(와 그 아래 절)이고, 필드 밖 변화는 그 절 자리에 넣은 표·도식, 그 절의 작성방법 상자·빈 서식 표 떼기뿐
 - 범위 밖 수정: 요청이 가리키지 않은 필드가 바뀜, 또는 절 자리 안에서 표·안내 떼기가 아닌 필드 밖 글이 바뀜
 - 목차·표지 침범: 첫 절 필드 앞(표지·신청서·목차)이나 목차 꼴 문단의 필드 밖 글이 바뀜
-- 변화 없음: 아무것도 안 바뀜
+- 변화 없음: 아무것도 안 바뀜(가리킨 자리 안의 표 넣기·떼기도 변화로 센다)
+- 앞 요청이 실행기 기준 시간 초과면 그 앞 작업본이 덜 끝난 판이라, 범위 밖 판정 뒤에 「앞 요청 시간 초과 — 섞였을 수 있음」 을 붙인다
 요청이 어느 필드를 가리키는지는 요청 글과 필드 이름(제목)의 낱말·번호 겹침으로 고른다(사례별 규칙 없음). 못 고르면 「?」 로 두고
 판정은 필드 밖 변화만으로 한다.
 
@@ -217,6 +218,7 @@ def compare(old: bytes, new: bytes, request: str = "", chapter: str | None = Non
     base = asked or set(changed)
     allowed_regions = {b["where"].get(n, a["where"].get(n, n)) for n in base} | {n for n in base if n.startswith("절:")}
     outside: list[dict] = []
+    inside = 0                                             # 가리킨 자리 안의 표 넣기·떼기·안내 떼기 — 「변화 없음」 이 아니다
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == "equal":
             continue
@@ -231,14 +233,16 @@ def compare(old: bytes, new: bytes, request: str = "", chapter: str | None = Non
                 # 절 자리에 넣은 표·도식, 그 절의 작성방법 상자·빈 서식 표 떼기는 그 절 쓰기의 일부다
                 if reg in allowed_regions and not toc:
                     if tbl:                                # 그 자리의 표 넣기·칸 채우기·빈 서식 표 떼기
+                        inside += 1
                         continue
                     if side == "-" and _GUIDE.search(t):
+                        inside += 1
                         continue
                 kind = "목차" if toc else ("앞쪽" if reg == FRONT else "절자리")
                 outside.append({"side": side, "region": reg, "kind": kind, "text": t, "table": tbl})
     # 가리킨 절 자리 안의 칸(그 절 표의 칸 필드)은 그 절 쓰기다
     stray = [n for n in changed if asked and n not in asked and b["where"].get(n, a["where"].get(n)) not in allowed_regions - {FRONT}]
-    if not changed and not outside:
+    if not changed and not outside and not inside:
         verdict = "변화 없음"
     elif any(o["kind"] in ("목차", "앞쪽") for o in outside):
         verdict = "목차·표지 침범"
@@ -246,7 +250,7 @@ def compare(old: bytes, new: bytes, request: str = "", chapter: str | None = Non
         verdict = "범위 밖 수정"
     else:
         verdict = "정확"
-    return {"asked": sorted(asked), "changed": changed, "outside": outside, "stray": stray, "verdict": verdict}
+    return {"asked": sorted(asked), "changed": changed, "outside": outside, "stray": stray, "inside": inside, "verdict": verdict}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -260,7 +264,7 @@ def chains(root: Path, only: set[str] | None = None) -> list[dict]:
         for t in d.get("turns", []):
             snap = rj.parent / f"turn_{int(t['n']):02d}.hwpx"
             groups.setdefault(key, []).append({"n": int(t["n"]), "text": t.get("text", ""), "dir": rj.parent.name,
-                                              "snap": snap if snap.exists() else None})
+                                              "snap": snap if snap.exists() else None, "timed_out": bool(t.get("timed_out"))})
     out = []
     for key, ts in groups.items():
         by_n: dict[int, dict] = {}
@@ -275,7 +279,9 @@ def chains(root: Path, only: set[str] | None = None) -> list[dict]:
             if t["snap"] is None:
                 continue
             prev = by_n.get(n - 1, {}).get("snap") if n > 1 else root / "blank.hwpx"
-            steps.append({**t, "prev": prev, "key": key})
+            # 앞 요청이 실행기 기준 시간 초과면 그 작업본은 앞 요청이 끝나기 전에 찍힌 것 — 앞 요청의 늦은 쓰기가 이번 변화에 섞인다
+            # (12-11 v4 10회차 요청 41: 요청 40 이 마저 채운 「타 사업 중복 여부」 열이 요청 41 의 범위 밖 변화로 잡힘)
+            steps.append({**t, "prev": prev, "key": key, "prev_late": bool(by_n.get(n - 1, {}).get("timed_out"))})
         if steps:
             out.append({"key": key, "steps": steps})
     return out
@@ -297,6 +303,8 @@ def run(root: Path, only: set[str] | None, show_ok: bool) -> Counter:
                 continue
             new_b = st["snap"].read_bytes()
             r = compare(Path(st["prev"]).read_bytes(), new_b, st["text"], ctx)
+            if st.get("prev_late") and r["verdict"] in ("범위 밖 수정", "목차·표지 침범"):
+                r["verdict"] += "(앞 요청 시간 초과 — 섞였을 수 있음)"
             tally[r["verdict"]] += 1
             # 다음 요청의 장 맥락 — 이번에 바뀐 절 필드가 든 장(번호만 든 「2.2 써 줘」 를 읽는 기준)
             basis = [n for n in (r["asked"] or r["changed"]) if n.startswith("절:")]
@@ -305,7 +313,7 @@ def run(root: Path, only: set[str] | None, show_ok: bool) -> Counter:
                 ctx = chs.most_common(1)[0][0]
             print(f"- {st['n']:>2} [{st['dir']}] {r['verdict']}  「{st['text'][:50]}」")
             print(f"    가리킨: {_short(r['asked'])}")
-            print(f"    바뀐 필드({len(r['changed'])}): {_short(r['changed'])}")
+            print(f"    바뀐 필드({len(r['changed'])}): {_short(r['changed'])}" + (f" · 그 자리 표·안내 변화 {r['inside']}곳" if r.get('inside') else ""))
             if r["stray"]:
                 print(f"    가리킨 밖 필드: {_short(r['stray'])}")
             for o in _pairs(r["outside"])[:6]:

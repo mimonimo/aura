@@ -737,7 +737,7 @@ class Delegator:
         section = self.hw.resolve(name, ("절",)) or self.hw.resolve(name)
         if not section:
             names = [x["name"][2:] for x in self.hw._fields() if x["kind"] == "절"]
-            return f"그런 절 필드가 없다. 절 필드: {', '.join(names[:30])}"
+            return f"그런 절 필드가 없다. {self.hw.number_hint(name)}절 필드: {', '.join(names[:30])}"
         n = self.count.get(section, 0)
         if n > MAX_REDO:
             return f"「{section[2:]}」 은 이번 요청에서 이미 {n}번 맡겼다(다시 맡기기는 한 번까지) — 직접 고치거나 다음 절로 넘어간다."

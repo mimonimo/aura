@@ -964,3 +964,20 @@ def test_table_insert_notes_similar_form_table_even_when_cells_do_not_fit(tmp_pa
     out = et.run("hwp_table_insert", args)
     assert out.startswith("아직 만들지 않았다") and "표7" in out and "new_table: true" in out
     assert "을 만들었다" in et.run("hwp_table_insert", {**args, "new_table": True})
+
+
+def test_merge_many_ranges_in_one_call(tmp_path, monkeypatch):
+    """칸 합치기 여러 곳을 한 번에(12-11 v4 10회차 요청 41: 한 곳씩 25번에 쓰기 한도)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "여러 곳 합치기 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 5, "cols": 3})
+    no = re.search(r"표(\d+)", out).group(1)
+    w0 = hw.writes
+    got = et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 1], [4, 1, 5, 1], [2, 2, 2, 3]]})
+    assert "범위 3곳을 합쳤다" in got and "5행×3열" in got
+    assert hw.writes - w0 <= 1

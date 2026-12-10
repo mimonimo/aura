@@ -759,7 +759,28 @@ def amount_lines(text: str) -> list[str]:
     return out[:6]
 
 
-def missing_section_note(field: str, names: list[str]) -> str:
+def number_hint(data: bytes | None, name: str, request: str = "", chapter: str | None = None) -> str:
+    """서식에 없는 절 이름(「2.3.1 사업 성과관리 체계」)의 번호가 가리킬 수 있는 절 필드 — 「그런 절 필드가 없다」 앞에 붙일 글, 없으면 빈 글.
+    12-11 v4 10회차 요청 36: 절 맡기기가 「그런 절 필드가 없다」 와 앞 30개 절만 돌려줘, 같은 장 뒤쪽의 「2.3.」 절을 못 보고 「2.」 절에 썼다."""
+    if not data or not re.search(r"\d+\.\d", name or ""):
+        return ""
+    from zzaimy.app import webhwp_write as ww
+    try:
+        refs = ww.ref_targets(data, _nfc(name))
+    except Exception:
+        return ""
+    if not refs:
+        return ""
+    cm = ww._REF_CHAPTER.search(_nfc(request or ""))
+    if cm:                                                   # 요청이 짚은 장이 앞 대화의 장보다 먼저
+        chapter = cm.group(1)
+    near = [r for r in refs if chapter and r["chapter"] == chapter] or refs
+    labels = "; ".join(f"「{r['name'][2:]}」" + (f"({r['chapter']}장)" if r.get("chapter") else "")
+                       + (" 아래 항목 — 그 절에 소제목을 달아 append" if r.get("how") == "아래 항목" else "") for r in near[:4])
+    return f"번호로 보면 이 자리일 수 있다: {labels}. "
+
+
+def missing_section_note(field: str, names: list[str], hint: str = "") -> str:
     """hwp_write 의 field 가 절 필드가 아닐 때 — 칸 번호(「표2:4,1」)로 짚었으면 그 칸에 바로 쓸 인자를 보인다.
     12-04 G 41차: 절 필드가 없는 양식(본문이 큰 표 칸)에 hwp_write 「표2:4,1」 이 「그런 절 필드가 없다. 절 필드: 」(빈 목록)만 받고,
     기안기 대기 명령(hwp_live)으로 넣어 파일에는 본문이 들어가지 않은 채 끝났다."""
@@ -770,7 +791,7 @@ def missing_section_note(field: str, names: list[str]) -> str:
                 + f". 그 칸에는 hwp_table_edit {{table: {t}, op: set_cells, start: [{r}, {c}], values: [[본문 글]], overwrite: true}} 로 바로 쓴다"
                 "(문단마다 줄을 바꾼다 — 마크다운 표는 칸 글에 들어가지 않으니 표는 hwp_table_insert {at: {table: " + t + ", where: \"after\"}} 로 따로). "
                 "기안기 대기 명령(hwp_live)은 편집기를 열 때까지 파일에 들어가지 않는다.")
-    return (f"그런 절 필드가 없다. 절 필드: {', '.join(names[:30])}" if names else
+    return (f"그런 절 필드가 없다. {hint}절 필드: {', '.join(names[:30])}" if names else
             "이 작업본에는 절 필드가 없다 — hwp_tables 로 본문 칸을 찾아 hwp_table_edit set_cells 로 쓴다.")
 
 
@@ -2000,12 +2021,21 @@ class HwpTools:
             if not fl:
                 return (f"「{a.get('under')}」 아래 필드가 없다 — 이 작업본의 절 차례: {self.section_order()}. "
                         "요청의 번호가 이 문서의 번호 체계와 다르면 차례로 맞춘다(첫째 번호 → (1) 절). 장·절 이름 일부로 under 를 줘도 된다.")
+        from zzaimy.app.webhwp_write import is_cont as ww_is_cont
         lines, last, LIMIT = [], None, 160
         for i, x in enumerate(fl):
             pth = _wb.path_text(paths.get(x["name"], []))
             if pth != last:
                 if len(lines) >= LIMIT:
-                    lines.append(f"… 나머지 필드 {len(fl) - i}개 — under 로 좁혀 본다(예: under: 「Ⅲ」 또는 「3.1.」).")
+                    # 잘려도 남은 절 이름은 다 보인다 — 칸이 많은 장(지표마다 목표값·산출내용 칸)에서 160줄이 2.2.x 에서 차
+                    # 뒤의 「2.3.」 절이 안 보여, 에이전트가 2.3.1 을 「서식에 없는 절」 로 보고 「2.」 절에 썼다(12-11 v4 10회차 요청 36)
+                    rest_ = [y["name"] for y in fl[i:] if y["name"].startswith("절:") and not ww_is_cont(y["name"])]
+                    if len(rest_) > 40:                     # 많으면 윗 단계 절(번호 마디가 적은 것)부터 — 문서 차례는 그대로
+                        depth_ = lambda n: len(re.findall(r"\d+", (re.match(r"절:\s*([\d.\-]+)", n) or [None, "9.9.9.9.9"])[1]))
+                        keep_ = set(sorted(rest_, key=lambda n: (depth_(n), rest_.index(n)))[:40])
+                        rest_ = [n for n in rest_ if n in keep_] + ["외"]
+                    lines.append(f"… 나머지 필드 {len(fl) - i}개 — under 로 좁혀 본다(예: under: 「Ⅲ」 또는 「3.1.」)."
+                                 + (f" 남은 절(문서 차례): {', '.join(rest_)}" if rest_ else ""))
                     break
                 lines.append(f"[{pth or '머리'}]")
                 last = pth
@@ -2144,6 +2174,14 @@ class HwpTools:
         fid = self.fid()
         f = webhwp.get(self.db, fid) if fid else None
         return Path(f["path"]).read_bytes() if f else None
+
+    def number_hint(self, name: str) -> str:
+        """서식에 없는 절 이름의 번호가 가리킬 수 있는 절(number_hint) — 장 맥락은 요청의 「Ⅲ장」, 없으면 이 대화에서 마지막으로 쓴 장."""
+        try:
+            data = self._doc_bytes()
+            return number_hint(data, name, self.request or "", self.last_chapter(data) if data else None)
+        except Exception:
+            return ""
 
     def last_chapter(self, data: bytes) -> str | None:
         """이 대화에서 마지막으로 쓴 절의 장(「Ⅰ」) — 요청 번호에 장이 없을 때의 맥락."""
@@ -2717,7 +2755,7 @@ class HwpTools:
                 names_ = [x["name"] for x in self._fields() if x["kind"] == "절"]
             except Exception:
                 names_ = []
-            return missing_section_note(field, names_)
+            return missing_section_note(field, names_, self.number_hint(field))
         if field.startswith("절:") and not a.get("_slot_made"):
             made_ = self._heading_slot(fid, f, field)
             if made_:
@@ -2876,7 +2914,7 @@ class HwpTools:
         except KeyError:
             _late_announce()
             names = [x["name"] for x in self._fields() if x["kind"] == "절"]
-            return missing_section_note(field, names)
+            return missing_section_note(field, names, self.number_hint(field))
         with _stage("쓰기 · 저장"):
             webhwp.save(self.db, self.base, fid, data, user="AURA")
         self._keep_guides(fid, guides)

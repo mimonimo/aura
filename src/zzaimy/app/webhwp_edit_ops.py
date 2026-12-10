@@ -2636,6 +2636,19 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         heights_ = {m.group(1): int(m.group(2)) for m in re.finditer(r'<hh:charPr\b[^>]*\bid="(\d+)"[^>]*\bheight="(\d+)"', doc.hdr.xml)}
         if tb.autofit_narrow(touched, size=heights_):
             msg += " · 낱말 가운데서 접히던 열을 넓힘(다른 열의 남는 폭에서)"
+    elif op == "merge" and isinstance(a.get("cells"), list) and a["cells"] and all(isinstance(x, list) for x in a["cells"]):
+        # 범위 여럿을 한 번에 — 합치기는 행·열 수를 바꾸지 않아 처음 좌표 그대로 차례로 합친다. 한 칸씩 부르면 쓰기 한도(30)에
+        # 닿았다(12-11 v4 10회차 요청 41: 산출내역 표의 영역·과제 열 합치기 25번에 한도, 남은 합치기를 못 함)
+        done_ = []
+        for v in a["cells"][:200]:
+            rng = _range({"cells": v}, tb)
+            if not rng or rng["rows"][0] == rng["rows"][1] and rng["cols"][0] == rng["cols"][1]:
+                continue
+            tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1])
+            done_.append(f"{rng['rows'][0] + 1},{rng['cols'][0] + 1}~{rng['rows'][1] + 1},{rng['cols'][1] + 1}")
+        if not done_:
+            raise EditError("cells 는 [[첫 행, 첫 열, 끝 행, 끝 열], …](1부터)이다.")
+        msg = f"범위 {len(done_)}곳을 합쳤다({'; '.join(done_[:8])}{' …' if len(done_) > 8 else ''})"
     elif op in ("merge", "split"):
         rng = _range(a, tb)
         if not rng:
@@ -5792,7 +5805,7 @@ TOOLS: list[dict] = [
     {"name": "hwp_table_edit", "writes": True, "label": "표 고치기", "doing": "표 고치는 중",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
              "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]} 또는 떨어진 칸 여럿을 한 번에 {cells: [[행, 열, 값], …]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
-             "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]} · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
+             "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]}(여러 곳은 cells: [[…], […]] 로 한 번에) · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
              "widths {widths: [비율…]} · head {rows: 머리줄 행 수, fill} · align {align: 가운데|왼쪽|오른쪽|양쪽, cells|row|col} · "
              "valign {valign: 위|가운데|아래, cells|row|col} · shade {fill: 색(#RRGGBB·회색·연파랑·노랑·없음), cells|row|col} · "
              "delete_table {}(잘못 만든 표를 통째로 지움 — 칸 필드가 든 서식 표는 지우지 않음)",
