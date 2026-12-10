@@ -77,38 +77,30 @@ def test_page_wording_and_labels(client):
     assert "AI(일러스트)" in fmt and "다운로드" not in fmt and 'value="hwp"' in fmt
 
 
-def _tree(html: str) -> str:
-    """왼쪽 사업 목록(대·중·소 분류) 부분."""
-    tree = html[html.index('aria-label="사업별 원본 수"'):]
-    return tree[:tree.index("</nav>")]
+def _progs(html: str) -> str:
+    """「사업」 칸의 고르기 목록(datalist) 부분."""
+    box = html[html.index('<datalist id="arProgs">'):]
+    return box[:box.index("</datalist>")]
 
 
 def test_program_groups_long_tail_and_unclassified(client):
     page = client.get("/dev/archive").text
-    tree = _tree(page)
-    assert "해양미래부" not in tree                                                 # 앞 부처명만 다른 이름은 한 사업
-    assert ">은하수 개척 사업<span>5</span></a>" in tree
+    progs = _progs(page)
+    assert "해양미래부" not in progs                                                # 앞 부처명만 다른 이름은 한 사업
+    assert '<option value="은하수 개척 사업">' in progs
     shown = re.sub(r'<dl class="ar-ledger".*?</dl>', "", page, flags=re.S)        # 펼친 장부 값(원값 그대로)은 빼고 본다
     assert "통합공고 사업" not in shown and "통합공고 사업" in page                 # 사업 아닌 값은 사업 미분류로, 장부 원값은 펼침에만
-    assert tree.count('class="ar-ri l3') == 15                                       # 사업 15개 모두 — 위 12개만 자르지 않는다
-    assert 'class="ar-l1' in tree and 'class="ar-l1-h"' in tree                     # 대분류 머리(접기·펼치기 단추)
-    assert tree.index("사업 미분류") > tree.index("별빛 부트랩 사업")               # 미분류는 맨 아래
-    assert ">전체 사업<span>81</span></a>" in tree
+    assert progs.count("<option ") == 15                                            # 사업 15개 모두 — 위 12개만 자르지 않는다
+    unclassified = page[page.index('aria-label="사업"'):]
+    assert ">사업 미분류<span>2</span></a>" in unclassified[:unclassified.index("</ul>")]
     assert "/projects/archived?q=" not in page                                      # 사업 동작은 사업을 골랐을 때 머리에
 
 
-def test_tree_follows_the_ledger_classification(client, monkeypatch):
-    """대·중·소 분류는 라이브러리와 같은 나무(app.program_tree, 외부 확인 장부 기준) — 장부에 있는 사업은 대분류·중분류 아래로."""
-    ledger = {"categories": {"일반재정지원": {"label": "일반재정지원"}},
-              "programs": [{"name": "은하수 개척 사업", "ministry": "교육부", "category": "일반재정지원"}]}
-    monkeypatch.setitem(archive_view._LEDGER, "v", ledger)
-    tree = _tree(client.get("/dev/archive").text)
-    edu = tree.index("교육부 재정지원")
-    assert edu < tree.index('<div class="ar-l2" data-l2><span>일반재정지원</span>') < tree.index(">은하수 개척 사업<span>")
-    unknown = tree[tree.index('data-l1="장부에 없는 이름 (확인 필요)"') - 40:]
-    assert 'data-open="0"' in unknown[:200] and ">별빛 부트랩 사업<span>" in unknown   # 장부 밖 이름은 접어 둔다
-    picked = _tree(client.get("/dev/archive?program=program:b").text)                    # 고른 사업이 든 대분류는 펼친다
-    assert 'data-open="1"' in picked[picked.index('data-l1="장부에 없는 이름'):][:120]
+def test_program_tree_lives_only_in_the_library(client):
+    """같은 것은 한 곳 — 사업 대·중·소 나무는 라이브러리 「사업별로 보기」에만, 원본 관리는 「사업」 칸과 라이브러리로 가는 길."""
+    page = client.get("/dev/archive").text
+    assert 'class="ar-tree"' not in page and 'class="ar-rail"' not in page and "사업 이름 거르기" not in page
+    assert 'href="/?type=all" target="_top"' in page                                  # 설정 창(iframe) 안에서도 창 밖으로
 
 
 def test_view_toggle_and_table_columns(client):
@@ -285,9 +277,9 @@ def test_rare_acronym_typo_joins_frequent_program(client):
 
 def test_layout_stacks_on_narrow_screens(client):
     page = client.get("/dev/archive").text
-    assert page.index('class="ar-rail"') < page.index('id="archive-search"') < page.index('id="archive-list"')
-    css = page[page.index("@media(max-width:900px)"):]
-    assert ".ar-layout{grid-template-columns:1fr}" in css and ".ar-rail{position:static" in css
+    assert page.index('id="archive-search"') < page.index('id="archive-browse"') < page.index('id="archive-list"')   # 찾기 → 조건 줄 → 목록
+    assert ".ar-layout{display:grid;grid-template-columns:minmax(0,1fr)" in page    # 한 칸 — 설정 창 폭(약 890px)에서도 목록이 넓다
+    assert ".ar-fr{grid-template-columns:1fr" in page[page.index("@media(max-width:760px)"):]
     assert ".ar-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line);container-type:inline-size}" in page
 
 
@@ -296,7 +288,8 @@ def test_picked_program_header_has_actions(client):
     pick = page[page.index('class="ar-pick"'):page.index('class="ar-resbar"')]
     assert ">은하수 개척 사업</h2>" in pick and "원본 5건" in pick
     assert "/projects/archived?q=" in pick and "/graph/explore?id=program%3Aa" in pick and ">전체 사업 보기</a>" in pick
-    assert 'aria-pressed="true"' in _tree(page)[_tree(page).index(">은하수 개척 사업<") - 400:_tree(page).index(">은하수 개척 사업<")]
+    assert 'name="program" value="은하수 개척 사업"' in page                         # 「사업」 칸에는 열쇠 대신 보일 이름
+    assert 'data-pick="은하수 개척 사업"' in page
 
 
 def test_unclassified_row_has_no_project_link(client):
@@ -321,13 +314,12 @@ def test_renamed_program_keeps_its_files_and_every_way_of_filtering(client):
         conn.execute("UPDATE archive_files SET program_name = '별누리 인재양성체계(구 ZETA)' WHERE program = 'program:b'")
     _graph_program(db, "program:b", "별누리 인재양성체계(구 ZETA)", ["ZETA"])
     page = client.get("/dev/archive").text
-    assert ">별누리 인재양성체계(구 ZETA)<span>61</span></a>" in _tree(page)
+    assert '<option value="별누리 인재양성체계(구 ZETA)">' in _progs(page)
     for value in ("program:b", "별누리 인재양성체계(구 ZETA)", "별누리인재양성체계(구ZETA)", "ZETA", "별누리"):
         assert _count(client.get(f"/dev/archive?program={value}").text) == "61건 중 1–50", value
     row_tag = client.get("/dev/archive?program=ZETA").text
-    assert 'name="program" value="program:b"' in row_tag                          # 사업은 왼쪽 목록 한 곳 — 찾기 칸에는 열쇠만 싣는다
+    assert 'name="program" value="별누리 인재양성체계(구 ZETA)"' in row_tag         # 사업은 「사업」 칸 한 곳 — 보일 이름으로
     assert "별누리 인재양성체계(구 ZETA)" in row_tag[row_tag.index('class="ar-pick"'):]     # 고른 사업 머리에는 보일 이름
-    assert "program=program%3Ab" in page
 
 
 def test_every_program_keeps_its_count_after_name_normalisation(client):
@@ -414,7 +406,7 @@ def test_program_box_ranks_exact_acronym_over_word_and_part_matches(client):
     assert chooser.index("새빛 인재양성체계(구 NOVA)") < chooser.index("대구 NOVA 협력 사업") < chooser.index("경북 NOVA 실험실 사업")
     assert "program=program%3Adgnova" in chooser
     full = client.get("/dev/archive").text
-    assert ">새빛 인재양성체계(구 NOVA)<span>30</span></a>" in _tree(full)            # 사업 고르기는 왼쪽 목록 한 곳
+    assert '<option value="새빛 인재양성체계(구 NOVA)">' in _progs(full)              # 사업 고르기는 「사업」 칸 한 곳
 
 
 def test_polluted_graph_aliases_never_steal_another_programs_acronym(client):

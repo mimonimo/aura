@@ -9,38 +9,21 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
 .ar-note{color:var(--muted);font-size:13px}
 .ar-h{margin:0}.ar-h{font-size:15px}.ar-note{margin:8px 0 0}.ar-muted{color:var(--muted);font-size:13px;margin:0}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-/* 두 칸 — 왼쪽 분류(라이브러리 「사업별로 보기」와 같은 꼴), 오른쪽 찾기와 원본 목록 */
-.ar-layout{display:grid;grid-template-columns:270px minmax(0,1fr);gap:16px;align-items:start}
-.ar-rail{position:sticky;top:72px;max-height:calc(100vh - 96px);overflow:auto;box-sizing:border-box;border:1px solid var(--line);border-radius:14px;background:#fff;padding:12px}
-.ar-rail-h{font-size:13px;margin:0 2px 8px;font-weight:700}
-.ar-find{width:100%;box-sizing:border-box;height:32px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;margin-bottom:8px}
-.ar-tree{display:flex;flex-direction:column;gap:1px;max-height:min(52vh,560px);overflow:auto}
-.ar-ri{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 9px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
-.ar-ri span{color:var(--muted);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}
+/* 한 칸 — 찾기 칸·조건 줄 위, 원본 목록 아래. 사업별 나무는 라이브러리 한 곳(설정 창 폭 약 890px 에서도 목록이 표로 펼쳐진다) */
+.ar-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.ar-browse{display:grid;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.ar-fr{display:grid;grid-template-columns:5.5rem minmax(0,1fr);gap:8px;align-items:start}
+.ar-browse .ar-fr-h{margin:0;font-size:12px;font-weight:600;color:var(--muted);line-height:28px}
+.ar-facets{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 6px}
+.ar-ri{display:inline-flex;align-items:center;gap:6px;min-height:28px;box-sizing:border-box;padding:2px 10px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);text-decoration:none;font-size:12.5px;line-height:1.4}
+.ar-ri span{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
 .ar-ri:hover{background:#F3F6FB}.ar-ri:focus-visible{outline:2px solid #497BFB;outline-offset:1px}
-.ar-ri.on{background:#EAF0FA;color:var(--navy);font-weight:700}
-.ar-ri.top{font-weight:600}.ar-ri.top.on{font-weight:700}
-.ar-ri.l3{padding-left:20px}.ar-ri.l3.flat{padding-left:14px}
-.ar-ri.fixed{color:#53647B;margin-top:6px}
-.ar-ri[hidden],.ar-l2[hidden],.ar-l1[hidden]{display:none}
-.ar-l1{margin-top:6px}
-.ar-l1-h{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;padding:7px 9px;border-radius:8px;cursor:pointer;font-size:12.5px;color:var(--ink);background:#F6F8FB}
-.ar-l1-h b{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ar-l1-h small{color:var(--muted);font-variant-numeric:tabular-nums}
-.ar-l1-h:hover{background:#EEF3FA}.ar-l1-h:focus-visible{outline:2px solid #607C9E;outline-offset:1px}
-.ar-fold{font-style:normal;font-size:11px;color:var(--faint)}
-.ar-l1[data-open="1"] .ar-fold::after{content:"접기"}.ar-l1[data-open="0"] .ar-fold::after{content:"펼치기"}
-.ar-l1[data-open="0"] .ar-l1-body{display:none}
-.ar-l1.unknown .ar-l1-h b{font-weight:600;color:#53647B}
-.ar-l2{display:flex;gap:8px;padding:8px 9px 3px 12px;font-size:11.5px;font-weight:600;color:#53647B}
-.ar-l2 span{flex:1;min-width:0;line-height:1.4}.ar-l2 small{color:var(--faint);font-weight:400}
-.ar-rh{font-size:12px;color:var(--muted);font-weight:600;margin:14px 2px 6px;padding-top:12px;border-top:1px solid var(--line)}
-.ar-facets{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
-.ar-pad{padding:0 9px;font-size:12px}
+.ar-ri.on{background:#1B3B75;border-color:#1B3B75;color:#fff;font-weight:600}.ar-ri.on span{color:#DCE6F5}
+.ar-lib{font-size:12.5px;white-space:nowrap}
 .ar-body{min-width:0}
 #archive-browse[aria-busy=true],#archive-list[aria-busy=true]{opacity:.55;transition:opacity .15s}
 /* 찾기 */
-.ar-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:end;margin:0 0 10px}
+.ar-form{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px;align-items:end;margin:0 0 10px}
 .ar-more{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto auto;gap:12px;align-items:end}
 .ar-form label,.ar-more label{display:grid;gap:6px;font-size:12px;color:var(--muted);min-width:0}
 .ar-form input,.ar-more select{width:100%;min-width:0;height:36px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:#fff;color:inherit;box-sizing:border-box}
@@ -119,14 +102,9 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
 }
 .ar-pager{display:flex;align-items:center;justify-content:center;gap:12px;margin:14px 0 4px;font-size:13px;color:var(--muted)}
 .ar-empty{padding:32px 16px;text-align:center;background:var(--bg,#f7f8fa);border-radius:10px;color:var(--muted)}
-@media(max-width:1100px){.ar-more{grid-template-columns:repeat(3,minmax(0,1fr))}}
-/* 12-10 사용자: 설정 창 안(폭 약 890px)에서 한 칸으로 접혀 긴 사업 목록이 맨 위를 다 차지하고 파일 목록이 한참 아래로 밀렸다 —
-   720px 까지는 왼쪽 목록을 줄여 두 칸, 그보다 좁으면 접되 왼쪽 목록은 높이를 묶어 스스로 굴린다 */
-@media(max-width:1000px){.ar-layout{grid-template-columns:230px minmax(0,1fr);gap:12px}}
-@media(max-width:720px){.ar-layout{grid-template-columns:1fr}.ar-rail{position:static;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px}.ar-tree{max-height:none}}
+@media(max-width:1100px){.ar-more{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:760px){.ar-form{grid-template-columns:1fr}.ar-more{grid-template-columns:repeat(2,minmax(0,1fr))}
- .ar-rail .ar-facets{flex-direction:row;flex-wrap:wrap;gap:4px}.ar-rail .ar-facets .ar-ri{border:1px solid var(--line);padding:4px 10px;border-radius:14px}
- .ar-views{margin-left:0}}
+ .ar-fr{grid-template-columns:1fr;gap:4px}.ar-views{margin-left:0}}
 </style>
 {# 정리 — 처리하지 않는 원본(사진·압축·범위 밖·중복·크기 초과), 관리자만. 머리는 「정리할 원본 n건 · 크기」 한 줄, 펼치면 남은 원본이 있는 갈래만.
    줄을 선택하면 작업 줄(정리함으로·남기기·선택 해제). 정리함은 원본 목록에서만 빼는 표시라 되돌릴 수 있고, 남기기는 정리 목록에서만 뺀다.
@@ -347,18 +325,14 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
   if (v === 'table' || v === 'card') el.dataset.view = v;
 })();
 </script>
-  <aside class="ar-rail" aria-label="분류별로 보기">
-    <p class="ar-rail-h">사업별로 보기</p>
-    <input type="search" class="ar-find" id="arFind" placeholder="사업 이름 거르기" aria-label="사업 이름 거르기" autocomplete="off">
-    {% set part = 'rail' %}{% include "_archive_results.html" %}
-  </aside>
   <div class="ar-body">
     <section class="card" id="archive-search"><div class="card-in">
       <form id="arForm" method="get" action="/dev/archive#archive-list" role="search" aria-label="원본 찾기">
         <div class="ar-form">
           <label>검색<input name="q" value="{{ f.q }}" placeholder="파일 이름이나 폴더, 여러 낱말 가능" type="search" autocomplete="off"></label>
-          {# 사업은 왼쪽 「사업별로 보기」 한 곳에서 고른다 — 고른 사업 열쇠만 여기 실어 보낸다 #}
-          <input type="hidden" name="program" value="{{ f.program }}">
+          {# 사업 고르기는 이 칸 한 곳 — 이름·약칭·일부로 넣으면 서버가 묶음으로 정하고, 여럿이면 목록 위에 후보를 보인다 #}
+          <label>사업<input name="program" value="{{ program_label if f.program else '' }}" list="arProgs" placeholder="사업 이름이나 약칭" type="search" autocomplete="off"></label>
+          <datalist id="arProgs">{% for p in overall.programs %}<option value="{{ p.name }}"></option>{% endfor %}</datalist>
         </div>
         <div class="ar-more">
           <label>사업 연도<select name="year"><option value="">전체</option>{% for y in overall.years if y.year and y.year != nokey %}<option value="{{ y.year }}" {{ 'selected' if y.year == f.year }}>{{ y.year }}년</option>{% endfor %}{% if overall.years|selectattr('year', 'equalto', nokey)|list %}<option value="{{ nokey }}" {{ 'selected' if f.year == nokey }}>연도 미상</option>{% endif %}</select></label>
@@ -371,15 +345,17 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
           <button class="btn" type="submit" data-nojs>찾기</button>
         </div>
       </form>
+      {% set part = 'rail' %}{% include "_archive_results.html" %}
+      <p class="ar-note"><a class="ar-lib" href="/?type=all" target="_top" title="사업 분류 나무와 사업별 문서는 라이브러리 한 곳에">라이브러리에서 사업별로 보기</a></p>
     </div></section>
     <div id="arResults" aria-live="polite">{% set part = 'list' %}{% include "_archive_results.html" %}</div>
   </div>
 </div>
 <script>
 (() => {
-  const layout = document.getElementById('arLayout'), form = document.getElementById('arForm'), find = document.getElementById('arFind');
+  const layout = document.getElementById('arLayout'), form = document.getElementById('arForm');
   if (!layout || !form) return;
-  const KEY = 'aura.archive.view', folds = {};
+  const KEY = 'aura.archive.view';
   const $ = id => document.getElementById(id);
   // 보기 방식 — 「목록」(기본)·「카드」. 고른 것은 이 브라우저에 남기고 주소에도 적는다
   const syncView = () => {
@@ -394,35 +370,8 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
     if (layout.dataset.view === 'card') u.searchParams.set('view', 'card'); else u.searchParams.delete('view');
     history.replaceState(null, '', u);
   };
-  // 사업 목록 — 이름 거르기(고른 사업과 「전체 사업」은 늘 보인다), 대분류 접기·펼치기(다시 그려도 고른 상태를 지킨다)
-  const paintTree = () => {
-    const tree = $('arTree'); if (!tree) return;
-    const t = (find ? find.value : '').replace(/\s+/g, '').toLowerCase();
-    tree.querySelectorAll('.ar-ri[data-name]').forEach(a => {
-      a.hidden = !!t && a.dataset.name.replace(/\s+/g, '').indexOf(t) < 0 && !a.classList.contains('on');
-    });
-    tree.querySelectorAll('[data-l1]').forEach(sec => {
-      let any = false, l2 = null, l2any = false;
-      sec.querySelectorAll('.ar-l1-body > *').forEach(x => {
-        if (x.hasAttribute('data-l2')) { if (l2) l2.hidden = !l2any; l2 = x; l2any = false; return; }
-        if (!x.hidden) { any = true; l2any = true; }
-      });
-      if (l2) l2.hidden = !l2any;
-      sec.hidden = !any;
-      const open = t ? '1' : (folds[sec.dataset.l1] || sec.dataset.open);
-      sec.dataset.open = open;
-      sec.querySelector('.ar-l1-h').setAttribute('aria-expanded', open === '1' ? 'true' : 'false');
-    });
-  };
-  if (find) find.addEventListener('input', paintTree);
-  syncView(); paintTree();
+  syncView();
   layout.addEventListener('click', e => {
-    const fold = e.target.closest('.ar-l1-h');
-    if (fold) {
-      const sec = fold.closest('[data-l1]'), open = sec.dataset.open === '1' ? '0' : '1';
-      folds[sec.dataset.l1] = open; sec.dataset.open = open; fold.setAttribute('aria-expanded', open === '1' ? 'true' : 'false');
-      return;
-    }
     const pick = e.target.closest('[data-view-pick]');
     if (pick && !(e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); setView(pick.dataset.viewPick); }
   });
@@ -435,7 +384,7 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
     return p;
   };
   const busy = on => ['archive-browse', 'archive-list'].forEach(id => { const el = $(id); if (el) on ? el.setAttribute('aria-busy', 'true') : el.removeAttribute('aria-busy'); });
-  const run = (page, reveal) => {
+  const run = (page, picked) => {
     clearTimeout(timer);
     const p = query();
     if (page) p.set('page', page);
@@ -446,16 +395,17 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
     busy(true);
     fetch('/dev/archive?' + p, {signal: ctl.signal, credentials: 'same-origin'})
       .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
-      .then(html => {                           // 왼쪽 분류와 원본 목록을 함께 바꾼다
+      .then(html => {                           // 조건 줄과 원본 목록을 함께 바꾼다
         const t = document.createElement('template');
         t.innerHTML = html;
         for (const id of ['archive-browse', 'archive-list']) {
           const fresh = t.content.getElementById(id), old = $(id);
           if (fresh && old) old.replaceWith(fresh);
         }
-        syncView(); paintTree();
+        syncView();
+        // 후보·조건 줄·칩으로 사업을 바꿨으면 「사업」 칸에 열쇠 대신 보일 이름을(치는 중에는 손대지 않는다)
+        if (picked) form.elements.program.value = $('archive-list').dataset.pick || '';
         history.replaceState(null, '', url);
-        if (reveal && matchMedia('(max-width: 900px)').matches) $('archive-list').scrollIntoView({block: 'start'});
       })
       .catch(e => { if (e.name !== 'AbortError') location.href = url; })
       .finally(() => busy(false));
@@ -476,12 +426,12 @@ main:has(#arLayout){max-width:min(1840px,100%)}  /* 원본 목록은 칸이 많�
       for (const [k, v] of new URLSearchParams(a.dataset.set)) {
         setField(k, v);
       }
-      run(undefined, !!a.closest('.ar-rail'));
+      run(undefined, true);
     } else if (a.dataset.clear) {
       e.preventDefault();
       const key = a.dataset.clear;
       for (const el of form.elements) if (el.name && (key === 'all' || el.name === key) && el.name !== 'sort' && el.name !== 'view') el.value = '';
-      run();
+      run(undefined, true);
     } else if (a.rel === 'prev' || a.rel === 'next') {
       e.preventDefault();
       run(new URL(a.href, location.href).searchParams.get('page') || '1');

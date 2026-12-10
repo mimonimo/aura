@@ -1,53 +1,37 @@
-{# 원본 관리(관리자) — 왼쪽 분류(사업 대·중·소 → 사업 연도 → 문서 종류 → 처리 상태)와 오른쪽 원본 목록.
+{# 원본 관리(관리자) — 위 찾기 칸 아래의 조건 줄(사업 연도·문서 종류·처리 상태)과 원본 목록.
+   사업 고르기는 찾기 칸 「사업」 한 곳, 사업별 나무는 라이브러리 「사업별로 보기」 한 곳에 둔다(같은 것은 한 곳).
    화면 전체에서는 archive.html 이 part='rail'·'list' 로 나눠 넣고, 조건을 바꿀 때(partial=1)는 둘 다 한 번에 돌려준다 #}
 {% set _part = part|default('all') %}
 {% if _part != 'list' %}
 <div id="archive-browse" class="ar-browse">
-  {% macro ri(label, n, href, set, on, cls='', name='', title='') -%}
-  <a class="ar-ri{{ ' ' ~ cls if cls }}{{ ' on' if on }}" href="{{ href }}" data-set="{{ set }}" aria-pressed="{{ 'true' if on else 'false' }}"{% if name %} data-name="{{ name|lower }}"{% endif %} title="{{ title or label }}{{ ' (다시 누르면 풂)' if on }}">{{ label }}<span>{{ "{:,}".format(n) }}</span></a>
+  {% macro ri(label, n, href, set, on, cls='', title='') -%}
+  <a class="ar-ri{{ ' ' ~ cls if cls }}{{ ' on' if on }}" href="{{ href }}" data-set="{{ set }}" aria-pressed="{{ 'true' if on else 'false' }}" title="{{ title or label }}{{ ' (다시 누르면 풂)' if on }}">{{ label }}<span>{{ "{:,}".format(n) }}</span></a>
   {%- endmacro %}
-  {% set all_n = (view.programs|sum(attribute='n')) + (view.unclassified.n if view.unclassified else 0) %}
-  {% set known_any = rail_tree|rejectattr('unknown')|list %}
-  <nav class="ar-tree" id="arTree" aria-label="사업별 원본 수">
-    {{ ri('전체 사업', all_n, url(program='', year='', round=''), 'program=&year=&round=', not f.program, 'top') }}
-    {% for t in rail_tree %}
-    {% set has_on = f.program and (t.groups|map(attribute='progs')|sum(start=[])|selectattr('value', 'equalto', f.program)|list) %}
-    {% set open = (not t.unknown) or has_on or not known_any %}
-    <section class="ar-l1{{ ' unknown' if t.unknown }}" data-l1="{{ t.label }}" data-open="{{ '1' if open else '0' }}">
-      <button type="button" class="ar-l1-h" aria-expanded="{{ 'true' if open else 'false' }}"><b>{{ t.label }}</b><small>{{ "{:,}".format(t.n) }}</small><em class="ar-fold"></em></button>
-      <div class="ar-l1-body">
-        {% for g in t.groups %}
-        {% if g.label %}<div class="ar-l2" data-l2><span>{{ g.label }}</span><small>{{ "{:,}".format(g.n) }}</small></div>{% endif %}
-        {% for p in g.progs %}{% set on = p.value == f.program %}{{ ri(p.label, p.n, url(program='' if on else p.value, year='', round=''), 'program=' ~ ('' if on else p.value|urlencode) ~ '&year=&round=', on, 'l3' ~ (' flat' if not g.label else ''), p.label ~ ((' ' ~ p.raw_label) if p.raw_label and p.raw_label != p.label else ''), p.label ~ ((' (원본 속 이름: ' ~ p.raw_label ~ ')') if p.raw_label and p.raw_label != p.label else '')) }}{% endfor %}
-        {% endfor %}
-      </div>
-    </section>
-    {% endfor %}
-    {% if view.unclassified %}{% set on = f.program == nokey %}{{ ri(no_program, view.unclassified.n, url(program='' if on else nokey, year='', round=''), 'program=' ~ ('' if on else nokey) ~ '&year=&round=', on, 'fixed', no_program, '사업 이름이 없거나 사업으로 볼 수 없는 원본') }}{% endif %}
-    {% if not rail_tree and not view.unclassified %}<p class="ar-muted ar-pad">조건에 맞는 사업이 없습니다.</p>{% endif %}
-  </nav>
   {% if f.program %}
-  <h2 class="ar-rh">사업 연도</h2>
+  <div class="ar-fr"><h2 class="ar-fr-h" title="파일 이름·폴더의 연도, 없으면 연차를 사업 기간으로 환산한 연도">사업 연도</h2>
   <ul class="ar-facets" aria-label="사업 연도">{% for y in view.years %}
     {% set on = (y.year and y.year == f.year) or (y.round and y.round == f.round and not f.year) %}
     <li>{{ ri(y.label, y.n, url(year='', round='') if on else url(year=y.year, round=y.round), 'year=&round=' if on else 'year=' ~ y.year ~ '&round=' ~ y.round, on) }}</li>
-  {% else %}<li class="ar-muted ar-pad">연도 정보가 없습니다.</li>{% endfor %}</ul>
-  <p class="ar-note ar-pad">파일 이름·폴더의 연도이고, 없으면 연차를 사업 기간으로 환산한 연도입니다.</p>
+  {% else %}<li class="ar-muted">연도 정보 없음</li>{% endfor %}</ul></div>
   {% endif %}
-  <h2 class="ar-rh">문서 종류</h2>
+  <div class="ar-fr"><h2 class="ar-fr-h">문서 종류</h2>
   <ul class="ar-facets" aria-label="문서 종류">{% for k in view.kinds %}
     {% set on = k.value == f.kind %}
     <li>{{ ri(k.label, k.n, url(kind='' if on else k.value), 'kind=' ~ ('' if on else k.value), on) }}</li>
-  {% endfor %}</ul>
-  <h2 class="ar-rh"{% if head_metric is defined %} title="{{ metric_tip(head_metric) }}"{% endif %}>처리 상태</h2>
+  {% endfor %}</ul></div>
+  <div class="ar-fr"><h2 class="ar-fr-h"{% if head_metric is defined %} title="{{ metric_tip(head_metric) }}"{% endif %}>처리 상태</h2>
   <ul class="ar-facets" aria-label="처리 상태">{% for s in view.states %}
     {% set on = s.value == f.state %}
     <li>{{ ri(s.label, s.n, url(state='' if on else s.value), 'state=' ~ ('' if on else s.value), on, title=('라이브러리 문서와 이어진 원본 파일 수. 한 문서에 원본이 여럿이면 문서 수와 다름' if s.value == 'registered' else '')) }}</li>
-  {% endfor %}</ul>
+  {% endfor %}</ul></div>
+  {% if view.unclassified and not f.program %}
+  <div class="ar-fr"><h2 class="ar-fr-h">사업</h2>
+  <ul class="ar-facets" aria-label="사업"><li>{{ ri(no_program, view.unclassified.n, url(program=nokey, year='', round=''), 'program=' ~ nokey ~ '&year=&round=', false, title='사업 이름이 없거나 사업으로 볼 수 없는 원본') }}</li></ul></div>
+  {% endif %}
 </div>
 {% endif %}
 {% if _part != 'rail' %}
-<section class="card" id="archive-list"><div class="card-in">
+<section class="card" id="archive-list" data-pick="{{ program_label if f.program else '' }}"><div class="card-in">
   {% if program_choices %}<div class="ar-choose" role="status"><p class="ar-h">이 사업을 찾으셨나요?</p>
     <ul class="ar-cands" aria-label="사업 후보">{% for c in program_choices %}
       <li><a class="ar-cand" href="{{ url(program=c.value) }}" data-set="program={{ c.value|urlencode }}">{{ c.name }}<span>{{ "{:,}".format(c.n) }}</span></a></li>
@@ -86,12 +70,12 @@
         <span class="ar-name" title="{{ it.title }}">{{ it.title }}</span>
         <details class="ar-where"><summary>{% if not it.original %}<span class="ar-tag" title="학교 원본이 아닌 플랫폼 사본·변환 부산물">사본·부산물</span> {% endif %}{% if it.cleaned %}<span class="ar-tag" title="정리함에 옮긴 원본. 학교 원본 목록·건수에서 빠지며 되돌리기 가능(원본 파일은 그대로)">정리함</span> {% endif %}{{ it.short_path or '위치·장부 값' }}</summary><code>{{ it.path }}</code>
           <dl class="ar-ledger" aria-label="장부 값">
-            <div><dt>장부 사업</dt><dd>{{ it.program_name or '—' }}</dd></div>
-            <div><dt>분류 상태</dt><dd title="장부 코드 {{ it.status or '없음' }}">{{ it.status_label or '—' }}</dd></div>
-            <div><dt>반입 결과</dt><dd>{% if it.doc_id %}<a href="/dev/archive/doc/{{ it.doc_id }}" title="개요·마스킹 기록·조각·검색 색인·그래프 연관">문서 #{{ it.doc_id }} 보기</a>{% else %}—{% endif %}</dd></div>
-            <div><dt>같은 파일 대표</dt><dd>{{ it.dup_of or '—' }}</dd></div>
-            <div><dt>처리 기록</dt><dd>{% if it.analysis_note %}<span class="ar-help" title="{{ it.analysis_note }}">{{ it.analysis }}</span>{% else %}{{ it.analysis or '—' }}{% endif %}</dd></div>
-            <div><dt>목록에서 본 때</dt><dd>{{ it.seen_label or '—' }}</dd></div>
+            <div><dt>장부 사업</dt><dd>{{ it.program_name or '없음' }}</dd></div>
+            <div><dt>분류 상태</dt><dd title="장부 코드 {{ it.status or '없음' }}">{{ it.status_label or '없음' }}</dd></div>
+            <div><dt>반입 결과</dt><dd>{% if it.doc_id %}<a href="/dev/archive/doc/{{ it.doc_id }}" title="개요·마스킹 기록·조각·검색 색인·그래프 연관">문서 #{{ it.doc_id }} 보기</a>{% else %}없음{% endif %}</dd></div>
+            <div><dt>같은 파일 대표</dt><dd>{{ it.dup_of or '없음' }}</dd></div>
+            <div><dt>처리 기록</dt><dd>{% if it.analysis_note %}<span class="ar-help" title="{{ it.analysis_note }}">{{ it.analysis }}</span>{% else %}{{ it.analysis or '없음' }}{% endif %}</dd></div>
+            <div><dt>목록에서 본 때</dt><dd>{{ it.seen_label or '없음' }}</dd></div>
           </dl></details>
       </div>
       <span class="ar-tags">
