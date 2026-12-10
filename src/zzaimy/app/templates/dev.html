@@ -3,6 +3,15 @@
 {% block pagetitle %}{{ dev_page_name('/dev') }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/dev-topology.css?v={{ asset_v }}">{% endblock %}
 {% block content %}
+<style>
+  .dep-note { background: #FFFBEB; border: 1px solid #FCD34D; border-radius: 10px; padding: 10px 14px; font-size: 13.5px; margin: 0 0 12px; }
+  .dep-acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .dep-pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 12.5px;
+             white-space: pre-wrap; word-break: break-all; margin: 0; }
+  .dep-group { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .dep-group b { font-size: 13.5px; }
+  .dep-mods { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+</style>
 {% if setup_sum and not setup_sum.complete %}<p class="notice"><iconify-icon icon="solar:checklist-minimalistic-linear"></iconify-icon><span>초기 설정 {{ setup_sum.done }}/{{ setup_sum.total }} · <a href="/dev/tools#setup">이어서 하기</a></span></p>{% endif %}
 <style>
   .dev-scale { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:4px 0 0; font-size:13px; }
@@ -90,6 +99,7 @@
   <div class="tabbar" style="margin-top:18px;">
     <button type="button" class="on" data-tab="paneBuild">구축 현황</button>
     <button type="button" data-tab="paneNow">진행 현황</button>
+    <button type="button" data-tab="paneDeploy">배포</button>
   </div>
   <div id="paneBuild" class="tab-pane on">
     {# 기준일은 progress.json 의 마지막 커밋일, 0건인 상태는 적지 않는다 #}
@@ -141,6 +151,24 @@
   <div id="paneNow" class="tab-pane">
   <div>{{ dev_now | for_people | md_view }}</div>
   </div>
+  {# 웹 기안기 단독 설치본 — 묶음 내용(모듈 목록)은 탭을 열 때 받는다(import 를 따라 세느라 처음 한 번 2초쯤) #}
+  <div id="paneDeploy" class="tab-pane" data-deploy>
+    <h4 class="extract-h" style="margin-top:0;">웹 기안기 단독 설치본</h4>
+    <p class="muted" style="margin:0 0 10px;">문서함·기안기 편집·칸 단위 공동 편집·문서 에이전트·MCP 를 AURA 없이 따로 띄우는 묶음. 설계 docs/design/webhwp-standalone.md</p>
+    <p class="dep-note">한컴 웹기안기(webhwpctrl, 한컴 필터·편집기 서버와 그 스크립트)는 한컴 제품이라 묶음에 넣지 않습니다. 한컴 웹기안기 사용 허가는 설치하는 기관이 따로 확인하고, 허가받은 서버 주소를 설정에 적습니다.</p>
+    <div class="dep-acts"><a class="mini-btn" href="/dev/deploy/webhwp-standalone.zip" download><iconify-icon icon="solar:download-minimalistic-linear"></iconify-icon>묶음 받기(zip)</a>
+      <span class="muted" data-dep-size></span></div>
+    <h4 class="extract-h">설치·실행</h4>
+    <pre class="dep-pre">python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install -e '.[app]' defusedxml httpx
+python -m zzaimy.webhwp_standalone --data /srv/webhwp-data --editor-url http://127.0.0.1:8090 --host 0.0.0.0 --port 7870</pre>
+    <p class="muted" style="margin:4px 0 0;">처음 실행하면 관리자 계정 admin 의 임시 비밀번호를 한 번 알립니다. 설정 화면: 기안기 서버 주소·저장 폴더·계정·LLM 연결·MCP 열쇠·내 Claude 구독</p>
+    <h4 class="extract-h">MCP 연결</h4>
+    <pre class="dep-pre">claude mcp add --transport http webhwp https://&lt;설치 주소&gt;/mcp --header "Authorization: Bearer &lt;설정에서 만든 열쇠&gt;"</pre>
+    <p class="muted" style="margin:4px 0 0;">도구: hwp_places · hwp_browse · hwp_search · hwp_read · hwp_versions · hwp_download · hwp_upload · hwp_make_folder · hwp_fill · hwp_write · hwp_edit. AURA 의 /mcp 에도 같은 도구가 있습니다.</p>
+    <h4 class="extract-h">묶음 내용</h4>
+    <div data-dep-list><p class="muted">불러오는 중</p></div>
+  </div>
 </div></div>
 
 {% include "_model_tracks.html" %}
@@ -160,7 +188,7 @@
   })();
   // 프로젝트 현황 탭 — 다른 개발 화면의 탭처럼 주소(?tab=build|now)에 남겨 뒤로·앞으로 가기와 링크가 탭을 따른다
   (function () {
-    var KEY = { paneBuild: "build", paneNow: "now" };
+    var KEY = { paneBuild: "build", paneNow: "now", paneDeploy: "deploy" };
     var buttons = Array.prototype.slice.call(document.querySelectorAll(".tabbar button[data-tab]"));
     function show(id) {
       var b = buttons.find(function (x) { return x.dataset.tab === id; }) || buttons[0];
@@ -168,6 +196,29 @@
       var bar = b.closest(".tabbar"), host = bar.parentElement;
       bar.querySelectorAll("button").forEach(function (x) { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", String(x === b)); });
       host.querySelectorAll(":scope > .tab-pane").forEach(function (p) { p.classList.toggle("on", p.id === b.dataset.tab); });
+      if (b.dataset.tab === "paneDeploy") loadDeploy();
+    }
+    var deployLoaded = false;
+    function loadDeploy() {
+      if (deployLoaded) return;
+      deployLoaded = true;
+      var box = document.querySelector("[data-dep-list]");
+      fetch("/dev/deploy/summary").then(function (r) { return r.json(); }).then(function (j) {
+        function esc(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+        function group(title, items) {
+          return '<div class="dep-group"><b>' + esc(title) + ' · ' + items.length + '</b> <button type="button" class="mini-btn" data-dep-toggle aria-expanded="false">펼치기</button>' +
+            '<p class="dep-mods" hidden>' + items.map(esc).join(" · ") + '</p></div>';
+        }
+        document.querySelector("[data-dep-size]").textContent = "모듈 " + j.modules + "개 · 파일 " + j.files + "개 · " + Math.round(j.bytes / 1024) + "KB";
+        box.innerHTML = group("단독 앱", j.own) + group("기안기·에이전트", j.editor) + group("함께 실리는 AURA 모듈(import 로 닿는 것)", j.rest)
+          + group("정적 파일", j.static) + group("화면 틀", j.templates);
+        box.querySelectorAll("[data-dep-toggle]").forEach(function (b) {
+          b.addEventListener("click", function () {
+            var p = b.parentElement.querySelector(".dep-mods"), open = p.hidden;
+            p.hidden = !open; b.setAttribute("aria-expanded", String(open)); b.textContent = open ? "접기" : "펼치기";
+          });
+        });
+      }).catch(function () { box.innerHTML = '<p class="muted">묶음 내용을 불러오지 못했습니다</p>'; deployLoaded = false; });
     }
     function fromUrl() {
       var key = new URLSearchParams(location.search).get("tab");

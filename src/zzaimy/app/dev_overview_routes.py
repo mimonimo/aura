@@ -267,6 +267,22 @@ def dev_dashboard(request: Request):
     }))
 
 
+# 개발 현황 「배포」 탭 — 웹 기안기 단독 설치본(webhwp_standalone)의 묶음 내용과 내려받기. /dev 아래라 관리자만(main 의 인증 단계)
+@router.get("/dev/deploy/summary")
+def dev_deploy_summary(request: Request):
+    from zzaimy.webhwp_standalone import bundle
+    return bundle.summary()
+
+
+@router.get("/dev/deploy/webhwp-standalone.zip")
+def dev_deploy_zip(request: Request):
+    """우리 코드만 든 묶음(zip) — data/·비밀 파일·한컴 웹기안기(webhwpctrl) 파일은 넣지 않는다. 요청 때마다 다시 만든다."""
+    from fastapi.responses import Response
+    from zzaimy.webhwp_standalone import bundle
+    return Response(bundle.build(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="webhwp-standalone.zip"', "Cache-Control": "no-store"})
+
+
 @router.get("/dev/flow", response_class=HTMLResponse)
 def dev_flow(request: Request):
     """처리 흐름 — 원본 수집부터 서빙까지 단계별 설명과 지금 수치(기계 산출물)."""
