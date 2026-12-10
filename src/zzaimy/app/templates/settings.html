@@ -198,9 +198,16 @@
   {# 12-10 사용자: 기본은 관리자가 연결한 기본 서버, 계정마다 선택지를 주고 필요하면 바꾼다(내 Claude 구독은 내 PC 에서 로그인) #}
   <form action="/settings/claude/scope" method="post" class="ms-model">
     <fieldset class="ms-choices"><legend class="sr-only">답변·작업에 쓸 모델</legend>
-      {% for k, v in claude.scopes.items() %}
-      <label class="ms-choice"><input type="radio" name="scope" value="{{ k }}"{% if k == claude.scope %} checked{% endif %}{% if k != 'off' and not claude.has_token %} disabled{% endif %}>
-        <span><b>{{ v }}</b>{% if k == 'off' %}<span class="ms-note">관리자가 연결한 서버{% if claude.default_model %} · {{ claude.default_model }}{% endif %}</span>{% elif k == 'sub' %}<span class="ms-note">절을 쓰는 단계만 내 Claude, 나머지는 기본 서버</span>{% endif %}</span></label>
+      {% set cur = ('claude:' ~ claude.scope) if claude.scope != 'off' else (('conn:' ~ llm_choice) if llm_choice else 'default') %}
+      <label class="ms-choice"><input type="radio" name="pick" value="default"{% if cur == 'default' %} checked{% endif %}>
+        <span><b>기본 서버</b><span class="ms-note">관리자가 연결한 서버{% if claude.default_model %} · {{ claude.default_model }}{% endif %}</span></span></label>
+      {% for c in llm_choices if not c.default %}
+      <label class="ms-choice"><input type="radio" name="pick" value="conn:{{ c.id }}"{% if cur == 'conn:' ~ c.id %} checked{% endif %}>
+        <span><b>{{ c.name }}</b><span class="ms-note">관리자가 고를 수 있게 한 서버{% if c.model %} · {{ c.model }}{% endif %}{% if c.external %} · 외부 서버(문서 내용이 밖으로 나갑니다){% endif %}</span></span></label>
+      {% endfor %}
+      {% for k, v in claude.scopes.items() if k != 'off' %}
+      <label class="ms-choice"><input type="radio" name="pick" value="claude:{{ k }}"{% if cur == 'claude:' ~ k %} checked{% endif %}{% if not claude.has_token %} disabled{% endif %}>
+        <span><b>{{ v }}</b>{% if k == 'sub' %}<span class="ms-note">절을 쓰는 단계만 내 Claude, 나머지는 기본 서버</span>{% elif not claude.has_token %}<span class="ms-note">아래에서 연결 열쇠를 만든 뒤 고를 수 있습니다</span>{% endif %}</span></label>
       {% endfor %}
     </fieldset>
     <div class="ms-model-row"><label>Claude 모델 <select name="model"{% if not claude.has_token %} disabled{% endif %}>{% for k, v in claude.models.items() %}<option value="{{ k }}"{% if k == claude.model %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>

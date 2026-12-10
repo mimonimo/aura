@@ -33,10 +33,24 @@ def claude_token(request: Request):
 
 
 @router.post("/settings/claude/scope")
-def claude_scope(request: Request, scope: str = Form("off"), model: str = Form("")):
+def claude_scope(request: Request, scope: str = Form("off"), model: str = Form(""), pick: str = Form("")):
+    """「AI 모델」 고르기 — pick: 「default」(기본 서버) · 「conn:연결 id」(관리자가 허용한 다른 서버) · 「claude:범위」(내 Claude).
+    예전 꼴(scope 만)도 받는다."""
     me = _me(request)
     if me:
-        cb.set_scope(request.app.state.db, me, scope, model)
+        from zzaimy.app import user_llm
+        db = request.app.state.db
+        if pick.startswith("conn:"):
+            user_llm.set_choice(db, me, pick[5:])
+            cb.set_scope(db, me, "off", model)
+        elif pick.startswith("claude:"):
+            user_llm.set_choice(db, me, "")
+            cb.set_scope(db, me, pick[7:], model)
+        elif pick == "default":
+            user_llm.set_choice(db, me, "")
+            cb.set_scope(db, me, "off", model)
+        else:
+            cb.set_scope(db, me, scope, model)
     return RedirectResponse("/settings?ok=" + "저장했습니다" + "#myClaude", status_code=303)
 
 

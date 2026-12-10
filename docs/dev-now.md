@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 계정이 고르는 다른 LLM — 관리자가 도구·모델 연결에서 연결마다 「사용자가 고를 수 있게」(user_pick) 하면 계정 「AI 모델」 의 선택지(기본 서버 / 허용한 서버 / 내 Claude). 주소·키·설정은 관리자만. 고른 연결은 그 계정 요청의 문서 작업·대화 용도(「」·answer)에만(app/user_llm → model_config.current), 반입·판독·도우미와 배경 작업은 관리자 설정 그대로, 허용을 빼면 기본으로
 - 12-10 AURA MCP 서버(/mcp) — 사용자 요청: 플랫폼에 MCP 기능. Streamable HTTP 요청-응답 꼴(JSON-RPC: initialize·ping·tools/list·tools/call, 알림은 202), 설정 「계정」 의 「MCP 연결」 에서 계정 열쇠(해시만·한 번만), 도구 넷(읽기만): aura_search(제목·본문 어휘, RAG 공간 범위)·aura_read_document(이어 읽기)·aura_my_projects·aura_project_documents. 열람은 access_policy.visible 로 다시 거름, 학생 계정은 못 씀. Claude Code: claude mcp add --transport http aura <주소>/mcp --header "Authorization: Bearer …"
 - 12-10 계정별 AI 모델 선택 — 설정 「계정」 의 「AI 모델」: 기본 서버(관리자가 연결한 기본 연결, 모델 이름 표시) / 내 Claude 글 쓰기만 / 대화·작업 진행만 / 전부, Claude 모델(기본·Opus·Sonnet·Haiku, 일감에 실어 연결 프로그램이 --model 로). 언제든 바꾸고, 연결 프로그램이 꺼져 있으면 기본 서버. 보안 검토: 설정 창 ?open_settings= 는 같은 사이트 설정 항목 주소만(javascript: 막음)
 - 12-10 설정 창(claude.ai 설정 창 참고) — 계정 메뉴 「설정」·⇧⌘, 로 여는 팝업: 왼쪽 찾기·항목, 오른쪽은 그 화면을 창 안에(Sec-Fetch-Dest iframe 이면 사이드바·머리 없이 본문만, settings_embed). 항목은 계정 역할대로(dev_nav.SETTINGS): 계정(모두)·문답 검수(검수 권한)·도구·모델 연결·원본 관리·RAG 공간·개인정보·반출 점검(관리자). 실제 사용까지 이어지는 화면을 개발 사이드바에서 빼고(개발 현황·처리 흐름·논문·공동 편집 시연·데이터·학습·품질·성능은 남김), 계정 메뉴는 계정 한 줄·설정·사용 매뉴얼·(관리자) 테스트 보기·개발 현황·로그아웃. 업무 도우미 단추 위에 사용 매뉴얼 받기(/help/manual?download=1)

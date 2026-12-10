@@ -28,6 +28,12 @@ def current(role: str = "") -> dict:
 
     conn = llm_connections.trial_conn(role)          # 후보 모델 점검(그 프로세스에서만) — 없으면 None
     if conn is None:
+        try:                                         # 계정이 「AI 모델」 에서 고른 연결(관리자가 고를 수 있게 한 것만, app/user_llm)
+            from zzaimy.app import user_llm
+            conn = user_llm.override_conn(role)
+        except ImportError:
+            conn = None
+    if conn is None:
         conn = llm_connections.role_conn(role) if role else llm_connections.active()
     if conn:  # 등록된 기본 연결이 최우선 — 내부 vLLM 이든 외부 API 든 같은 경로로 쓴다
         return {**_options(conn),

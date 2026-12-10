@@ -79,6 +79,17 @@ def dev_llm_activate(cid: str, ack: str = Form("")):
     model_config.reset_status_cache()
     return _llm_redirect(f"「{conn['name']}」을 문서 작업 기본 연결로 지정했습니다")
 
+@router.post("/dev/llm/{cid}/user-pick")
+def dev_llm_user_pick(cid: str, on: str = Form("")):
+    """이 연결을 계정이 「AI 모델」 에서 고를 수 있게 할지(12-10) — 주소·키·설정은 관리자만, 사용자는 고르기만."""
+    from zzaimy.generate import llm_connections
+    try:
+        conn = llm_connections.set_options(cid, user_pick=(on == "1") or None)
+    except ValueError as e:
+        return _llm_redirect(str(e), ok=False)
+    return _llm_redirect(f"「{conn['name']}」 을 {'사용자가 고를 수 있게' if on == '1' else '사용자 선택에서 뺐습니다'}" + (" 했습니다" if on == "1" else ""))
+
+
 @router.post("/dev/llm/deactivate")
 def dev_llm_deactivate():
     from zzaimy.generate import llm_connections, model_config

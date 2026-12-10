@@ -6900,6 +6900,8 @@ def create_app(
                           "claude": None if is_student or not uid else _claude_bridge.status(db, uid),
                           "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else "",
                           "mcp": None if is_student or not uid else __import__("zzaimy.app.mcp_server", fromlist=["status"]).status(db, uid),
+                          "llm_choices": [] if is_student or not uid else __import__("zzaimy.app.user_llm", fromlist=["choices"]).choices(),
+                          "llm_choice": "" if is_student or not uid else __import__("zzaimy.app.user_llm", fromlist=["get"]).get(db, uid),
                           "mcp_token": (getattr(request.app.state, "mcp_token_once", {}) or {}).pop(uid, "") if uid else ""}),
         )
 

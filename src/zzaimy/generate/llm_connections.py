@@ -314,7 +314,7 @@ def trial_conn(role: str = "") -> dict | None:
     return dict(conn, model=model) if model else dict(conn)
 
 
-OPTION_KEYS = ("no_think", "think", "structured", "context")
+OPTION_KEYS = ("no_think", "think", "structured", "context", "user_pick")   # user_pick: 계정이 「AI 모델」 에서 고를 수 있음(12-10)
 
 
 def set_options(cid: str, **opts) -> dict:
@@ -336,6 +336,8 @@ def set_options(cid: str, **opts) -> dict:
             raise ValueError("structured 는 auto·json_schema·prompt 가운데 하나입니다")
         elif k == "context" and (not isinstance(v, int) or v < 0):
             raise ValueError("context 는 0 이상의 정수입니다")
+        elif k == "user_pick" and not isinstance(v, bool):
+            raise ValueError("user_pick 은 참·거짓입니다")
         else:
             conn[k] = v
     _save(data)

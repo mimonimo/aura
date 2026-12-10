@@ -131,3 +131,25 @@ def test_reported_usage_is_clamped(monkeypatch):
     cb._jobs["j2"] = dict(job, event=threading.Event())
     cb.put_result("kim", "j2", {"ok": True, "content": "x", "usage": {"input_tokens": 10**12, "output_tokens": 7}})
     assert cb._jobs["j2"]["result"]["usage"] == {"input_tokens": cb.MAX_TOKENS_REPORTED, "output_tokens": 7}
+
+
+def test_user_can_pick_admin_allowed_connection(tmp_path, monkeypatch):
+    """12-10: 계정이 「AI 모델」 에서 관리자가 고를 수 있게 한 연결만 고른다 — 그 계정 요청의 문서 작업에만, 지우면 기본으로."""
+    from zzaimy.app import user_llm
+    from zzaimy.generate import llm_connections as lc, model_config
+    lc.configure(tmp_path / "llm.json")
+    a = lc.add("기본", "vllm", "http://a.test/v1", "m-a", "none")
+    b = lc.add("둘째", "vllm", "http://b.test/v1", "m-b", "none")
+    lc.activate(a["id"])
+    db = _fresh(monkeypatch)
+    assert [c["name"] for c in user_llm.choices()] == ["기본"]
+    user_llm.set_choice(db, "kim", b["id"])
+    assert user_llm.get(db, "kim") == ""                         # 허용 전에는 고를 수 없다
+    lc.set_options(b["id"], user_pick=True)
+    user_llm.set_choice(db, "kim", b["id"])
+    with cb.acting_as("kim"):
+        assert model_config.current("")["model"] == "m-b" and model_config.current("review")["model"] == "m-a"
+    assert model_config.current("")["model"] == "m-a"            # 다른 계정·배경 작업은 기본
+    lc.set_options(b["id"], user_pick=None)
+    with cb.acting_as("kim"):
+        assert model_config.current("")["model"] == "m-a"

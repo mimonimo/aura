@@ -368,6 +368,8 @@
       <div class="llm-settings-actions">
         <button type="submit" form="llmUpdate-{{ c.id }}">저장</button>
         <form action="/dev/llm/{{ c.id }}/test" method="post" style="margin:0;"><button type="submit" class="secondary" data-busy="확인 중…"><iconify-icon icon="solar:refresh-linear"></iconify-icon>연결 확인</button></form>
+        {% if not c.active %}<form action="/dev/llm/{{ c.id }}/user-pick" method="post" style="margin:0;"><input type="hidden" name="on" value="{{ '' if c.user_pick else '1' }}">
+          <button type="submit" class="secondary" title="계정 설정 「AI 모델」 에 이 서버를 선택지로 보입니다(주소·키는 바꿀 수 없음)">{{ '사용자 선택에서 빼기' if c.user_pick else '사용자가 고를 수 있게' }}</button></form>{% endif %}
         {% if c.active %}
         <form action="/dev/llm/deactivate" method="post" style="margin:0;" data-confirm="기본 서버 지정을 해제할까요? 해제하면 문서 작업은 서버 환경변수에 적힌 연결을 씁니다."><button type="submit" class="secondary">기본 서버 해제</button></form>
         {% elif c.external %}
