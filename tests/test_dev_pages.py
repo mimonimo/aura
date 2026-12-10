@@ -148,7 +148,7 @@ def test_train_page_holds_tool_accounts_once(client):
     assert "toolModal-labelstudio" in page and "/dev/accounts" not in page
     # 비밀번호는 같은 창 안에서 화면만 바꿔 받는다 — 접이식(details)으로 펼치지 않는다
     assert "비밀번호 변경" in page and "data-pw-open" in page and "<details" not in page
-    assert 'href="/dev/train"' in page
+    assert 'data-settings-go="/dev/tools"' in page              # 12-10: 설정 창 항목(개발 사이드바 밖)
     assert 'grounded-review-config' not in page
     assert 'tool-status-row' in page
     assert "준비된 학습 데이터" not in page                 # 목록은 데이터 공방이 원본

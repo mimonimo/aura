@@ -94,7 +94,7 @@ def known_depts(db, accounts: dict, data_dir=None) -> list[str]:
 
     cfg = rag_spaces.config(data_dir)
     names = set(rag_spaces.known_depts(cfg, accounts or {}))          # 폴더 짝·계정·공간 설정 — /dev/rag 와 같은 목록
-    names |= {k.split(":", 1)[1].strip() for k, v in (db.all_settings() if db is not None else {}).items()
+    names |= {k.split(":", 1)[1].strip() for k, v in (db.settings_prefixed("google_account_dept:", "google_root:") if db is not None else {}).items()
               if k.startswith(("google_account_dept:", "google_root:")) and (v or "").strip()}
     return sorted(n for n in names if n and n != "공통")
 
@@ -109,7 +109,7 @@ class _SettingsSnap:
     """설정값을 한 번 읽어 둔 것 — 계정마다 설정을 여러 번 묻는 user_status 를 계정 수만큼 돌릴 때(읽기 전용)."""
 
     def __init__(self, db):
-        self._d = dict(db.all_settings() or {}) if db is not None else {}
+        self._d = dict(db.settings_prefixed("google_account:", "google_account_dept:") or {}) if db is not None else {}   # user_status 가 읽는 열쇠만
 
     def get_setting(self, key: str, default=None):
         return self._d.get(key, default)
@@ -194,7 +194,7 @@ def _drop_token_if_orphan(db, request: Request, email: str) -> None:
     if not email:
         return
     used = set(bindings(db, _accounts(request)).values())
-    used |= {(v or "").strip() for k, v in db.all_settings().items() if k.startswith("google_account_dept:")}
+    used |= {(v or "").strip() for k, v in db.settings_prefixed("google_account_dept:").items()}
     if email not in used:
         gdrive.revoke(email)
 
@@ -511,8 +511,8 @@ def unlink_google(db, accounts: dict, email: str) -> None:
     for uid, e in bindings(db, accounts).items():
         if e == email:
             db.set_setting(f"google_account:{uid}", "")
-    for k, v in db.all_settings().items():
-        if k.startswith("google_account_dept:") and (v or "").strip() == email:
+    for k, v in db.settings_prefixed("google_account_dept:").items():
+        if (v or "").strip() == email:
             db.set_setting(k, "")
     gdrive.revoke(email)
 

@@ -53,3 +53,30 @@ def test_context_check_linear_on_one_long_line():
     t = time.monotonic()
     n.mask_unsupported("참여 학생 4명이 12회 운영함", ev, context=True)
     assert time.monotonic() - t < 5
+
+
+def test_hwp_depts_built_once_per_request(monkeypatch):
+    """12-10 문서함 24~41초: 파일마다 권한을 볼 때 부서 목록(관리자는 설정 표 전체 훑기)을 새로 만들었다 — 한 요청에서 한 번."""
+    from types import SimpleNamespace
+    from zzaimy.app import user_admin, webhwp_routes as wr
+    calls = []
+    monkeypatch.setattr(user_admin, "known_depts", lambda *a, **k: calls.append(1) or ["기획처"])
+    monkeypatch.setattr(wr, "_mine", lambda r: "")
+    monkeypatch.setattr(wr, "_base", lambda r: __import__("pathlib").Path("/nonexistent"))
+    req = SimpleNamespace(state=SimpleNamespace(role="dev", user="zzdev", dept=""),
+                          app=SimpleNamespace(state=SimpleNamespace(db=None, data_dir=None, accounts={})))
+    a = wr._depts(req)
+    for _ in range(50):
+        assert wr._depts(req) == a
+    assert len(calls) == 1
+
+
+def test_settings_prefixed_reads_only_matching(tmp_path):
+    from zzaimy.app.db import Database
+    db = Database(tmp_path / "t.db")
+    db.set_setting("google_root:기획처", "x")
+    db.set_setting("google_account_dept:산학", "y")
+    db.set_setting("googlexroot:가짜", "z")                   # 「_」 는 아무 글자가 아니라 밑줄 그대로
+    db.set_setting("webhwp_meta:1", "{}")
+    assert db.settings_prefixed("google_root:", "google_account_dept:") == {"google_root:기획처": "x", "google_account_dept:산학": "y"}
+    assert db.settings_prefixed() == {}

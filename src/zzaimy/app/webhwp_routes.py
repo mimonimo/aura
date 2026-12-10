@@ -60,6 +60,15 @@ def _depts(request: Request) -> list[str]:
     if getattr(request.state, "demo", ""):
         from zzaimy.app.webhwp_demo import ROOT
         return [ROOT]
+    got = getattr(request.state, "_hwp_depts", None)
+    if got is not None:
+        return list(got)                  # 한 요청에서 한 번 — 파일마다 권한(_access)을 볼 때 부르며 관리자는 매번 설정 표를 훑어 문서함이 24~41초(12-10)
+    out = _depts_build(request, known_depts)
+    request.state._hwp_depts = tuple(out)
+    return out
+
+
+def _depts_build(request: Request, known_depts) -> list[str]:
     st = request.app.state
     role = getattr(request.state, "role", "")
     user = getattr(request.state, "user", "")

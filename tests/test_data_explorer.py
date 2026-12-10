@@ -246,7 +246,7 @@ def test_ledger_tab_moved_to_archive_with_raw_values(client, tmp_path):
     page = client.get("/dev/archive?q=가상 계획서").text
     assert ">규칙으로 확정<" in page and '장부 코드 auto"' in page                  # 분류 상태는 코드 대신 이름(코드는 툴팁)
     assert "가상사업/대표.hwp" in page and "2031-01-02 03:04" in page and "반입 결과" in page and "처리 실패: 시험" in page
-    assert 'class="side-searchbox"' not in page                 # 개발자 사이드바에는 빠른 찾기 상자를 두지 않는다(업무 화면 쪽은 아래 시험)
+    assert "data-developer-navigation" not in page              # 12-10: 원본 관리는 설정 창 항목 — 개발 사이드바 밖
     assert "반입/원본.pdf" not in client.get("/dev/archive?q=반입").text            # 기본은 학교 원본만
     wide = client.get("/dev/archive?q=반입&scope=all").text                       # 장부 전체 — 플랫폼 사본까지
     assert "반입/원본.pdf" in wide and ">사본·부산물<" in wide and "장부 전체(사본·부산물·정리함 포함)" in wide

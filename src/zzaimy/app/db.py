@@ -1104,6 +1104,19 @@ class Database:
             rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ? ESCAPE '\\'", (_like_prefix(prefix),)).fetchall()
             return {r["key"]: r["value"] for r in rows if str(r["key"]).startswith(prefix)}
 
+    def settings_prefixed(self, *prefixes: str) -> dict[str, str]:
+        """앞부분이 같은 설정만 — 설정 표에는 편집기 문서 정보·대화 기록 같은 큰 값이 수만 줄 쌓여 표 전체(all_settings)를 읽으면
+        수십 초가 걸렸다(12-10 문서함 /hwp 24~41초: 부서 목록이 google_… 몇 줄을 찾으려고 표 전체를 읽음)."""
+        if not prefixes:
+            return {}
+        conds, args = [], []
+        for pre in prefixes:
+            conds.append("key LIKE ? ESCAPE '\\'")
+            args.append(pre.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        with self._conn() as conn:
+            rows = conn.execute(f"SELECT key, value FROM settings WHERE {' OR '.join(conds)}", args).fetchall()
+            return {r["key"]: r["value"] for r in rows}
+
     def all_settings(self) -> dict[str, str]:
         with self._conn() as conn:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()

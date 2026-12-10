@@ -507,7 +507,7 @@ def traces(st, name: str) -> list[str]:
         pass
     if st.db is not None and any(k.partition(":")[2] == name and k.partition(":")[0].startswith("google_")
                                  and k.partition(":")[0] != "google_account" and (v or "").strip()
-                                 for k, v in (st.db.all_settings() or {}).items()):
+                                 for k, v in (st.db.settings_prefixed("google_") or {}).items()):
         out.append("부서 공용 구글 설정")
     return out
 
@@ -555,7 +555,7 @@ def purge_traces(st, name: str) -> list[str]:
     except Exception:
         pass
     if st.db is not None:
-        for k, v in (st.db.all_settings() or {}).items():
+        for k, v in (st.db.settings_prefixed("google_") or {}).items():
             pre, _, d = k.partition(":")
             if d == name and pre.startswith("google_") and pre != "google_account" and (v or "").strip():
                 st.db.set_setting(k, "")
@@ -604,7 +604,7 @@ def reconcile(st, *, explicit: bool = False) -> dict:
                     names |= {str(x)[5:] for x in (r.get(f) or []) if str(x).startswith("dept:")}
     except Exception:
         pass
-    settings = (st.db.all_settings() or {}) if st.db is not None else {}
+    settings = (st.db.settings_prefixed("google_", "project_shares:") or {}) if st.db is not None else {}   # 아래는 이 두 갈래 열쇠만 본다
     for k, v in settings.items():
         pre, _, d = k.partition(":")
         if pre.startswith("google_") and pre != "google_account" and d:
@@ -695,7 +695,7 @@ def rename_dept(st, old: str, new: str) -> dict:
     except Exception:
         pass
     # 부서 공용 구글 설정(google_account_dept:·google_root:… 「열쇠:부서」 꼴) — 사람 아이디 열쇠(google_account:)는 건드리지 않는다
-    for k, v in (st.db.all_settings() or {}).items():
+    for k, v in (st.db.settings_prefixed("google_") or {}).items():
         pre, _, d = k.partition(":")
         if d == old and pre.startswith("google_") and pre != "google_account" and (v or "").strip():
             st.db.set_setting(f"{pre}:{new}", v)

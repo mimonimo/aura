@@ -7163,8 +7163,8 @@ def create_app(
                                 _share_sync(pj, wait=True)
                         # 부서 드라이브 — 연결된 부서마다 부서 사람에게만 권한(구글을 새로 연결한 사람도 여기서 받는다)
                         from zzaimy.ingest import dept_drive as _dd
-                        for _k, _v in db.all_settings().items():
-                            if _k.startswith("google_root_by:") and (_v or "").strip():
+                        for _k, _v in db.settings_prefixed("google_root_by:").items():
+                            if (_v or "").strip():
                                 _dd.sync(db, _k.split(":", 1)[1], accounts, Path(db_path).parent)
                     except Exception as e:
                         logging.getLogger(__name__).warning("작업 문서 공유 점검 실패: %s", e)

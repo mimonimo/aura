@@ -137,12 +137,15 @@ def test_shared_confirm_covers_any_form_with_data_confirm():
 # ---- 이름표 ----
 
 def test_dev_titles_match_sidebar_names(client):
-    for href, name in [("/dev/archive", "원본 관리"), ("/dev/rag", "RAG 공간"), ("/dev/pii", "개인정보·반출 점검"),
-                       ("/dev", "개발 현황")]:
+    for href, name in [("/dev", "개발 현황"), ("/dev/docs", "논문·설계 문서")]:
         page = client.get(href).text
         assert f"<title>{name}" in page, href
         sidebar = page.split("data-developer-navigation", 1)[1].split("</aside>", 1)[0]
         assert f'aria-current="page">{name}</a>' in sidebar, href
+    # 12-10: 실제 사용까지 이어지는 화면은 설정 창 항목 — 제목은 같은 이름, 설정 창 목록에 든다
+    for href, name in [("/dev/archive", "원본 관리"), ("/dev/rag", "RAG 공간"), ("/dev/pii", "개인정보·반출 점검")]:
+        page = client.get(href).text
+        assert f"<title>{name}" in page and f'data-settings-go="{href}"' in page, href
     assert client.get("/dev/intake", follow_redirects=False).status_code == 404   # 옛 주소는 없앴다 — 반입 점검은 처리 흐름의 한 칸
 
 
