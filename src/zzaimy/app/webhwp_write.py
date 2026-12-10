@@ -1013,7 +1013,12 @@ def below_heading(pattern: list[int] | None, heading: str) -> list[int]:
     """문서 번호 꼴(pattern) 가운데 절 제목의 부호 단계보다 아래 단계만 — 「1. 대내·외 여건 분석」 절 본문이 다시 「1.」「2.」 로 시작해
     위 절 번호와 헷갈리던 것(12-07 v4 7회차 요청 8). 제목 부호가 꼴에 없으면 꼴 그대로, 제목이 마지막 단계면 빈 목록(맞출 꼴 없음)."""
     pat = list(pattern or [])
-    lv = marker_level(re.sub(r"^[^:]{1,3}:", "", str(heading or "")).strip())
+    head = re.sub(r"^[^:]{1,3}:", "", str(heading or "")).strip()
+    lv = marker_level(head)
+    if lv is None and re.match(r"\d{1,2}\.\d{1,2}(?:\.\d{1,2})*\.?\s", head + " "):
+        # 「1.1.1 추진배경」「2.3 성과관리」 처럼 점 번호 제목은 「1.」 단계 위다 — 본문이 다시 「1. 추진배경」「2. 목표」 로 써서
+        # 문서 번호와 부딪히고 절이 갈려 읽혔다(12-10 v4: 같은 소제목 53번, 「1. 추진배경」 만 14번)
+        lv = 0
     if lv is None or lv not in pat:
         return pat
     return pat[pat.index(lv) + 1:]

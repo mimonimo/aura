@@ -27,7 +27,9 @@ def test_plain_fence_diagram_keeps_lead_sentence_before_it():
 def test_body_markers_start_below_section_heading_level():
     """「1. …」 절 본문은 문서 꼴의 다음 단계부터 — 위 절 번호와 같은 「1.」「2.」 를 다시 쓰지 않는다."""
     assert ww.below_heading([0, 2, 3], "절:1. 대내·외 여건") == [2, 3]
-    assert ww.below_heading([0, 2], "절:1.1.1. 추진배경") == [0, 2]          # 제목 부호가 꼴에 없으면 그대로
+    assert ww.below_heading([0, 2], "절:1.1.1. 추진배경") == [2]             # 점 번호 제목 아래는 「1.」 단계를 쓰지 않는다(12-10)
+    assert ww.below_heading([0, 1, 2], "절:2.3 성과관리 체계") == [1, 2]
+    assert ww.below_heading([1, 2], "절:□ 추진배경") == [1, 2]                # 제목 부호가 꼴에 없으면 그대로
     assert ww.below_heading([0, 2], "절:1) 규정 정비") == []                  # 제목이 마지막 단계 — 맞출 꼴 없음
     text = "1.1. 소제목\n1. 국가\n1) 정부\n2. 지역\n1) 대구\n가) 세부"
     got, _ = ww.unify_markers(text, [2, 3])
