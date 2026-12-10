@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 웹 기안기 단독 설치본 설계(docs/design/webhwp-standalone.md) — 사용자 요청: 웹 기안기·문서함·공동 편집·에이전트 편집만 따로 설치하고 MCP 로도 부르게. 모듈 묶음·AURA 본체에 기대는 곳·이음매(저장·인증·LLM)·MCP 도구·묶음 규칙. 한컴 웹기안기 파일은 묶지 않고 사용 허가는 설치 기관이 확인
 - 12-10 http://192.168.16.226 이 플랫폼 대신 TensorBoard 로 감(사용자) — 옛 도구 사이트(nginx zzaimy-tools, 80 번)가 / 를 /tb/ 로 보내고, 로그인 없는 TensorBoard 와 /lf/(앱을 평문으로)를 누구에게나 열어 두었다. aura-https.conf 에 80 번 → https 301, /tb/ 는 https 에서 개발자 로그인 뒤에만(auth_request → 앱 /auth/dev-check 204/403/401→로그인). 옛 사이트 지우기·다시 읽히기는 sudo(README)
 - 12-10 서비스 이름 zzaimy.service → aura.service(사용자 요청) — 단위 틀은 deploy/systemd/aura.service.in, Alias=zzaimy.service 라 예전 이름으로 부르는 ~/ops·DGX 쪽 명령도 그대로. install.sh 는 옛 단위를 끄고 .old 로 치운 뒤 aura 를 켠다. 배포·확인·되살리기·이전 목록·안내 문서는 aura 로. 운영 VM 은 폴더 이름 바꾸기와 한 번에(끊김 한 번). 학습 쪽 단위(zzaimy-candidate-*·zzaimy-tb-feed)는 꺼져 있거나 학습 장비 담당이라 그대로
 - 12-10 운영 VM 폴더 이름 ~/zzaimy-capstone → ~/aura(사용자 승인) — 예전 이름은 바로가기(심볼릭 링크)로 남겨 스크립트 수십 개·~/ops·DGX 쪽 참조가 그대로 돈다. 서비스 설정(systemd 3개)·cron 7줄·.env.local 은 ~/aura 로 고치고 백업(~/backups/pre-aura-*), 저장소는 배포 스크립트·시험 실행기·서비스 설정 사본·nginx 안내만 ~/aura 로. 서비스 이름(zzaimy.service)은 그대로 — 바꾸려면 배포·바쁨 확인 스크립트도 함께
