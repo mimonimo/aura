@@ -12,6 +12,7 @@ HWPUNIT = mm × 283.465.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -6455,14 +6456,16 @@ class EditTools:
             return f"바꾸지 않았다 — cells 는 한 번에 {SCATTER_MAX}칸까지다. 나눠서 부른다."
         fid = self._fid()
         keep, held = [], []
-        for r, c, v in cells:
-            one = {k: x for k, x in a.items() if k not in ("cells", "start", "values")}
-            one.update({"start": [r, c], "values": [[v]]})
-            why = self._numbers_check(fid, "hwp_table_edit", one) if fid and re.search(r"\d", str(v)) else None
-            if why:
-                held.append(f"{r}행 {c}열: 넣지 않았다 — {why[:200]}")
-            else:
-                keep.append([r, c, v])
+        hold = getattr(self.hw, "evidence_hold", None)
+        with (hold() if hold else contextlib.nullcontext()):    # 근거는 한 번만 만든다(칸마다 만들면 다른 요청까지 붙잡았다, 12-10)
+            for r, c, v in cells:
+                one = {k: x for k, x in a.items() if k not in ("cells", "start", "values")}
+                one.update({"start": [r, c], "values": [[v]]})
+                why = self._numbers_check(fid, "hwp_table_edit", one) if fid and re.search(r"\d", str(v)) else None
+                if why:
+                    held.append(f"{r}행 {c}열: 넣지 않았다 — {why[:200]}")
+                else:
+                    keep.append([r, c, v])
         if not keep:
             return "넣지 않았다 — 모든 칸이 수치 관문에 걸렸다:\n" + "\n".join(held[:12])
         rest = {k: x for k, x in a.items() if k != "cells"}

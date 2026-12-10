@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 import time
 import zipfile
 from pathlib import Path
@@ -2743,7 +2744,28 @@ class HwpTools:
     def _gate_evidence(self) -> list[str] | None:
         """수치 관문의 근거 — 찾은 근거·담당자 글 + 작업본 글. 작업본을 못 읽으면(막 쓴 직후 저장 중) 작업본 글만 빼고(관문이 더 엄격해질 뿐),
         근거 자체를 못 읽으면 None — 관문을 건너뛰지 않는다. 32차 B 한번에: 사업명을 쓴 바로 다음 걸음에 「12,000천원」 이 표에 들어감
-        (다른 경로에서는 모두 막힌 값 — 근거를 읽다 난 오류에 관문이 통과로 돌아간 것으로 본다)."""
+        (다른 경로에서는 모두 막힌 값 — 근거를 읽다 난 오류에 관문이 통과로 돌아간 것으로 본다).
+        evidence_hold() 블록 안에서는 한 번 만든 근거를 다시 쓴다 — 떨어진 칸 여럿을 칸마다 대 볼 때 근거(DB·문서 표 전체·셈)를
+        칸마다 새로 만들어, 그 계산이 다른 화면 요청까지 2~4초씩 붙잡았다(12-10 v4 10회차 요청 16)."""
+        held = getattr(self, "_ev_held", None)
+        if held is not None and held.get("ev") is not None:
+            return held["ev"]
+        ev = self._gate_evidence_build()
+        if held is not None:
+            held["ev"] = ev
+        return ev
+
+    @contextmanager
+    def evidence_hold(self):
+        """이 블록 안의 수치 관문은 같은 근거를 쓴다(작업본을 바꾸기 전 여러 값을 대 볼 때만)."""
+        prev = getattr(self, "_ev_held", None)
+        self._ev_held = {"ev": None}
+        try:
+            yield
+        finally:
+            self._ev_held = prev
+
+    def _gate_evidence_build(self) -> list[str] | None:
         try:
             ev = list(self.evidence())
         except Exception:

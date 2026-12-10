@@ -927,3 +927,22 @@ def test_cell_view_shows_column_heads():
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
     out = eo.table_view(d, {"table": t["no"], "cell": [2, 3]})
     assert "(머리 금액)" in out and "2열 「3명」[머리 인원]" in out
+
+
+def test_scattered_cells_build_gate_evidence_once(tmp_path, monkeypatch):
+    """12-10 v4 10회차 요청 16: 떨어진 칸마다 근거(DB·문서 표·셈)를 새로 만들어 다른 화면 요청까지 2~4초씩 붙잡았다 — 한 번만."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "근거 한 번"})
+    no = re.search(r"표(\d+)", et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 4, "cols": 2})).group(1)
+    calls = []
+    hw.evidence = lambda: calls.append(1) or ["예산은 120,000천원, 인원 30명이다."]
+    out = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "cells": [[2, 2, "120,000"], [3, 2, "30명"], [4, 2, "987,654"]]})
+    assert "2개를 넣었다" in out and "987,654" in out
+    assert len(calls) == 1, calls
+    et.run("hwp_table_edit", {"table": no, "op": "set_cells", "start": [2, 1], "values": [["120,000"]]})
+    assert len(calls) == 2                                  # 묶음 밖 호출은 그때그때 새 근거
