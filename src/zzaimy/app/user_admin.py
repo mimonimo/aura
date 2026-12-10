@@ -68,21 +68,37 @@ def connected_emails() -> dict[str, dict]:
 
 
 def bindings(db, uids) -> dict[str, str]:
-    return {uid: (db.get_setting(f"google_account:{uid}", "") or "").strip() for uid in uids}
+    """사람마다 이어진 구글 계정 — 「google_account:」 열쇠를 한 번에 읽는다(계정마다 따로 묻지 않게)."""
+    got = db.settings_prefixed("google_account:") or {}
+    return {uid: (got.get(f"google_account:{uid}", "") or "").strip() for uid in uids}
 
 
-def user_status(db, uid: str, dept: str | None) -> dict:
-    """한 사용자의 연결 상태 — 이어진 계정, 그 허용이 살아 있는지, 문서를 실제로 만들 계정과 그 출처(본인·부서 공용·공용)."""
-    conn = connected_emails()
+def user_status(db, uid: str, dept: str | None, *, conn: dict | None = None, memo: dict | None = None) -> dict:
+    """한 사용자의 연결 상태 — 이어진 계정, 그 허용이 살아 있는지, 문서를 실제로 만들 계정과 그 출처(본인·부서 공용·공용).
+    여럿을 한 번에 볼 때(overview) conn(허용 계정)과 memo 를 넘긴다 — 문서를 만들 계정은 이 사람의 이음(google_account:)과
+    부서만으로 정해지므로 같은 (이음, 부서)는 한 번만 셈한다."""
+    conn = connected_emails() if conn is None else conn
     bound = (db.get_setting(f"google_account:{uid}", "") or "").strip()
-    effective = gdrive_files.doc_account_for(db, uid, dept or None)
+    if memo is None:
+        effective = gdrive_files.doc_account_for(db, uid, dept or None)
+    else:
+        mk = (bound, dept or "")
+        if mk not in memo:
+            memo[mk] = gdrive_files.doc_account_for(db, uid, dept or None)
+        effective = memo[mk]
     dept_acct = (db.get_setting(f"google_account_dept:{dept}", "") or "").strip() if dept else ""
     via = ""
     if effective:
         # 본인 연결도 부서 공용도 아니면 공용 계정 대신 쓰기(google_fallback_shared) — 표에서 본인 연결처럼 보이지 않게 이름을 붙인다
         via = "본인" if effective == bound else "부서 공용" if effective == dept_acct else "공용 계정 사용"
+    if memo is None or "_app" not in (memo or {}):
+        app = (gdrive.allowed_domain(), gdrive.configured())     # 앱 설정 파일 읽기 — 여럿을 볼 때는 한 번만
+        if memo is not None:
+            memo["_app"] = app
+    else:
+        app = memo["_app"]
     return {"user": uid, "bound": bound, "bound_ok": bool(bound) and bound in conn, "effective": effective, "via": via,
-            "domain": gdrive.allowed_domain(), "app_ready": gdrive.configured()}
+            "domain": app[0], "app_ready": app[1]}
 
 
 def known_depts(db, accounts: dict, data_dir=None) -> list[str]:
@@ -106,10 +122,14 @@ def _extras(uid: str, a: dict, data_dir=None) -> list[str]:
 
 
 class _SettingsSnap:
-    """설정값을 한 번 읽어 둔 것 — 계정마다 설정을 여러 번 묻는 user_status 를 계정 수만큼 돌릴 때(읽기 전용)."""
+    """설정값을 한 번 읽어 둔 것 — 계정마다 설정을 여러 번 묻는 user_status 를 계정 수만큼 돌릴 때(읽기 전용).
+    user_status → gdrive_files.doc_account_for·account_for 가 읽는 열쇠 전부(SNAP_PREFIXES) — 하나라도 빠지면 그 열쇠를 「없음」 으로
+    읽어 부서 드라이브(google_root_shared)를 쓰는 부서 사람의 출처가 화면에서 틀렸다."""
+
+    SNAP_PREFIXES = ("google_account:", "google_account_dept:", "google_root_shared:", "google_fallback_shared")
 
     def __init__(self, db):
-        self._d = dict(db.settings_prefixed("google_account:", "google_account_dept:") or {}) if db is not None else {}   # user_status 가 읽는 열쇠만
+        self._d = dict(db.settings_prefixed(*self.SNAP_PREFIXES) or {}) if db is not None else {}
 
     def get_setting(self, key: str, default=None):
         return self._d.get(key, default)
@@ -119,8 +139,9 @@ def overview(db, accounts: dict, data_dir=None) -> dict:
     conn = connected_emails()
     users = []
     snap = _SettingsSnap(db)
+    memo: dict = {}
     for uid, a in sorted(accounts.items(), key=lambda kv: (not kv[1].get("active", True), kv[1].get("dept") or "", kv[0])):
-        st = user_status(snap, uid, a.get("dept") or None)
+        st = user_status(snap, uid, a.get("dept") or None, conn=conn, memo=memo)
         g = grades.grade_of(a)
         users.append({**st, "name": a.get("name", ""), "role": a.get("role", "staff"), "role_label": ROLES.get(a.get("role", "staff"), ""),
                       "grade": g if g in grades.GRADES else "", "grade_label": grades.GRADES.get(g, ""),
@@ -251,8 +272,9 @@ def _sync_drives_later(st, accounts: dict) -> None:
     import threading
     from zzaimy.ingest import dept_drive
     data_dir = getattr(st, "data_dir", None)
+    by = st.db.settings_prefixed("google_root_by:") or {}             # 부서마다 묻지 않고 한 번에
     touched = {d for d in known_depts(st.db, accounts, data_dir)
-               if (st.db.get_setting(f"google_root_by:{d}", "") or "").strip()}
+               if (by.get(f"google_root_by:{d}", "") or "").strip()}
     if touched:
         threading.Thread(target=lambda: [dept_drive.sync(st.db, d, accounts, data_dir) for d in sorted(touched)],
                          name="dept-drive-sync", daemon=True).start()

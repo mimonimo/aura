@@ -176,21 +176,36 @@ def make_overview_helpers(db, db_path, _DOCS_DIR: Path) -> SimpleNamespace:
         ]
 
     _doc_dates: dict[str, str] = {}
+    _doc_git_dates: dict[str, str] = {}
+
+    def _git_dates_all() -> dict[str, str]:
+        """docs/ 아래 파일마다 마지막 커밋 날짜 — 깃 기록을 한 번 훑어 모은다. 파일마다 `git log -1` 을 띄우면
+        /dev/docs 첫 열기에 70여 번(2~3초) 걸렸다. 날짜순 기록에서 처음 나온 날짜가 그 파일의 마지막 변경일.
+        한글 이름이 따옴표·8진수로 바뀌지 않게 core.quotePath=false."""
+        import subprocess
+        try:
+            r = subprocess.run(["git", "-c", "core.quotePath=false", "log", "--format=@%ad", "--date=short", "--name-only",
+                                "--relative", "--", "."], capture_output=True, text=True, timeout=20, cwd=str(_DOCS_DIR))
+        except Exception:
+            return {}
+        dates: dict[str, str] = {}
+        cur = ""
+        for ln in (r.stdout or "").splitlines():
+            if ln.startswith("@"):
+                cur = ln[1:].strip()
+            elif ln.strip() and cur:
+                dates.setdefault(ln.strip(), cur)
+        return dates
 
     def _doc_last_changed(rel: str) -> str:
         """docs/ 파일의 마지막 변경일(YYYY-MM-DD) — 깃 기록이 있으면 그것, 없으면 파일 수정 시각."""
         if rel in _doc_dates:
             return _doc_dates[rel]
-        import subprocess
         from datetime import datetime as _dt
 
-        out = ""
-        try:
-            r = subprocess.run(["git", "log", "-1", "--format=%ad", "--date=short", "--", str(_DOCS_DIR / rel)],
-                               capture_output=True, text=True, timeout=5, cwd=str(_DOCS_DIR.parent))
-            out = (r.stdout or "").strip()
-        except Exception:
-            out = ""
+        if not _doc_git_dates:
+            _doc_git_dates.update(_git_dates_all() or {"": ""})       # 한 번만 — 깃이 없어도 다시 띄우지 않게 빈 표식
+        out = _doc_git_dates.get(rel, "")
         if not out:
             try:
                 out = _dt.fromtimestamp((_DOCS_DIR / rel).stat().st_mtime).strftime("%Y-%m-%d")

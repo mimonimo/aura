@@ -375,6 +375,9 @@ class Snapshot:
     문서·폴더는 지금 부서가 내가 바꾼 값(targets)일 때만. 그 밖은 덮지 않고 conflicts 에 남긴다."""
 
     FILES = ("rag_spaces.json", dept_dictionary.PARENTS_FILE, "program_admin.json", "accounts.json")
+    # 조직도 쓰기가 건드리는 설정 갈래 — 부서 공용 구글 설정(google_…:부서, 지우기·이름 바꾸기·흔적 정리)과 프로젝트 공유(project_shares:, 흔적 맞추기).
+    # 설정 표 전체(만여 줄·큰 값)를 잡으면 쓰기마다 느리고, 되돌릴 때 그 사이 남이 쓴 편집기·대화 설정까지 옛 값으로 덮었다
+    SETTING_PREFIXES = ("google_", "project_shares:")
 
     def __init__(self, st, depts: tuple[str, ...] = (), targets: tuple[str, ...] = ()):
         import copy
@@ -387,7 +390,7 @@ class Snapshot:
             for f in self.FILES:
                 p = Path(self.dd) / f
                 self.files[f] = p.read_bytes() if p.is_file() else None
-        self.settings = dict(st.db.all_settings() or {}) if st.db is not None else {}
+        self.settings = dict(st.db.settings_prefixed(*self.SETTING_PREFIXES) or {}) if st.db is not None else {}
         self.docs: list[tuple] = []
         self.folders: list[tuple] = []
         if st.db is not None and depts:
@@ -435,7 +438,7 @@ class Snapshot:
             live.clear()
             live.update(self.accounts)
         if st.db is not None:
-            now = dict(st.db.all_settings() or {})
+            now = dict(st.db.settings_prefixed(*self.SETTING_PREFIXES) or {})
             for k in set(now) | set(self.settings):
                 if now.get(k, "") != self.settings.get(k, ""):
                     st.db.set_setting(k, self.settings.get(k, ""))

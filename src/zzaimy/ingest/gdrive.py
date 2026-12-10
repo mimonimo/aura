@@ -101,9 +101,24 @@ def _tokens() -> dict:
     return _read(_data_dir() / "gdrive_tokens.json", {})
 
 
+_ACCOUNTS_SEEN: list = [(None, ())]          # [(파일 열쇠, 줄들)] — 한 칸을 통째로 바꿔 스레드가 열쇠·값을 엇갈려 읽지 않게
+
+
 def list_accounts() -> list[dict]:
-    return [{"email": k, "granted_at": v.get("granted_at", ""), "scopes": v.get("scopes", [])}
-            for k, v in sorted(_tokens().items())]
+    """허용된 계정 목록 — 토큰 파일이 그대로(경로·inode·수정 시각·크기)면 앞서 읽은 것을 쓴다. 계정 화면은 사람마다
+    account_for·has_docs_scope 를 불러 이 목록을 수천 번 읽었다(사용자 120·계정 40 에서 파일 읽기 5천 번, 0.5초). 저장(_write)은
+    os.replace 라 바뀌면 열쇠가 달라진다. 돌려주는 줄은 늘 새 dict 라 받은 쪽이 고쳐도 기억한 값은 그대로."""
+    p = _data_dir() / "gdrive_tokens.json"
+    try:
+        s = p.stat()
+        key = (os.path.abspath(p), s.st_ino, s.st_mtime_ns, s.st_size)
+    except OSError:
+        key = None
+    seen_key, rows = _ACCOUNTS_SEEN[0]
+    if key is None or seen_key != key:
+        rows = tuple((k, v.get("granted_at", ""), tuple(v.get("scopes", []) or ())) for k, v in sorted(_tokens().items()))
+        _ACCOUNTS_SEEN[0] = (key, rows)
+    return [{"email": k, "granted_at": g, "scopes": list(sc)} for k, g, sc in rows]
 
 
 def revoke(email: str) -> None:
