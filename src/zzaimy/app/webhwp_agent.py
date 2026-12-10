@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from contextlib import contextmanager
@@ -34,6 +35,8 @@ from pathlib import Path
 from zzaimy.app import storage, webhwp
 from zzaimy.app import webhwp_blocks as _wb
 from zzaimy.app.step_timing import stage as _stage
+
+_log = logging.getLogger(__name__)
 
 # 합계·비율이 막혔을 때 갈 길 — 11-22 8차: 예산 표 비목 합계를 손으로 더해 열 번 넣다 막히고 「확인 필요」 로 끝났다(집계 도구는 쓰지 않음)
 SUM_HINT = ("합계·건수·비율은 aggregate_facts 결과로 나온 값이 근거다 — 손으로 더하거나 나눈 값은 근거가 아니다"
@@ -793,6 +796,208 @@ def _same_box(data: bytes, section: str, field: str) -> bool:
     except Exception:
         return True
     return True
+
+
+# ── 요청 범위 — 요청이 짚은 절 밖·점검만 하는 요청에서 고치기·장이 갈리는 번호(12-11) ──
+# 12-11 특성화 v4 66요청 맞대기(scripts/242): 범위 밖 수정 15·목차·표지 침범 2. 과제 하나를 쓰라는데 다른 장 표를 채우고,
+# 점검만 하라는데 본문을 고치고, 「2.2」 를 Ⅰ장 항목이 아니라 Ⅱ장 2.2.1 에 썼다. 코드는 막지 않고 한 번 알린다 — 같은 호출을
+# 다시 내면 한다(에이전트 판단). 요청이 여러 절·문서 전체를 짚었거나 짚은 곳을 못 가리면 알리지 않는다.
+_WHOLE_ASK = re.compile(r"전체|전부|모든\s*(?:절|장|항목|칸|곳|표|부분|내용)|처음부터\s*끝까지|빠짐없이|모두\s*(?:채|써|작성|고|맞)|"
+                        r"문서\s*(?:를|을)?\s*다\s")
+_CHECK_ASK = re.compile(r"점검|확인|검토|살펴|봐\s*줘|봐줘|봐\s*주|맞는지|틀린\s*(?:곳|데)|없는지|있는지")
+_CHANGE_ASK = re.compile(r"고쳐|고치|수정|바꿔|바꾸|채워|채우|써\s*줘|써줘|써\s*주|작성|반영|보완|넣어|넣고|넣어|추가|삭제|지워|지우|빼\s*줘|"
+                         r"정리|맞춰|맞게|늘려|줄여|다듬|만들|옮겨|붙여|그려|교정|손봐|업데이트|갱신|채울|넣을|고칠")
+# 본문·표 글을 바꾸는 도구 — 점검만 하는 요청에서는 한 번 알린다(표 모양·쪽 설정은 본문이 아니다)
+TEXT_TOOLS = {"hwp_write", "hwp_fill", "hwp_revise", "delegate_section", "hwp_replace", "hwp_clear", "hwp_table_insert",
+              "hwp_picture", "hwp_diagram", "hwp_repeat_block", "hwp_table_clone"}
+_TEXT_OPS = {"set_cells", "set_paragraph", "add_rows", "delete_rows", "add_cols", "delete_cols", "delete_table", "merge", "split"}
+# 자리를 가릴 수 있는 편집 도구 — 그 자리가 든 절을 요청 범위와 견준다
+SCOPED_EDITS = {"hwp_table_edit", "hwp_table_insert", "hwp_picture", "hwp_replace"}
+
+
+def check_only(request: str) -> bool:
+    """점검·확인만 하라는 요청인가(고치라는 말이 없다) — 「합계 맞는지 확인해 줘」「빈 칸 있으면 알려 줘」."""
+    r = re.sub(r"\s+", " ", _nfc(request or ""))
+    return bool(_CHECK_ASK.search(r)) and not _CHANGE_ASK.search(r)
+
+
+def _sec_num(name: str) -> str:
+    from zzaimy.app import webhwp_write as ww
+    return ww._sec_number(name)
+
+
+def _title_tokens(name: str) -> set[str]:
+    t = re.sub(r"#\d+$", "", name.split(":", 1)[-1])
+    t = re.sub(r"^\s*(?:\d+(?:[.\-]\d+)*\.?|\(?\d{1,2}\)|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]\s*[.．])\s*", "", t)
+    return {w for w in re.findall(r"[가-힣A-Za-z0-9+]{2,}", t) if not re.fullmatch(r"[\d+]+", w)}
+
+
+def _req_words(request: str) -> list[str]:
+    """요청의 낱말과 이웃 두 낱말을 붙인 것 — 제목 낱말은 이것들의 머리와 견준다(「발전 계획」 ↔ 「발전계획」, 「인프라를」 ↔ 「인프라」).
+    낱말 가운데에서 맞추지 않는다 — 「지산학협력」 이 「산학협력」 제목에 걸리지 않게."""
+    w = re.findall(r"[가-힣A-Za-z0-9+]+", _nfc(request or ""))
+    return w + [a + b for a, b in zip(w, w[1:])]
+
+
+def title_hits(request: str, names: list[str]) -> set[str]:
+    """요청 글과 절 제목 낱말이 겹치는 절 — 낱말마다 그 낱말이 든 제목 수로 나눈 무게(여러 제목에 흔한 「계획」「추진」 은 가볍다)를 더해
+    가장 높은 절과 그 절의 절반 넘는 절(가장 높은 값이 0.5 이상일 때). 「과제6 교육인프라 구축」 → 「2.6. … 교육인프라 구축」."""
+    words = _req_words(request)
+    toks = {n: _title_tokens(n) for n in names}
+    df: dict[str, int] = {}
+    for ts in toks.values():
+        for t in ts:
+            df[t] = df.get(t, 0) + 1
+    score = {n: sum(1.0 / df[t] for t in ts if any(w.startswith(t) for w in words)) for n, ts in toks.items()}
+    best = max(score.values(), default=0.0)
+    if best < 0.5:
+        return set()
+    return {n for n, v in score.items() if v >= 0.5 * best - 1e-9 and v > 0}
+
+
+def with_children(hit: set[str], chap: dict[str, str]) -> set[str]:
+    """짚은 절과 그 아래 절(문서 차례로 같은 장, 번호가 더 깊거나 번호 없는 절 — 다음 같은 깊이 번호 앞까지)."""
+    names = list(chap)
+    out = set(hit)
+    for i, n in enumerate(names):
+        if n not in hit:
+            continue
+        num = _sec_num(n)
+        lv = len(num.split(".")) if num else 0
+        for m in names[i + 1:]:
+            if chap.get(m) != chap.get(n):
+                break
+            k = _sec_num(m)
+            if k and (lv == 0 or len(k.split(".")) <= lv):
+                break
+            out.add(m)
+    return out
+
+
+def asked_sections(data: bytes, request: str) -> set[str] | None:
+    """이번 요청이 짚은 절과 그 아래 절. None 이면 범위를 정하지 않는다(문서 전체·여러 곳 요청이거나 짚은 절을 못 가림)."""
+    from zzaimy.app import webhwp_write as ww
+    req = _nfc(request or "")[:2000]
+    if not req.strip() or _WHOLE_ASK.search(req):
+        return None
+    try:
+        chap = ww.field_chapters(data)
+    except Exception:
+        return None
+    if not chap:
+        return None
+    hit = {x["name"] for x in ww.ref_targets(data, req)}
+    cm = ww._REF_CHAPTER.search(req)
+    if cm and not hit:                                       # 「Ⅲ장 써 줘」 — 그 장 전부
+        hit = {n for n, c in chap.items() if c == cm.group(1)}
+    if cm:                                                   # 장을 짚었으면 장 제목 절(장 머리의 총괄표 자리)도
+        hit |= {n for n in chap if re.match(rf"절:\s*{cm.group(1)}\s*[.．]", n)}
+    hit |= title_hits(req, list(chap))
+    if not hit:
+        return None
+    return with_children(hit, chap)
+
+
+def _ref_label(x: dict, chap_names: dict[str, str]) -> str:
+    ch = (x.get("chapter") or "") + "장 " if x.get("chapter") else ""
+    title = x["name"].split(":", 1)[-1][:28]
+    return f"{ch}「{title}」" + (" 아래 항목" if x.get("how") == "아래 항목" else "")
+
+
+def _eff_numbers(chap: dict[str, str]) -> dict[str, str]:
+    """절 필드마다 번호 — 번호 없는 절(「1) …」「(1) …」)은 문서 차례로 같은 장의 바로 앞 번호 절의 번호."""
+    out: dict[str, str] = {}
+    last, last_ch = "", None
+    for n, ch in chap.items():
+        if ch != last_ch:
+            last, last_ch = "", ch
+        k = _sec_num(n)
+        if k:
+            last = k
+        out[n] = k or last
+    return out
+
+
+def _num_style(name: str) -> str:
+    """절 번호를 매긴 꼴 — 「4-1.」 이면 「-」, 「4.1.」「2.」 면 「.」."""
+    m = re.match(r"\s*\d+([.\-])\d", name.split(":", 1)[-1])
+    return m.group(1) if m else "."
+
+
+def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) -> str:
+    """요청의 번호(「2.2」)가 가리킬 수 있는 절과 쓰려는 필드가 맞는가 — 맞으면 빈 글, 아니면 후보를 적은 안내.
+    후보 고르기: 요청에 장(「Ⅱ장」)이 있으면 그 장, 제목 낱말이 맞는 후보가 있으면 그것, 아니면 chapter(이 대화에서 마지막으로 쓴 절의 장).
+    그래도 후보가 여러 장에 걸치면 담당자에게 묻게 한다."""
+    from zzaimy.app import webhwp_write as ww
+    req = _nfc(request or "")
+    try:
+        every = ww.ref_targets(data, req)
+    except Exception:
+        return ""
+    if not every:
+        return ""
+    chap = ww.field_chapters(data)
+    explicit = bool(ww._REF_CHAPTER.search(req))
+    cands, settled = every, explicit
+    if not explicit:
+        named = title_hits(req, [c["name"] for c in every])
+        if named and len({c["chapter"] for c in every if c["name"] in named}) == 1:
+            cands, settled = [c for c in every if c["name"] in named], True
+        elif chapter is not None:                            # 「」 도 맥락이다 — 장 앞 현황 쪽(「4-1」)을 쓰던 대화
+            got = [c for c in every if c["chapter"] == chapter]
+            if got:
+                cands, settled = got, True
+    if not settled:
+        # 번호 꼴이 요청과 같은 후보 — 「4-1」 은 붙임표로 매긴 절(「4-1.」), 「4.1」 은 점으로 매긴 절
+        same = [c for c in cands if _num_style(c["name"]) == ("-" if re.search(rf"(?<![\d.\-]){re.escape(c['num'].replace('.', '-'))}(?![\d])", req) else ".")]
+        if same and len({c["chapter"] for c in same}) == 1 and len(same) < len(cands):
+            cands, settled = same, True
+    sec = field if field.startswith("절:") else (ww.section_of_field(data, field) or "")
+    if sec not in chap:
+        sec = re.sub(r"#\d+$", "", sec)
+    en = _eff_numbers(chap).get(sec, "")
+
+    def ok(c: dict) -> bool:
+        if sec == c["name"]:
+            return True
+        if chap.get(sec) != c["chapter"] or not en:
+            return False
+        rn = c["num"]
+        if en == rn or en.startswith(rn + "."):
+            return True
+        return c["how"] == "아래 항목" and en == _sec_num(c["name"])
+    listing = " / ".join(_ref_label(c, chap) for c in cands[:6])
+    nums = "·".join(dict.fromkeys(f"「{c['num']}」" for c in cands))
+    if not any(ok(c) for c in cands):
+        return (f"번호 확인 — 요청의 {nums} 가 가리킬 수 있는 자리: {listing}. 「{field.split(':', 1)[-1][:30]}」 는 그 가운데 없다. "
+                "field 를 맞는 후보로 바꿔 다시 쓴다(「아래 항목」 이면 그 절에 소제목을 달아 append). "
+                "이 자리가 맞다고 판단하면 같은 호출을 그대로 다시 낸다.")
+    if len({c["chapter"] for c in cands}) > 1 and not settled:
+        return (f"번호 확인 — 요청의 {nums} 가 장마다 있다: {listing}. 요청과 앞 대화로 어느 장인지 정해지지 않으면 "
+                "ask_user 로 담당자에게 묻는다. 이 자리가 맞다고 확신하면 같은 호출을 그대로 다시 낸다.")
+    return ""
+
+
+def scope_note(data: bytes, request: str, targets: list[str | None]) -> str:
+    """도구가 손대는 자리(절 이름, 표지·첫 절 앞이면 None)가 이번 요청이 짚은 절과 그 아래 절 밖이면 안내 글, 아니면 빈 글."""
+    allowed = asked_sections(data, request)
+    if allowed is None or not targets:
+        return ""
+    out = [t for t in targets if t not in allowed and re.sub(r"#\d+$", "", t or "") not in allowed]
+    if not out:
+        return ""
+    from zzaimy.app import webhwp_write as ww
+    chap = ww.field_chapters(data)
+    named = sorted((n for n in allowed if n in chap), key=list(chap).index)
+    shown = ", ".join(f"「{n.split(':', 1)[-1][:28]}」" for n in named[:4]) + (" 외" if len(named) > 4 else "")
+    where = ", ".join("표지·첫 절 앞" if t is None else f"「{t.split(':', 1)[-1][:28]}」" for t in out[:3])
+    return (f"요청 범위 밖 — 이 걸음이 바꾸는 자리: {where}. 이번 요청이 짚은 곳: {shown}. 하지 않았다. "
+            "고칠 만한 것이면 답에 제안으로 적거나 담당자에게 묻는다(ask_user). 담당자 요청이 정말 이 자리를 뜻하면 같은 호출을 그대로 다시 낸다.")
+
+
+CHECK_NOTE = ("점검 요청이다 — 담당자는 고치라고 하지 않았다. 문서를 바꾸지 않고 찾은 문제와 고칠 안을 답에 적는다(고칠지는 담당자에게 묻는다). "
+              "요청이 고치기까지 뜻한다고 판단하면 같은 호출을 그대로 다시 낸다.")
+
 
 
 class HwpTools:
@@ -1900,6 +2105,199 @@ class HwpTools:
         return (f"쓰지 않았다 — 「{field}」 는 {where(field)} 자리다. 요청한 절 아래 같은 이름 칸: "
                 + ", ".join(f"「{n}」({where(n)})" for n in ok[:3]) + " — field 를 그 이름으로 다시 쓴다(또는 under 로 위 제목을 준다).")
 
+    # ── 요청 범위 알림(12-11) — 범위 밖 자리·점검 요청의 고치기·장이 갈리는 번호를 한 번 알리고, 같은 호출을 다시 내면 한다 ──
+    @property
+    def edit_tools(self):
+        return self.__dict__.get("_edit_tools")
+
+    @edit_tools.setter
+    def edit_tools(self, et) -> None:
+        """편집 도구 실행부(webhwp_edit_ops.EditTools)를 받으면 그 실행(run)에 요청 범위 알림을 씌운다 — 표 고치기·표 넣기·그림·글 바꾸기."""
+        self.__dict__["_edit_tools"] = et
+        if et is None or getattr(et, "_scope_wrapped", False):
+            return
+        orig = et.run
+
+        def run(name: str, a: dict, _orig=orig) -> str:
+            a_ = a if isinstance(a, dict) else {}
+            tail = self.scope_gate(name, a_, lambda: self._edit_targets(name, a_))
+            with self._gated():
+                out = _orig(name, a)
+            return out + tail if tail and isinstance(out, str) else out
+        et.run = run
+        et._scope_wrapped = True
+
+    @contextmanager
+    def _gated(self):
+        """도구 안에서 다시 부르는 도구(절 쓰기 → 표 칸 쓰기, 칸 여럿 → 칸마다)는 알림 없이 — 알림은 맨 바깥 호출에서 한 번."""
+        self.__dict__["_gate_depth"] = self.__dict__.get("_gate_depth", 0) + 1
+        try:
+            yield
+        finally:
+            self.__dict__["_gate_depth"] -= 1
+
+    def _doc_bytes(self) -> bytes | None:
+        fid = self.fid()
+        f = webhwp.get(self.db, fid) if fid else None
+        return Path(f["path"]).read_bytes() if f else None
+
+    def last_chapter(self, data: bytes) -> str | None:
+        """이 대화에서 마지막으로 쓴 절의 장(「Ⅰ」) — 요청 번호에 장이 없을 때의 맥락."""
+        from zzaimy.app import webhwp_write as ww
+        try:
+            got = json.loads(self.db.get_setting(f"webhwp_last_written:{self.sid}", "") or "{}")
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(got, dict) or got.get("fid") != self.fid() or not got.get("field"):
+            return None
+        return ww.field_chapters(data).get(str(got["field"]))
+
+    def _note_last(self, fid: int, field: str) -> None:
+        if field.startswith("절:") and self.db is not None:
+            self.db.set_setting(f"webhwp_last_written:{self.sid}", json.dumps({"fid": fid, "field": field}, ensure_ascii=False))
+
+    def _table_targets(self, data: bytes, table) -> list:
+        from zzaimy.app import webhwp_edit_ops as eo
+        from zzaimy.app import webhwp_write as ww
+        try:
+            x = eo._pick_table(eo._Doc(data), table)
+        except Exception:
+            return []                                        # 표를 못 가리면 알리지 않는다(도구가 스스로 답한다)
+        return [ww.section_before(data, x["sec"], x["s"])]   # None = 첫 절 앞(표지·신청서·현황)
+
+    def _field_targets(self, names: list[str]) -> list:
+        """필드 이름들 → 그 자리가 든 절(첫 절 앞이면 None). 모르는 이름은 뺀다."""
+        from zzaimy.app import webhwp_write as ww
+        data = self._doc_bytes()
+        if data is None:
+            return []
+        have = {x["name"] for x in self._fields()}
+        out: list = []
+        for n in names:
+            m = re.fullmatch(r"표\s*(\d+)\s*[:：]\s*\d+\s*,\s*\d+", n or "")
+            if m:
+                out += self._table_targets(data, int(m.group(1)))
+            elif n in have:
+                out.append(n if n.startswith("절:") and not ww.is_cont(n) else ww.section_of_field(data, n))
+        return out
+
+    def _edit_targets(self, name: str, a: dict) -> list:
+        """편집 도구가 손대는 자리의 절(SCOPED_EDITS 만). 자리를 모르면 빈 목록."""
+        from zzaimy.app import webhwp_write as ww
+        if name not in SCOPED_EDITS:
+            return []
+        data = self._doc_bytes()
+        if data is None:
+            return []
+        if name == "hwp_table_edit":
+            return self._table_targets(data, a.get("table"))
+        if name in ("hwp_table_insert", "hwp_picture"):
+            at = a.get("at") if isinstance(a.get("at"), dict) else {}
+            if at.get("field"):
+                fld = str(at["field"])
+                fld = self.resolve(fld) or (fld if fld.startswith(("절:", "칸:")) else "절:" + fld)
+                return self._field_targets([fld])
+            txt = at.get("after_text") or at.get("text") or at.get("before_text")
+            s_ = ww.section_of_text(data, str(txt)) if txt else None
+            return [s_] if s_ else []
+        out: list = []                                       # hwp_replace — 바꾸는 항목마다(세기만 하는 항목은 빼고)
+        for it in (a.get("items") if isinstance(a.get("items"), list) else [a]):
+            if not isinstance(it, dict) or "replace" not in it:
+                continue
+            sc = it.get("scope")
+            if isinstance(sc, dict) and sc.get("field"):
+                v = str(sc["field"])
+                m = re.fullmatch(r"표\s*(\d+)(?:\s*[:：].*)?", v)
+                out += self._table_targets(data, int(m.group(1))) if m else self._field_targets([self.resolve(v) or v])
+                continue
+            txt = sc.get("text") if isinstance(sc, dict) else None
+            s_ = ww.section_of_text(data, str(txt or it.get("find") or "")) if (txt or it.get("find")) else None
+            if s_:
+                out.append(s_)
+        return out
+
+    @staticmethod
+    def _changes_text(tool: str, a: dict) -> bool:
+        """본문·표 글을 바꾸는 호출인가(점검 요청 알림 대상)."""
+        if tool == "hwp_table_edit":
+            return str(a.get("op") or "").strip() in _TEXT_OPS
+        if tool == "hwp_replace":
+            items = a.get("items") if isinstance(a.get("items"), list) else [a]
+            return any(isinstance(it, dict) and "replace" in it for it in items)
+        if tool == "hwp_clear":
+            return not a.get("list")
+        return tool in TEXT_TOOLS
+
+    def scope_gate(self, tool: str, a: dict, targets=None, fields: tuple | list = ()) -> str:
+        """요청 범위 알림 — 알릴 것이 있으면 doc_agent.Hold 를 낸다(이 걸음은 하지 않는다). 알린 호출과 같은 호출이 다시 오면
+        에이전트 판단으로 보고 한다 — 기록(scope_log·로그)을 남기고 결과에 덧붙일 글을 돌려준다. 에이전트 루프 밖(MCP·시연)·도구 안의 도구는 그대로.
+        targets: 손대는 자리의 절 목록(또는 그것을 돌려주는 함수, None 은 첫 절 앞), fields: 쓰려는 절·칸(번호 확인)."""
+        from zzaimy.app import doc_agent
+        if self.__dict__.get("_gate_depth", 0) or not doc_agent.can_hold():
+            return ""
+        key = tool + json.dumps(a, ensure_ascii=False, sort_keys=True, default=str) + "|" + (self.request or "")[:300]
+        held = self.__dict__.setdefault("_held", {})
+        if key in held:
+            rec = {"tool": tool, "args": json.dumps(a, ensure_ascii=False, default=str)[:300], "note": held[key][:80], "at": time.time()}
+            self.__dict__.setdefault("scope_log", []).append(rec)
+            _log.info("요청 범위 알림 뒤 같은 호출 — 실행: %s", rec)
+            return " (요청 범위 알림 뒤 같은 호출이라 했다 — 끝맺음에 이 자리를 바꾼 까닭을 적는다)"
+        try:
+            data = self._doc_bytes()
+        except Exception:
+            data = None
+        if data is None:
+            return ""
+        req = self.request or ""
+        note = ""
+        try:
+            if check_only(req) and self._changes_text(tool, a):
+                note = CHECK_NOTE
+            if not note and fields:
+                ctx = self.last_chapter(data)
+                for f_ in fields:
+                    if f_ and (note := ref_note(data, req, f_, ctx)):
+                        break
+            if not note and targets is not None:
+                ts = targets() if callable(targets) else targets
+                note = scope_note(data, req, list(ts or []))
+        except doc_agent.Hold:
+            raise
+        except Exception:                                    # 범위 계산이 실패하면 알리지 않는다(쓰기를 막지 않는다)
+            note = ""
+        if note:
+            held[key] = note
+            raise doc_agent.Hold(note)
+        return ""
+
+    def _target_field(self, a: dict) -> str:
+        field = str(a.get("field") or "").strip()
+        return self.resolve(field) or (field if field.startswith(("절:", "칸:", "표")) else "절:" + field)
+
+    def write(self, a: dict, by: str = "메인") -> str:
+        """절·큰 칸 쓰기(_write) — 메인이 부른 쓰기는 먼저 요청 범위·번호를 확인한다(scope_gate). 서브가 맡은 절은 맡길 때 확인했다."""
+        from zzaimy.app import doc_agent
+        tail = ""
+        if by == "메인" and not self.__dict__.get("_gate_depth", 0) and doc_agent.can_hold():
+            try:
+                field = self._target_field(a)
+            except Exception:
+                field = ""
+            if field:
+                tail = self.scope_gate("hwp_write", a, lambda: self._field_targets([field]),
+                                       fields=[field] if field.startswith(("절:", "칸:")) else [])
+        with self._gated():
+            out = self._write(a, by=by)
+        return out + tail if tail and isinstance(out, str) else out
+
+    def fill(self, a: dict) -> str:
+        """칸 채우기(_fill) — 요청 범위 밖 칸·점검 요청이면 먼저 한 번 알린다."""
+        vals = a.get("values") if isinstance(a.get("values"), dict) else {}
+        tail = self.scope_gate("hwp_fill", a, lambda: self._field_targets([self.resolve(str(k)) or str(k) for k in vals]))
+        with self._gated():
+            out = self._fill(a)
+        return out + tail if tail and isinstance(out, str) else out
+
     def _guard(self) -> tuple[int, dict] | str:
         fid = self.fid()
         if not fid:
@@ -1921,7 +2319,7 @@ class HwpTools:
             return ""
         return re.sub(r"\s+", "", " ".join(str(c.get("content") or "") for c in chats if c.get("role") == "user"))
 
-    def fill(self, a: dict) -> str:
+    def _fill(self, a: dict) -> str:
         from zzaimy.app import webhwp_write as ww
         g = self._guard()
         if isinstance(g, str):
@@ -2272,7 +2670,7 @@ class HwpTools:
         webhwp.save(self.db, self.base, fid, data, user="AURA")     # 열린 화면이 새 필드를 가진 판을 다시 불러오게 알린다
         return name, dup
 
-    def write(self, a: dict, by: str = "메인") -> str:
+    def _write(self, a: dict, by: str = "메인") -> str:
         from zzaimy.app import webhwp_write as ww
         g = self._guard()
         if isinstance(g, str):
@@ -2672,6 +3070,7 @@ class HwpTools:
         shapes[field] = shape                                # 쓴 모양 기록 — 평가(scripts/201)·화면이 읽는다
         m["shape"] = shapes
         self.db.set_setting(f"webhwp_meta:{fid}", json.dumps(m, ensure_ascii=False))
+        self._note_last(fid, field)                          # 요청 번호에 장이 없을 때의 맥락(last_chapter)
         self.writes += 1
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
         note_ = getattr(self, "_col_note", "")

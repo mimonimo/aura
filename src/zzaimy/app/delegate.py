@@ -1088,9 +1088,26 @@ class Delegator:
 
     def run(self, a: dict) -> str:
         items = a.get("sections") if isinstance(a.get("sections"), list) else None
-        if items is not None:
-            return self.run_many([x if isinstance(x, dict) else {"section": str(x)} for x in items])
-        return self.run_many([a])
+        items = [x if isinstance(x, dict) else {"section": str(x)} for x in items] if items is not None else [a]
+        tail = self._scope_gate(a, items)
+        out = self.run_many(items)
+        return out + tail if tail and isinstance(out, str) else out
+
+    def _scope_gate(self, a: dict, items: list[dict]) -> str:
+        """맡기기 전에 요청 범위·번호 확인(HwpTools.scope_gate) — 요청이 짚지 않은 절·장이 갈리는 번호면 한 번 알린다(doc_agent.Hold).
+        같은 호출을 다시 내면 맡긴다(에이전트 판단)."""
+        gate = getattr(self.hw, "scope_gate", None)
+        if gate is None or not self.hw.fid():
+            return ""
+        secs = []
+        for it in items:
+            n = str(it.get("section") or it.get("field") or "").strip()
+            s_ = (self.hw.resolve(n, ("절",)) or self.hw.resolve(n)) if n else None
+            if s_:
+                secs.append(s_)
+        if not secs:
+            return ""
+        return gate("delegate_section", a, lambda: self.hw._field_targets(secs), fields=secs)
 
     def run_many(self, items: list[dict]) -> str:
         """서로 다른 절 여럿을 한 번에 — 준비·찾기·쓰기는 차례대로, 모델 호출(검색어·쓰기·점검)은 연결 자리만큼 동시에."""
@@ -1314,6 +1331,8 @@ class Reviser:
         current = self.hw.current_body(field)
         if not current.strip():
             return f"「{field[2:]}」 은 아직 비어 있다 — 고쳐 쓰기가 아니라 hwp_write·delegate_section 으로 먼저 쓴다."
+        gate = getattr(self.hw, "scope_gate", None)          # 요청 범위·점검 요청·번호 확인 — 한 번 알리고, 같은 호출을 다시 내면 고친다
+        tail = gate("hwp_revise", a, lambda: self.hw._field_targets([field]), fields=[field]) if gate else ""
         k = self.count.get(field, 0)
         if k >= 2:
             return f"「{field[2:]}」 은 이번 요청에서 이미 두 번 고쳐 썼다 — 담당자에게 결과를 보이고 더 고칠 점을 묻는다."
@@ -1393,7 +1412,7 @@ class Reviser:
         return (f"「{field[2:]}」 을 고쳐 썼다({rec['before_chars']}자 → {rec['after_chars']}자, 표 {sb['tables']} → {sa['tables']}, "
                 f"도식 {sb['diagrams']} → {sa['diagrams']}). 점검표: {plan.get('의도') or instruction[:60]}"
                 + (f"\n못 지킨 점: {'; '.join(probs[:3])}" if probs else "\n점검표 셀 수 있는 항목 모두 지킴")
-                + f"\n확인 필요: {'; '.join(unknown) or '없음'}")
+                + f"\n확인 필요: {'; '.join(unknown) or '없음'}" + tail)
 
 
 def load_log(db, session_id: int) -> list[dict]:

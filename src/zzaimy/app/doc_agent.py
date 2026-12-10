@@ -137,6 +137,20 @@ class Retry(Exception):
         self.data = data
 
 
+class Hold(Exception):
+    """도구가 이번 걸음을 하지 않고 모델에게 한 번 확인을 청한다(요청 범위 밖 자리·점검만 하는 요청의 본문 고치기·장이 갈리는 번호).
+    Retry 와 달리 거절 기록에 넣지 않는다 — 모델이 같은 인자로 다시 부르면 루프는 도구를 다시 돌리고, 도구는 한 번 알린 호출이면
+    그대로 한다(코드는 절대 규칙이 아니면 에이전트 판단을 막지 않는다, 12-11)."""
+
+
+_IN_TOOL: contextvars.ContextVar = contextvars.ContextVar("doc_agent_in_tool", default=False)
+
+
+def can_hold() -> bool:
+    """지금 에이전트 루프가 도구를 돌리는 중인가 — Hold 는 이때만 낸다(MCP·시연처럼 루프 밖에서 부른 도구는 알림 없이 그대로)."""
+    return bool(_IN_TOOL.get())
+
+
 SEARCH_FIRST = ("이번 요청에서 아직 search 로 근거를 찾지 않았다. 앞 대화에서 본 사실은 근거가 아니다 — 먼저 search 로 찾은 뒤 답한다. "
                 "자료의 사실을 묻지 않는 질문이면 다시 answer_question 을 고른다(이 안내는 한 번만 나온다).")
 
@@ -1021,8 +1035,12 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 tk_ = step_timing.begin()                              # 도구 안 단계별 시간(관문·채우기·저장·서브 호출) — 걸음 기록 stages
                 try:
                     # 도구 안의 모델 호출(찾기·검토·맡겨 쓰기 등)도 어느 걸음의 무슨 일인지 이름표를 단다: 없으면 문맥 관리 창에 「기타」 로 쌓였다(12-07)
-                    with llm_budget.label(f"에이전트 · {_i + 1}단계 · {_step_label(name, args, tool)}"):
-                        data = str(tool.run(args) or "")
+                    in_tool_ = _IN_TOOL.set(True)
+                    try:
+                        with llm_budget.label(f"에이전트 · {_i + 1}단계 · {_step_label(name, args, tool)}"):
+                            data = str(tool.run(args) or "")
+                    finally:
+                        _IN_TOOL.reset(in_tool_)
                 finally:
                     run_s = round(time.monotonic() - t_run, 1)
                     stages = step_timing.end(tk_)
@@ -1061,6 +1079,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                     same_obs.clear()
                 if tool.gathers:
                     searched = True
+            except Hold as e:                                          # 한 번 확인 — 거절 기록에 넣지 않아 같은 호출을 다시 내면 도구가 한다
+                _act(on_act, name, args, "fail")
+                note = str(e)
             except Retry as e:                                         # 코드가 쓴 안내(+ 함께 보일 자료)
                 _act(on_act, name, args, "fail")
                 note, data = str(e), str(getattr(e, "data", "") or "")
