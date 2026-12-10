@@ -33,10 +33,10 @@ def claude_token(request: Request):
 
 
 @router.post("/settings/claude/scope")
-def claude_scope(request: Request, scope: str = Form("off")):
+def claude_scope(request: Request, scope: str = Form("off"), model: str = Form("")):
     me = _me(request)
     if me:
-        cb.set_scope(request.app.state.db, me, scope)
+        cb.set_scope(request.app.state.db, me, scope, model)
     return RedirectResponse("/settings?ok=" + "저장했습니다" + "#myClaude", status_code=303)
 
 

@@ -1023,12 +1023,22 @@ document.addEventListener('submit', function(event) {
     if (!dlg || !dlg.showModal) return;
     var frame = dlg.querySelector('[data-settings-frame]'), wait = dlg.querySelector('[data-settings-wait]');
     var items = Array.prototype.slice.call(dlg.querySelectorAll('[data-settings-go]'));
+    function safe(href) {
+      // 같은 사이트의 설정 항목 주소만 — 주소 글(?open_settings=)로 들어온 값이 「javascript:」·다른 사이트로 창을 열지 못하게(보안 검토 12-10)
+      try {
+        var u = new URL(String(href || ''), location.origin);
+        if (u.origin !== location.origin || !/^https?:$/.test(u.protocol) || String(href).indexOf('//') === 0) return null;
+        var path = u.pathname + u.search;
+        var hit = items.filter(function (b) { var g = b.dataset.settingsGo; return u.pathname === g || u.pathname.indexOf(g + '/') === 0; })[0];
+        return hit ? {hit: hit, path: path} : null;
+      } catch (err) { return null; }
+    }
     function go(href) {
-      var hit = items.filter(function (b) { return href === b.dataset.settingsGo || href.indexOf(b.dataset.settingsGo + '/') === 0 || href.indexOf(b.dataset.settingsGo + '?') === 0; })[0] || items[0];
-      if (!hit) return;
-      items.forEach(function (b) { b.setAttribute('aria-current', b === hit ? 'true' : 'false'); });
+      var ok = safe(href) || (items[0] && {hit: items[0], path: items[0].dataset.settingsGo});
+      if (!ok) return;
+      items.forEach(function (b) { b.setAttribute('aria-current', b === ok.hit ? 'true' : 'false'); });
       wait.hidden = false;
-      frame.src = href;
+      frame.src = ok.path;
     }
     frame.addEventListener('load', function () { wait.hidden = true; });
     window.auraOpenSettings = function (href) { if (!dlg.open) dlg.showModal(); go(href || '/settings'); };

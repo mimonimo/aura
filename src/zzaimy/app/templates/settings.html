@@ -194,37 +194,54 @@
 {% endif %}
 {% if claude %}
 <section class="card reveal" id="myClaude"><div class="card-in">
-  <h2>내 Claude 구독</h2>
-  <dl class="ms-rows">
-    <div class="ms-row"><dt>연결</dt>
+  <h2>AI 모델</h2>
+  {# 12-10 사용자: 기본은 관리자가 연결한 기본 서버, 계정마다 선택지를 주고 필요하면 바꾼다(내 Claude 구독은 내 PC 에서 로그인) #}
+  <form action="/settings/claude/scope" method="post" class="ms-model">
+    <fieldset class="ms-choices"><legend class="sr-only">답변·작업에 쓸 모델</legend>
+      {% for k, v in claude.scopes.items() %}
+      <label class="ms-choice"><input type="radio" name="scope" value="{{ k }}"{% if k == claude.scope %} checked{% endif %}{% if k != 'off' and not claude.has_token %} disabled{% endif %}>
+        <span><b>{{ v }}</b>{% if k == 'off' %}<span class="ms-note">관리자가 연결한 서버{% if claude.default_model %} · {{ claude.default_model }}{% endif %}</span>{% elif k == 'sub' %}<span class="ms-note">절을 쓰는 단계만 내 Claude, 나머지는 기본 서버</span>{% endif %}</span></label>
+      {% endfor %}
+    </fieldset>
+    <div class="ms-model-row"><label>Claude 모델 <select name="model"{% if not claude.has_token %} disabled{% endif %}>{% for k, v in claude.models.items() %}<option value="{{ k }}"{% if k == claude.model %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+      <button type="submit" class="secondary">저장</button></div>
+    {% if claude.scope != 'off' %}<p class="ms-note" style="margin:8px 0 0;">내 Claude 를 고르면 그 단계의 문서 내용이 내 Claude 계정(외부)으로 보내집니다. 연결 프로그램이 꺼져 있으면 기본 서버가 처리합니다.</p>{% endif %}
+  </form>
+  <dl class="ms-rows" style="margin-top:14px;">
+    <div class="ms-row"><dt>내 Claude</dt>
       <dd>{% if claude.alive %}<span class="ms-state" style="margin-left:0">연결됨</span>{% elif claude.has_token %}<span class="ms-state off" style="margin-left:0">연결 프로그램 꺼짐</span>{% else %}<span class="ms-state wait" style="margin-left:0">연결 전</span>{% endif %}
-        <span class="ms-note">내 PC 에 로그인한 Claude 로 내 요청만 처리합니다. 꺼져 있으면 교내 모델이 처리합니다</span></dd>
+        <span class="ms-note">내 PC 의 Claude Code 에 내 계정으로 로그인해 두고, 연결 프로그램을 띄우면 내 요청만 처리합니다</span></dd>
       <div class="ms-act">
         <form action="/settings/claude/token" method="post"{% if claude.has_token %} data-confirm="새 연결 열쇠를 만들면 지금 열쇠는 더 쓸 수 없습니다. 만들까요?"{% endif %}>
           <button type="submit" class="secondary">{% if claude.has_token %}열쇠 다시 만들기{% else %}연결 열쇠 만들기{% endif %}</button></form>
-        {% if claude.has_token %}<form action="/settings/claude/revoke" method="post" data-confirm="Claude 연결을 끊을까요? 이후 요청은 교내 모델이 처리합니다.">
+        {% if claude.has_token %}<form action="/settings/claude/revoke" method="post" data-confirm="Claude 연결을 끊을까요? 이후 요청은 기본 서버가 처리합니다.">
           <button type="submit" class="secondary">연결 끊기</button></form>{% endif %}
       </div></div>
     {% if claude_token %}
     <div class="ms-row"><dt>연결 열쇠</dt>
       <dd><code style="word-break:break-all;">{{ claude_token }}</code>
-        <span class="ms-note">지금 한 번만 보입니다. 내 PC 에서 연결 프로그램을 띄울 때 넣습니다</span></dd>
+        <span class="ms-note">지금 한 번만 보입니다. 연결 프로그램을 띄울 때 넣습니다</span></dd>
       <div class="ms-act"></div></div>
     {% endif %}
     {% if claude.has_token %}
-    <div class="ms-row"><dt>쓰는 곳</dt>
-      <dd><form action="/settings/claude/scope" method="post" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <select name="scope" aria-label="Claude 쓰는 곳">{% for k, v in claude.scopes.items() %}<option value="{{ k }}"{% if k == claude.scope %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
-        <button type="submit" class="secondary">저장</button></form>
-        <span class="ms-note">문서 내용이 내 Claude 계정(외부)으로 보내집니다</span></dd>
-      <div class="ms-act"></div></div>
     <div class="ms-row"><dt>내 PC 에서</dt>
-      <dd><code style="word-break:break-all;">python3 aura_claude_bridge.py --server {{ request.base_url }} --token 연결열쇠</code>
-        <span class="ms-note">Claude Code 에 로그인되어 있어야 합니다. 연결 프로그램은 <a href="/static/aura_claude_bridge.py" download>여기서 받기</a></span></dd>
+      <dd><code style="word-break:break-all;">claude</code> 로 로그인한 뒤 <code style="word-break:break-all;">python3 aura_claude_bridge.py --server {{ request.base_url }} --token 연결열쇠</code>
+        <span class="ms-note">연결 프로그램은 <a href="/static/aura_claude_bridge.py" download>여기서 받기</a></span></dd>
       <div class="ms-act"></div></div>
     {% endif %}
   </dl>
 </div></section>
+<style>
+.ms-choices { border:0; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.ms-choice { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:10px; cursor:pointer; }
+.ms-choice:has(input:checked) { border-color:var(--navy); background:#F5F8FE; }
+.ms-choice:has(input:disabled) { opacity:.55; cursor:default; }
+.ms-choice b { display:block; font-size:13.5px; font-weight:600; }
+.ms-choice .ms-note { display:block; margin:2px 0 0; }
+.ms-model-row { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-top:12px; font-size:13px; }
+.ms-model-row select { margin-left:6px; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+</style>
 {% endif %}
 <script>
 // 저장 단추는 성명이 바뀌었을 때만 켠다

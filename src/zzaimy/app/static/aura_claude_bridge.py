@@ -54,7 +54,7 @@ def _prompt(messages: list[dict]) -> tuple[str, str]:
 def _run_claude(job: dict, model: str) -> dict:
     system, text = _prompt(job.get("messages") or [])
     cmd = ["claude", "-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]
-    if model:
+    if model and model.replace("-", "").replace(".", "").isalnum():   # 별칭·모델 이름만(인자 끼워 넣기 막기)
         cmd += ["--model", model]
     sysfile = None
     try:
@@ -104,7 +104,7 @@ def main() -> int:
             if not job:
                 continue
             t0 = time.time()
-            res = _run_claude(job, a.model)
+            res = _run_claude(job, job.get("model") or a.model)    # 설정 창에서 고른 모델이 먼저
             res["id"] = job["id"]
             _call(a.server, "/api/claude-bridge/result", a.token, a.cafile, body=res, timeout=60)
             print(f"{time.strftime('%H:%M:%S')} {job.get('label') or '요청'} · {'완료' if res.get('ok') else '실패'} · {time.time() - t0:.0f}초", flush=True)

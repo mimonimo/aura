@@ -103,7 +103,7 @@ def test_settings_and_bridge_endpoints(tmp_path, monkeypatch):
     kim = TestClient(app)
     assert _login(kim, "kim", "pass-12345678")
     r = kim.get("/settings")
-    assert r.status_code == 200 and "내 Claude 구독" in r.text and "연결 전" in r.text
+    assert r.status_code == 200 and "AI 모델" in r.text and "연결 전" in r.text and "기본 서버" in r.text
     kim.post("/settings/claude/token", follow_redirects=False)
     page = kim.get("/settings").text
     import re
@@ -115,6 +115,10 @@ def test_settings_and_bridge_endpoints(tmp_path, monkeypatch):
     r = anon.get("/api/claude-bridge/next?wait=0", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 204 and cb.alive("kim")
     assert anon.post("/api/claude-bridge/result", headers={"Authorization": f"Bearer {tok}"}, json={"id": "x", "ok": True}).status_code == 404
+    kim.post("/settings/claude/scope", data={"scope": "all", "model": "sonnet"}, follow_redirects=False)
+    assert cb.load(app.state.db, "kim")["scope"] == "all" and cb.load(app.state.db, "kim")["model"] == "sonnet"
+    kim.post("/settings/claude/scope", data={"scope": "off", "model": "--dangerous"}, follow_redirects=False)
+    assert cb.load(app.state.db, "kim")["scope"] == "off" and cb.load(app.state.db, "kim")["model"] == ""
 
 
 def test_reported_usage_is_clamped(monkeypatch):

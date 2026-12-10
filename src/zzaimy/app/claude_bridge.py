@@ -24,7 +24,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 SCOPES = ("off", "sub", "main", "all")
-SCOPE_LABEL = {"off": "쓰지 않음", "sub": "서브 작성자만", "main": "메인 에이전트만", "all": "메인·서브 모두"}
+SCOPE_LABEL = {"off": "기본 서버", "sub": "내 Claude — 글 쓰기(절 맡기기)만", "main": "내 Claude — 대화·작업 진행만", "all": "내 Claude — 전부"}
+MODELS = {"": "Claude Code 기본", "opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku"}   # claude --model 별칭
 ALIVE_S = 75                    # 마지막 일감 묻기 뒤 이만큼 안에 다시 물었으면 살아 있다(연결 프로그램은 25초 길게 묻기)
 WAIT_S = float(900)             # 한 호출 답 기다리는 최대 초 — 넘으면 교내 모델로
 PICKUP_S = 20.0                 # 일감을 아무도 가져가지 않으면 이만큼 뒤 교내 모델로(연결이 막 끊긴 때)
@@ -83,9 +84,11 @@ def revoke(db, user: str) -> None:
         _seen.pop(user, None)
 
 
-def set_scope(db, user: str, scope: str) -> None:
+def set_scope(db, user: str, scope: str, model: str | None = None) -> None:
     v = load(db, user)
     v["scope"] = scope if scope in SCOPES else "off"
+    if model is not None:
+        v["model"] = model if model in MODELS else ""
     _save(db, user, v)
 
 
@@ -109,8 +112,15 @@ def alive(user: str) -> bool:
 
 def status(db, user: str) -> dict:
     v = load(db, user)
+    try:                                          # 기본 서버 — 관리자가 연결해 둔 기본 연결의 모델 이름
+        from zzaimy.generate import model_config
+        cur = model_config.current()
+        default = str(cur.get("model") or cur.get("name") or "") if cur.get("configured") else ""
+    except Exception:
+        default = ""
     return {"has_token": bool(v.get("token")), "created": v.get("created", ""), "scope": v["scope"],
-            "scope_label": SCOPE_LABEL[v["scope"]], "alive": alive(user), "scopes": SCOPE_LABEL}
+            "scope_label": SCOPE_LABEL[v["scope"]], "alive": alive(user), "scopes": SCOPE_LABEL,
+            "model": v.get("model", "") if v.get("model", "") in MODELS else "", "models": MODELS, "default_model": default}
 
 
 @contextmanager
@@ -165,7 +175,7 @@ def route(kw: dict):
         if len(q) >= MAX_QUEUE:
             return None
         _jobs[jid] = job
-        q.append({"id": jid, "messages": msgs, "label": label})
+        q.append({"id": jid, "messages": msgs, "label": label, "model": load(db, user).get("model", "")})
         _cond.notify_all()
     try:
         t0 = time.monotonic()
