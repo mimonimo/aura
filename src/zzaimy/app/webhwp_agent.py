@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -2238,7 +2239,13 @@ class HwpTools:
         key = tool + json.dumps(a, ensure_ascii=False, sort_keys=True, default=str) + "|" + (self.request or "")[:300]
         held = self.__dict__.setdefault("_held", {})
         if key in held:
-            rec = {"tool": tool, "args": json.dumps(a, ensure_ascii=False, default=str)[:300], "note": held[key][:80], "at": time.time()}
+            # 기록에는 도구·자리 이름·인자 지문만 — 인자 글(본문·칸 값·바꿀 글)은 개인정보가 섞일 수 있어 남기지 않는다
+            try:
+                where_ = [str(x) for x in (fields or [])] or [str(x) for x in ((targets() if callable(targets) else targets) or [])]
+            except Exception:
+                where_ = []
+            rec = {"tool": tool, "where": where_[:6], "args_sha1": hashlib.sha1(key.encode("utf-8")).hexdigest()[:12],
+                   "kind": held[key].split(" — ", 1)[0][:20], "at": time.time()}
             self.__dict__.setdefault("scope_log", []).append(rec)
             _log.info("요청 범위 알림 뒤 같은 호출 — 실행: %s", rec)
             return " (요청 범위 알림 뒤 같은 호출이라 했다 — 끝맺음에 이 자리를 바꾼 까닭을 적는다)"

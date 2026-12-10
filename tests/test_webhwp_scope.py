@@ -120,14 +120,20 @@ def in_tool():
     doc_agent._IN_TOOL.reset(tok)
 
 
-def test_gate_holds_once_then_allows_same_call(in_tool):
+def test_gate_holds_once_then_allows_same_call(in_tool, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="zzaimy.app.webhwp_agent")
     hw = _Hw(DATA, "교육인프라 구축 부분 써 줘")
-    a = {"table": 3, "op": "set_cells", "start": [2, 1], "values": [["1"]]}
+    a = {"table": 3, "op": "set_cells", "start": [2, 1], "values": [["주민번호 900101"]]}
     with pytest.raises(doc_agent.Hold) as e:
         hw.scope_gate("hwp_table_edit", a, [III1])
     assert str(e.value).startswith("요청 범위 밖")
     tail = hw.scope_gate("hwp_table_edit", a, [III1])                   # 같은 호출을 다시 — 에이전트 판단으로 한다
     assert "요청 범위 알림 뒤" in tail and hw.scope_log and hw.scope_log[0]["tool"] == "hwp_table_edit"
+    rec = hw.scope_log[0]                                              # 기록에는 도구·자리·인자 지문만 — 인자 글·값은 남기지 않는다
+    assert rec["where"] == [III1] and len(rec["args_sha1"]) == 12 and "args" not in rec
+    assert "set_cells" not in json.dumps(rec, ensure_ascii=False) and '"1"' not in json.dumps(rec["where"])
+    assert caplog.records and all("주민번호 900101" not in r.getMessage() for r in caplog.records)
     with pytest.raises(doc_agent.Hold):                                 # 인자가 다르면 다시 알린다
         hw.scope_gate("hwp_table_edit", {**a, "start": [2, 2]}, [III1])
     assert hw.scope_gate("hwp_write", {"field": "2.2.1"}, [II221]) == ""   # 범위 안
