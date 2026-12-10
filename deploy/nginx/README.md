@@ -27,3 +27,11 @@ nginx 가 443 에서 TLS·HTTP/2 를 받고 앱은 127.0.0.1:7860 에서 평문�
        curl -sk -o /dev/null -w "%{http_version}\n" https://<서버>/login     # 2 가 나오면 HTTP/2
 
 되돌리기: .env.local 백업으로 돌리고 앱 재시작, `sudo rm /etc/nginx/sites-enabled/aura-https && sudo systemctl reload nginx`.
+
+## 설정 바꾼 뒤 다시 읽히기(12-10 압축·보안 헤더 더함)
+
+    cd ~/zzaimy-capstone && sudo bash -c '
+    sed "s#@CERT@#/home/aura/zzaimy-capstone/data/platform/certs/cert.pem#; s#@KEY@#/home/aura/zzaimy-capstone/data/platform/certs/key.pem#" deploy/nginx/aura-https.conf > /etc/nginx/sites-available/aura-https &&
+    nginx -t && systemctl reload nginx && echo 다시 읽음'
+
+reload 는 접속을 끊지 않는다. HSTS(Strict-Transport-Security)는 정식 인증서를 붙인 뒤에도 그대로 둔다.
