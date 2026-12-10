@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 인수인계에 웹 기안기 단독 설치본 한 줄(실행 명령·배포 탭·설계 문서·AURA /mcp 의 hwp_* 도구). 관련 시험 37개 파일(기안기·MCP·개발 화면·공유 권한 등) 모두 통과
 - 12-10 개발 현황 「배포」 탭 — 웹 기안기 단독 설치본: 한컴 웹기안기 사용 허가 안내(설치 기관이 확인, webhwpctrl 은 묶지 않음)·설치·실행 명령·MCP 연결 예·묶음 내용(탭을 열 때 /dev/deploy/summary)·묶음 받기(/dev/deploy/webhwp-standalone.zip, 요청 때 시작 모듈에서 import 를 따라 168개 모듈·정적 파일·화면 틀만, data·비밀·webhwpctrl 제외, INSTALL.txt·MODULES.txt 동봉). 묶음만 풀어 띄워 모든 모듈 import·화면 200 확인. 관리자만
 - 12-10 AURA /mcp 에 기안기 문서함 도구 — app/webhwp_mcp 도구(hwp_places·browse·search·read·versions·download·upload·make_folder·fill·write·edit)를 AURA 의 /mcp 에도. 권한은 화면과 같은 함수(부서·내 폴더·프로젝트 공유), 쓰기는 고칠 수 있는 문서만(잠긴 공통 양식·읽기만 공유·남의 구조 잠금 거절), 에이전트와 같은 실행부·수치 관문(근거는 evidence 글과 작업본 글). 시연·막힌 계정은 못 씀. 올리기 때문에 /mcp 본문 상한을 파일 상한(30MB, base64)에 맞춤
 - 12-10 웹 기안기 단독 앱(src/zzaimy/webhwp_standalone) — python -m zzaimy.webhwp_standalone --data <저장 폴더> --editor-url <한컴 웹기안기 서버>. 기존 기안기 라우터(문서함·편집·공동 편집·내려받기)를 그대로 붙이고 로그인(accounts.json, 해시)·설정(기안기 주소·저장 폴더·계정·LLM 연결·MCP·내 Claude 구독)·에이전트(doc_agent 루프 + HwpTools·EditTools, 수치 관문 그대로)·/mcp(app/webhwp_mcp 도구: 자리·폴더·찾기·읽기·판·올리기·내려받기·칸 채우기·절 쓰기·편집 도구)를 더함. 판 목록·내려받기(/api/hwp/{id}/versions)는 AURA 에도. 단독 화면에서는 구글 드라이브 칸을 감춤

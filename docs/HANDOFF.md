@@ -55,6 +55,8 @@
 - 구글 독스는 보조 경로다. 학교 계정을 이은 사용자만 쓰고, 구글 앱 등록은 조직 관리 `/team#google-links`(관리자만, ADR-0029).
 - 한글 완성본은 원본 hwpx 에 서식 보존으로 채운다(ADR-0035). .hwp 원본은 hwpx 로 바꿔 쓴다.
 - 캡스톤 논문도 기안기 문서(한글 문서함 공통/논문)로 쓴다(ADR-0072). 원고는 `docs/paper/논문/`.
+- 웹 기안기 단독 설치본: 문서함·편집·공동 편집·에이전트·MCP 만 따로 띄우는 앱 `python -m zzaimy.webhwp_standalone --data <저장 폴더> --editor-url <한컴 웹기안기 서버>`.
+  묶음(우리 코드만, 한컴 webhwpctrl 제외)은 개발 현황 「배포」 탭, 설계는 `docs/design/webhwp-standalone.md`. AURA 의 `/mcp` 에도 같은 기안기 도구(hwp_*)가 있다.
 
 ### 접속과 운영 메모
 
