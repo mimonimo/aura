@@ -16,7 +16,7 @@ def test_snapshot_counts_running_calls_and_keeps_last_active():
 
 def test_deploy_waits_for_busy_file_before_restart():
     sh = (Path(__file__).resolve().parents[1] / "scripts/99_deploy.sh").read_text(encoding="utf-8")
-    assert sh.index(".busy.json") < sh.index("systemctl --user restart zzaimy.service")
+    assert sh.index(".busy.json") < sh.index("systemctl --user restart aura.service")
     assert "DEPLOY_WAIT_MAX" in sh and "FORCE" in sh
 
 

@@ -61,7 +61,7 @@
 주소·계정·비밀번호는 이 문서에 적지 않는다. 학과망 VPN 안에서만 닿고, 키 등록과 비밀번호는 담당자에게 따로 받는다.
 서버가 한꺼번에 안 닿으면 대개 VPN 미연결이므로 기다렸다 다시 시도한다.
 
-- 운영 VM: 서비스는 `systemctl --user status zzaimy.service`, 로그 `~/app.log`. 환경은 `~/zzaimy-capstone/.env.local`.
+- 운영 VM: 서비스는 `systemctl --user status aura.service`, 로그 `~/app.log`. 환경은 `~/zzaimy-capstone/.env.local`.
   VM 에서 배치·측정을 돌릴 때는 `.env.local` 을 읽고 띄운다(아니면 CPU 폴백으로 수치가 틀린다). pip 네트워크가 없어 패키지는 오프라인 휠로 넣는다.
   한글 읽기 kordoc 은 `~/opt/kordoc`, 판을 올리면 `scripts/147_kordoc_parity.py` 로 대조한다(ADR-0033).
 - 토르: Writer 서빙은 `scripts/126_serve_writer.sh`, 학습본 올리기는 `scripts/116_ship_and_serve.sh`, 점검은 `scripts/110_serving_check.sh`.

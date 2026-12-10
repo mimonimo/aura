@@ -15,7 +15,7 @@ nginx 가 443 에서 TLS·HTTP/2 를 받고 앱은 127.0.0.1:7860 에서 평문�
 
 2. 앱을 내부 포트로(운영 계정)
 
-   .env.local 을 백업한 뒤 ZZAIMY_HOST=127.0.0.1, ZZAIMY_PORT=7860, ZZAIMY_BEHIND_PROXY=1 로 바꾸고 `systemctl --user restart zzaimy`.
+   .env.local 을 백업한 뒤 ZZAIMY_HOST=127.0.0.1, ZZAIMY_PORT=7860, ZZAIMY_BEHIND_PROXY=1 로 바꾸고 `systemctl --user restart aura`.
    이 순간부터 443 이 비므로 바로 3 을 한다(그사이 잠깐 접속이 안 된다).
 
 3. nginx 켜기(관리자, sudo)

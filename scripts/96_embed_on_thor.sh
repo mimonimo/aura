@@ -96,7 +96,7 @@ if [ "$APPLY" = "--apply" ]; then
     && MODEL_NAME='$MODEL' .venv/bin/python -c 'import json, os, numpy as np; d = np.load(\"data/platform/knowledge/index/chunk_embeddings.npz\"); \
 json.dump({\"model\": os.environ[\"MODEL_NAME\"].rsplit(\"/\", 1)[-1], \"n_chunks\": int(len(d[\"ids\"])), \"dim\": int(d[\"vectors\"].shape[1]), \"device\": \"thor-gpu\"}, \
 open(\"data/platform/knowledge/index/chunk_embeddings.meta.json\", \"w\"))' \
-    && rm -f data/platform/.reindex-needed && systemctl --user restart zzaimy.service && echo 적용·재시작 완료"
+    && rm -f data/platform/.reindex-needed && systemctl --user restart aura.service && echo 적용·재시작 완료"
 else
   echo "[$(date +%T)] 4/4 미리보기 — 적용하려면 --apply"
 fi

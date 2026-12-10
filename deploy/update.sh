@@ -54,7 +54,7 @@ if [ "$(git show HEAD:pyproject.toml | sha1sum)" != "$OLD_PYPROJECT" ]; then
   else .venv/bin/pip install -q -e ".[app,postgres]"; fi
 fi
 [ -n "${T:-}" ] && rm -rf "$T"
-[ $RESTART = 1 ] || { echo "받기만 했습니다 — 다시 시작: systemctl --user restart zzaimy"; exit 0; }
+[ $RESTART = 1 ] || { echo "받기만 했습니다 — 다시 시작: systemctl --user restart aura"; exit 0; }
 
 echo "── 진행 중인 요청이 끝나기를 기다림(최대 ${WAIT_MAX}초)"
 f=data/platform/.busy.json; t=0
@@ -73,14 +73,14 @@ started() {
   return 1
 }
 echo "── 다시 시작"
-systemctl --user restart zzaimy.service
+systemctl --user restart aura.service
 if started; then
   echo "✓ 업데이트 끝: $(git log --oneline -1 | cut -c1-70)"
 else
-  echo "✗ 새 판이 뜨지 않아 앞 판으로 되돌립니다 — 원인: journalctl --user -u zzaimy -n 80" >&2
+  echo "✗ 새 판이 뜨지 않아 앞 판으로 되돌립니다 — 원인: journalctl --user -u aura -n 80" >&2
   git checkout -q -B main "$OLD"
   [ "$(git show HEAD:pyproject.toml | sha1sum)" != "$(git show "$NEW":pyproject.toml | sha1sum)" ] && .venv/bin/pip install -q -e ".[app,postgres]" || true
-  systemctl --user restart zzaimy.service
+  systemctl --user restart aura.service
   started && echo "   앞 판으로 돌아옴: $(git log --oneline -1 | cut -c1-70)" || echo "   앞 판도 뜨지 않습니다 — journalctl 확인" >&2
   exit 1
 fi

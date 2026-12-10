@@ -38,7 +38,7 @@ tar -xzf aura-<판>.tar.gz && cd aura-<판>/aura && bash deploy/install.sh --off
 ```
 
 `install.sh` 가 하는 일(다시 돌려도 같은 결과): 점검 → 파이썬 환경 → PostgreSQL·pgvector(sudo 가 되면 설치·역할·스키마까지)
-→ `.env.local`(0600) → 데이터 폴더 → CPU 비상용 검색 모델 → kordoc → 사용자 서비스(`zzaimy.service`) → 주기 작업(cron)
+→ `.env.local`(0600) → 데이터 폴더 → CPU 비상용 검색 모델 → kordoc → 사용자 서비스(`aura.service`) → 주기 작업(cron)
 → 기동 확인. sudo 가 필요한 일을 못 하면 끝에 남은 일로 알려 준다. 옵션은 `bash deploy/install.sh --help`.
 
 시험 삼아 DB 없이 띄울 때는 `--db sqlite`. 운영은 PostgreSQL 을 쓴다.
@@ -113,13 +113,13 @@ bash deploy/model-server/serve.sh status
 
 | 증상 | 먼저 볼 것 |
 |---|---|
-| 화면이 안 열림 | `systemctl --user status zzaimy` · `journalctl --user -u zzaimy -n 80` |
+| 화면이 안 열림 | `systemctl --user status aura` · `journalctl --user -u aura -n 80` |
 | 답·초안이 안 나옴 | `check.sh` 의 LLM 연결 줄 → GPU 서버 `serve.sh status`·`docker logs` |
 | 검색이 느림 | 임베딩·리랭커 서버 줄이 「정하지 않음」 이면 CPU 로 도는 중 |
 | 한글 문서가 안 열림 | `systemctl --user status webhwp-tomcat webhwp-filter` |
 | 새 원본이 안 들어옴 | `/tmp/zz_sync.log`, 「서버 설정」 원본 폴더의 「확인」 |
 | 재부팅 뒤 안 뜸 | `loginctl show-user $(id -un) -p Linger` 가 yes 인지(아니면 `sudo loginctl enable-linger <계정>`) |
-| 메모리 부족 | 배치는 `scripts/zz_run.sh` 상한 안에서 돈다. `zzaimy.service` 의 `MemoryMax` 를 서버에 맞게 |
+| 메모리 부족 | 배치는 `scripts/zz_run.sh` 상한 안에서 돈다. `aura.service` 의 `MemoryMax` 를 서버에 맞게 |
 
 ## 8. 파일 지도
 

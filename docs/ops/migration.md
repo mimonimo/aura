@@ -132,7 +132,7 @@ PostgreSQL 운영 DB(문서·조각·개체·장부·의미 검색 벡터의 정
     `scripts/200_webhwp_forms.py all`. 무거운 작업은 `scripts/zz_run.sh` 로 하나씩 돌린다.
 12. DGX 읽기 전용 키: 옮긴 `~/.ssh/id_ed25519_dgx_ro` 가 DGX `authorized_keys` 의 rrsync 줄과 짝이다.
     `ssh -i ~/.ssh/id_ed25519_dgx_ro <DGX>` 가 목록만 보이는지 확인한다.
-13. 시작: `systemctl --user daemon-reload && systemctl --user enable --now zzaimy.service`. 이후 배포는 맥에서
+13. 시작: `systemctl --user daemon-reload && systemctl --user enable --now aura.service`. 이후 배포는 맥에서
     `bash scripts/99_deploy.sh --restart`(--restart 가 없으면 서비스가 옛 코드로 돈다).
 14. 확인을 마치면 `crontab ~/migration/crontab.txt` 로 주기 작업을 켠다(경로가 바뀌었으면 고친 뒤).
 

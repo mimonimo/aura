@@ -20,7 +20,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     if not re.fullmatch(r'aura_app_[a-z0-9_]{1,40}', args.schema):
         raise ValueError('Invalid runtime schema')
-    state = subprocess.run(['systemctl', '--user', 'is-active', 'zzaimy.service'], capture_output=True, text=True)
+    state = subprocess.run(['systemctl', '--user', 'is-active', 'aura.service'], capture_output=True, text=True)
     if state.stdout.strip() not in ('inactive', 'failed'):
         raise RuntimeError('Stop service before changing database configuration')
     dsn = os.environ['ZZAIMY_MIGRATION_DSN']

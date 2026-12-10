@@ -1532,7 +1532,7 @@ Codex는 이 작업 동안 PostgreSQL 검증 DB 생성/검증만 수행하며 �
 사용자가 관리자 인증을 통한 설치를 명시적으로 승인하여 운영 VM에 apt 패키지를 설치함.
 인증값은 파일·작업 기록에 저장하지 않음. PostgreSQL 14.24 (Ubuntu jammy 기본 패키지),
 14/main 클러스터 online, pg_isready accepting connections, TCP는 127.0.0.1:5432에만 바인딩 확인.
-기존 zzaimy.service active 및 로그인 HTTP 200. SQLite·앱 DB 연결·운영 데이터 변경 없음.
+기존 aura.service active 및 로그인 HTTP 200. SQLite·앱 DB 연결·운영 데이터 변경 없음.
 이는 설치 단계만 완료한 것으로 실제 데이터 이관·코드 호환·운영 전환은 아직 미완료.
 
 ## C-123 — PostgreSQL 마이그레이션 사전 점검 (2026-09-29)

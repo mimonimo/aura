@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 서비스 이름 zzaimy.service → aura.service(사용자 요청) — 단위 틀은 deploy/systemd/aura.service.in, Alias=zzaimy.service 라 예전 이름으로 부르는 ~/ops·DGX 쪽 명령도 그대로. install.sh 는 옛 단위를 끄고 .old 로 치운 뒤 aura 를 켠다. 배포·확인·되살리기·이전 목록·안내 문서는 aura 로. 운영 VM 은 폴더 이름 바꾸기와 한 번에(끊김 한 번). 학습 쪽 단위(zzaimy-candidate-*·zzaimy-tb-feed)는 꺼져 있거나 학습 장비 담당이라 그대로
 - 12-10 운영 VM 폴더 이름 ~/zzaimy-capstone → ~/aura(사용자 승인) — 예전 이름은 바로가기(심볼릭 링크)로 남겨 스크립트 수십 개·~/ops·DGX 쪽 참조가 그대로 돈다. 서비스 설정(systemd 3개)·cron 7줄·.env.local 은 ~/aura 로 고치고 백업(~/backups/pre-aura-*), 저장소는 배포 스크립트·시험 실행기·서비스 설정 사본·nginx 안내만 ~/aura 로. 서비스 이름(zzaimy.service)은 그대로 — 바꾸려면 배포·바쁨 확인 스크립트도 함께
 - 12-10 원본 관리 보기 힘듦(사용자) — 설정 창 안 폭(약 890px)이 한 칸 기준(900px) 밑이라 사업별 보기·문서 종류 목록이 맨 위를 다 차지하고 파일 목록이 밀림 → 1000px 이하는 왼쪽 230px 두 칸, 720px 밑에서만 한 칸(왼쪽 목록은 높이 묶어 스스로 굴림)
 - 12-10 백업 다시 켬(사용자 승인) — 11-15 뒤로 25일 동안 백업이 없었다(cron 줄 없음). backup.sh 에 AURA_BACKUP_DATA=0(DB·설정만, 데이터 거울 41GB 빼기 — 원본은 DGX·작업본은 앞 판)·AURA_BACKUP_REMOTE(다른 장비에 rsync --delete 로 사본, 같은 디스크가 망가져도 남게). 운영 VM cron 매일 02:30(DB만 + DGX .109 ~/aura-backups). DGX 쪽 백업 전용 키(rrsync 로 그 폴더만)는 접속 권한을 여는 일이라 사용자가 직접 — 그 전까지는 VM 안 백업만

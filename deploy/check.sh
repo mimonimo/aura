@@ -13,7 +13,7 @@ row() { if [ "$2" = ok ]; then printf "  ✓ %-22s %s\n" "$1" "$3"; else printf 
 opt() { if [ "$2" = ok ]; then printf "  ✓ %-22s %s\n" "$1" "$3"; else printf "  · %-22s %s\n" "$1" "$3"; fi; }
 
 echo "AURA 점검 $(date '+%F %T') · $(git log --oneline -1 2>/dev/null | cut -c1-60)"
-s=$(systemctl --user is-active zzaimy.service 2>/dev/null); row "웹 서버 서비스" "$([ "$s" = active ] && echo ok)" "${s:-없음}"
+s=$(systemctl --user is-active aura.service 2>/dev/null); row "웹 서버 서비스" "$([ "$s" = active ] && echo ok)" "${s:-없음}"
 for u in webhwp-tomcat webhwp-filter; do
   systemctl --user cat $u.service >/dev/null 2>&1 && { s=$(systemctl --user is-active $u.service); row "기안기 $u" "$([ "$s" = active ] && echo ok)" "$s"; }
 done

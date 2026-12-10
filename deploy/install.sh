@@ -180,8 +180,11 @@ fi
 step "⑧ 서비스"
 if [ "$SERVICE" = 1 ]; then
   U="$HOME/.config/systemd/user"; mkdir -p "$U"
-  sed -e "s|@ROOT@|$ROOT|g" deploy/systemd/zzaimy.service.in > "$U/zzaimy.service"
-  systemctl --user daemon-reload && systemctl --user enable -q zzaimy.service && ok "zzaimy.service(사용자 서비스)"
+  if [ -f "$U/zzaimy.service" ] && [ ! -L "$U/zzaimy.service" ]; then   # 12-10 전 이름으로 깐 서버 — 옛 단위는 끄고 치워 둔다(별칭이 이어받음)
+    systemctl --user disable -q zzaimy.service 2>/dev/null || true; mv "$U/zzaimy.service" "$U/zzaimy.service.old"
+  fi
+  sed -e "s|@ROOT@|$ROOT|g" deploy/systemd/aura.service.in > "$U/aura.service"
+  systemctl --user daemon-reload && systemctl --user enable -q aura.service && ok "aura.service(사용자 서비스, 예전 이름 zzaimy 도 됨)"
   if [ "$PORT" -lt 1024 ]; then
     REALPY=$(readlink -f .venv/bin/python)
     case "$REALPY" in
@@ -211,14 +214,14 @@ fi
 step "⑩ 기동 확인"
 SCHEME=http; [ -n "$TLS_CERT" ] && SCHEME=https
 if [ "$SERVICE" = 1 ]; then
-  systemctl --user restart zzaimy.service
+  systemctl --user restart aura.service
   code=000
   for i in $(seq 1 60); do
     code=$(curl -sk -o /dev/null -w '%{http_code}' "$SCHEME://127.0.0.1:$PORT/login" || true)
     [ "$code" = 200 ] && break; sleep 3
   done
   if [ "$code" = 200 ]; then ok "로그인 화면 응답(약 $((i * 3))초)"
-  else todo "로그인 화면이 응답하지 않습니다 — journalctl --user -u zzaimy -n 50"; fi
+  else todo "로그인 화면이 응답하지 않습니다 — journalctl --user -u aura -n 50"; fi
 fi
 
 echo

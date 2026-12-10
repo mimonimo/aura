@@ -1,5 +1,5 @@
-# AURA 웹 서버 — deploy/install.sh 가 ~/.config/systemd/user/zzaimy.service 로 깐다(@ROOT@ = 설치 자리).
-# 상태 systemctl --user status zzaimy · 로그 journalctl --user -u zzaimy · 다시 시작은 deploy/update.sh 가 요청이 끝난 뒤에 한다
+# AURA 웹 서버 — deploy/install.sh 가 ~/.config/systemd/user/aura.service 로 깐다(@ROOT@ = 설치 자리).
+# 상태 systemctl --user status aura · 로그 journalctl --user -u aura · 다시 시작은 deploy/update.sh 가 요청이 끝난 뒤에 한다
 [Unit]
 Description=AURA 운영 서버 (웹·검색·문서 작업)
 After=network.target
@@ -18,3 +18,5 @@ MemoryHigh=16G
 
 [Install]
 WantedBy=default.target
+# 예전 이름(12-10 전 zzaimy.service)으로 부르는 스크립트·손에 익은 명령도 그대로 돈다
+Alias=zzaimy.service

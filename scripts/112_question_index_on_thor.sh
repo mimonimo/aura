@@ -65,7 +65,7 @@ echo "[$(date +%T)] 3/3 VM 으로 받기"
 ssh -p $TP "$THOR" "cat $WORK/question_embeddings.npz" | ssh "$VM" "cat > /tmp/question_embeddings.npz"
 if [ "$APPLY" = "--apply" ]; then
   ssh "$VM" "cd ~/zzaimy-capstone && mv /tmp/question_embeddings.npz data/platform/question_embeddings.npz \
-    && systemctl --user restart zzaimy.service && echo '적용·재시작 완료'"
+    && systemctl --user restart aura.service && echo '적용·재시작 완료'"
 else
   ssh "$VM" "ls -la /tmp/question_embeddings.npz | awk '{print \$5, \$9}'; echo '미리보기 — 적용하려면 --apply'"
 fi

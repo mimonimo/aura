@@ -115,5 +115,5 @@ else
 fi
 
 echo "[$(date +%T)] 6/6 재시작·점검"
-ssh "$VM" "systemctl --user restart zzaimy.service" && sleep 6
+ssh "$VM" "systemctl --user restart aura.service" && sleep 6
 bash "$(dirname "$0")/110_serving_check.sh"

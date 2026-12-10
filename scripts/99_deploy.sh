@@ -59,7 +59,7 @@ if [ "${1:-}" = "--restart" ]; then
     exit 1
   }
   ssh $SSH_OPTS "$HOST" '
-    systemctl --user restart zzaimy.service
+    systemctl --user restart aura.service
     # 시작이 길어질 때가 있다 — 배포 직후 첫 컴파일이 반입·그래프 재구축과 겹치면 90초 넘음(10/4 실측). 평소 8초. 120초까지 기다린다
     for i in $(seq 1 40); do
       code=$(curl -sk -o /dev/null -w "%{http_code}" https://localhost/login)

@@ -200,7 +200,8 @@ RULES: tuple[Rule, ...] = (
     R("~/.config/systemd/user/label-studio.service", TRAIN, "라벨링 도구 단위(학습 장비 담당)"),
     R("~/.config/systemd/user/llamaboard.service", TRAIN, "학습 도구 단위(학습 장비 담당)"),
     R("~/.config/systemd/user/tensorboard.service", TRAIN, "학습 모니터 단위(학습 장비 담당)"),
-    R("~/.config/systemd/user/zzaimy*", MOVE, "사용자 서비스 단위(zzaimy.service 등)"),
+    R("~/.config/systemd/user/aura*", MOVE, "사용자 서비스 단위(aura.service)"),
+    R("~/.config/systemd/user/zzaimy*", MOVE, "사용자 서비스 단위(12-10 전 이름 zzaimy.service 별칭·옛 단위)"),
     R("~/.config/systemd/user/webhwp-*", MOVE, "웹 한글 기안기 서비스 단위"),
     R("~/.config/systemd/user/*.target.wants/**", MOVE, "서비스 켜기 연결(systemctl enable 결과)"),
     R("~/opt/dist/**", MOVE, "오프라인 설치본(kordoc 판 고정·node) — 폐쇄망에서 다시 받기 어렵다"),
@@ -535,7 +536,7 @@ def pack(result: dict, out: Path, dest: str = "<새서버>", dest_root: str = "z
     q = shlex.quote
     cmds = ["#!/bin/bash", "# 209_migration_manifest.py pack 이 쓴 이전 명령 — 옛 서버에서 차례로 실행한다. 서비스를 멈춘 뒤에.",
             "# 이 파일은 실행되지 않은 채로 만들어졌다. 목적지(" + dest + ")를 확인하고 쓴다.", "set -euo pipefail", "",
-            "# 0) 서비스 멈춤(쓰기 멈춤) — cron 도 잠시 끈다", "systemctl --user stop zzaimy.service",
+            "# 0) 서비스 멈춤(쓰기 멈춤) — cron 도 잠시 끈다", "systemctl --user stop aura.service",
             f"crontab -l > {q(str(out / 'crontab.txt'))}",
             f"crontab -r   # 복사 중 동기화가 쓰지 않게. 되돌리기: crontab {q(str(out / 'crontab.txt'))}", "",
             "# 1) PostgreSQL 운영 DB — 정본. 값은 .env.local 에서 읽고 화면에 찍지 않는다",
