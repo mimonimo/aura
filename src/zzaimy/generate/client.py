@@ -457,6 +457,15 @@ class VllmClient:
                     _lb.note_direct(self, kw.get("messages"), kw.get("max_tokens"))
                 except ImportError:
                     pass
+                # 내 Claude 구독 연결(app/claude_bridge) — 이 요청을 보낸 사람이 연결을 켰고 살아 있으면 그 PC 의 Claude Code 로.
+                # 못 하면(끊김·시간 초과·오류) None 이라 아래 교내 모델 길 그대로
+                try:
+                    from zzaimy.app import claude_bridge as _cb
+                    _got = _cb.route(kw)
+                    if _got is not None:
+                        return _got
+                except ImportError:
+                    pass
                 # Ollama 는 생각 끄기 인자가 다르다 — 호출부가 따로 정하지 않았으면 끈다
                 if ollama and "reasoning_effort" not in kw and not (
                     kw.get("extra_body") or {}).get("reasoning_effort"):

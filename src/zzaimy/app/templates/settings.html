@@ -192,6 +192,40 @@
   {% endif %}
 </div></section>
 {% endif %}
+{% if claude %}
+<section class="card reveal" id="myClaude"><div class="card-in">
+  <h2>내 Claude 구독</h2>
+  <dl class="ms-rows">
+    <div class="ms-row"><dt>연결</dt>
+      <dd>{% if claude.alive %}<span class="ms-state" style="margin-left:0">연결됨</span>{% elif claude.has_token %}<span class="ms-state off" style="margin-left:0">연결 프로그램 꺼짐</span>{% else %}<span class="ms-state wait" style="margin-left:0">연결 전</span>{% endif %}
+        <span class="ms-note">내 PC 에 로그인한 Claude 로 내 요청만 처리합니다. 꺼져 있으면 교내 모델이 처리합니다</span></dd>
+      <div class="ms-act">
+        <form action="/settings/claude/token" method="post"{% if claude.has_token %} data-confirm="새 연결 열쇠를 만들면 지금 열쇠는 더 쓸 수 없습니다. 만들까요?"{% endif %}>
+          <button type="submit" class="secondary">{% if claude.has_token %}열쇠 다시 만들기{% else %}연결 열쇠 만들기{% endif %}</button></form>
+        {% if claude.has_token %}<form action="/settings/claude/revoke" method="post" data-confirm="Claude 연결을 끊을까요? 이후 요청은 교내 모델이 처리합니다.">
+          <button type="submit" class="secondary">연결 끊기</button></form>{% endif %}
+      </div></div>
+    {% if claude_token %}
+    <div class="ms-row"><dt>연결 열쇠</dt>
+      <dd><code style="word-break:break-all;">{{ claude_token }}</code>
+        <span class="ms-note">지금 한 번만 보입니다. 내 PC 에서 연결 프로그램을 띄울 때 넣습니다</span></dd>
+      <div class="ms-act"></div></div>
+    {% endif %}
+    {% if claude.has_token %}
+    <div class="ms-row"><dt>쓰는 곳</dt>
+      <dd><form action="/settings/claude/scope" method="post" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <select name="scope" aria-label="Claude 쓰는 곳">{% for k, v in claude.scopes.items() %}<option value="{{ k }}"{% if k == claude.scope %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+        <button type="submit" class="secondary">저장</button></form>
+        <span class="ms-note">문서 내용이 내 Claude 계정(외부)으로 보내집니다</span></dd>
+      <div class="ms-act"></div></div>
+    <div class="ms-row"><dt>내 PC 에서</dt>
+      <dd><code style="word-break:break-all;">python3 aura_claude_bridge.py --server {{ request.base_url }} --token 연결열쇠</code>
+        <span class="ms-note">Claude Code 에 로그인되어 있어야 합니다. 연결 프로그램은 <a href="/static/aura_claude_bridge.py" download>여기서 받기</a></span></dd>
+      <div class="ms-act"></div></div>
+    {% endif %}
+  </dl>
+</div></section>
+{% endif %}
 <script>
 // 저장 단추는 성명이 바뀌었을 때만 켠다
 (function () {

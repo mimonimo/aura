@@ -1121,6 +1121,8 @@ def create_app(
             request.state.user = "zzaimy"
             if request.url.path == "/login" or request.url.path.startswith("/static"):
                 return
+            if request.url.path.startswith("/api/claude-bridge/"):
+                return                      # 내 Claude 연결 프로그램 — 세션 대신 계정 열쇠(Bearer)를 그 경로가 직접 확인한다(app/claude_bridge)
             user = _session_user(request.cookies.get("zz_session", ""))
             if user is None and cred is not None:
                 if _verify_pw(cred.username, cred.password):
@@ -1460,6 +1462,10 @@ def create_app(
     app.include_router(chat_documents_router)
     from zzaimy.app.notifications import router as notifications_router
     app.include_router(notifications_router)
+    from zzaimy.app import claude_bridge as _claude_bridge
+    from zzaimy.app.claude_bridge_routes import router as _claude_bridge_router
+    _claude_bridge.install(db)                        # 내 Claude 구독 연결 — 모델 호출 감싸개가 계정 설정을 읽게
+    app.include_router(_claude_bridge_router)
     if password is None and not db.get_setting("google_fallback_shared", ""):
         # 인증 없는 로컬 모드는 사용자가 한 사람뿐 — 연결된 계정 하나를 그대로 쓴다(운영은 각자 연결, gdrive_files.account_for)
         db.set_setting("google_fallback_shared", "1")
@@ -5563,7 +5569,10 @@ def create_app(
             # 답변 깊이(app/effort) — 이 질문을 보낼 때 고른 단계(chat_send 가 질문에 남김, 없으면 빠르게). 이 블록 안의 모델 호출이 읽는다
             from zzaimy.app import effort as _effort
             _q_last = next((m for m in reversed(db.list_chats(session_id, limit=4)) if m.get("role") == "user"), None)
-            with _effort.use(_effort.of_message(db, (_q_last or {}).get("id"))):
+            from zzaimy.app import answer_pref as _ap_cb, claude_bridge as _cb
+            _by = ((_ap_cb.message_pick(db, (_q_last or {}).get("id")) or {}).get("by")
+                   or (db.get_chat_session(session_id) or {}).get("owner") or "")
+            with _effort.use(_effort.of_message(db, (_q_last or {}).get("id"))), _cb.acting_as(_by):   # 보낸 사람의 Claude 연결(켰으면)
                 _answer_task_impl(session_id, q, stored, criteria, web)
         except _chat_queue.Stopped:
             # 즉시 보내기로 멈춤 — 그때까지 쓴 답(흘려 쓰던 글)과 「멈춤」 을 남긴다. 작업본에 이미 쓴 것은 그대로다
@@ -6886,7 +6895,9 @@ def create_app(
                           "name_locked": password is not None and _people.name_locked(uid, accounts),
                           "google": None if is_student else _user_admin_status(request), "ok": ok, "err": err,
                           "gimport": gst, "gimport_folder": _gimport.FOLDER_NAME,
-                          "gimport_minutes": _gimport.interval_minutes(), "gimport_stalled": _gimport.stalled(gst)}),
+                          "gimport_minutes": _gimport.interval_minutes(), "gimport_stalled": _gimport.stalled(gst),
+                          "claude": None if is_student or not uid else _claude_bridge.status(db, uid),
+                          "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else ""}),
         )
 
     @app.post("/settings")

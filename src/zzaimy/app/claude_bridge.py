@@ -1,0 +1,232 @@
+"""내 Claude 구독 연결 — 계정마다 자기 PC 의 Claude Code(구독 로그인)로 자기 요청을 처리한다(12-10 사용자 요청).
+
+각 교직원이 자기 PC 에서 연결 프로그램(scripts/aura_claude_bridge.py)을 띄우면, 프로그램이 플랫폼에 먼저 접속해 그 계정의 일감만
+가져가 그 PC 에 로그인된 Claude Code(`claude -p`)로 답을 만들어 돌려준다. 운영 서버가 개인 PC 로 접속하지 않는다(방화벽·VPN 무관).
+
+- 열쇠: 설정 화면에서 계정마다 만든다. 화면에 한 번만 보이고 서버에는 해시만 둔다(settings 「claude_bridge:{계정}」).
+- 범위: 메인(에이전트 걸음·답변) / 서브(절 맡기기 작성자) / 둘 다. 요청을 보낸 사람(질문의 by)이 연결을 켰고 연결이 살아 있을 때만.
+  배경 작업(반입·학습)은 보낸 사람이 없어 보내지 않는다 — 남의 구독을 쓰지 않는다.
+- 끊기면: 일감을 기다리다 시간이 지나거나 연결이 오류를 돌려주면 지금처럼 교내 모델로 처리한다(답이 멈추지 않게).
+- 앱은 한 프로세스(python -m zzaimy.app.main)라 줄·결과는 메모리에 둔다.
+"""
+from __future__ import annotations
+
+import contextvars
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+import uuid
+from collections import deque
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+SCOPES = ("off", "sub", "main", "all")
+SCOPE_LABEL = {"off": "쓰지 않음", "sub": "서브 작성자만", "main": "메인 에이전트만", "all": "메인·서브 모두"}
+ALIVE_S = 75                    # 마지막 일감 묻기 뒤 이만큼 안에 다시 물었으면 살아 있다(연결 프로그램은 25초 길게 묻기)
+WAIT_S = float(900)             # 한 호출 답 기다리는 최대 초 — 넘으면 교내 모델로
+PICKUP_S = 20.0                 # 일감을 아무도 가져가지 않으면 이만큼 뒤 교내 모델로(연결이 막 끊긴 때)
+MAX_RESULT = 2 * 1024 * 1024    # 돌려받는 글 상한
+MAX_QUEUE = 16                  # 계정마다 쌓이는 일감 상한
+
+USER: contextvars.ContextVar[str] = contextvars.ContextVar("claude_bridge_user", default="")
+
+_lock = threading.Lock()
+_seen: dict[str, float] = {}                    # 계정 → 마지막 일감 묻기(monotonic)
+_queues: dict[str, deque] = {}                  # 계정 → 기다리는 일감
+_cond = threading.Condition(_lock)
+_jobs: dict[str, dict] = {}                     # 일감 번호 → {user, event, result, taken}
+
+
+def _key(user: str) -> str:
+    return f"claude_bridge:{user}"
+
+
+def load(db, user: str) -> dict:
+    try:
+        v = json.loads(db.get_setting(_key(user), "") or "{}")
+    except ValueError:
+        v = {}
+    v = v if isinstance(v, dict) else {}
+    if v.get("scope") not in SCOPES:
+        v["scope"] = "off"
+    return v
+
+
+def _save(db, user: str, v: dict) -> None:
+    db.set_setting(_key(user), json.dumps(v, ensure_ascii=False))
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def new_token(db, user: str) -> str:
+    """열쇠를 새로 만든다(옛 열쇠는 무효). 돌려준 글은 화면에 한 번만 보인다."""
+    tok = "aura-cb-" + secrets.token_urlsafe(32)
+    v = load(db, user)
+    v.update({"token": _hash(tok), "created": time.strftime("%Y-%m-%d %H:%M")})
+    if v.get("scope") == "off":
+        v["scope"] = "sub"
+    _save(db, user, v)
+    return tok
+
+
+def revoke(db, user: str) -> None:
+    v = load(db, user)
+    v.pop("token", None)
+    v["scope"] = "off"
+    _save(db, user, v)
+    with _lock:
+        _seen.pop(user, None)
+
+
+def set_scope(db, user: str, scope: str) -> None:
+    v = load(db, user)
+    v["scope"] = scope if scope in SCOPES else "off"
+    _save(db, user, v)
+
+
+def user_of_token(db, token: str, users) -> str | None:
+    """열쇠의 계정 — 맞는 계정이 없으면 None. 해시끼리 시간 일정한 비교."""
+    if not token or not token.startswith("aura-cb-") or len(token) > 200:
+        return None
+    h = _hash(token)
+    for u in users:
+        t = load(db, u).get("token")
+        if t and hmac.compare_digest(str(t), h):
+            return u
+    return None
+
+
+def alive(user: str) -> bool:
+    with _lock:
+        t = _seen.get(user)
+    return t is not None and time.monotonic() - t < ALIVE_S
+
+
+def status(db, user: str) -> dict:
+    v = load(db, user)
+    return {"has_token": bool(v.get("token")), "created": v.get("created", ""), "scope": v["scope"],
+            "scope_label": SCOPE_LABEL[v["scope"]], "alive": alive(user), "scopes": SCOPE_LABEL}
+
+
+@contextmanager
+def acting_as(user: str):
+    """이 블록의 모델 호출은 user 가 보낸 요청이다(답 만들기 한 번)."""
+    tok = USER.set(user or "")
+    try:
+        yield
+    finally:
+        USER.reset(tok)
+
+
+def _wants(scope: str, label: str) -> bool:
+    sub = str(label or "").startswith("서브")
+    return scope == "all" or (scope == "sub" and sub) or (scope == "main" and not sub)
+
+
+_DB = {"db": None}
+
+
+def install(db) -> None:
+    """앱이 시작할 때 db 를 알려 둔다 — 모델 호출 감싸개(generate/client._create)는 db 를 모른다."""
+    _DB["db"] = db
+
+
+def route(kw: dict):
+    """이 호출을 보낸 사람의 Claude 연결로 보낼 수 있으면 보내고 응답(OpenAI 응답 꼴)을, 아니면 None(교내 모델로)."""
+    user = USER.get()
+    db = _DB["db"]
+    if not user or db is None or not alive(user):
+        return None
+    try:
+        from zzaimy.app import llm_budget as _lb
+        label = str(_lb._LABEL.get() or "")
+    except Exception:
+        label = ""
+    if not _wants(load(db, user)["scope"], label):
+        return None
+    msgs = []
+    for m in kw.get("messages") or []:
+        c = m.get("content") if isinstance(m, dict) else None
+        if isinstance(c, list):                                   # 여러 조각 꼴 — 글 조각만
+            c = "\n".join(str(p.get("text") or "") for p in c if isinstance(p, dict))
+        msgs.append({"role": str((m or {}).get("role") or "user"), "content": str(c or "")})
+    if kw.get("response_format"):
+        msgs.append({"role": "user", "content": "답은 JSON 하나로만 쓴다(설명·코드 울타리 없이). 형식: "
+                     + json.dumps(kw["response_format"], ensure_ascii=False)[:4000]})
+    jid = uuid.uuid4().hex
+    job = {"user": user, "event": threading.Event(), "result": None, "taken": False}
+    with _cond:
+        q = _queues.setdefault(user, deque())
+        if len(q) >= MAX_QUEUE:
+            return None
+        _jobs[jid] = job
+        q.append({"id": jid, "messages": msgs, "label": label})
+        _cond.notify_all()
+    try:
+        t0 = time.monotonic()
+        while not job["event"].wait(1.0):
+            waited = time.monotonic() - t0
+            if (not job["taken"] and waited > PICKUP_S) or waited > WAIT_S:
+                return None
+        res = job["result"] or {}
+        if not res.get("ok") or not str(res.get("content") or "").strip():
+            return None
+        return _response(str(res["content"]), res.get("usage") or {}, bool(kw.get("stream")), res.get("model") or "")
+    finally:
+        with _cond:
+            _jobs.pop(jid, None)
+            q = _queues.get(user)
+            if q:
+                for x in list(q):
+                    if x["id"] == jid:
+                        q.remove(x)
+
+
+def _response(text: str, usage: dict, stream: bool, model: str):
+    u = SimpleNamespace(prompt_tokens=int(usage.get("input_tokens") or 0), completion_tokens=int(usage.get("output_tokens") or 0))
+    u.total_tokens = u.prompt_tokens + u.completion_tokens
+    if stream:                                                    # 조각 응답을 바란 호출 — 한 조각으로 준다
+        return iter([SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text, reasoning_content=None),
+                                                             finish_reason="stop")])])
+    msg = SimpleNamespace(content=text, tool_calls=None, reasoning=None, reasoning_content=None)
+    return SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason="stop")], usage=u,
+                           model=f"claude-subscription:{model}" if model else "claude-subscription")
+
+
+def next_job(user: str, wait: float = 25.0) -> dict | None:
+    """연결 프로그램의 일감 묻기 — 있으면 하나, 없으면 wait 초까지 기다렸다 None. 묻는 것 자체가 살아 있다는 표시."""
+    end = time.monotonic() + max(0.0, min(wait, 30.0))
+    with _cond:
+        while True:
+            _seen[user] = time.monotonic()
+            q = _queues.get(user)
+            while q:
+                item = q.popleft()
+                job = _jobs.get(item["id"])
+                if job is not None:
+                    job["taken"] = True
+                    return item
+            left = end - time.monotonic()
+            if left <= 0:
+                return None
+            _cond.wait(min(left, 5.0))
+
+
+def put_result(user: str, jid: str, result: dict) -> bool:
+    """연결 프로그램이 돌려준 답 — 그 계정의 일감일 때만 받는다."""
+    with _lock:
+        job = _jobs.get(str(jid or ""))
+        if job is None or job["user"] != user:
+            return False
+        content = str(result.get("content") or "")
+        if len(content.encode("utf-8")) > MAX_RESULT:
+            result = {"ok": False, "error": "too large"}
+        job["result"] = {"ok": bool(result.get("ok")), "content": content, "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
+                         "model": str(result.get("model") or "")[:80]}
+        job["event"].set()
+        return True
