@@ -42,3 +42,14 @@ def test_scaled_values_linear_on_one_long_line():
     t = time.monotonic()
     scaled_values(line)
     assert time.monotonic() - t < 5               # 숫자마다 줄 전체를 다시 세면 수십 초
+
+
+def test_context_check_linear_on_one_long_line():
+    """12-10 v4 10회차 요청 16: 수치 맥락 대조가 숫자마다 줄바꿈 없는 근거 글 전체를 앞뒤로 훑어 관문 352초."""
+    import time
+    from zzaimy.verify import numbers as n
+    n._occ_one.cache_clear()
+    ev = [" ".join(f"항목{i} 참여 {i % 50}명 {i}회 운영" for i in range(4000))]
+    t = time.monotonic()
+    n.mask_unsupported("참여 학생 4명이 12회 운영함", ev, context=True)
+    assert time.monotonic() - t < 5

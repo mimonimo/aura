@@ -378,7 +378,22 @@ def _strip_particle(w: str) -> str:
 _COPULA_END = re.compile(r"(?:(?:이었|였)(?:으며|으나|으므로|으니|고|지만|는데|던|음|다|습니다|어요)?|입니다|이며|이고|이다|이나|이지만|인데|임|이라(?:는|고|서|도|면|며)?|이므로|이면|이어서)$")   # 「무박 2일이라는」(12-06 69차 C)
 
 
-def _counter_at(text: str, end: int) -> str:
+def _line_bounds(text: str, pos: int, memo: dict | None = None) -> tuple[int, int]:
+    """pos 가 든 줄의 (시작, 끝). memo 가 있으면 줄바꿈 자리를 한 번만 구해 bisect — 줄바꿈 없는 20만 자 글에서 숫자마다
+    앞뒤로 글 전체를 훑던 것(12-10)."""
+    if memo is None:
+        ls = text.rfind("\n", 0, pos) + 1
+        le = text.find("\n", pos)
+        return ls, (len(text) if le < 0 else le)
+    import bisect
+    nl = memo.get("nl")
+    if nl is None:
+        nl = memo["nl"] = [i for i, ch in enumerate(text) if ch == "\n"]
+    k = bisect.bisect_left(nl, pos)
+    return (nl[k - 1] + 1 if k else 0), (nl[k] if k < len(nl) else len(text))
+
+
+def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
     """숫자 바로 뒤에 붙은 셈 단위 — 띄어 쓰지 않은 한글 덩이에서 조사를 뗀 것(「학년을」→학년). 없으면 표 열 머리의 「(명)」 단위."""
     m = _COUNTER_RUN.match(text, end)
     if m:
@@ -394,7 +409,7 @@ def _counter_at(text: str, end: int) -> str:
         if t3 != t and t3 in ("일", "주", "개월", "달", "년", "시간", "분", "박", "일차"):
             t = t3
         return _SAME_COUNTER.get(t, t)
-    ls = text.rfind("\n", 0, end) + 1
+    ls = _line_bounds(text, end, memo)[0]
     if text[ls:end].lstrip().startswith("|") and not re.match(r"[%．.\d]", text[end:end + 1]):
         head = _table_head_cell(text, end)
         u = re.search(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or "")
@@ -436,9 +451,8 @@ def _same_counter(a: str, b: str) -> bool:
 def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, after: int = 10, memo: dict | None = None) -> set[str]:
     """숫자 둘레(같은 줄 앞 before 글자·단위 뒤 after 글자)의 내용 낱말 — 낱말 앞 두 글자(어간)로 견준다(「참여자」≈「참여」).
     표 칸이면 그 행 첫 칸과 열 머리 칸도 둘레로 본다."""
-    ls = text.rfind("\n", 0, start) + 1
-    le = text.find("\n", end)
-    le = len(text) if le < 0 else le
+    ls, _ = _line_bounds(text, start, memo)
+    le = _line_bounds(text, end, memo)[1]
     a0 = end + len(unit)
     tail = text[a0:le]
     pm = re.match(r"\s*[(（]", tail)
@@ -518,9 +532,9 @@ class _Occ:
 _DATE_ANCHOR = re.compile(r"(?<![\d.])(0?[1-9]|1[0-2])\s*(?:월\s*(0?[1-9]|[12]\d|3[01])\s*일|\.\s*(0?[1-9]|[12]\d|3[01])\s*\.(?!\d))")
 
 
-def _date_before(text: str, start: int, window: int) -> str:
+def _date_before(text: str, start: int, window: int, memo: dict | None = None) -> str:
     """숫자 앞 같은 줄 window 글자 안의 가장 가까운 월·일 — 날짜별 기록 줄(「10월 11일 … 참여 9명」)은 그 날짜가 대상이다."""
-    ls = text.rfind("\n", 0, start) + 1
+    ls = max(text.rfind("\n", max(0, start - window - 1), start) + 1, 0) if memo is None else _line_bounds(text, start, memo)[0]
     seg = text[max(ls, start - window):start]
     last = None
     for m in _DATE_ANCHOR.finditer(seg):
@@ -529,7 +543,9 @@ def _date_before(text: str, start: int, window: int) -> str:
 
 
 def _occurrences(evidence_texts: list[str]) -> dict[str, list[_Occ]]:
-    """근거 글의 맨숫자(억·만 같은 큰 단위가 붙지 않은 것) 자리마다 (값, 셈 단위, 둘레 낱말, 담당자 글인가)."""
+    """근거 글의 맨숫자(억·만 같은 큰 단위가 붙지 않은 것) 자리마다 (값, 셈 단위, 둘레 낱말, 담당자 글인가).
+    근거 글마다 한 번 만든 색인을 기억한다(_occ_one) — 관문을 부를 때마다 같은 근거(작업본 글 20만 자)를 처음부터 다시 훑어
+    칸 하나에 수 초, 그동안 다른 화면 요청까지 붙잡았다(12-10 v4 10회차 요청 16: 수치 관문 352초)."""
     idx: dict[str, list[_Occ]] = {}
     seen: set[tuple[bool, str]] = set()
     for ev in evidence_texts:
@@ -537,20 +553,41 @@ def _occurrences(evidence_texts: list[str]) -> dict[str, list[_Occ]]:
         if (is_given, str(ev or "")) in seen:
             continue                                  # 같은 근거 글이 두 번(작업본 글·요청 시작 때 글) — 자리가 같아 판정이 같다
         seen.add((is_given, str(ev or "")))
-        src = _LIST_MARKER.sub("\n", str(ev or ""))
-        memo: dict = {}
-        for m in _NUM_UNIT.finditer(src):
-            if m.group(2):
-                continue
-            ls = src.rfind("\n", 0, m.start()) + 1
-            unit = _counter_at(src, m.end())
-            head = src[ls:m.start()].lstrip()
-            occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit, memo=memo)),
-                       is_given or src[ls:].lstrip().startswith("◇ 집계"),
-                       head.startswith("|"), _date_before(src, m.start(), 40),
-                       head.startswith("[셈]") and "항목 수" in head)
-            idx.setdefault(occ.value, []).append(occ)
+        for v, occs in _occ_one(str(ev or ""), is_given):
+            idx.setdefault(v, []).extend(occs)
     return idx
+
+
+_NONSPACE = re.compile(r"\S")
+
+
+@lru_cache(maxsize=48)
+def _occ_one(text: str, is_given: bool) -> tuple:
+    """근거 글 하나의 숫자 자리 색인 — ((값, (자리…)), …). 기억하는 것은 숫자와 둘레 낱말뿐이라 가볍다."""
+    import bisect
+    idx: dict[str, list[_Occ]] = {}
+    src = _LIST_MARKER.sub("\n", text)
+    nl = [i for i, ch in enumerate(src) if ch == "\n"]
+    memo: dict = {"nl": nl}
+    lead: dict[int, str] = {}                         # 줄 시작 → 그 줄 앞머리(공백 뗀 앞 몇 글자) — 숫자마다 줄을 통째로 자르지 않게
+    first: dict[int, int] = {}
+    for m in _NUM_UNIT.finditer(src):
+        if m.group(2):
+            continue
+        k_ = bisect.bisect_left(nl, m.start())
+        ls = nl[k_ - 1] + 1 if k_ else 0
+        if ls not in lead:
+            fm = _NONSPACE.search(src, ls)
+            first[ls] = fm.start() if fm else len(src)
+            lead[ls] = src[first[ls]:first[ls] + 64]
+        head0 = lead[ls] if first[ls] < m.start() else ""            # 숫자 앞에 글이 없으면 앞머리도 없다
+        unit = _counter_at(src, m.end(), memo)
+        occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit, memo=memo)),
+                   is_given or lead[ls].startswith("◇ 집계"),
+                   head0.startswith("|"), _date_before(src, m.start(), 40, memo),
+                   head0.startswith("[셈]") and "항목 수" in src[ls:m.start()])
+        idx.setdefault(occ.value, []).append(occ)
+    return tuple((v, tuple(o)) for v, o in idx.items())
 
 
 def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool) -> str | None:
