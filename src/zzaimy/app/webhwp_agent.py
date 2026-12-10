@@ -718,7 +718,10 @@ def _house_tables(data: bytes, put: list[str]) -> bytes:
 
 def _flat_text(text: str) -> str:
     """글 맞대기용 — 표 줄·마크다운 부호·항목 부호·빈칸을 빼고 글자만. AURA 가 쓴 기록(마크다운)과 작업본 글이 같은 내용인지 본다."""
-    lines = [ln for ln in (text or "").splitlines() if not ln.lstrip().startswith("|")]
+    # 표 줄과 도식 블록은 뺀다 — 작업본 글(section_body)은 넣은 표·도식을 마크다운 표 줄로 돌려주므로, 기록의 도식 블록과 맞대면
+    # 늘 어긋나 사람이 고친 것으로 보고 작업본 글로 다시 써, 도식이 표로 바뀌었다(12-11 v4 10회차 요청 37)
+    text = re.sub(r"(?ms)^\s*```.*?^\s*```[ \t]*$", "", text or "")
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("|")]
     body = "\n".join(re.sub(r"^\s*(?:\d+[.)]|[가-하]\)|\(\d+\)|[-*•·]|#+)\s*", "", ln) for ln in lines)
     return re.sub(r"[\s*_`>#|]+", "", body)
 

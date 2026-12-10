@@ -1890,8 +1890,24 @@ def section_contexts(data: bytes, before: int = 900, after: int = 300) -> dict[s
     return out
 
 
+def _pipe_rows(tbl: str) -> str:
+    """표 xml → 마크다운 표 줄(| 칸 | 칸 |). 절을 다시 쓸 때 앞서 넣은 표가 칸 글 한 줄로 넘어가, 다시 써 넣으면 표가 평문 한 줄이 됐다
+    (12-11 v4 10회차 요청 37: 2.3.2·2.3.3 을 쓰자 같은 절 필드의 2.3.1 표 둘이 문단으로 바뀜). 칸 안 줄은 「 / 」 로 잇는다."""
+    rows = []
+    for tr in re.findall(r"<hp:tr\b.*?</hp:tr>", tbl, flags=re.S):
+        cells = []
+        for tc in re.findall(r"<hp:tc\b.*?</hp:tc>", tr, flags=re.S):
+            lines = [" ".join(re.sub(r"<[^>]+>", " ", x).split()) for x in re.split(r"</hp:p>", tc)]
+            cells.append(" / ".join(x for x in lines if x).replace("|", "｜"))
+        if cells:
+            rows.append("| " + " | ".join(cells) + " |")
+    if not rows:
+        return " ".join(re.sub(r"<[^>]+>", " ", tbl).split())
+    return "\n".join(rows[:1] + ["|" + "---|" * rows[0].count(" | ") + "---|"] + rows[1:])
+
+
 def section_body(data: bytes, name: str, pids=()) -> str:
-    """절의 지금 글(문서 차례대로) — 절 필드 안 글, 그 뒤에 넣은 표(pids, 칸 글을 한 줄로)·이어 쓰기 필드 글. 절 필드가 없으면 빈 글."""
+    """절의 지금 글(문서 차례대로) — 절 필드 안 글, 그 뒤에 넣은 표(pids, 마크다운 표 줄로)·이어 쓰기 필드 글. 절 필드가 없으면 빈 글."""
     _, secs = _open(data)
     for n in sorted(secs):
         xml = secs[n]
@@ -1918,7 +1934,7 @@ def section_body(data: bytes, name: str, pids=()) -> str:
                     b = max(b, m.start() + t.end())
                     break
         frag = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml[a:b], flags=re.S)
-        frag = re.sub(r"<hp:tbl\b.*?</hp:tbl>", lambda t: " ".join(re.sub(r"<[^>]+>", " ", t.group(0)).split()), frag, flags=re.S)
+        frag = re.sub(r"<hp:tbl\b.*?</hp:tbl>", lambda t: "\n" + _pipe_rows(t.group(0)) + "\n", frag, flags=re.S)
         frag = re.sub(r"</hp:p>|<hp:lineBreak\s*/>", "\n", frag)
         return "\n".join(ln.strip() for ln in _unq(re.sub(r"<[^>]+>", "", frag)).split("\n") if ln.strip())
     return ""
