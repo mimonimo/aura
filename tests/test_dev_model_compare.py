@@ -274,7 +274,8 @@ def test_analysis_md_rendered_safely(world):
     assert "<h2>분석" in sec and "학습본 비교 분석" in sec
     assert "무엇이 문제인가" in sec and "왜 문서 작성을 못 했나" in sec and "문답 검수 방향" in sec
     assert "<li" in sec and "문서를 만들지 못하고 묻기만 함" in sec
-    assert "<table" in sec and "<th>갈래</th>" in sec and "<td>SFT 병합본</td>" in sec
+    import re as _re                                                  # 짧은 칸은 class="nw"(줄 안 바꿈, 12-07)가 붙을 수 있다
+    assert "<table" in sec and _re.search(r"<th[^>]*>갈래</th>", sec) and _re.search(r"<td[^>]*>SFT 병합본</td>", sec)
     assert "<b>한 번 묻고 답하기</b>" in sec
     assert "<script>alert" not in page and "<img src=x" not in sec and "&lt;script&gt;" in sec
     assert page.index('id="analysis"') < page.index('data-mc-block=')        # 묶음 표보다 위
