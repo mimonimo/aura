@@ -39,6 +39,21 @@ SUM_HINT = ("합계·건수·비율은 aggregate_facts 결과로 나온 값이 �
             "(묶을 항목을 아직 모으지 않았으면 collect_facts 로 그 항목을 모은 뒤 aggregate_facts).")
 
 
+
+_UNIT_AFTER_TBD = re.compile(r"확인 필요\s?(?:천원|백만원|만원|억원|원|명|개사|개|건|회|곳|%|퍼센트)"
+                             r"(?=$|[^가-힣A-Za-z0-9]|(?:으로|로|이며|이고|이|가|을|를|은|는|의|에|과|와|도|만|씩)(?![가-힣]))"
+                             r"(으로|이|을|은|과)?")
+_TBD_PARTICLE = {"으로": "로", "이": "가", "을": "를", "은": "는", "과": "와"}   # 「필요」 는 받침이 없다
+_DASH_TIGHT = re.compile(r"(?m)^(\s*)-(?=[가-힣A-Za-z\"'「『(])")
+
+
+def tidy_lines(text: str) -> str:
+    """쓰기 전 글자 손질 — 뜻은 건드리지 않는 것만.
+    · 「확인 필요명」「확인 필요개사」: 모르는 수를 「확인 필요」 로 바꾸며 뒤 단위가 붙어 남은 것 → 「확인 필요」(12-10 v4 10회차 1.1 절)
+    · 줄머리 「-정부는」 과 「- NCSI」 가 한 절에 섞임 → 줄머리 「-」 뒤 한 칸으로 맞춤"""
+    t = _UNIT_AFTER_TBD.sub(lambda m: "확인 필요" + _TBD_PARTICLE.get(m.group(1) or "", ""), text or "")
+    return _DASH_TIGHT.sub(r"\1- ", t)
+
 def unit_column_move(pos: dict | None, value: str) -> dict | None:
     """칸 필드에 넣은 값의 셈 단위(「24명」 의 명)가 들어간 열 머리에 없고, 같은 행의 빈 칸 열 머리 괄호에 그 단위가 있으면(「참여 인원(명)」)
     그 열로 옮기는 set_cells 인자 — 코드가 옮기지 않는다(어느 열이 맞는지는 27B 가 본다). 49차 A 짧게(11-30): 분야별 표의 칸 필드가
@@ -2320,6 +2335,7 @@ class HwpTools:
                 pass
         from zzaimy.app.delegate import strip_reasoning
         text = strip_reasoning(text).strip()                # 본문에 섞인 영어 생각 줄 — 메인·서브 모든 쓰기가 지나는 이 자리에서(10-28)
+        text = tidy_lines(text)
         if not text:
             return "text 가 생각 글뿐이었다 — 문서에 넣을 본문만 다시 쓴다."
         with _stage("쓰기 · 관문"):

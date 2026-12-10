@@ -455,3 +455,12 @@ def test_write_makes_missing_section_field_under_form_heading(tmp_path, monkeypa
     assert vals[name] == "단가가 올라 비목을 조정한다."
     # 제목 문단이 없는 절은 예전처럼 「그런 절 필드가 없다」
     assert "그런 절 필드가 없다" in hw.write({"field": "절:9. 없는 절", "text": "아무 글."})
+
+
+def test_tidy_lines_unit_after_tbd_and_dash_spacing():
+    """12-10 v4 10회차 1.1 절: 「AI데이터센터 확인 필요명으로」, 줄머리 「-정부는」·「- NCSI」 섞임."""
+    from zzaimy.app.webhwp_agent import tidy_lines
+    assert tidy_lines("센터 확인 필요명으로 늘고") == "센터 확인 필요로 늘고"
+    assert tidy_lines("확인 필요원을 편성") == "확인 필요를 편성"
+    assert tidy_lines("확인 필요개선 과제") == "확인 필요개선 과제"          # 단위로 시작하는 낱말은 그대로
+    assert tidy_lines("-정부는 추진\n- NCSI 1위\n-30% 감소\n|---|---|") == "- 정부는 추진\n- NCSI 1위\n-30% 감소\n|---|---|"
