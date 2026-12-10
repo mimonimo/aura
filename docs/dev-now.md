@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 AURA /mcp 에 기안기 문서함 도구 — app/webhwp_mcp 도구(hwp_places·browse·search·read·versions·download·upload·make_folder·fill·write·edit)를 AURA 의 /mcp 에도. 권한은 화면과 같은 함수(부서·내 폴더·프로젝트 공유), 쓰기는 고칠 수 있는 문서만(잠긴 공통 양식·읽기만 공유·남의 구조 잠금 거절), 에이전트와 같은 실행부·수치 관문(근거는 evidence 글과 작업본 글). 시연·막힌 계정은 못 씀. 올리기 때문에 /mcp 본문 상한을 파일 상한(30MB, base64)에 맞춤
 - 12-10 웹 기안기 단독 앱(src/zzaimy/webhwp_standalone) — python -m zzaimy.webhwp_standalone --data <저장 폴더> --editor-url <한컴 웹기안기 서버>. 기존 기안기 라우터(문서함·편집·공동 편집·내려받기)를 그대로 붙이고 로그인(accounts.json, 해시)·설정(기안기 주소·저장 폴더·계정·LLM 연결·MCP·내 Claude 구독)·에이전트(doc_agent 루프 + HwpTools·EditTools, 수치 관문 그대로)·/mcp(app/webhwp_mcp 도구: 자리·폴더·찾기·읽기·판·올리기·내려받기·칸 채우기·절 쓰기·편집 도구)를 더함. 판 목록·내려받기(/api/hwp/{id}/versions)는 AURA 에도. 단독 화면에서는 구글 드라이브 칸을 감춤
 - 12-10 웹 기안기 단독 설치본 설계(docs/design/webhwp-standalone.md) — 사용자 요청: 웹 기안기·문서함·공동 편집·에이전트 편집만 따로 설치하고 MCP 로도 부르게. 모듈 묶음·AURA 본체에 기대는 곳·이음매(저장·인증·LLM)·MCP 도구·묶음 규칙. 한컴 웹기안기 파일은 묶지 않고 사용 허가는 설치 기관이 확인
 - 12-10 http://192.168.16.226 이 플랫폼 대신 TensorBoard 로 감(사용자) — 옛 도구 사이트(nginx zzaimy-tools, 80 번)가 / 를 /tb/ 로 보내고, 로그인 없는 TensorBoard 와 /lf/(앱을 평문으로)를 누구에게나 열어 두었다. aura-https.conf 에 80 번 → https 301, /tb/ 는 https 에서 개발자 로그인 뒤에만(auth_request → 앱 /auth/dev-check 204/403/401→로그인). 옛 사이트 지우기·다시 읽히기는 sudo(README)

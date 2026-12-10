@@ -121,6 +121,8 @@ class Scope:
 
     def staff(self) -> bool:
         from zzaimy.app import access_policy as ap
+        if self.account.get("demo") or not self.account.get("active", True):
+            return False                                 # 공동 편집 시연 계정·막힌 계정은 쓰지 않는다
         return self.req.state.role in ("dev", *ap.STAFF_ROLES)
 
     def depts(self) -> list[str]:

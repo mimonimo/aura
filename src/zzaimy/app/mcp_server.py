@@ -4,7 +4,9 @@
 - 계정: 설정 「계정」 의 「MCP 연결」 에서 계정마다 열쇠를 만든다(서버에는 해시만, 화면에 한 번만). 요청 머리 Authorization: Bearer 열쇠.
 - 범위: 그 계정이 화면에서 볼 수 있는 것만 — 열람 규칙은 access_policy(visible·doc_sql), 본문 찾기 범위는 RAG 공간(access_guard.search_scope).
   학생 계정은 쓰지 않는다(문서 둘러보기 화면이 없는 계정).
-- 쓰기 도구는 두지 않는다 — 읽기만(문서 고치기는 AURA 화면·대화에서, 사람이 확인하며).
+- 반입 문서·프로젝트 도구는 읽기만. 웹 기안기 문서함 도구(app/webhwp_mcp — 둘러보기·읽기·판·올리기·내려받기·칸 채우기·절 쓰기·편집 도구)는
+  화면과 같은 권한 함수로 가리고, 쓰기는 그 계정이 고칠 수 있는 문서(잠긴 공통 양식·읽기만 공유·남의 구조 잠금 제외)에만,
+  에이전트와 같은 실행부(수치 관문 포함)로 한다.
 """
 from __future__ import annotations
 
@@ -81,16 +83,23 @@ TOOLS = [
 ]
 
 
-class Ctx:
-    """도구가 쓰는 계정 범위 — 앱이 만들어 넘긴다(db, data_dir, 계정 표)."""
+def tools() -> list[dict]:
+    """tools/list — 반입 문서·프로젝트 도구와 웹 기안기 문서함 도구."""
+    from zzaimy.app import webhwp_mcp
+    return TOOLS + webhwp_mcp.tools()
 
-    def __init__(self, db, data_dir, user: str, account: dict):
+
+class Ctx:
+    """도구가 쓰는 계정 범위 — 앱이 만들어 넘긴다(db, data_dir, 계정 표). app_state 를 주면 웹 기안기 도구도 쓴다."""
+
+    def __init__(self, db, data_dir, user: str, account: dict, app_state=None):
         from zzaimy.app import access_policy as ap, grades
         self.db, self.data_dir, self.user, self.account = db, data_dir, user, account or {}
         self.role = ap.role_class(self.account.get("role", "staff"))
         self.dept = (self.account.get("dept") or "").strip() or None
         self.grade = grades.grade_of(self.account) if self.role != "dev" else ""
         self.viewer = ap.viewer(self.role, self.dept, user, data_dir, grade=self.grade)
+        self.app_state = app_state
 
     def can_see(self, doc: dict | None) -> bool:
         from zzaimy.app import access_policy as ap
@@ -170,6 +179,11 @@ def _project_docs(c: Ctx, pid: int) -> str:
 
 def call_tool(c: Ctx, name: str, args: dict) -> tuple[str, bool]:
     args = args if isinstance(args, dict) else {}
+    from zzaimy.app import webhwp_mcp
+    if name in webhwp_mcp.NAMES:
+        if c.app_state is None:
+            return "웹 기안기 도구를 쓸 수 없는 연결이다.", True
+        return webhwp_mcp.call_tool(webhwp_mcp.Scope(c.app_state, c.user, c.account), name, args)
     try:
         if name == "aura_search":
             return _search(c, str(args.get("query") or ""), args.get("limit") or 10), False
@@ -198,11 +212,12 @@ def handle(c: Ctx, msg: dict) -> dict | None:
         ver = params.get("protocolVersion") if isinstance(params, dict) else None
         return ok({"protocolVersion": ver if isinstance(ver, str) and ver else PROTOCOL,
                    "capabilities": {"tools": {"listChanged": False}}, "serverInfo": SERVER,
-                   "instructions": "영남이공대학교 AURA 의 문서함·프로젝트를 읽는 도구. 내 계정이 볼 수 있는 범위만 보인다."})
+                   "instructions": "영남이공대학교 AURA 의 문서함·프로젝트를 읽는 도구와 웹 한글 기안기 문서함(hwp_*)을 읽고 고치는 도구. "
+                                   "내 계정이 볼 수 있는 범위만 보이고, 기안기 문서 쓰기는 내가 고칠 수 있는 문서에만 된다."})
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": tools()})
     if method == "tools/call":
         text, err = call_tool(c, str(params.get("name") or ""), params.get("arguments") or {})
         return ok({"content": [{"type": "text", "text": text}], "isError": err})

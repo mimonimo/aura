@@ -88,9 +88,10 @@ async def bridge_result(request: Request):
     return JSONResponse({"ok": ok}, status_code=200 if ok else 404)
 
 
-# ---- AURA MCP 서버(app/mcp_server) — 계정 열쇠로 그 계정이 볼 수 있는 문서·프로젝트를 읽는다 ----
+# ---- AURA MCP 서버(app/mcp_server) — 계정 열쇠로 그 계정이 볼 수 있는 문서·프로젝트를 읽고, 기안기 문서함(app/webhwp_mcp)을 읽고 고친다 ----
 
 from zzaimy.app import mcp_server as _mcp  # noqa: E402
+from zzaimy.app import webhwp_mcp as _wm  # noqa: E402
 
 
 @router.post("/settings/mcp/token")
@@ -127,7 +128,7 @@ async def mcp_post(request: Request):
     if not user:
         return JSONResponse({"error": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
     body = await request.body()
-    if len(body) > 1_000_000:
+    if len(body) > _wm.MAX_FILE_B64 * 4 // 3 + 1_000_000:          # 기안기 올리기(base64)까지
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "too large"}}, status_code=413)
     try:
         import json as _json
@@ -135,7 +136,8 @@ async def mcp_post(request: Request):
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
     from pathlib import Path as _P
-    ctx = _mcp.Ctx(st.db, getattr(st, "data_dir", None) or _P(getattr(st, "db_path", ".")).parent, user, accts.get(user) or {})
+    ctx = _mcp.Ctx(st.db, getattr(st, "data_dir", None) or _P(getattr(st, "db_path", ".")).parent, user, accts.get(user) or {},
+                   app_state=st)
     import anyio
     if isinstance(msg, list):
         outs = [o for o in [await anyio.to_thread.run_sync(_mcp.handle, ctx, m) for m in msg[:20]] if o is not None]
