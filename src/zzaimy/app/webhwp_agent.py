@@ -47,12 +47,69 @@ _TBD_PARTICLE = {"으로": "로", "이": "가", "을": "를", "은": "는", "과
 _DASH_TIGHT = re.compile(r"(?m)^(\s*)-(?=[가-힣A-Za-z\"'「『(])")
 
 
+_MD_HEAD = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]+")
+_MARK_TIGHT = re.compile(r"(?m)^(\s*)((?:\d{1,2}|[가-하])\)|\((?:\d{1,2}|[가-하])\))(?=[가-힣A-Za-z「『\"'(])")
+_ANGLE_HEAD = re.compile(r"(?m)^[ \t]*<\s*(\d{1,2}(?:\.\d{1,2})*\.?\s+[^<>\n]{2,60}?)\s*>[ \t]*$")
+_DIAG_KW = re.compile(r"^\s*(열|순환|단계|위계|흐름)\s*[:：]\s*\S")
+_DIAG_ITEM = re.compile(r"^\s*[-·•]\s+\S")
+
+
+def _fence_diagrams(lines: list[str]) -> list[str]:
+    """``` 울타리 없이 쓴 도식 글(「열: …」「위계: …」 갈래 줄 + 「- 」 항목) → ```도식 블록. 12-10 v4 10회차 2.3 절: 로드맵 도식 글이
+    울타리 없이 들어가 그림이 되지 않고 「열: …」「위계: …」 줄이 본문에 남았다. 갈래 줄이 둘 이상이거나, 하나라도 「|」 로 나눈 항목이
+    둘 이상일 때만(개조식 본문의 「단계: …」 한 줄을 그림으로 바꾸지 않게)."""
+    out, i, inside = [], 0, False
+    while i < len(lines):
+        ln = lines[i]
+        if ln.strip().startswith("```"):
+            inside = not inside
+            out.append(ln)
+            i += 1
+            continue
+        if inside or not _DIAG_KW.match(ln):
+            out.append(ln)
+            i += 1
+            continue
+        j, kws, piped = i, 0, 0
+        while j < len(lines) and (_DIAG_KW.match(lines[j]) or _DIAG_ITEM.match(lines[j]) or not lines[j].strip()):
+            kws += bool(_DIAG_KW.match(lines[j]))
+            piped += bool(_DIAG_ITEM.match(lines[j]) and "|" in lines[j])
+            j += 1
+        while j > i and not lines[j - 1].strip():
+            j -= 1
+        items = sum(1 for x in lines[i:j] if _DIAG_ITEM.match(x))
+        if items >= 2 and (kws >= 2 or piped >= 2):
+            title = []
+            if out and re.match(r"^(?!(?:\d{1,2}|[가-하])[.)]|[-·•|<>])\S.{1,40}[:：]\s*\S.{0,60}$", out[-1].strip()) and not out[-1].rstrip().endswith(("다.", "함", "임", "음")):
+                head_, rest_ = re.split(r"[:：]", out.pop().strip(), maxsplit=1)
+                title = [f"제목: {head_.strip()} | {rest_.strip()}"]    # 「로드맵: 3단계 × 3대 축」 → 제목 띠(머리 | 요지)
+            out += ["```도식", *title, *lines[i:j], "```"]
+            i = j
+            continue
+        out.append(ln)
+        i += 1
+    return out
+
+
 def tidy_lines(text: str) -> str:
-    """쓰기 전 글자 손질 — 뜻은 건드리지 않는 것만.
-    · 「확인 필요명」「확인 필요개사」: 모르는 수를 「확인 필요」 로 바꾸며 뒤 단위가 붙어 남은 것 → 「확인 필요」(12-10 v4 10회차 1.1 절)
-    · 줄머리 「-정부는」 과 「- NCSI」 가 한 절에 섞임 → 줄머리 「-」 뒤 한 칸으로 맞춤"""
+    """쓰기 전 글자 손질 — 뜻은 건드리지 않는 것만(12-10 v4 10회차에서 본 것).
+    · 「확인 필요명」: 모르는 수를 「확인 필요」 로 바꾸며 단위가 붙어 남은 것 → 단위 떼고 조사 맞춤(1.1 절)
+    · 줄머리 「-정부는」·「가)영남이공대학교」 → 부호 뒤 한 칸(1.1·2.3 절)
+    · 「### 2.3. …」 마크다운 제목 표시, 바로 겹친 같은 줄, 「<2.4. 사업수행 의지>」 꺾쇠 제목(2.3·2.4 절)
+    · 울타리 없이 쓴 도식 글 → ```도식(2.3 절 로드맵)"""
     t = _UNIT_AFTER_TBD.sub(lambda m: "확인 필요" + _TBD_PARTICLE.get(m.group(1) or "", ""), text or "")
-    return _DASH_TIGHT.sub(r"\1- ", t)
+    t = _DASH_TIGHT.sub(r"\1- ", t)
+    t = _MARK_TIGHT.sub(r"\1\2 ", t)
+    t = _MD_HEAD.sub("", t)
+    t = _ANGLE_HEAD.sub(r"\1", t)
+    lines, prev = [], None
+    for ln in t.split("\n"):
+        key = ln.strip()
+        if key and key == prev and not key.startswith("|"):
+            continue                                  # 바로 겹친 같은 줄(제목이 두 번) — 표 줄은 그대로
+        lines.append(ln)
+        prev = key or prev
+    return "\n".join(_fence_diagrams(lines))
 
 def unit_column_move(pos: dict | None, value: str) -> dict | None:
     """칸 필드에 넣은 값의 셈 단위(「24명」 의 명)가 들어간 열 머리에 없고, 같은 행의 빈 칸 열 머리 괄호에 그 단위가 있으면(「참여 인원(명)」)

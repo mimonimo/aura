@@ -464,3 +464,13 @@ def test_tidy_lines_unit_after_tbd_and_dash_spacing():
     assert tidy_lines("확인 필요원을 편성") == "확인 필요를 편성"
     assert tidy_lines("확인 필요개선 과제") == "확인 필요개선 과제"          # 단위로 시작하는 낱말은 그대로
     assert tidy_lines("-정부는 추진\n- NCSI 1위\n-30% 감소\n|---|---|") == "- 정부는 추진\n- NCSI 1위\n-30% 감소\n|---|---|"
+
+
+def test_tidy_lines_headings_marks_and_unfenced_diagram():
+    """12-10 v4 10회차 2.3·2.4 절: 「### 2.3.」 제목 겹침, 「가)영남」, 「<2.4. …>」, 울타리 없는 도식 글."""
+    from zzaimy.app.webhwp_agent import tidy_lines
+    t = tidy_lines("2.3. 로드맵\n### 2.3. 로드맵\n가)영남이공대학교는\n<2.4. 사업수행 의지>\n<표 7> 지원 체계")
+    assert t == "2.3. 로드맵\n가) 영남이공대학교는\n2.4. 사업수행 의지\n<표 7> 지원 체계"
+    d = tidy_lines("로드맵: 3단계\n열: 1단계 | 2단계\n위계: 축별\n- 학사 | 정비\n- 교육 | 설계\n끝 문단")
+    assert d.startswith("```도식\n제목: 로드맵 | 3단계\n열:") and d.endswith("```\n끝 문단")
+    assert "```" not in tidy_lines("단계: 이 문장은 글이다\n- 하나\n- 둘")      # 갈래 줄 하나·「|」 없는 항목은 글 그대로
