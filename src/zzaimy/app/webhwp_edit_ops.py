@@ -1928,7 +1928,9 @@ def _check_column_count(tb: "_Table", r0: int, c0: int, values: list) -> None:
         if not any(_cell_text(tb, r, c) for c in range(tb.nc) if c != c0):
             break
         filled += 1
-    if filled >= 3 and filled != len(values):
+    # 개수가 한두 개만 어긋날 때가 밀림이다(22개를 21행에). 위 몇 행만 채우는 것(4개를 11행 가운데 위 4행에)은 막지 않는다 —
+    # 12-10 v4 요청 1: 지표 이름 4개를 막혀 칸마다 한 걸음씩 넣었다
+    if filled >= 3 and filled != len(values) and abs(filled - len(values)) <= 2:
         raise EditError(f"{c0 + 1}열 하나에 값 {len(values)}개를 넣으려는데, 다른 열이 채워진 행은 {r0 + 1}행부터 {filled}개다 — "
                         "이대로 넣으면 행과 값이 어긋난다(한 칸씩 밀림). 행마다 칸을 다 담은 줄([[칸1, 칸2, …], …])로 다시 주거나, "
                         "값 수를 채워진 행에 맞춘다. 행을 늘리거나 줄여야 하면 add_rows·delete_rows 를 먼저 한다(일부러 다르게 넣으려면 overwrite: true).")
@@ -5725,7 +5727,7 @@ TOOLS: list[dict] = [
      "args": {"table": "any", "from": "int", "cell": "list"}},
     {"name": "hwp_table_edit", "writes": True, "label": "표 고치기", "doing": "표 고치는 중",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
-             "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
+             "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]} 또는 떨어진 칸 여럿을 한 번에 {cells: [[행, 열, 값], …]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
              "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]} · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
              "widths {widths: [비율…]} · head {rows: 머리줄 행 수, fill} · align {align: 가운데|왼쪽|오른쪽|양쪽, cells|row|col} · "
              "valign {valign: 위|가운데|아래, cells|row|col} · shade {fill: 색(#RRGGBB·회색·연파랑·노랑·없음), cells|row|col} · "
@@ -5800,6 +5802,9 @@ TOOLS: list[dict] = [
 ]
 LABELS = {t["name"]: t["label"] for t in TOOLS}
 DOING = {t["name"]: t.get("doing") or f"{t['label']} 중" for t in TOOLS}   # 작업 내역 진행 표시(「…하는 중」) — 담당자가 아는 말로(12-07)
+
+
+SCATTER_MAX = 60                    # cells 한 번에 넣는 칸 수 상한
 
 
 class EditTools:
@@ -6110,6 +6115,8 @@ class EditTools:
 
     def run(self, name: str, a: dict) -> str:
         a = a if isinstance(a, dict) else {}
+        if name == "hwp_table_edit" and str(a.get("op") or "") == "set_cells" and isinstance(a.get("cells"), list) and a["cells"]:
+            return self._scattered_cells(a)
         fid = self._fid()
         if not fid:
             return "이 대화에 한글 작업본이 없다 — hwp_forms → hwp_start."
@@ -6356,6 +6363,30 @@ class EditTools:
                 self._sync_fields(fid)
         return out
 
+    def _scattered_cells(self, a: dict) -> str:
+        """떨어진 칸 여럿({cells: [[행, 열, 값], …]})을 한 걸음에 — 칸마다 지금 set_cells 길(수치 관문·라벨 칸·합친 칸 점검)을 그대로 지난다.
+        12-10 v4: 한 행씩 건너뛴 칸(3·5·7…행) 20여 개를 칸마다 한 걸음씩(걸음 고르기 13초씩) 넣었다 — 받지 않던 인자였다."""
+        cells = a["cells"]
+        if not all(isinstance(x, list) and len(x) == 3 for x in cells):
+            return "바꾸지 않았다 — cells 는 [[행, 열, 값], …] 꼴이다(행·열은 1부터)."
+        if len(cells) > SCATTER_MAX:
+            return f"바꾸지 않았다 — cells 는 한 번에 {SCATTER_MAX}칸까지다. 나눠서 부른다."
+        before = self.hw.writes
+        told0 = set(getattr(self, "_streak_told", set()))
+        done, notes = 0, []
+        for r, c, v in cells:
+            one = {k: v_ for k, v_ in a.items() if k not in ("cells", "start", "values")}
+            one.update({"start": [r, c], "values": [[v]]})
+            out = self.run("hwp_table_edit", one)
+            ok = not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다"))
+            done += ok
+            head = out.split(" — 지금 ")[0].split(" [표")[0]
+            notes.append(f"{r}행 {c}열: " + (head[:160] if ok else out[:220]))
+        self.hw.writes = before + (1 if done else 0)          # 한 걸음은 쓰기 한 번으로 센다
+        self._streak, self._streak_told = ("", 0), told0      # 나눠 돈 칸 하나씩 부름은 「하나씩 넣기」 로 세지 않는다
+        return (f"떨어진 칸 {len(cells)}개 가운데 {done}개를 넣었다.\n" + "\n".join(notes)
+                + ("\n안 들어간 칸은 위 까닭대로 고쳐 다시 부른다." if done < len(cells) else ""))
+
     def _one_cell_streak(self, a: dict) -> str:
         """같은 표에 칸 하나만 넣는 set_cells 가 잇달아 셋째가 되면 한 번에 여러 행·칸을 넣는 꼴을 한 번 알린다.
         12-06 운영 819·889·875: 결과보고서 표 칸을 하나씩 채우다 걸음 한도에 닿았다(set_cells 는 여러 행을 한 번에 받는다)."""
@@ -6372,7 +6403,7 @@ class EditTools:
         self._streak_told = told
         return (f" · [한 번에 넣기] 표{key}에 칸 하나씩 넣는 부름이 {n}번 이어졌다 — 남은 칸은 한 번에 넣는다: "
                 f"hwp_table_edit {{table: {key}, op: set_cells, start: [첫 행, 첫 열], values: [[행1 칸1, 행1 칸2], [행2 칸1, 행2 칸2], …]}}"
-                "(그대로 둘 칸은 null, 떨어진 칸 덩어리만 따로 부른다).")
+                "(그대로 둘 칸은 null). 떨어진 칸들은 {op: set_cells, cells: [[행, 열, 값], …]} 로 한 번에.")
 
     def _sync_fields(self, fid: int) -> None:
         """파일에서 글을 바꾼 뒤 공동 편집 칸 글 표를 파일에 맞춘다 — 표에 옛 글이 남아 있으면 다음 문서 저장의 덮어 쓰기(overlay)가

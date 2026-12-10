@@ -855,3 +855,40 @@ def test_replace_miss_across_paragraphs_points_to_set_paragraph():
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("본문")][0]
     with pytest.raises(eo.EditError, match="set_paragraph, cell: \\[2, 1\\]"):
         eo.replace_text(d, {"find": "프로그램 보고서 프로그램 보고서", "replace": "프로그램 보고서"})
+
+
+def test_scattered_cells_in_one_call(tmp_path, monkeypatch):
+    """12-10 v4: 한 행씩 건너뛴 칸을 칸마다 한 걸음씩 넣었다 — cells [[행, 열, 값], …] 로 한 번에, 쓰기는 한 번으로 센다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "떨어진 칸 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 5, "cols": 2})
+    no = re.search(r"표(\d+)", out).group(1)
+    w0 = hw.writes
+    out = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "cells": [[2, 1, "가 항목"], [4, 2, "나 항목"], [9, 9, "밖"]]})
+    assert out.startswith("떨어진 칸 3개 가운데 2개를 넣었다"), out
+    assert hw.writes == w0 + 1
+    view = et.run("hwp_table_view", {"table": no})
+    assert "가 항목" in view and "나 항목" in view
+    assert "바꾸지 않았다" in et.run("hwp_table_edit", {"table": no, "op": "set_cells", "cells": [[1, 1]]})
+
+
+def test_column_guard_blocks_only_near_miss():
+    """한 열 값 수가 채워진 행 수와 한두 개만 다를 때가 밀림 — 위 몇 행만 채우는 것은 막지 않는다(12-10 v4 요청 1)."""
+    class T:
+        nr, nc = 12, 3
+    def ct(tb, r, c):
+        return "x" if c == 1 and 1 <= r <= 11 else ""
+    import pytest
+    orig = eo._cell_text
+    eo._cell_text = ct
+    try:
+        eo._check_column_count(T(), 1, 0, [["a"], ["b"], ["c"], ["d"]])          # 11행 가운데 위 4행 — 통과
+        with pytest.raises(eo.EditError):
+            eo._check_column_count(T(), 1, 0, [[str(i)] for i in range(12)])     # 12개를 11행에 — 밀림
+    finally:
+        eo._cell_text = orig
