@@ -1917,6 +1917,25 @@ def _covered_target(tb: "_Table", r: int, c: int, value: str = "") -> tuple[int,
     return (r, nxt_c, f"「{old[:12]}」 라벨 다음 값 칸")
 
 
+def _cells_edit(data: bytes, a: dict, cells: list) -> tuple[bytes, str]:
+    """떨어진 칸 여럿을 메모리에서 차례로 넣는다 — 파일 읽기·다듬기·저장·뒷점검은 부르는 쪽(apply)이 한 번만.
+    칸마다 따로 저장하던 첫 판은 46칸에 254초(12-10 v4 요청 4). 못 넣은 칸은 까닭과 함께 알리고 나머지는 넣는다."""
+    out, notes, done = data, [], 0
+    for r, c, v in cells:
+        one = {k: x for k, x in a.items() if k not in ("cells", "start", "values")}
+        one.update({"start": [r, c], "values": [[v]]})
+        try:
+            out, msg = table_edit(out, one)
+            done += 1
+            notes.append(f"{r}행 {c}열: " + msg.split(" — 지금 ")[0][:160])
+        except EditError as e:
+            notes.append(f"{r}행 {c}열: 넣지 않았다 — {str(e)[:200]}")
+    if not done:
+        raise EditError("cells 의 칸을 하나도 넣지 못했다:\n" + "\n".join(notes[:12]))
+    return out, (f"떨어진 칸 {len(cells)}개 가운데 {done}개를 넣었다.\n" + "\n".join(notes)
+                 + ("\n안 들어간 칸은 위 까닭대로 고쳐 다시 부른다." if done < len(cells) else ""))
+
+
 def _check_column_count(tb: "_Table", r0: int, c0: int, values: list) -> None:
     """한 열만(값 줄마다 칸 하나) 넣는데 그 아래 행들의 다른 열이 이미 채워져 있고, 채워진 행 수와 값 수가 다르면 막는다.
     월별 표에서 활동·근거 열을 따로따로 넣다 값 22개를 21행에 넣어 인원·근거 문서가 한 칸씩 밀린 채 끝났다(11-21 결과보고서 3차).
@@ -2288,6 +2307,13 @@ def _right_align_ragged(tb: "_Table", r0: int, c0: int, values: list) -> tuple[l
 
 @_guarded
 def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
+    cl_ = a.get("cells")
+    if str(a.get("op") or "").strip() == "set_cells" and isinstance(cl_, list) and cl_ and all(isinstance(x, list) and len(x) == 3 for x in cl_):
+        if a.get("values"):
+            # 둘을 함께 주면 한쪽이 조용히 빠졌다(12-03 32차 F: 답에는 「합계 177→180」) — 하나만 받는다
+            raise EditError("set_cells 에 values 와 cells 를 함께 주지 않는다 — 아무것도 쓰지 않았다. 이어진 칸은 start+values, "
+                            "떨어진 칸은 cells [[행, 열, 값], …] 하나로 다시 부른다.")
+        return _cells_edit(data, a, cl_)
     doc = _Doc(data)
     op = str(a.get("op") or "").strip()
     if op not in TABLE_OPS:
@@ -6115,8 +6141,9 @@ class EditTools:
 
     def run(self, name: str, a: dict) -> str:
         a = a if isinstance(a, dict) else {}
-        if name == "hwp_table_edit" and str(a.get("op") or "") == "set_cells" and isinstance(a.get("cells"), list) and a["cells"]:
-            return self._scattered_cells(a)
+        if (name == "hwp_table_edit" and str(a.get("op") or "") == "set_cells" and isinstance(a.get("cells"), list) and a["cells"]
+                and not getattr(self, "_cells_gated", False)):
+            return self._scattered_cells(a)                 # 관문은 칸마다 거기서 — 표시는 인자가 아니라 이 객체에(모델이 꾸밀 수 없게)
         fid = self._fid()
         if not fid:
             return "이 대화에 한글 작업본이 없다 — hwp_forms → hwp_start."
@@ -6314,7 +6341,17 @@ class EditTools:
                 nos_ = [int(x) for x in re.findall(r"표(\d+)", out)] or ([int(a["table"])] if str(a.get("table") or "").isdigit() else [])
                 if nos_:
                     with _stage("편집 · 표 보기 검사"):
-                        out += table_check_text(Path(webhwp.get(db, fid)["path"]).read_bytes(), nos_[-1] if name != "hwp_table_edit" else nos_[0])
+                        no_ = nos_[-1] if name != "hwp_table_edit" else nos_[0]
+                        chk_ = table_check_text(Path(webhwp.get(db, fid)["path"]).read_bytes(), no_)
+                    out += chk_
+                    seen_ = getattr(self, "_checks_seen", {})
+                    if (str(a.get("op") or "") == "widths" and "문제 없음" not in chk_
+                            and seen_.get(no_) == re.sub(r"\d", "", chk_)):
+                        # 폭을 바꿔도 같은 지적 — 12-10 v4 요청 4: 19열 표 폭을 7번 바꿨다. 판단은 에이전트가, 사실만 알린다
+                        out += (" [같은 지적] 열 폭을 바꾼 뒤에도 이 표의 보기 검사 결과가 같다 — 열 수가 많아 폭으로는 더 풀리지 않는다. "
+                                "칸 글을 줄이거나(약어·줄임) 그대로 두고 넘어간다.")
+                    seen_[no_] = re.sub(r"\d", "", chk_)
+                    self._checks_seen = seen_
             except Exception:
                 pass
         if name == "hwp_table_edit" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
@@ -6364,28 +6401,34 @@ class EditTools:
         return out
 
     def _scattered_cells(self, a: dict) -> str:
-        """떨어진 칸 여럿({cells: [[행, 열, 값], …]})을 한 걸음에 — 칸마다 지금 set_cells 길(수치 관문·라벨 칸·합친 칸 점검)을 그대로 지난다.
-        12-10 v4: 한 행씩 건너뛴 칸(3·5·7…행) 20여 개를 칸마다 한 걸음씩(걸음 고르기 13초씩) 넣었다 — 받지 않던 인자였다."""
+        """떨어진 칸 여럿({cells: [[행, 열, 값], …]})을 한 걸음에. 수치 관문은 칸마다 먼저 보고(걸린 칸은 빼고 알림),
+        통과한 칸은 table_edit(_cells_edit)이 메모리에서 함께 넣어 저장·다듬기·뒷점검은 한 번만 한다.
+        12-10 v4: 한 행씩 건너뛴 칸(3·5·7…행) 20여 개를 칸마다 한 걸음씩(걸음 고르기 13초씩) 넣었다."""
         cells = a["cells"]
         if not all(isinstance(x, list) and len(x) == 3 for x in cells):
             return "바꾸지 않았다 — cells 는 [[행, 열, 값], …] 꼴이다(행·열은 1부터)."
         if len(cells) > SCATTER_MAX:
             return f"바꾸지 않았다 — cells 는 한 번에 {SCATTER_MAX}칸까지다. 나눠서 부른다."
-        before = self.hw.writes
-        told0 = set(getattr(self, "_streak_told", set()))
-        done, notes = 0, []
+        fid = self._fid()
+        keep, held = [], []
         for r, c, v in cells:
-            one = {k: v_ for k, v_ in a.items() if k not in ("cells", "start", "values")}
+            one = {k: x for k, x in a.items() if k not in ("cells", "start", "values")}
             one.update({"start": [r, c], "values": [[v]]})
-            out = self.run("hwp_table_edit", one)
-            ok = not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다"))
-            done += ok
-            head = out.split(" — 지금 ")[0].split(" [표")[0]
-            notes.append(f"{r}행 {c}열: " + (head[:160] if ok else out[:220]))
-        self.hw.writes = before + (1 if done else 0)          # 한 걸음은 쓰기 한 번으로 센다
-        self._streak, self._streak_told = ("", 0), told0      # 나눠 돈 칸 하나씩 부름은 「하나씩 넣기」 로 세지 않는다
-        return (f"떨어진 칸 {len(cells)}개 가운데 {done}개를 넣었다.\n" + "\n".join(notes)
-                + ("\n안 들어간 칸은 위 까닭대로 고쳐 다시 부른다." if done < len(cells) else ""))
+            why = self._numbers_check(fid, "hwp_table_edit", one) if fid and re.search(r"\d", str(v)) else None
+            if why:
+                held.append(f"{r}행 {c}열: 넣지 않았다 — {why[:200]}")
+            else:
+                keep.append([r, c, v])
+        if not keep:
+            return "넣지 않았다 — 모든 칸이 수치 관문에 걸렸다:\n" + "\n".join(held[:12])
+        rest = {k: x for k, x in a.items() if k != "cells"}
+        rest["cells"] = keep
+        self._cells_gated = True
+        try:
+            out = self.run("hwp_table_edit", rest)
+        finally:
+            self._cells_gated = False
+        return out + (("\n수치 관문에 걸려 뺀 칸:\n" + "\n".join(held)) if held else "")
 
     def _one_cell_streak(self, a: dict) -> str:
         """같은 표에 칸 하나만 넣는 set_cells 가 잇달아 셋째가 되면 한 번에 여러 행·칸을 넣는 꼴을 한 번 알린다.

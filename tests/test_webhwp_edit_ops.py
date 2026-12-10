@@ -641,8 +641,10 @@ def test_memo_text_is_not_cell_text():
 def test_set_cells_refuses_scattered_cells_arg():
     d, _ = eo.table_insert(_doc(), {"values": [["구분", "인원"], ["가", "1"], ["합계", "1"]], "at": {"after_text": "변경 사유"}})
     t = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분")][0]
-    with pytest.raises(eo.EditError, match="받지 않는다"):
+    with pytest.raises(eo.EditError, match="함께 주지 않는다"):
         eo.table_edit(d, {"table": t["no"], "op": "set_cells", "start": [2, 2], "values": [["2"]], "cells": [[3, 2, "2"]]})
+    d2, msg = eo.table_edit(d, {"table": t["no"], "op": "set_cells", "cells": [[2, 2, "2"], [3, 2, "2"]]})
+    assert msg.startswith("떨어진 칸 2개 가운데 2개를 넣었다")
 
 
 def test_replace_refuses_multi_paragraph_text():
@@ -875,6 +877,11 @@ def test_scattered_cells_in_one_call(tmp_path, monkeypatch):
     view = et.run("hwp_table_view", {"table": no})
     assert "가 항목" in view and "나 항목" in view
     assert "바꾸지 않았다" in et.run("hwp_table_edit", {"table": no, "op": "set_cells", "cells": [[1, 1]]})
+    # 수치 관문은 칸마다 — 근거에 없는 수가 든 칸만 빠진다, 인자로 관문을 끌 수 없다
+    hw.evidence = lambda: ["예산은 120,000천원이다."]
+    out = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "_gated": True,
+                                    "cells": [[3, 1, "120,000"], [3, 2, "987,654"]]})
+    assert "1개를 넣었다" in out and "987,654" in out.split("수치 관문에 걸려 뺀 칸")[1]
 
 
 def test_column_guard_blocks_only_near_miss():
