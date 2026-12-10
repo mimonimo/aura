@@ -199,6 +199,43 @@ def _guide_spans(xml: str) -> list[tuple[int, int]]:
     return out
 
 
+_PAGE_TAIL = re.compile(r"(?:\s*(?:\.{2,}|·{2,}|…+|-{2,}|\s))+\s*\d{1,3}\s*$")
+
+
+def _toc_spans(xml: str) -> list[tuple[int, int]]:
+    """표가 아닌 문단으로 쓴 목차 — 「목차」「차례」 머리 문단 뒤에 이어지는 번호 제목 줄(쪽 번호가 없어도). 그 줄은 본문 절이 아니다:
+    쪽 번호 없는 목차 줄을 절 제목으로 읽으면 절 필드가 목차 안에 박히고 진짜 제목은 「#2」 가 되어, 그 절을 쓰면 글이 목차에 들어간다(12-11).
+    머리 뒤 빈 줄은 건너뛰고, 번호 제목 꼴이 아닌 글이 나오면 끝. 제목 줄이 둘 넘을 때만 목차로 본다."""
+    out = []
+    tops = _top_level(xml)
+    i = 0
+    while i < len(tops):
+        a, b = tops[i]
+        if "<hp:tbl" not in xml[a:b] and _TOC_HEAD.match(_text(xml[a:b])):
+            j, lines, end, seen = i + 1, 0, b, set()
+            while j < len(tops):
+                pa, pb = tops[j]
+                blk = xml[pa:pb]
+                t = _PAGE_TAIL.sub("", _text(blk)).strip()
+                if re.search(r"<hp:(?:tbl|pic|rect|ellipse|polygon|container|drawText|ole)\b", blk) or re.match(r'<hp:p\b[^>]*\bpageBreak="1"', blk):
+                    break                                    # 표·그림·글상자·쪽 나눔 — 목차 쪽이 끝났다
+                if t and not (_num_rank(t) is not None and len(t) <= 60):
+                    break
+                k = re.sub(r"\s+", "", t)
+                if k and k in seen:
+                    break                                    # 목차에 적은 제목이 다시 나오면 거기서부터 본문
+                seen.add(k)
+                lines += 1 if t else 0
+                end = pb
+                j += 1
+            if lines >= 2:
+                out.append((a, end))
+            i = j
+            continue
+        i += 1
+    return out
+
+
 def _grid_cell(xml: str, pos: int, tables: list[tuple[int, int]]) -> bool:
     """이 자리가 여러 열 표의 한 칸 안인가(한 줄을 다 차지한 칸이 아닌) — 총괄표 칸의 「1. OOO」 같은 번호 글은 표 내용이지 절 제목이 아니다."""
     inner = [(a, b) for a, b in tables if a <= pos < b]
@@ -219,6 +256,20 @@ def _grid_cell(xml: str, pos: int, tables: list[tuple[int, int]]) -> bool:
 
 def _inside(pos: int, spans: list[tuple[int, int]]) -> bool:
     return any(a <= pos < b for a, b in spans)
+
+
+_SHAPE_TEXT = re.compile(r"<hp:drawText\b.*?</hp:drawText>", re.S)
+
+
+def shape_spans(xml: str) -> list[tuple[int, int]]:
+    """글상자·도형 글(drawText) 범위 — 장 제목을 담은 사각형처럼 모양으로 그린 상자. 그 안은 쓸 자리가 아니다:
+    제목 상자 안에 절 필드를 박으면 본문·표가 상자 안에 들어가 상자가 쪽을 넘게 커진다(12-11 특성화 v4 요청 15: 총괄표 23행이 「Ⅱ.」 상자 안)."""
+    return [(m.start(), m.end()) for m in _SHAPE_TEXT.finditer(xml)]
+
+
+def _top_para_at(xml: str, pos: int) -> tuple[int, int] | None:
+    """pos 를 품은 맨 바깥 문단(표 칸·글상자 안이 아닌 것)의 범위."""
+    return next(((a, b) for a, b in _top_level(xml) if a <= pos < b), None)
 
 
 class _Ids:
@@ -414,11 +465,12 @@ def fieldize_xml(xml: str, ids: _Ids, names: _Names, slots: Slots | None = None,
     # 2) 절 제목 — 번호 붙은 제목 문단(어디에 있든) 다음에 빈 문단 + 필드. 본문 글자 모양은 제목이 아닌 문단에서 가장 흔한 것
     body_cp = _body_cp(xml)
 
-    guides = _guide_spans(xml)
+    guides = _guide_spans(xml) + _toc_spans(xml)          # 목차(표든 문단이든) 줄은 절 제목이 아니다
     tables = [(m.start(), m.end()) for m in re.finditer(r"<hp:tbl\b.*?</hp:tbl>", xml, re.S)]
     all_tables = _all_tables(xml)
     leaves = [(m.start(), m.end(), "" if "fieldBegin" in m.group(0) else _text(m.group(0)), "<hp:tbl" in m.group(0))
               for m in _LEAF_P.finditer(xml)]             # 이미 필드를 박은 칸은 빈 자리로 본다
+    shapes = shape_spans(xml)
 
     def slot_follows(i: int) -> bool:
         """제목 뒤가 쓸 자리인가 — 빈 문단·작성방법 상자·빈 표·다음 제목이 먼저 오면 쓸 자리, 긴 설명 글이 먼저 오면 안내문.
@@ -427,7 +479,11 @@ def fieldize_xml(xml: str, ids: _Ids, names: _Names, slots: Slots | None = None,
         for a, b, t, _ in leaves[i + 1:i + 6]:
             if _is_heading(t):
                 return not (me == 0 and (_num_rank(t) or 0) > me)   # 로마 숫자 장 제목 바로 아래 하위 절만(「2.」 아래 「2.1」 은 예전처럼 쓸 자리)
-            if _inside(a, guides) or not t:
+            if _inside(a, guides):
+                return True
+            if not t:
+                if me == 0:
+                    continue                                     # 장 제목 상자 뒤 빈 줄 — 그 뒤가 하위 절이면 장 제목은 쓸 자리가 아니다(12-11 「Ⅰ.」 상자 아래 빈 줄 뒤 「1.」)
                 return True
             if _NOTE_LINE.match(t) or re.fullmatch(r"\s*[(（<〈\[].*[)）>〉\]]\s*", t):
                 continue                                         # 「※ …」「(…)」 줄은 제목에 달린 작성 안내다 — 제목인지 판단은 그 뒤 문단으로(12-07 결과보고서 「4)」 절 필드 빠짐)
@@ -443,6 +499,14 @@ def fieldize_xml(xml: str, ids: _Ids, names: _Names, slots: Slots | None = None,
                 continue
         elif ("fieldBegin" in p or has_tbl or not _is_heading(t) or _inside(a, guides) or _grid_cell(xml, a, all_tables)
               or not slot_follows(i)):
+            continue
+        if _inside(a, shapes):
+            # 제목이 글상자(장 제목 사각형) 안 — 쓸 자리는 그 상자를 품은 바깥 문단 뒤다(상자 안에 쓰면 본문·표가 상자를 키운다)
+            top = _top_para_at(xml, a)
+            if top is None or top[1] <= pos:
+                continue
+            p, b = xml[top[0]:top[1]], top[1]
+        if a < pos:
             continue
         name = names(f"절:{t}")
         out.append({"name": name, "kind": "절"})
@@ -521,10 +585,11 @@ def add_heading_slot(data: bytes, title: str) -> tuple[bytes, str, list[str]] | 
     for n in secs:
         xml = xmls[n]
         tables = _all_tables(xml)
+        tocs = _toc_spans(xml)
         spans = [(a, b, nm) for a, b, nm in _field_spans(xml) if not nm.startswith(PARA)]
         for m in _LEAF_P.finditer(xml):
             t = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", m.group(0), flags=re.S))
-            if re.sub(r"\s+", "", t) != key or not _is_heading(t) or _inside(m.start(), tables):
+            if re.sub(r"\s+", "", t) != key or not _is_heading(t) or _inside(m.start(), tables) or _inside(m.start(), tocs):
                 continue
             own = next((nm for a, b, nm in spans if a < m.start() and m.end() <= b), None)
             if own:                                          # 앞 절 글에 소제목으로 단 같은 제목 — 건드리지 않고 알리기만
@@ -538,8 +603,13 @@ def add_heading_slot(data: bytes, title: str) -> tuple[bytes, str, list[str]] | 
     n, m = hit
     xml = xmls[n]
     ids = _Ids(list(xmls.values()))
-    para = _empty_para_after(m.group(0), field_xml(name, "본문 입력", ids), ids, _body_cp(xml))
-    new = {n: xml[:m.end()] + para + xml[m.end():]}
+    at, head_p = m.end(), m.group(0)
+    if _inside(m.start(), shape_spans(xml)):              # 장 제목 상자 안 제목 — 상자를 품은 문단 뒤에(상자 안에 쓰지 않게)
+        top = _top_para_at(xml, m.start())
+        if top:
+            at, head_p = top[1], xml[top[0]:top[1]]
+    para = _empty_para_after(head_p, field_xml(name, "본문 입력", ids), ids, _body_cp(xml))
+    new = {n: xml[:at] + para + xml[at:]}
     return _rezip(zin, new), name, dup
 
 
@@ -868,6 +938,7 @@ def fieldize(data: bytes, slots=None, people: dict | None = None, heads: dict | 
         fixed = {}
         for n in secs:
             x0 = repair_section_fields(xmls[n], ids0)[0] if 'name="절:' in xmls[n] else xmls[n]
+            x0 = lift_shape_fields(x0, ids0)[0] if "<hp:drawText" in x0 else x0
             x0 = bullet_slots(x0, ids0, taken0)[0]
             if x0 != xmls[n]:
                 fixed[n] = x0
@@ -992,6 +1063,89 @@ def repair_section_fields(xml: str, ids: _Ids) -> tuple[str, list[str]]:
     for a, b, rep in sorted(edits, reverse=True):
         xml = xml[:a] + rep + xml[b:]
     return xml, dropped
+
+
+def _unq_name(n: str) -> str:
+    return n.replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _sibling_end(xml: str, at: int) -> int | None:
+    """at 에서 바로 시작하는 문단(앞 공백 허용)의 끝 — 안쪽 문단(표 칸)까지 짝을 맞춘다. 문단이 아니면 None."""
+    m = re.match(r"\s*<hp:p\b", xml[at:at + 4000])
+    if not m:
+        return None
+    depth = 0
+    for t in re.finditer(r"<hp:p\b[^>]*?(/?)>|</hp:p>", xml[at + m.start():]):
+        if t.group(0).startswith("</"):
+            depth -= 1
+            if depth == 0:
+                return at + m.start() + t.end()
+        elif t.group(1) != "/":
+            depth += 1
+    return None
+
+
+def lift_shape_fields(xml: str, ids: _Ids, only: set[str] | None = None) -> tuple[str, list[str]]:
+    """글상자(장 제목 사각형 등) 안에 박힌 절 필드를 상자 밖 — 상자를 품은 바깥 문단 바로 뒤 — 로 옮긴다. (고친 xml, 옮긴 필드 이름).
+    예전 fieldize 는 상자 안 제목 바로 뒤에 필드 문단을 넣어, 그 절에 쓴 본문·표가 제목 상자 안에 들어갔다(12-11 특성화 v4 요청 15).
+    옮기는 것은 필드가 든 문단부터 닫는 문단까지와, 그 뒤 같은 상자 안에 이어진 표·그림 문단·같은 절의 이어 쓰기 필드 문단(앞서 쓴 결과)이다.
+    새 문단 머리는 바깥 문단 모양을 따르고(새 id·쪽 나눔 없음), 아직 빈 필드면 글자 모양도 본문 글자로 바꾼다."""
+    moved: list[str] = []
+    while True:
+        shapes = shape_spans(xml)
+        if not shapes:
+            return xml, moved
+        hit = None
+        for m in re.finditer(r'<hp:fieldBegin\b[^>]*\bid="(\d+)"[^>]*type="CLICK_HERE"[^>]*\bname="(절:[^"]*)"', xml):
+            name = _unq_name(m.group(2))
+            if (only is None or name in only) and name not in moved and _inside(m.start(), shapes):
+                hit = (m, name)
+                break
+        if hit is None:
+            return xml, moved
+        m, name = hit
+        moved.append(name)
+        ps = xml.rfind("<hp:p ", 0, m.start())
+        endm = re.search(rf'<hp:fieldEnd\b[^>]*beginIDRef="{m.group(1)}"', xml[m.end():])
+        if ps < 0 or not endm:
+            continue
+        pe = xml.find("</hp:p>", m.end() + endm.end())
+        if pe < 0:
+            continue
+        pe += len("</hp:p>")
+        sec = name[2:]
+        while True:                                          # 같은 상자 안에 이어진 이 절의 결과(표·그림·이어 쓰기 필드 문단)
+            e = _sibling_end(xml, pe)
+            if e is None:
+                break
+            blk = xml[pe:e]
+            cont = re.search(r'<hp:fieldBegin\b[^>]*name="이어:([^"]*) \(\d+\)"', blk)
+            if "<hp:tbl" in blk or "<hp:pic" in blk or (cont and _unq_name(cont.group(1)) == sec):
+                pe = e
+                continue
+            break
+        chunk = xml[ps:pe]
+        xml = xml[:ps] + xml[pe:]
+        top = _top_para_at(xml, ps)
+        if top is None:
+            xml = xml[:ps] + chunk + xml[ps:]               # 바깥 문단을 못 찾으면 그대로 둔다
+            continue
+        outer = re.match(r"<hp:p\b[^>]*>", xml[top[0]:]).group(0)
+        head = re.sub(r'\bid="\d+"', f'id="{ids.new()}"', outer, count=1)
+        head = re.sub(r'\bpageBreak="1"', 'pageBreak="0"', head)
+        first = re.match(r"<hp:p\b[^>]*>", chunk)
+        val = _span_text(chunk)
+        chunk = head + chunk[first.end():]
+        if not val:
+            chunk = re.sub(r'(<hp:run\b[^>]*\bcharPrIDRef=")\d+(")', lambda r: r.group(1) + _body_cp(xml) + r.group(2), chunk, count=1)
+        k = chunk.find("</hp:p>") + len("</hp:p>")
+        if "<hp:p" not in chunk[1:k]:                       # 필드 문단의 줄 배치는 상자 폭으로 잰 것 — 지워 한글이 새 폭으로 다시 잰다
+            chunk = _LINESEG.sub("", chunk[:k]) + chunk[k:]
+        xml = xml[:top[1]] + chunk + xml[top[1]:]
+
+
+def _span_text(chunk: str) -> str:
+    return _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", chunk, flags=re.S))
 
 
 # ── 문서 전체 공동 편집(10-26) — 칸 밖 문단도 이름 없는 칸(「문단:n」)으로 감싼다 ──

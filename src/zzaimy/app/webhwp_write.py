@@ -1413,6 +1413,10 @@ def write_section(data: bytes, name: str, items: list[tuple[str, object]], writt
         hit = _find(xml, name)
         if not hit:
             continue
+        if "<hp:drawText" in xml and wf._inside(hit.start(), wf.shape_spans(xml)):
+            # 예전 작업본 — 절 필드가 장 제목 상자(글상자) 안에 박혀 있다. 상자 밖(상자를 품은 문단 뒤)으로 옮긴 뒤 쓴다(12-11)
+            xml = wf.lift_shape_fields(xml, ids, only={name})[0]
+            hit = _find(xml, name)
         # 앞서 쓴 것을 지운다 — 절 필드 안(여러 문단)을 비우고, 이 절의 이어 쓰기 필드와 앞서 넣은 문단(표·도식, 예전 꼴의 필드 밖 글)을 뗀다.
         # 필드 안부터 비운다(필드 안 문단 id 도 written 에 있어, 먼저 떼면 닫는 필드가 든 문단이 사라진다)
         sp = _span(xml, hit.group(1), hit.end())
@@ -1976,6 +1980,103 @@ def quiet_hints(data: bytes, only: set[str] | None = None) -> tuple[bytes, list[
 
 def _sec_order(secs: dict[str, str]) -> list[str]:
     return sorted(secs, key=lambda n: int(m.group(1)) if (m := re.search(r"(\d+)\.xml$", n)) else 0)
+
+
+_ROMAN = "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ"
+_ROMAN_ASCII = {"I": "Ⅰ", "II": "Ⅱ", "III": "Ⅲ", "IV": "Ⅳ", "V": "Ⅴ", "VI": "Ⅵ", "VII": "Ⅶ", "VIII": "Ⅷ", "IX": "Ⅸ", "X": "Ⅹ"}
+_CHAPTER_LINE = re.compile(r"^\s*([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|(?:VIII|VII|VI|IV|IX|III|II|I|V|X))\s*[.．]\s*\S")
+_SEC_NUM = re.compile(r"^(\d+(?:[.\-]\d+)*)\.?\s")          # 「1.」「2.1.」「4-1.」 — 「1)」「(1)」 은 장·절 번호가 아니다
+_REF_CHAPTER = re.compile(r"([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ])\s*(?:장|[.．]?\s*(?=\d))")
+_REF_NUM = re.compile(r"(?<![\d.\-’'])(\d{1,2}(?:[.\-]\d{1,2})*)(?:\s*[~∼～]\s*(\d{1,2}(?:[.\-]\d{1,2})*))?(?![\d%])(?=(\s*(?:번|절|장))?)")
+
+
+def field_chapters(data: bytes) -> dict[str, str]:
+    """절 필드마다 그 필드가 든 장(로마 숫자 「Ⅱ」, 장 앞 표지·현황 쪽은 빈 글). 장 제목은 글상자(장 제목 사각형) 안이어도 읽고,
+    목차 줄(쪽 번호가 붙은 줄)은 장으로 보지 않는다. 같은 번호 「2.2」 가 장마다 있는 서식에서 어느 장의 것인지 가르는 데 쓴다(12-11)."""
+    _, secs = _open(data)
+    out: dict[str, str] = {}
+    cur = ""
+    for n in _sec_order(secs):
+        xml = secs[n]
+        marks = []
+        for m in wf._LEAF_P.finditer(xml):
+            t = wf._text(_PARAMS.sub("", m.group(0)))
+            c = _CHAPTER_LINE.match(t)
+            if c and len(t) <= 60 and not wf._TOC.search(t) and "fieldBegin" not in m.group(0):
+                marks.append((m.start(), _ROMAN_ASCII.get(c.group(1), c.group(1))))
+        for m in _BEGIN.finditer(xml):
+            while marks and marks[0][0] < m.start():
+                cur = marks.pop(0)[1]
+            name = _unq(m.group(2))
+            if name.startswith("절:") and not is_cont(name):
+                out.setdefault(name, cur)
+        if marks:
+            cur = marks[-1][1]
+    return out
+
+
+def _sec_number(name: str) -> str:
+    t = re.sub(r"#\d+$", "", name[2:] if name.startswith("절:") else name)
+    m = _SEC_NUM.match(t)
+    return m.group(1).replace("-", ".") if m else ""
+
+
+def _expand(a: str, b: str | None) -> list[str]:
+    """「1~3」「4-1~4-3」 범위를 낱낱으로(끝자리만 늘어나는 범위). 범위가 아니면 그 번호 하나."""
+    a = a.replace("-", ".")
+    if not b:
+        return [a]
+    b = b.replace("-", ".")
+    pa, pb = a.split("."), b.split(".")
+    if len(pa) != len(pb) or pa[:-1] != pb[:-1] or not (pa[-1].isdigit() and pb[-1].isdigit()) or not 0 <= int(pb[-1]) - int(pa[-1]) <= 20:
+        return [a, b]
+    return [".".join(pa[:-1] + [str(k)]) for k in range(int(pa[-1]), int(pb[-1]) + 1)]
+
+
+def ref_targets(data: bytes, text: str, chapter: str | None = None) -> list[dict]:
+    """요청 글의 번호(「2.2」「Ⅰ장 1.3」「4-1~4-3」「1번」)가 가리킬 수 있는 절 필드 — [{name, chapter, how, num}].
+    how 는 「같은 번호」(그 번호의 절 필드) 또는 「아래 항목」(그 번호의 필드가 없어 위 번호 절 안에 쓸 항목, 「Ⅰ 2.2」 → Ⅰ장 「2.」).
+    장(chapter, 요청에 「Ⅱ장」 이 있으면 그것)을 알면 그 장에서만, 모르면 장마다 하나씩 — 여러 장에서 나오면 어느 장인지 정해야 하는 번호다
+    (12-11 특성화 v4: 「2.1 비전」「2.2 중장기 발전계획」 이 Ⅰ장 「2.」 의 항목인데 Ⅱ장 「2.1.1」「2.2.1」 에 쓰였다)."""
+    cm = _REF_CHAPTER.search(text or "")
+    if cm:
+        chapter = cm.group(1)
+    nums: list[str] = []
+    for m in _REF_NUM.finditer(text or ""):
+        if not (re.search(r"[.\-]", m.group(1)) or m.group(3)):
+            continue                                       # 번호 꼴(「1.2」「4-1」) 이나 「3번」 만 — 「2명」「5개」 같은 수는 아니다
+        for x in _expand(m.group(1), m.group(2)):
+            if x not in nums:
+                nums.append(x)
+    if not nums:
+        return []
+    chap = field_chapters(data)
+    by_ch: dict[str, list[tuple[str, str]]] = {}
+    for name, ch in chap.items():
+        num = _sec_number(name)
+        if num:
+            by_ch.setdefault(ch, []).append((name, num))
+    out: list[dict] = []
+    for num in nums:
+        for ch, items in by_ch.items():
+            if chapter is not None and ch != chapter:
+                continue
+            exact = [nm for nm, x in items if x == num]
+            if exact:
+                out += [{"name": nm, "chapter": ch, "how": "같은 번호", "num": num} for nm in exact]
+                continue
+            parts = num.split(".")
+            for k in range(len(parts) - 1, 0, -1):
+                par = [nm for nm, x in items if x == ".".join(parts[:k])]
+                if par:
+                    out += [{"name": nm, "chapter": ch, "how": "아래 항목", "num": num} for nm in par]
+                    break
+    seen, uniq = set(), []
+    for x in out:
+        if x["name"] not in seen:
+            seen.add(x["name"])
+            uniq.append(x)
+    return uniq
 
 
 def section_before(data: bytes, sec: str, offset: int) -> str | None:
