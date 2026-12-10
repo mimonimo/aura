@@ -50,13 +50,14 @@ def test_user_menu_holds_admin_entries_and_sidebar_scrolls_once(tmp_path):
         page = dev.get(url).text
         menu = _user_menu(page)
         labels = [x.split('<span>', 1)[1].split('</span>', 1)[0] for x in menu.split('class="um-item')[1:]]
-        assert labels == ['설정', '사용 매뉴얼', '문답 검수', '테스트 보기', '개발 현황', '로그아웃'], (url, labels)
-        for mark in ('menu-settings', 'menu-review', 'menu-view-as', 'menu-dev'):
+        assert labels == ['설정', '사용 매뉴얼', '테스트 보기', '개발 현황', '로그아웃'], (url, labels)   # 문답 검수는 개발 사이드바로(12-10)
+        assert 'data-aura="menu-review"' not in menu
+        for mark in ('menu-settings', 'menu-view-as', 'menu-dev'):
             assert f'data-aura="{mark}"' in menu
         assert '계정 관리' not in page and 'href="/team?view=all"' not in page
         assert 'id="viewAsDialog"' in page                      # 메뉴의 테스트 보기가 여는 창
         rest = page.split('<aside class="sidebar"', 1)[1].split('id="userPop"', 1)[0]
-        assert 'href="/review"' not in rest and '테스트 보기' not in rest
+        assert ('href="/review"' in rest) == url.startswith('/dev') and '테스트 보기' not in rest   # 개발 화면 사이드바 「개발」 묶음에만
         if url == '/chat':                                      # 개발 화면은 개발 메뉴에 「개발 현황」 이 있다
             assert 'href="/dev" ' not in rest
         assert 'max-height:180px' not in page and 'max-height:140px' not in page
