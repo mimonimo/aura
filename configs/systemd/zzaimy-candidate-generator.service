@@ -5,9 +5,9 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=%h/zzaimy-capstone
+WorkingDirectory=%h/aura
 Environment=PYTHONUNBUFFERED=1
-ExecStart=%h/zzaimy-capstone/.venv/bin/python scripts/generate_grounded_candidates.py --apply --continuous --max-jobs 200 --windows-per-document 1 --defer-semantic-review
+ExecStart=%h/aura/.venv/bin/python scripts/generate_grounded_candidates.py --apply --continuous --max-jobs 200 --windows-per-document 1 --defer-semantic-review
 Restart=on-failure
 RestartSec=60
 MemoryMax=2G

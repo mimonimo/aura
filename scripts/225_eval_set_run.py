@@ -181,7 +181,7 @@ def main(argv=None) -> int:
     ap.add_argument("--intake-wait", type=float, default=1800, help="자료 읽기 기다리는 최대 초")
     ap.add_argument("--turn-wait", type=float, default=3600, help="요청 하나 기다리는 최대 초")
     ap.add_argument("--episodes-ssh", default="", help="걸음 기록을 받을 운영 VM(예: aura@192.168.16.226)")
-    ap.add_argument("--data-dir", default="~/zzaimy-capstone/data/platform", help="VM 의 데이터 폴더")
+    ap.add_argument("--data-dir", default="~/aura/data/platform", help="VM 의 데이터 폴더")
     ap.add_argument("--compare", action="store_true", help="끝나면 정답과 비교 리포트까지")
     ap.add_argument("--steps", default="", help="보낼 요청 차례만(예: 1-4, 5-20) — 기본 전부")
     ap.add_argument("--project-id", type=int, default=0, help="이미 만든 프로젝트에 이어서(올리기·읽기 기다림 건너뜀)")
