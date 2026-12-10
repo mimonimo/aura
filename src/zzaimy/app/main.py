@@ -7350,6 +7350,8 @@ def main() -> None:
     # 앞단 nginx(HTTP/2) 뒤에서 돌 때(ZZAIMY_BEHIND_PROXY=1, deploy/nginx/aura-https.conf) — 앱은 127.0.0.1 평문으로 받고, 원래 주소(https·호스트)는
     # nginx 가 넘긴 전달 헤더로 안다. uvicorn 은 HTTP/1.1 뿐이라 브라우저가 출처당 연결 6개를 다 쓰면 화면 이동이 5초 넘게 줄을 섰다(12-10)
     if os.environ.get("ZZAIMY_BEHIND_PROXY", "") == "1":
+        if host not in ("127.0.0.1", "::1"):        # 평문은 이 기계 안에서만(보안 검토 12-10) — 바깥에서 받는 것은 nginx 의 TLS
+            raise SystemExit("ZZAIMY_BEHIND_PROXY=1 은 ZZAIMY_HOST=127.0.0.1(또는 ::1)일 때만 — 평문으로 바깥에 열지 않는다")
         uvicorn.run(app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", timeout_graceful_shutdown=5)
         return
     uvicorn.run(app, host=host, port=port, ssl_certfile=certfile, ssl_keyfile=keyfile, timeout_graceful_shutdown=5)

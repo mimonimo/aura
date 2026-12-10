@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 보안 검토: 프록시 뒤 평문 모드(ZZAIMY_BEHIND_PROXY=1)는 ZZAIMY_HOST 가 127.0.0.1·::1 일 때만 — 0.0.0.0 이면 시작하지 않음(평문이 바깥에 열리지 않게)
 - 12-10 화면 이동 5초 넘게 — 접속자 둘 다 서버로 HTTPS 연결 6개가 꽉 참(크롬 HTTP/1.1 출처당 상한), 앱 서버 uvicorn 이 HTTP/1.1 뿐이라 기안기 알림 흐름·주기 요청이 칸을 차지하면 화면 요청이 줄 섬. 사용자와 정함: 가장 범용인 앞단 nginx(HTTP/2) — deploy/nginx/aura-https.conf·README(적용 순서, sudo 단계는 관리자), 앱은 ZZAIMY_BEHIND_PROXY=1 이면 127.0.0.1 평문·전달 헤더. 적용은 사용자 sudo 대기
 - 12-10 보안 검토: 학생 계정은 「AI 모델」 고르기·내 Claude 를 쓰지 않음 — 고르기 경로에서 막고, 저장된 값이 있어도 모델 호출(claude_bridge.route·user_llm.override_conn)에서 무시(claude_bridge.install 에 계정 역할 찾기)
 - 12-10 계정이 고르는 다른 LLM — 관리자가 도구·모델 연결에서 연결마다 「사용자가 고를 수 있게」(user_pick) 하면 계정 「AI 모델」 의 선택지(기본 서버 / 허용한 서버 / 내 Claude). 주소·키·설정은 관리자만. 고른 연결은 그 계정 요청의 문서 작업·대화 용도(「」·answer)에만(app/user_llm → model_config.current), 반입·판독·도우미와 배경 작업은 관리자 설정 그대로, 허용을 빼면 기본으로
