@@ -5896,14 +5896,18 @@ class EditTools:
             return ("근거에 없는 수치: " + ", ".join(left) + got[1]) if left else None
         if gate is None or name not in ("hwp_table_insert", "hwp_table_edit"):
             return None
-        if name == "hwp_table_edit" and str(a.get("op") or "") == "set_paragraph":
+        if name == "hwp_table_edit" and str(a.get("op") or "").strip() == "set_paragraph":
             return gate(str(a.get("text") or "")) if re.search(r"\d", str(a.get("text") or "")) else None   # 칸 안 문단도 본문과 같은 수치 관문
+        if name == "hwp_table_edit" and isinstance(a.get("cells"), list) and not getattr(self, "_cells_gated", False):
+            # cells 가 칸별 관문(_scattered_cells)을 거치지 않고 왔다(op 글자 꼴이 달라 그 길을 비켜 감 등) — 값을 모두 여기서 대 본다
+            txt_ = "\n".join(str(x[2]) for x in a["cells"] if isinstance(x, list) and len(x) == 3)
+            return gate(txt_) if re.search(r"\d", txt_) else None
         vals = a.get("values") if isinstance(a.get("values"), list) else []
         rows = [[str(x if x is not None else "") for x in (r if isinstance(r, list) else [r])] for r in vals]
         if not rows:
             return None
         if name == "hwp_table_edit":
-            if str(a.get("op") or "") != "set_cells":
+            if str(a.get("op") or "").strip() != "set_cells":
                 return None
             start = a.get("start") if isinstance(a.get("start"), list) else [1, 1]
             try:
@@ -6038,7 +6042,7 @@ class EditTools:
         """「확인 필요」 를 넣은 열의 머리가 실적 장부에 수 값으로 모인 항목이면 집계로 채울 수 있다고 알린다.
         11-22 12차: 참여 인원을 모아 두고도 금액만 집계한 뒤 월별·분야별 참여 인원 칸을 모두 「확인 필요」 로 채웠다."""
         try:
-            if str(a.get("op") or "") != "set_cells":
+            if str(a.get("op") or "").strip() != "set_cells":
                 return ""
             vals = a.get("values") if isinstance(a.get("values"), list) else []
             r0, c0 = [int(x) for x in (a.get("start") or [1, 1])[:2]]
@@ -6074,7 +6078,7 @@ class EditTools:
     def _cross_total(self, fid: int, a: dict) -> str:
         """set_cells 로 쓴 표의 수 열 합이 머리가 같은 다른 표 합과 다르면 쓴 자리에서 알린다(doc_review.table_total_issues). 고칠지는 27B."""
         try:
-            if str(a.get("op") or "") != "set_cells" or not str(a.get("table") or "").lstrip("표").isdigit():
+            if str(a.get("op") or "").strip() != "set_cells" or not str(a.get("table") or "").lstrip("표").isdigit():
                 return ""
             from zzaimy.app import doc_review as _dr
             from zzaimy.app import fact_ledger as _fl
@@ -6141,7 +6145,11 @@ class EditTools:
 
     def run(self, name: str, a: dict) -> str:
         a = a if isinstance(a, dict) else {}
-        if (name == "hwp_table_edit" and str(a.get("op") or "") == "set_cells" and isinstance(a.get("cells"), list) and a["cells"]
+        if isinstance(a.get("op"), str) and a["op"] != a["op"].strip():
+            # op 글자 꼴을 한 곳에서 맞춘다 — table_edit 는 앞뒤 빈칸을 떼고 읽는데 여기 점검(서식 표 지우기·서식 행 지우기·수치 관문)은
+            # 그대로 비교해, 「 delete_table」 처럼 보내면 점검만 비켜 갔다(12-10 보안 검토)
+            a = {**a, "op": a["op"].strip()}
+        if (name == "hwp_table_edit" and str(a.get("op") or "").strip() == "set_cells" and isinstance(a.get("cells"), list) and a["cells"]
                 and not getattr(self, "_cells_gated", False)):
             return self._scattered_cells(a)                 # 관문은 칸마다 거기서 — 표시는 인자가 아니라 이 객체에(모델이 꾸밀 수 없게)
         fid = self._fid()

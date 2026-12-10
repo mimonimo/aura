@@ -899,3 +899,23 @@ def test_column_guard_blocks_only_near_miss():
             eo._check_column_count(T(), 1, 0, [[str(i)] for i in range(12)])     # 12개를 11행에 — 밀림
     finally:
         eo._cell_text = orig
+
+
+def test_cells_gate_cannot_be_bypassed_by_op_spelling(tmp_path, monkeypatch):
+    """보안 검토(12-10): op 앞뒤 빈칸으로 칸별 관문 길을 비켜 가도 cells 값은 수치 관문을 지난다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "관문 시험"})
+    no = re.search(r"표(\d+)", et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 3, "cols": 2})).group(1)
+    hw.evidence = lambda: ["예산은 120,000천원이다."]
+    for op in (" set_cells", "set_cells "):
+        out = et.run("hwp_table_edit", {"table": no, "op": op, "cells": [[2, 2, "987,654"]]})
+        assert out.startswith("넣지 않았다") and "987,654" in out, out
+        out = et.run("hwp_table_edit", {"table": no, "op": op, "start": [2, 2], "values": [["987,654"]]})
+        assert out.startswith("넣지 않았다"), out
+    out = et.run("hwp_table_edit", {"table": no, "op": " delete_rows ", "row": 2, "count": 1})
+    assert "op 는" not in out                                  # 빈칸 붙은 op 도 같은 op 로 읽고 같은 점검을 지난다
