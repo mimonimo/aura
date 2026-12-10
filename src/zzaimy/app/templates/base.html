@@ -185,7 +185,8 @@
   .set-nav { width: 232px; flex: 0 0 232px; padding: 14px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; overflow: auto; }
   .set-find { display: flex; align-items: center; gap: 8px; padding: 7px 10px; margin-bottom: 10px; background: var(--panel); border-radius: 9px; color: var(--faint); }
   .set-find input { border: 0; background: none; outline: none; font-size: 13px; flex: 1; min-width: 0; padding: 0; box-shadow: none; }
-  .set-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; color: var(--ink); text-decoration: none; font-size: 13.5px; border: 0; background: none; width: 100%; text-align: left; cursor: pointer; }
+  .set-item { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 8px 10px; border-radius: 9px; color: var(--ink); text-decoration: none;
+              font-size: 13.5px; font-weight: 500; border: 0; background: none; box-shadow: none; width: 100%; min-height: 0; text-align: left; cursor: pointer; }
   .set-item iconify-icon { font-size: 17px; color: var(--muted); }
   .set-item:hover { background: var(--panel); }
   .set-item[aria-current="true"] { background: var(--panel); font-weight: 600; }
@@ -1057,7 +1058,7 @@ document.addEventListener('submit', function(event) {
       e.preventDefault();
       var pop = a.closest('.popover'); if (pop) pop.classList.remove('open');
       window.auraOpenSettings(a.dataset.settingsOpen);
-    });
+    }, true);                                                        // 먼저 받기 — 팝업 메뉴(.popover)가 안쪽 클릭을 위로 넘기지 않아(stopPropagation) 페이지로 넘어갔다(12-10 크롬 점검)
     document.addEventListener('keydown', function (e) {             // ⇧⌘, / Ctrl+Shift+, 로 열기
       if (e.key === ',' && e.shiftKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); window.auraOpenSettings('/settings'); }
     });
