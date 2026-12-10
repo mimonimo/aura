@@ -84,7 +84,7 @@ def test_settings_dialog_items_follow_account(tmp_path):
     page = dev.get('/chat').text
     nav = page.split('id="settingsDialog"', 1)[1].split('</nav>', 1)[0]
     names = [x.split('data-name="', 1)[1].split('"', 1)[0] for x in nav.split('data-settings-go=')[1:]]
-    assert names == ['계정', '문답 검수', '도구·모델 연결', '원본 관리', 'RAG 공간', '개인정보·반출 점검']
+    assert names == ['계정', 'AI 모델', '연결', '문답 검수', '도구·모델 연결', '원본 관리', 'RAG 공간', '개인정보·반출 점검']
     framed = dev.get('/dev/tools', headers={'sec-fetch-dest': 'iframe'}).text
     assert 'class=" embedded"' in framed or ' embedded"' in framed.split('<body', 1)[1].split('>', 1)[0]
     assert 'id="settingsDialog"' not in framed
@@ -92,7 +92,7 @@ def test_settings_dialog_items_follow_account(tmp_path):
     staff = TestClient(app)
     assert _login(staff, 'zzaimy', 'boot-pass-1')
     nav = staff.get('/chat').text.split('id="settingsDialog"', 1)[1].split('</nav>', 1)[0]
-    assert nav.count('data-settings-go=') == 1 and 'data-name="계정"' in nav
+    assert nav.count('data-settings-go=') == 3 and 'data-name="계정"' in nav and 'data-name="도구·모델 연결"' not in nav
     app.state.accounts['zzaimy']['perms'] = ['sft_review']
     nav = staff.get('/chat').text.split('id="settingsDialog"', 1)[1].split('</nav>', 1)[0]
     assert 'data-name="문답 검수"' in nav and 'data-name="도구·모델 연결"' not in nav

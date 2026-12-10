@@ -253,6 +253,22 @@ class Episode:
         return self.stop in ("unreachable", "format")
 
 
+def _fix_han(msg: str, request: str, turns: list, client) -> str:
+    """마치는 말에 섞인 중국어 낱말(「填入」「写完」「章」)을 한국어로 — 요청·도구 결과에 있던 한자는 그대로 둔다.
+    서브 본문에는 「한자 고치기」 가 있었지만 메인의 답에는 없어, 12-08~10 답 65건 가운데 4건에 섞였다(12-10 사용자)."""
+    try:
+        from zzaimy.app.responder import _HAN, fix_foreign_han
+    except Exception:
+        return msg
+    if not msg or not _HAN.search(msg):
+        return msg
+    given = str(request or "") + "\n" + "\n".join(str(r) for _, r in (turns or [])[-12:])
+    try:
+        return fix_foreign_han(msg, given, client) or msg
+    except Exception:
+        return msg
+
+
 def _unreachable(e: BaseException) -> bool:
     """모델 서버에 닿지 못한 오류인가(연결·시간 초과·인증·모델 없음·한도·5xx). 400·422 처럼 요청을 거절한 것은 아니다."""
     status = getattr(e, "status_code", None)
@@ -997,6 +1013,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             ep.finished = True
             ep.stop = "finished"
             ep.final_message = data if name != "finish" else str(args.get("message") or "")
+            ep.final_message = _fix_han(ep.final_message, request, turns, client)
             return ep
         if repeats >= REPEAT_LIMIT:
             ep.stop = "repeat"

@@ -856,7 +856,7 @@ document.addEventListener('submit', function(event) {
         {% set sub = [role_labels.get(request.state.role, "담당자"), profile_dept or ""] | select | list %}
         {# 12-10 사용자 참고 화면(claude.ai 사용자 메뉴): 맨 위는 계정 한 줄(흐린 글), 설정은 팝업 창, 도움말, 관리 묶음, 로그아웃 #}
         <div class="um-acct"><span class="um-id">{{ profile_name or request.state.user or "" }}</span>{% if profile_name and profile_name != request.state.user %} · {{ request.state.user }}{% endif %}{% if sub %} · {{ sub | join(" · ") }}{% endif %}</div>
-        <a class="um-item" role="menuitem" href="/settings" data-aura="menu-settings" data-settings-open="/settings"{% if request.url.path.startswith('/settings') %} aria-current="page"{% endif %}><iconify-icon icon="solar:settings-linear" aria-hidden="true"></iconify-icon><span>설정</span><kbd class="um-key">⇧⌘,</kbd></a>
+        <a class="um-item" role="menuitem" href="/settings" data-aura="menu-settings" data-settings-open="/settings?s=account"{% if request.url.path.startswith('/settings') %} aria-current="page"{% endif %}><iconify-icon icon="solar:settings-linear" aria-hidden="true"></iconify-icon><span>설정</span><kbd class="um-key">⇧⌘,</kbd></a>
         {% if request.state.role != 'student' %}<a class="um-item" role="menuitem" href="/help/manual" target="_blank" rel="noopener" data-aura="menu-manual"><iconify-icon icon="solar:question-circle-linear" aria-hidden="true"></iconify-icon><span>사용 매뉴얼</span><iconify-icon class="um-ext" icon="solar:arrow-right-up-linear" aria-hidden="true"></iconify-icon></a>{% endif %}
         {% if request.state.real_role is defined and request.state.real_role == 'dev' %}
         <div class="um-sep" role="separator"></div>
@@ -1010,10 +1010,9 @@ document.addEventListener('submit', function(event) {
       <nav class="set-nav" aria-label="설정 항목">
         <label class="set-find"><iconify-icon icon="solar:magnifer-linear" aria-hidden="true"></iconify-icon><input type="search" placeholder="검색" aria-label="설정 항목 찾기" data-settings-find></label>
         {% for it in settings_items(request) %}
-        {% if loop.index0 == 1 %}<div class="set-gap" role="separator"></div>{% endif %}
+        {% if loop.index0 > 0 and not it.href.startswith('/settings') and loop.previtem.href.startswith('/settings') %}<div class="set-gap" role="separator"></div>{% endif %}
         <button type="button" class="set-item" data-settings-go="{{ it.href }}" data-name="{{ it.name }}"><iconify-icon icon="{{ it.icon }}" aria-hidden="true"></iconify-icon><span>{{ it.name }}</span></button>
         {% endfor %}
-        {% if request.state.role != 'student' %}<div class="set-foot"><a href="/help/manual?download=1" download>사용 매뉴얼 받기<iconify-icon icon="solar:download-minimalistic-linear" aria-hidden="true"></iconify-icon></a></div>{% endif %}
       </nav>
       <div class="set-main"><div class="set-wait" data-settings-wait>불러오는 중</div><iframe title="설정 내용" data-settings-frame></iframe></div>
     </div>
@@ -1030,7 +1029,8 @@ document.addEventListener('submit', function(event) {
         var u = new URL(String(href || ''), location.origin);
         if (u.origin !== location.origin || !/^https?:$/.test(u.protocol) || String(href).indexOf('//') === 0) return null;
         var path = u.pathname + u.search;
-        var hit = items.filter(function (b) { var g = b.dataset.settingsGo; return u.pathname === g || u.pathname.indexOf(g + '/') === 0; })[0];
+        var hit = items.filter(function (b) { return b.dataset.settingsGo === path; })[0]          // 같은 화면의 다른 항목(/settings?s=ai)은 주소 전체로
+          || items.filter(function (b) { var g = b.dataset.settingsGo.split('?')[0]; return u.pathname === g || u.pathname.indexOf(g + '/') === 0; })[0];
         return hit ? {hit: hit, path: path} : null;
       } catch (err) { return null; }
     }
@@ -1042,7 +1042,7 @@ document.addEventListener('submit', function(event) {
       frame.src = ok.path;
     }
     frame.addEventListener('load', function () { wait.hidden = true; });
-    window.auraOpenSettings = function (href) { if (!dlg.open) dlg.showModal(); go(href || '/settings'); };
+    window.auraOpenSettings = function (href) { if (!dlg.open) dlg.showModal(); go(href || '/settings?s=account'); };
     items.forEach(function (b) { b.addEventListener('click', function () { go(b.dataset.settingsGo); }); });
     dlg.querySelector('[data-settings-close]').addEventListener('click', function () { dlg.close(); });
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });       // 바깥(뒤 막) 누르면 닫기
@@ -1060,7 +1060,7 @@ document.addEventListener('submit', function(event) {
       window.auraOpenSettings(a.dataset.settingsOpen);
     }, true);                                                        // 먼저 받기 — 팝업 메뉴(.popover)가 안쪽 클릭을 위로 넘기지 않아(stopPropagation) 페이지로 넘어갔다(12-10 크롬 점검)
     document.addEventListener('keydown', function (e) {             // ⇧⌘, / Ctrl+Shift+, 로 열기
-      if (e.key === ',' && e.shiftKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); window.auraOpenSettings('/settings'); }
+      if (e.key === ',' && e.shiftKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); window.auraOpenSettings('/settings?s=account'); }
     });
     var m = /[?&]open_settings=([^&#]+)/.exec(location.search);     // 다른 화면에서 「/?open_settings=/dev/tools」 로 바로 열기
     if (m) { try { window.auraOpenSettings(decodeURIComponent(m[1])); } catch (err) {} }

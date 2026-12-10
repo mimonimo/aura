@@ -29,7 +29,7 @@ def claude_token(request: Request):
         return RedirectResponse("/settings", status_code=303)
     tok = cb.new_token(request.app.state.db, me)
     request.app.state.claude_token_once = {**(getattr(request.app.state, "claude_token_once", {}) or {}), me: tok}
-    return RedirectResponse("/settings#myClaude", status_code=303)
+    return RedirectResponse("/settings?s=ai#myClaude", status_code=303)
 
 
 @router.post("/settings/claude/scope")
@@ -51,7 +51,7 @@ def claude_scope(request: Request, scope: str = Form("off"), model: str = Form("
             cb.set_scope(db, me, "off", model)
         else:
             cb.set_scope(db, me, scope, model)
-    return RedirectResponse("/settings?ok=" + "저장했습니다" + "#myClaude", status_code=303)
+    return RedirectResponse("/settings?s=ai&ok=" + "저장했습니다" + "#myClaude", status_code=303)
 
 
 @router.post("/settings/claude/revoke")
@@ -59,7 +59,7 @@ def claude_revoke(request: Request):
     me = _me(request)
     if me:
         cb.revoke(request.app.state.db, me)
-    return RedirectResponse("/settings#myClaude", status_code=303)
+    return RedirectResponse("/settings?s=ai#myClaude", status_code=303)
 
 
 @router.get("/api/claude-bridge/next")
@@ -100,7 +100,7 @@ def mcp_token(request: Request):
         return RedirectResponse("/settings", status_code=303)
     tok = _mcp.new_token(request.app.state.db, me)
     request.app.state.mcp_token_once = {**(getattr(request.app.state, "mcp_token_once", {}) or {}), me: tok}
-    return RedirectResponse("/settings#myMcp", status_code=303)
+    return RedirectResponse("/settings?s=links#myMcp", status_code=303)
 
 
 @router.post("/settings/mcp/revoke")
@@ -108,7 +108,7 @@ def mcp_revoke(request: Request):
     me = _me(request)
     if me:
         _mcp.revoke(request.app.state.db, me)
-    return RedirectResponse("/settings#myMcp", status_code=303)
+    return RedirectResponse("/settings?s=links#myMcp", status_code=303)
 
 
 @router.get("/mcp")

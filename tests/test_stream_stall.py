@@ -74,3 +74,17 @@ def test_silent_stall_still_ends_request(monkeypatch):
     tools = [doc_agent.Tool("finish", "끝", lambda a: "", final=True)]
     ep = doc_agent.run(NS(model="m"), "써 줘", lambda: "상태", tools, on_draft=lambda t: None)
     assert ep.stop == "unreachable"
+
+
+def test_final_message_chinese_words_are_fixed(monkeypatch):
+    """12-10: 마치는 말에 「填入」 같은 중국어가 섞였다 — 요청·도구 결과에 없는 한자 줄만 고친다."""
+    from zzaimy.app import responder
+    seen = {}
+
+    def fake_fix(answer, given, client):
+        seen["given"] = given
+        return answer.replace("填入", "입력")
+    monkeypatch.setattr(responder, "fix_foreign_han", fake_fix)
+    assert doc_agent._fix_han("값을填入했습니다", "써 줘", [("c", "결과")], None) == "값을입력했습니다"
+    assert "써 줘" in seen["given"] and "결과" in seen["given"]
+    assert doc_agent._fix_han("한글만", "x", [], None) == "한글만"

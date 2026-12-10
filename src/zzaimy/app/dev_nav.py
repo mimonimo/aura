@@ -19,14 +19,16 @@ GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
 # 설정 창 항목 — (주소, 이름, 아이콘, 보는 계정: all·staff·review·dev). 설정 창(base.html settingsDialog)이 왼쪽 목록으로, 오른쪽은 그 화면을
 # 창 안에 띄운다(창 안에서는 사이드바 없이 본문만 — settings_embed)
 SETTINGS: list[tuple[str, str, str, str]] = [
-    ("/settings", "계정", "solar:user-circle-linear", "all"),
+    ("/settings?s=account", "계정", "solar:user-circle-linear", "all"),
+    ("/settings?s=ai", "AI 모델", "solar:cpu-bolt-linear", "staff"),
+    ("/settings?s=links", "연결", "solar:link-circle-linear", "staff"),
     ("/review", "문답 검수", "solar:checklist-minimalistic-linear", "review"),
     ("/dev/tools", "도구·모델 연결", "solar:server-square-linear", "dev"),
     ("/dev/archive", "원본 관리", "solar:archive-linear", "dev"),
     ("/dev/rag", "RAG 공간", "solar:database-linear", "dev"),
     ("/dev/pii", "개인정보·반출 점검", "solar:shield-check-linear", "dev"),
 ]
-_SETTINGS_PREFIX = tuple(h for h, *_ in SETTINGS if h != "/settings")
+_SETTINGS_PREFIX = tuple(h for h, *_ in SETTINGS if not h.startswith("/settings"))
 
 # 사이드바에 없는 개발 화면
 EXTRA = {"/dev/tools": "도구·모델 연결", "/dev/archive": "원본 관리", "/dev/rag": "RAG 공간", "/dev/pii": "개인정보·반출 점검",
@@ -88,6 +90,8 @@ def settings_items(request) -> list[dict]:
     out = []
     for href, name, icon, who in SETTINGS:
         if who == "dev" and role != "dev":
+            continue
+        if who == "staff" and role == "student":
             continue
         if who == "review":
             try:

@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 SCOPES = ("off", "sub", "main", "all")
-SCOPE_LABEL = {"off": "기본 서버", "sub": "내 Claude — 글 쓰기(절 맡기기)만", "main": "내 Claude — 대화·작업 진행만", "all": "내 Claude — 전부"}
+SCOPE_LABEL = {"off": "기본 서버", "sub": "내 Claude: 절 작성만", "main": "내 Claude: 대화·작업 진행만", "all": "내 Claude: 전부"}
 MODELS = {"": "Claude Code 기본", "opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku"}   # claude --model 별칭
 ALIVE_S = 75                    # 마지막 일감 묻기 뒤 이만큼 안에 다시 물었으면 살아 있다(연결 프로그램은 25초 길게 묻기)
 WAIT_S = float(900)             # 한 호출 답 기다리는 최대 초 — 넘으면 교내 모델로

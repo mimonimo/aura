@@ -6,7 +6,7 @@
 - Claude Code(`claude`)가 설치되어 있고 로그인되어 있어야 한다(`claude` 를 한 번 실행해 로그인).
 - 이 프로그램이 AURA 에 먼저 접속해 내 일감만 가져온다 — AURA 서버가 이 PC 로 접속하지 않는다.
 - 끄면(Ctrl+C) AURA 는 교내 모델로 처리한다. 표준 라이브러리만 쓴다(설치할 것 없음).
-- 열쇠는 --token 대신 환경 변수 AURA_CLAUDE_TOKEN 으로 줄 수 있다(셸 기록에 남지 않게).
+- 키는 --token 대신 환경 변수 AURA_CLAUDE_TOKEN 으로 줄 수 있다(셸 기록에 남지 않게).
 """
 from __future__ import annotations
 
@@ -85,12 +85,12 @@ def _run_claude(job: dict, model: str) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="AURA 내 Claude 구독 연결")
     ap.add_argument("--server", required=True, help="AURA 주소(예: https://aura.ync.ac.kr)")
-    ap.add_argument("--token", default=os.environ.get("AURA_CLAUDE_TOKEN", ""), help="설정 화면에서 만든 연결 열쇠")
+    ap.add_argument("--token", default=os.environ.get("AURA_CLAUDE_TOKEN", ""), help="설정 화면에서 발급한 연결 키")
     ap.add_argument("--model", default="", help="Claude Code 모델(비우면 Claude Code 기본)")
     ap.add_argument("--cafile", default="", help="교내 서버의 자체 서명 인증서 파일(브라우저에서 내려받은 .crt/.pem)")
     a = ap.parse_args()
     if not a.token:
-        print("연결 열쇠가 없습니다 — --token 또는 AURA_CLAUDE_TOKEN", file=sys.stderr)
+        print("연결 키가 없습니다 — --token 또는 AURA_CLAUDE_TOKEN", file=sys.stderr)
         return 2
     if not shutil.which("claude"):
         print("claude 명령을 찾지 못했습니다 — Claude Code 를 설치하고 로그인하세요", file=sys.stderr)
@@ -110,7 +110,7 @@ def main() -> int:
             print(f"{time.strftime('%H:%M:%S')} {job.get('label') or '요청'} · {'완료' if res.get('ok') else '실패'} · {time.time() - t0:.0f}초", flush=True)
         except urllib.error.HTTPError as e:
             if e.code == 401:
-                print("열쇠가 맞지 않습니다 — 설정 화면에서 새 열쇠를 만드세요", file=sys.stderr)
+                print("연결 키가 맞지 않습니다. 설정 화면에서 키를 재발급하세요", file=sys.stderr)
                 return 1
             time.sleep(backoff)
             backoff = min(backoff * 2, 60)

@@ -90,7 +90,7 @@ def test_bridge_program_rejects_bad_token(server, tmp_path):
     (tmp_path / "claude").chmod(0o755)
     p = subprocess.run([sys.executable, str(BRIDGE), "--server", f"http://127.0.0.1:{port}"], env=env,
                        capture_output=True, text=True, timeout=60)
-    assert p.returncode == 1 and "열쇠가 맞지 않습니다" in p.stderr
+    assert p.returncode == 1 and "키가 맞지 않습니다" in p.stderr
 
 
 def test_behind_proxy_mode_sees_https(tmp_path, monkeypatch):
