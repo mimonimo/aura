@@ -1,0 +1,44 @@
+"""작은 일마다 문서 전체를 다시 훑지 않는지 — 12-10: 칸 하나 저장 60초(split_tables), hwp_map 33초(표마다 _open),
+수치 관문 금액 셈(숫자마다 줄 전체)이 모두 같은 꼴이었다. 실물 문서는 저장소에 둘 수 없어 부른 횟수로 지킨다."""
+from zzaimy.app import webhwp_edit_ops as eo
+from zzaimy.app import webhwp_flow as fl
+from zzaimy.app import webhwp_write as ww
+from tests.test_webhwp_edit_ops import _doc
+
+
+def _many_tables(n=6):
+    d = _doc()
+    for i in range(n):
+        d, _ = eo.table_insert(d, {"values": [["구분", "금액(천원)"], [f"항목{i}", f"{i * 1000:,}"]], "at": {"after_text": "변경 사유"}})
+    return d
+
+
+def test_form_map_opens_document_once(monkeypatch):
+    d = _many_tables()
+    calls = []
+    real = fl.unflow_xml
+    monkeypatch.setattr(fl, "unflow_xml", lambda x, h: (calls.append(1), real(x, h))[1])
+    ww._OPENED.clear()
+    eo.form_map(d, {})
+    secs = sum(1 for n in __import__("zipfile").ZipFile(__import__("io").BytesIO(d)).namelist() if ww._SEC.search(n))
+    assert len(calls) <= 2 * secs                 # 표 수만큼(표마다 문서 전체) 풀지 않는다
+
+
+def test_split_tables_second_pass_skips_unchanged_sections(monkeypatch):
+    d, _ = ww.split_tables(_many_tables())
+    ww._NOOP_SECS.clear()
+    ww.split_tables(d)
+    calls = []
+    real = ww._split_tables_xml
+    monkeypatch.setattr(ww, "_split_tables_xml", lambda x, a: (calls.append(1), real(x, a))[1])
+    ww.split_tables(d)
+    assert calls == []
+
+
+def test_scaled_values_linear_on_one_long_line():
+    import time
+    from zzaimy.verify.numbers import scaled_values
+    line = " ".join(f"| 항목 | {i * 1000:,} |" for i in range(4000))      # 줄바꿈 없는 긴 글(작업본 평문 꼴)
+    t = time.monotonic()
+    scaled_values(line)
+    assert time.monotonic() - t < 5               # 숫자마다 줄 전체를 다시 세면 수십 초
