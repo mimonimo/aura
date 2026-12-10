@@ -9,15 +9,29 @@ from __future__ import annotations
 # (주소, 이름) — 사이드바 순서대로, 묶음별로
 GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     # 세 묶음만(10-27) — 개발(진행·문서), 관리(자료·연결), 지표(측정). 업무 화면에 있는 것(그래프 탐색, 계정·부서·구글 연결 → 조직 관리)은 두지 않는다
-    # 문답 검수(/review)는 개발자에게 이 묶음에서(12-10 사용자: 계정 메뉴 → 개발 현황 쪽). 검수 권한만 받은 계정은 계정 메뉴에서 그대로
-    ("개발", [("/dev", "개발 현황"), ("/review", "문답 검수"), ("/dev/flow", "처리 흐름"), ("/dev/docs", "논문·설계 문서"), ("/dev/coedit-demo", "공동 편집 시연")]),
-    ("관리", [("/dev/archive", "원본 관리"), ("/dev/rag", "RAG 공간"), ("/dev/train", "데이터·학습"), ("/dev/tools", "도구·모델 연결"),
-            ("/dev/pii", "개인정보·반출 점검")]),
+    # 12-10 사용자: 개발할 때만 쓰는 것은 개발에, 실제 사용까지 이어지는 것(문답 검수·도구·모델 연결·원본 관리·RAG 공간·개인정보 점검)은
+    # 설정 창(SETTINGS)으로 — 계정 역할에 맞는 것만 보인다
+    ("개발", [("/dev", "개발 현황"), ("/dev/flow", "처리 흐름"), ("/dev/docs", "논문·설계 문서"), ("/dev/coedit-demo", "공동 편집 시연")]),
+    ("관리", [("/dev/train", "데이터·학습")]),
     ("지표", [("/dev/quality", "품질·성능")]),
 ]
 
+# 설정 창 항목 — (주소, 이름, 아이콘, 보는 계정: all·staff·review·dev). 설정 창(base.html settingsDialog)이 왼쪽 목록으로, 오른쪽은 그 화면을
+# 창 안에 띄운다(창 안에서는 사이드바 없이 본문만 — settings_embed)
+SETTINGS: list[tuple[str, str, str, str]] = [
+    ("/settings", "계정", "solar:user-circle-linear", "all"),
+    ("/review", "문답 검수", "solar:checklist-minimalistic-linear", "review"),
+    ("/dev/tools", "도구·모델 연결", "solar:server-square-linear", "dev"),
+    ("/dev/archive", "원본 관리", "solar:archive-linear", "dev"),
+    ("/dev/rag", "RAG 공간", "solar:database-linear", "dev"),
+    ("/dev/pii", "개인정보·반출 점검", "solar:shield-check-linear", "dev"),
+]
+_SETTINGS_PREFIX = tuple(h for h, *_ in SETTINGS if h != "/settings")
+
 # 사이드바에 없는 개발 화면
-EXTRA = {"/dev/history": "변경 이력",                              # 개발 현황 머리의 「변경 이력」
+EXTRA = {"/dev/tools": "도구·모델 연결", "/dev/archive": "원본 관리", "/dev/rag": "RAG 공간", "/dev/pii": "개인정보·반출 점검",
+         "/review": "문답 검수",
+         "/dev/history": "변경 이력",                              # 개발 현황 머리의 「변경 이력」
          "/dev/models/compare": "모델 비교",                         # 품질·성능 「모델 비교」 카드의 「자세히」
          "/dev/quality/regulation": "규정 검색 품질",                # 품질·성능 「규정 검색 품질」 카드의 「자세히」
          "/dev/quality/grant-search": "사업 문서 검색",              # 품질·성능 「사업 문서 검색」 카드의 「자세히」
@@ -62,11 +76,41 @@ def is_active(href: str, path: str, train_tab: str = "") -> bool:
     return owner(path) == href
 
 
+def in_settings(path: str) -> bool:
+    """설정 창 항목 화면인가(그 아래 화면 포함)."""
+    return path == "/settings" or path.startswith(_SETTINGS_PREFIX)
+
+
+def settings_items(request) -> list[dict]:
+    """이 계정이 설정 창에서 볼 항목 — 개발자는 전부, 검수 권한은 문답 검수, 학생은 계정만."""
+    role = getattr(request.state, "role", "")
+    real = getattr(request.state, "real_role", role)
+    out = []
+    for href, name, icon, who in SETTINGS:
+        if who == "dev" and role != "dev":
+            continue
+        if who == "review":
+            try:
+                from zzaimy.app import grades
+                ok = role == "dev" or real == "dev" or grades.request_can_review(request)
+            except Exception:
+                ok = role == "dev"
+            if not ok:
+                continue
+        out.append({"href": href, "name": name, "icon": icon})
+    return out
+
+
+def settings_embed(request) -> bool:
+    """설정 창 안에 띄운 화면인가 — 창(iframe) 안 열기이고 설정 항목 주소일 때만. 그때는 사이드바·머리 줄 없이 본문만 그린다."""
+    return request.headers.get("sec-fetch-dest", "") == "iframe" and in_settings(request.url.path)
+
+
 def in_developer_space(path: str, role: str) -> bool:
-    """개발 사이드바를 보일 화면인가 — 개발자 역할이고, /dev 아래이거나 개발 메뉴에 올린 다른 주소."""
-    if role != "dev":
+    """개발 사이드바를 보일 화면인가 — 개발자 역할이고, /dev 아래이거나 개발 메뉴에 올린 다른 주소. 설정 창 항목은 빼고."""
+    if role != "dev" or in_settings(path):
         return False
-    return path.startswith("/dev") or path in {href.split("?", 1)[0] for href in NAMES}
+    return path.startswith("/dev") or path in {href.split("?", 1)[0] for _, links in GROUPS for href, _ in links}
 
 
 def install(env) -> None:
@@ -74,4 +118,6 @@ def install(env) -> None:
     env.globals["dev_page_name"] = page_name
     env.globals["dev_nav_groups"] = GROUPS
     env.globals["dev_nav_active"] = is_active
+    env.globals["settings_items"] = settings_items
+    env.globals["settings_embed"] = settings_embed
     env.globals["dev_nav_parent"] = parent

@@ -6870,13 +6870,14 @@ def create_app(
     from zzaimy.app import webhwp_agent as _wa_files
 
     @app.get("/help/manual")
-    def help_manual(request: Request):
+    def help_manual(request: Request, download: int = 0):
         """사용 매뉴얼 PDF(docs/guides/AURA-사용-매뉴얼.pdf) — 브라우저에서 바로 연다(사용자 메뉴 「사용 매뉴얼」)."""
         from fastapi.responses import FileResponse
         p = Path(__file__).resolve().parents[3] / "docs" / "guides" / "AURA-사용-매뉴얼.pdf"
         if not p.is_file():
             raise HTTPException(404, "매뉴얼 파일이 없습니다")
-        return FileResponse(p, media_type="application/pdf", headers={"Content-Disposition": "inline; filename*=UTF-8''AURA-manual.pdf"})
+        how = "attachment" if download else "inline"            # 업무 도우미 위 단추·설정 창은 받기(12-10), 메뉴는 브라우저에서 열기
+        return FileResponse(p, media_type="application/pdf", headers={"Content-Disposition": f"{how}; filename*=UTF-8''AURA-%EC%82%AC%EC%9A%A9-%EB%A7%A4%EB%89%B4%EC%96%BC.pdf"})
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request, ok: str = "", err: str = ""):

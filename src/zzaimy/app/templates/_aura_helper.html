@@ -1,6 +1,9 @@
 {# 업무 도우미 — 넓은 화면은 오른쪽 옆 패널(열면 본문이 그 폭만큼 좁아진다), 좁은 폭은 아래 시트.
    모양·동작은 static/aura-helper.css·aura-helper.js. 여기는 틀(여는 단추·패널·글 선택 메뉴)만 둔다 #}
 <link rel="stylesheet" href="/static/aura-helper.css?v={{ asset_v }}">
+{% if request.state.role != 'student' %}{# 사용 매뉴얼 받기 — 업무 도우미 단추 바로 위 작은 단추(12-10 사용자) #}
+<a class="ag-manual" href="/help/manual?download=1" download title="사용 매뉴얼 받기" aria-label="사용 매뉴얼 받기"><iconify-icon icon="solar:book-2-linear"></iconify-icon></a>
+{% endif %}
 <button type="button" class="ag-fab" id="agFab" title="업무 도우미" aria-label="업무 도우미" aria-controls="agPanel" aria-expanded="false">
   <iconify-icon icon="solar:chat-round-line-linear"></iconify-icon></button>
 

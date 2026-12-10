@@ -34,7 +34,8 @@ def test_tools_has_own_address_and_sidebar_link(client):
     r = client.get("/dev/tools")
     assert r.status_code == 200
     assert "<title>도구·모델 연결" in r.text
-    assert _active_nav(r.text) == ["/dev/tools"]               # 사이드바에서 이 화면만 고른 상태
+    assert _active_nav(r.text) == [] and "data-developer-navigation" not in r.text   # 12-10: 설정 창 항목 — 개발 사이드바 밖
+    assert 'data-settings-go="/dev/tools"' in r.text
     assert 'href="/dev/train?tab=settings"' not in r.text
     assert _active_nav(client.get("/dev/train").text) == ["/dev/train"]
     # 옛 주소(tab=settings) 넘기기는 10-25 에 지웠다 — 연결 안내는 처음부터 /dev/tools 로 간다
