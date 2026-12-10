@@ -188,7 +188,7 @@ def route(kw: dict):
 
 
 def _response(text: str, usage: dict, stream: bool, model: str):
-    u = SimpleNamespace(prompt_tokens=int(usage.get("input_tokens") or 0), completion_tokens=int(usage.get("output_tokens") or 0))
+    u = SimpleNamespace(prompt_tokens=_count(usage.get("input_tokens")), completion_tokens=_count(usage.get("output_tokens")))
     u.total_tokens = u.prompt_tokens + u.completion_tokens
     if stream:                                                    # 조각 응답을 바란 호출 — 한 조각으로 준다
         return iter([SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text, reasoning_content=None),
@@ -217,16 +217,29 @@ def next_job(user: str, wait: float = 25.0) -> dict | None:
             _cond.wait(min(left, 5.0))
 
 
+MAX_TOKENS_REPORTED = 2_000_000
+
+
+def _count(x) -> int:
+    """연결 프로그램이 알린 토큰 수 — 믿지 않는 값이라 정수로 바꾸고 0~상한으로 묶는다(보안 검토 12-10). 못 읽으면 0."""
+    try:
+        return max(0, min(int(x), MAX_TOKENS_REPORTED))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def put_result(user: str, jid: str, result: dict) -> bool:
     """연결 프로그램이 돌려준 답 — 그 계정의 일감일 때만 받는다."""
     with _lock:
         job = _jobs.get(str(jid or ""))
         if job is None or job["user"] != user:
             return False
-        content = str(result.get("content") or "")
+        content = result.get("content") if isinstance(result.get("content"), str) else ""
         if len(content.encode("utf-8")) > MAX_RESULT:
             result = {"ok": False, "error": "too large"}
-        job["result"] = {"ok": bool(result.get("ok")), "content": content, "usage": result.get("usage") if isinstance(result.get("usage"), dict) else {},
+        u_ = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+        job["result"] = {"ok": bool(result.get("ok")), "content": content,
+                         "usage": {"input_tokens": _count(u_.get("input_tokens")), "output_tokens": _count(u_.get("output_tokens"))},
                          "model": str(result.get("model") or "")[:80]}
         job["event"].set()
         return True

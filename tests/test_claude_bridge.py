@@ -115,3 +115,15 @@ def test_settings_and_bridge_endpoints(tmp_path, monkeypatch):
     r = anon.get("/api/claude-bridge/next?wait=0", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 204 and cb.alive("kim")
     assert anon.post("/api/claude-bridge/result", headers={"Authorization": f"Bearer {tok}"}, json={"id": "x", "ok": True}).status_code == 404
+
+
+def test_reported_usage_is_clamped(monkeypatch):
+    """보안 검토: 연결 프로그램이 알린 사용량은 믿지 않는다 — 정수·0~상한, 못 읽으면 0."""
+    _fresh(monkeypatch)
+    job = {"user": "kim", "event": threading.Event(), "result": None, "taken": True}
+    cb._jobs["j1"] = job
+    assert cb.put_result("kim", "j1", {"ok": True, "content": "x", "usage": {"input_tokens": "abc", "output_tokens": -5e30}})
+    assert job["result"]["usage"] == {"input_tokens": 0, "output_tokens": 0}
+    cb._jobs["j2"] = dict(job, event=threading.Event())
+    cb.put_result("kim", "j2", {"ok": True, "content": "x", "usage": {"input_tokens": 10**12, "output_tokens": 7}})
+    assert cb._jobs["j2"]["result"]["usage"] == {"input_tokens": cb.MAX_TOKENS_REPORTED, "output_tokens": 7}
