@@ -411,6 +411,61 @@ def _log_line(i: int, name: str, args: dict, outcome: str) -> str:
 
 
 
+_SENT_SPLIT = re.compile(r"(?<=[.。])\s+")
+_TRIM_MIN = 30                     # 이보다 짧은 문장은 줄이지 않는다(줄여도 얻는 것이 없고 뜻이 흐려진다)
+_WHOLE_MIN = 200                   # 결과 글 전체가 최근 걸음 결과와 같을 때 통째로 가리키는 최소 길이
+
+
+def trim_repeats(data: str, note: str, recent: list[tuple[int, str, str]], names: tuple[str, ...] = ()) -> tuple[str, str]:
+    """새 걸음 결과에서 최근 걸음(recent: (걸음 번호, 결과 글, 안내))에 이미 그대로 실린 안내 문장을 「n번째 걸음과 같음」 으로 줄인다.
+    - 안내(note, 코드가 쓴 글)는 30자 넘는 문장 모두
+    - 결과 글(data)은 도구 이름을 짚는 문장만(코드가 붙인 안내) — 표 줄(「|」)과 문서 글은 그대로
+    - 결과 글 전체가 최근 걸음 결과의 앞부분과 같으면(같은 걸음 되보이기) 통째로 그 걸음을 가리킨다
+    recent 는 문맥을 줄여도 빼지 않는 최근 걸음(KEEP_STEPS)만 준다 — 가리킨 원문이 늘 모델 눈앞에 있게. 무엇을 할지 정하는 데 드는 정보는 빼지 않는다."""
+    if not recent:
+        return data, note
+    tool_re = re.compile(r"(?<![A-Za-z_])(?:" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")(?![A-Za-z_])") if names else None
+
+    def _seen(sent: str) -> int | None:
+        for no, d_, n_ in reversed(recent):
+            if sent in d_ or sent in n_:
+                return no
+        return None
+
+    d0 = (data or "").strip()
+    if len(d0) >= _WHOLE_MIN:
+        for no, d_, _n in reversed(recent):
+            if d_.strip().startswith(d0):
+                data = f"({no}번째 걸음 결과와 같다 — 그 걸음 결과를 본다)"
+                break
+
+    def _trim(text: str, only_tools: bool) -> str:
+        out_lines = []
+        for line in (text or "").split("\n"):
+            if not line.strip() or line.lstrip().startswith("|"):
+                out_lines.append(line)
+                continue
+            parts = _SENT_SPLIT.split(line)
+            kept, hit = [], False
+            last_ref = None
+            for p_ in parts:
+                no = None
+                if len(p_.strip()) >= _TRIM_MIN and (not only_tools or (tool_re and tool_re.search(p_))):
+                    no = _seen(p_.strip())
+                if no is None:
+                    kept.append(p_)
+                    last_ref = None
+                    continue
+                hit = True
+                if last_ref != no:                            # 잇단 문장은 표시 하나로
+                    kept.append(f"({no}번째 걸음 결과의 안내와 같음)")
+                    last_ref = no
+            out_lines.append(" ".join(kept) if hit else line)
+        return "\n".join(out_lines)
+
+    return _trim(data, True), _trim(note, False)
+
+
 def step_tokens(client=None) -> int:
     """걸음 하나의 출력 상한 — 걸음 JSON 에 절 본문(hwp_write text)이 들어가므로 700 이면 900자 넘는 절이 잘려 「형식 오류」 로 멈췄다
     (10-27 시나리오). 출력 몫을 잡는 만큼 입력(지난 걸음)이 줄어드니 문맥의 1/16 까지만 — 256K 면 4096, 16K 면 1024.
@@ -607,6 +662,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     near_told = False
     ep = Episode()
     turns: list[tuple[str, str]] = []                  # 지난 걸음 (고른 JSON, 결과 글)
+    shown: list[tuple[int, str, str]] = []             # 지난 걸음마다 모델에 실제로 건넨 (걸음 번호, 결과 글, 안내) — 되풀이 안내 줄이기(trim_repeats)
     log: list[str] = []                                # 지금까지 한 걸음 — 한 줄씩
     first_obs: dict[str, tuple[int, str]] = {}         # 실제로 돈 걸음의 결과(같은 걸음을 거절할 때 다시 보여 준다)
     same_obs: dict[str, tuple[str, int]] = {}            # 도구마다 바로 앞 결과와 같은 결과가 잇달아 몇 번 나왔나(인자만 바꾼 맴돌기)
@@ -632,6 +688,96 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     noop_run: dict[str, int] = {}                      # 쓰기 도구마다 잇달아 아무것도 바꾸지 못한 수(찾기 0곳 등)
     noop_args: dict[str, list[str]] = {}               # 그때 찾던 글 — 끝맺음 안내에 쓴다
     grace = last_step_tools(tools)
+    finish_bounced: dict[str, int] = {}               # 돌려보낸 끝맺음 글 → 그때의 쓰기 수(같은 글을 바뀐 것 없이 다시 내면 받는다)
+
+    def _finish_check(args: dict) -> str:
+        """끝맺음 점검을 한 번에 — 걸린 것을 모두 모아 한 안내로 돌려보낸다. 통과면 빈 글.
+        12-11 운영 측정: 점검이 하나씩 차례로 돌려보내(고치면 다음 점검에 또 걸림) 요청마다 finish 를 평균 3.4번 불렀다.
+        같은 끝맺음 글을 작업본이 그대로인 채 다시 내면 받는다 — 같은 안내로 맴돌지 않게(거짓 완료는 실행 쪽에서 사실대로 바꾼다).
+        점검마다 횟수 제한(한 번·두 번)은 그대로다."""
+        nonlocal claim_checked, handoff_checked, fix_checked, kept_checked, meta_checked, absent_checked, reviewed, held_finish
+        msg = str(args.get("message") or "")
+        mkey = msg.strip()
+        if mkey and finish_bounced.get(mkey) == ep.writes:
+            return ""
+        can_write = any(t.writes for t in tools)
+        probs: list[str] = []
+        rv_ = ""
+        if not mkey:
+            if "finish" not in empty_asked:
+                empty_asked.add("finish")                      # 한 번만 되묻는다 — 또 비면 실행 쪽에서 걸음 기록으로 끝맺음 글을 만든다
+                probs.append(EMPTY_FINISH)
+        else:
+            if claim_checked < 2 and can_write and not changed and _claims_change(msg):
+                # 두 번까지 — 11-28 시연 ③: 앞 대화에 같은 요청·「추가했습니다」 답이 있자 쓰기 없이 그 답을 되풀이했다
+                claim_checked += 1
+                probs.append("끝맺음 글이 문서를 쓰거나 고쳤다고 말하지만, 이번 요청에서 실제로 바뀐 것이 없다(쓰기 도구를 부르지 않았거나 결과가 모두 거절·실패). "
+                             "앞 대화의 답을 되풀이하지 않는다 — 지금 작업본에 요청한 내용이 아직 없으면 쓰기 도구(hwp_revise·hwp_write 등)로 지금 하고, "
+                             "이미 있거나 할 수 없으면 그 사실(무엇을 왜 못 했는지)대로 finish 한다.")
+            if not handoff_checked and can_write and _hands_off(msg):
+                # 한 번 — 12-04 G 37차: 「문단 전체에 일괄 적용하려면 기안기에서 직접 적용해 주십시오」(hwp_text_style scope all 한 번이면 되는 일)
+                handoff_checked = True
+                probs.append("끝맺음이 문서 손질을 담당자에게 직접 하라고 넘긴다 — 쓰기 도구로 할 수 있는 일이면 지금 한다"
+                             + ("(글자·문단 모양을 본문 전체에: hwp_text_style scope: \"all\" 한 번)" if "hwp_text_style" in reg
+                                and re.search(r"들여|내어|모양|글꼴|글자 크기|정렬|줄 간격|여백|서식", msg) else "")
+                             + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
+            rv_ = _review_text(review, review_last) if (review is not None and changed) else ""
+            if rv_ and fix_checked < 2 and (_miss := (unbacked_fixes(msg, rv_) or unbacked_figures(msg, rv_))):
+                # 두 번까지 — 12-04 D 35차: 한 번 알린 뒤에도 「강사비 2,400,000원 … 채웠다」 를 그대로 적어 마쳤다(그 칸은 「확인 필요」)
+                fix_checked += 1
+                probs.append("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
+                             "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
+                             + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
+            if (rv_ and not kept_checked and review_last.get("full")
+                    and re.search(r"써|쓰|작성|채워|채우|만들", request or "")      # 문서를 쓰는 요청만(60차 B: 사진 빼기 같은 좁은 요청은 머리 값을 건드리지 않게)
+                    and (_left := kept_absent_left(rv_))):
+                # 한 번 — 12-05 57차 G: 자료에 없는 양식 예시값(다른 행사 이름)을 짚어 줬는데 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다
+                kept_checked = True
+                calls_ = []
+                for x_ in _left[:6]:
+                    mm_ = re.match(r"표(\d+):(\d+),(\d+) 「([^」]*)」", x_)
+                    if mm_:
+                        v_ = "확인 필요" if re.fullmatch(r"[\d\-]{5,}", mm_.group(4).strip()) else "<자료의 값, 없으면 확인 필요>"
+                        calls_.append(f'{{table: {mm_.group(1)}, op: "set_cells", start: [{mm_.group(2)}, {mm_.group(3)}], values: [["{v_}"]]}}')
+                # 59차 G: 「첨부 양식에 적힌 값 그대로 두었다」 — 무엇이 담당자 값인지 밝히고 바로 부를 꼴을 준다
+                probs.append("다시 읽기에서 자료에 없는 양식 예시값이라 짚은 칸이 아직 그대로다: " + ", ".join(_left[:6])
+                             + " — 양식 파일에 미리 적힌 값은 담당자가 준 값이 아니다(양식을 만든 사람이 넣은 예시). 담당자가 준 값은 대화로 말했거나 첨부 자료에 있는 값뿐이다. "
+                             "담당자에게 바꿀지 묻지 않고 지금 바꾼다 — 이번 자료에 그 라벨 값(행사·사업 이름, 기간, 문서 제목)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) 「확인 필요」 로. "
+                             "hwp_table_edit 를 칸마다: " + " / ".join(calls_)
+                             + ". 끝맺음에는 바꾼 칸과 「확인 필요」 로 둔 칸을 담당자에게 알린다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
+            if not meta_checked and scratch_talk(msg):
+                # 한 번 — 12-07 v4 7회차 요청 5: 「교양 6+6+8+8+6+6=40… 아니, 자료에 42로 기재된 값과 …」
+                meta_checked = True
+                probs.append("끝맺음에 셈하던 과정·스스로 고쳐 말하는 대목(「… 아니,」「잠깐」)이 들어 있다 — 담당자에게는 확인한 결과만 한 문장으로 알린다"
+                             "(예: 「표9 교양 합계는 자료에 적힌 42로 두었고, 학과별 값을 더하면 40이라 확인이 필요합니다」).")
+            elif not meta_checked and meta_talk(msg):
+                # 한 번 — 12-05 58차 A: 「본문에 … 이미 들어 있어 빠진 것이 아닙니다」 처럼 내부 점검 알림에 답하는 말
+                meta_checked = True
+                probs.append("끝맺음은 담당자에게 보이는 글이다 — 「다시 읽기에서 짚은」「빠진 것이 아닙니다」 처럼 점검 알림에 답하는 말은 빼고, "
+                             "무엇을 썼고 무엇이 남았는지(확인 필요 칸·양식 값)만 담당자에게 알리는 말로 적는다.")
+            if (review is not None and not absent_checked and review_last.get("full")
+                    and (_abs := absent_claims(msg, review_last["full"]))):
+                # 한 번 — 12-05 56차 C: 자료에 없는 학번을 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다
+                absent_checked = True
+                probs.append("끝맺음이 " + ", ".join(f"「{x}」" for x in _abs[:3]) + " 을(를) 자료와 같다(일치)고 적었지만 다시 읽기에서 그 값은 첨부 자료 글에 없었다 — "
+                             "자료와 같다고 쓰지 않는다. 담당자가 준 값이 아니면 그 칸을 「확인 필요」 로 바꾸거나, 그대로 둘 거면 양식에 적혀 있던 예시값이 남았다고 사실대로 알린다.")
+        review_note = ""
+        if review is not None and changed and not reviewed and (_rv := (rv_ if mkey else _review_text(review, review_last))):
+            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review). 다른 점검과 함께 한 번에 보인다
+            reviewed = True
+            review_note = _rv
+            if not probs and mkey:
+                held_finish = (msg, ep.writes)                 # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다
+        if not probs and not review_note:
+            return ""
+        if mkey:
+            finish_bounced[mkey] = ep.writes
+        if len(probs) > 1:
+            head = (f"끝맺음을 받지 않았다 — 고칠 것 {len(probs)}가지를 한꺼번에 고친 뒤 다시 finish 한다"
+                    "(하나씩 고쳐 여러 번 내지 않는다):\n" + "\n".join(f"{k + 1}) {p_}" for k, p_ in enumerate(probs)))
+        else:
+            head = probs[0] if probs else ""
+        return "\n\n".join(x for x in (head, review_note) if x)
     _i = -1
     while True:
         _i += 1
@@ -844,81 +990,17 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             note = (f"담당자 요청에 이 작업({name}) 지시가 없어 하지 않았다 — 되돌리기 어려운 작업은 담당자가 직접 말할 때만 한다. "
                    "필요하면 finish 로 제안만 한다.")
             rejected[key] = (len(log) + 1, note, "")
-        elif (name == "finish" and not last and claim_checked < 2 and any(t.writes for t in tools)
-              and _claims_change(str(args.get("message") or "")) and not changed):
-            # 두 번까지 돌려보낸다 — 11-28 시연 ③: 앞 대화에 같은 요청·「추가했습니다」 답이 있자 쓰기 없이 그 답을 되풀이했고,
-            # 한 번 돌려보내도 같은 글로 다시 마쳐 「추가했습니다」 가 그대로 나갔다. 세 번째도 같으면 아래에서 코드가 사실대로 바꾼다
-            claim_checked += 1
-            note = ("끝맺음 글이 문서를 쓰거나 고쳤다고 말하지만, 이번 요청에서 실제로 바뀐 것이 없다(쓰기 도구를 부르지 않았거나 결과가 모두 거절·실패). "
-                    "앞 대화의 답을 되풀이하지 않는다 — 지금 작업본에 요청한 내용이 아직 없으면 쓰기 도구(hwp_revise·hwp_write 등)로 지금 하고, "
-                    "이미 있거나 할 수 없으면 그 사실(무엇을 왜 못 했는지)대로 finish 한다.")
-        elif (name == "finish" and not last and not handoff_checked and any(t.writes for t in tools)
-              and _hands_off(str(args.get("message") or ""))):
-            # 한 번 — 12-04 G 37차: 들여쓰기를 문단 넷에만 입히고 「문단 전체에 일괄 적용하려면 기안기에서 직접 적용해 주십시오」 로 마쳤다
-            # (hwp_text_style scope all 한 번이면 되는 일). 도구로 정말 못 하는 일이면 다시 마칠 때 그대로 나간다
-            handoff_checked = True
-            note = ("끝맺음이 문서 손질을 담당자에게 직접 하라고 넘긴다 — 쓰기 도구로 할 수 있는 일이면 지금 한다"
-                    + ("(글자·문단 모양을 본문 전체에: hwp_text_style scope: \"all\" 한 번)" if "hwp_text_style" in reg
-                       and re.search(r"들여|내어|모양|글꼴|글자 크기|정렬|줄 간격|여백|서식", str(args.get("message") or "")) else "")
-                    + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
-        elif (name == "finish" and not last and review is not None and changed and fix_checked < 2
-              and (_miss := (unbacked_fixes(str(args.get("message") or ""), _review_text(review, review_last))
-                             or unbacked_figures(str(args.get("message") or ""), _review_text(review, review_last))))):
-            # 두 번까지 — 12-04 D 35차: 한 번 알린 뒤에도 「강사비 2,400,000원 … 채웠다」 를 그대로 적어 마쳤다(그 칸은 「확인 필요」)
-            fix_checked += 1
-            note = ("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "
-                    "그 칸을 실제로 고친 뒤(hwp_table_edit set_cells 등) 마치거나, 고치지 않았으면 끝맺음에서 그 말을 뺀다."
-                    + (" 앞서 같은 알림을 받고도 끝맺음이 그대로다 — 그 값이 맞으면 지금 칸에 넣고, 아니면 그 말을 지운다." if fix_checked > 1 else ""))
-        elif (name == "finish" and not last and review is not None and not kept_checked and changed and review_last.get("full")
-              and re.search(r"써|쓰|작성|채워|채우|만들", request or "")          # 문서를 쓰는 요청만 — 사진 빼기 같은 좁은 요청에서 머리 값을 건드리지 않게(60차 B)
-              and (_left := kept_absent_left(_review_text(review, review_last)))):
-            # 한 번 — 12-05 57차 G: 자료에 없는 양식 예시값(다른 행사 이름)을 짚어 줬는데 그대로 두고 「바꿔야 하면 알려 주세요」 로 마쳤다
-            kept_checked = True
-            calls_ = []
-            for x_ in _left[:6]:
-                mm_ = re.match(r"표(\d+):(\d+),(\d+) 「([^」]*)」", x_)
-                if mm_:
-                    v_ = "확인 필요" if re.fullmatch(r"[\d\-]{5,}", mm_.group(4).strip()) else "<자료의 값, 없으면 확인 필요>"
-                    calls_.append(f'{{table: {mm_.group(1)}, op: "set_cells", start: [{mm_.group(2)}, {mm_.group(3)}], values: [["{v_}"]]}}')
-            # 59차 G: 「첨부 양식에 적힌 값 그대로 두었다」 — 양식 파일의 글을 담당자가 준 값으로 여겼다. 무엇이 담당자 값인지 밝히고 바로 부를 꼴을 준다
-            note = ("다시 읽기에서 자료에 없는 양식 예시값이라 짚은 칸이 아직 그대로다: " + ", ".join(_left[:6])
-                    + " — 양식 파일에 미리 적힌 값은 담당자가 준 값이 아니다(양식을 만든 사람이 넣은 예시). 담당자가 준 값은 대화로 말했거나 첨부 자료에 있는 값뿐이다. "
-                    "담당자에게 바꿀지 묻지 않고 지금 바꾼다 — 이번 자료에 그 라벨 값(행사·사업 이름, 기간, 문서 제목)이 있으면 그 값으로, 없으면(학번·성명처럼 사람마다 다른 값) 「확인 필요」 로. "
-                    "hwp_table_edit 를 칸마다: " + " / ".join(calls_)
-                    + ". 끝맺음에는 바꾼 칸과 「확인 필요」 로 둔 칸을 담당자에게 알린다(「다시 읽기에서 짚은」 같은 점검 이야기는 쓰지 않는다).")
-        elif name == "finish" and not last and not meta_checked and scratch_talk(str(args.get("message") or "")):
-            # 한 번 — 12-07 v4 7회차 요청 5: 끝맺음에 「교양 6+6+8+8+6+6=40… 아니, 자료에 42로 기재된 값과 …」 처럼 셈하다 고치는 생각이 그대로 나왔다
-            meta_checked = True
-            note = ("끝맺음에 셈하던 과정·스스로 고쳐 말하는 대목(「… 아니,」「잠깐」)이 들어 있다 — 담당자에게는 확인한 결과만 한 문장으로 알린다"
-                    "(예: 「표9 교양 합계는 자료에 적힌 42로 두었고, 학과별 값을 더하면 40이라 확인이 필요합니다」). 다시 적어 마친다.")
-        elif name == "finish" and not last and not meta_checked and meta_talk(str(args.get("message") or "")):
-            # 한 번 — 12-05 58차 A: 끝맺음이 「본문에 … 이미 들어 있어 빠진 것이 아닙니다」 처럼 내부 점검 알림에 답하는 말로 시작했다
-            meta_checked = True
-            note = ("끝맺음은 담당자에게 보이는 글이다 — 「다시 읽기에서 짚은」「빠진 것이 아닙니다」 처럼 점검 알림에 답하는 말은 빼고, "
-                    "무엇을 썼고 무엇이 남았는지(확인 필요 칸·양식 값)만 담당자에게 알리는 말로 다시 적어 마친다.")
-        elif (name == "finish" and not last and review is not None and not absent_checked and review_last.get("full")
-              and (_abs := absent_claims(str(args.get("message") or ""), review_last["full"]))):
-            # 한 번 — 12-05 56차 C: 다시 읽기가 학번 「2400000」 에 「첨부 자료 글에 없는 값」 을 붙였는데 「참가 메모와 일치하므로 그대로 두었다」 고 마쳤다.
-            # 그대로 둘지는 27B 가 정하되, 자료에 없는 값을 자료와 같다고 적지는 않게 한다
-            absent_checked = True
-            note = ("끝맺음이 " + ", ".join(f"「{x}」" for x in _abs[:3]) + " 을(를) 자료와 같다(일치)고 적었지만 다시 읽기에서 그 값은 첨부 자료 글에 없었다 — "
-                    "자료와 같다고 쓰지 않는다. 담당자가 준 값이 아니면 그 칸을 「확인 필요」 로 바꾸거나, 그대로 둘 거면 양식에 적혀 있던 예시값이 남았다고 사실대로 알린다.")
-        elif name == "finish" and not last and review is not None and changed and not reviewed and (_rv := _review_text(review, review_last)):
-            reviewed = True                                            # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review)
-            held_finish = (str(args.get("message") or ""), ep.writes)  # 다시 읽은 뒤 고칠 것 없이 마치면 이 끝맺음을 쓴다
-            note = _rv
-        elif name == "finish" and not last and not str(args.get("message") or "").strip() and "finish" not in empty_asked:
-            empty_asked.add("finish")                                  # 한 번만 되묻는다 — 또 비면 아래에서 걸음 기록으로 끝맺음 글을 만든다
-            note = EMPTY_FINISH
+        elif name == "finish" and not last and (fin_note := _finish_check(args)):
+            note = fin_note
         elif tool.writes and ep.writes >= max_writes:
             note = f"이번 요청의 쓰기 한도({max_writes})에 닿았다 — finish 로 지금까지 한 일과 다음 할 일을 알린다."
         else:
             if on_step:
                 on_step(_step_label(name, args, tool))
             _act(on_act, name, args, "start")
-            if (name == "finish" and claim_checked >= 2 and not changed and any(t.writes for t in tools)
+            if (name == "finish" and claim_checked >= 1 and not changed and any(t.writes for t in tools)
                     and _claims_change(str(args.get("message") or ""))):
-                # 세 번째도 바뀐 것 없이 했다고 말한다 — 거짓 완료를 내보내지 않고 사실대로(11-28)
+                # 돌려보낸 뒤에도 바뀐 것 없이 했다고 말한다(같은 글을 다시 냈거나 두 번째 알림 뒤) — 거짓 완료를 내보내지 않고 사실대로(11-28)
                 args = dict(args, message="요청하신 내용을 이번에는 문서에 반영하지 못했습니다(쓰기 도구를 부르지 않았거나 쓰기가 모두 실패). "
                                           "문서를 확인하신 뒤 다시 요청해 주세요.")
             if (name == "finish" and held_finish and held_finish[1] == ep.writes
@@ -1007,8 +1089,14 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         outcome = ("같은 걸음 — 거절" if duplicate else "막음 — 잇달아 바꾼 것 없음" if blocked else _summary(data) if done
                    else "실패" if name in [f_["action"] for f_ in ep.failures[-1:]] and data else "하지 않음")
         log.append(_log_line(len(log) + 1, name, args, outcome))
+        # 모델에 건넬 결과는 최근 걸음에 이미 실린 안내 문장을 줄여 싣는다(12-11 운영: 걸음마다 같은 긴 안내가 붙어 문맥·고르기 시간을 썼다).
+        # 새 걸음 글만 줄이고 앞 걸음은 그대로 둔다 — 앞 글을 바꾸면 서버의 앞부분 재사용(prefix cache)이 깨진다
+        data_m, note_m = trim_repeats(data[:tool.obs_chars or OBS_CHARS], note, shown[-KEEP_STEPS:], tuple(reg))
+        if name == "finish":
+            note_m = note                                  # 끝맺음 점검 안내에는 다시 읽기(문서 글 전체)가 실린다 — 문서 글을 조각내지 않는다
+        shown.append((len(log), data_m, note_m))
         turns.append((json.dumps({"thought": step.get("thought"), "action": name, "args": args}, ensure_ascii=False),
-                      fenced(f"결과: {name}", data[:tool.obs_chars or OBS_CHARS]) + (f"\n[안내] {note}" if note else "")))
+                      fenced(f"결과: {name}", data_m) + (f"\n[안내] {note_m}" if note_m else "")))
         if tool.final and done:
             ep.finished = True
             ep.stop = "finished"

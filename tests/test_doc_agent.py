@@ -143,12 +143,36 @@ def test_finish_claiming_writes_is_refused_once_when_nothing_changed():
     ep = doc_agent.run(_client([_step("hwp_live", params={"text": "x"}), _step("finish", message="맨 끝에 항목을 추가했습니다"),
                                 _step("finish", message="항목을 넣지 못했습니다")]), "넣어 줘", lambda: "상태", tools)
     assert "실제로 바뀐 것이 없다" in ep.steps[1]["observation"] and ep.final_message == "항목을 넣지 못했습니다"
-    # 쓰기 없이 앞 대화의 「추가했습니다」 를 되풀이하면 두 번 돌려보내고, 세 번째도 같으면 사실대로 바꾼다(11-28 시연 ③)
+    # 쓰기 없이 앞 대화의 「추가했습니다」 를 되풀이하면 돌려보내고, 같은 글을 그대로 다시 내면 맴돌지 않고 사실대로 바꿔 마친다(11-28 시연 ③, 12-11)
     same = "Ⅵ 맨 끝에 항목을 추가했습니다."
     ep = doc_agent.run(_client([_step("finish", message=same), _step("finish", message=same), _step("finish", message=same)]),
                        "넣어 줘", lambda: "상태", tools)
-    assert "앞 대화의 답을 되풀이하지 않는다" in ep.steps[0]["observation"] and "실제로 바뀐 것이 없다" in ep.steps[1]["observation"]
+    assert "앞 대화의 답을 되풀이하지 않는다" in ep.steps[0]["observation"] and len(ep.steps) == 2
     assert ep.final_message.startswith("요청하신 내용을 이번에는 문서에 반영하지 못했습니다")
+    # 글을 바꿔 가며 또 했다고 말하면 두 번째까지 돌려보낸다
+    ep = doc_agent.run(_client([_step("finish", message=same), _step("finish", message="항목을 추가했습니다."),
+                                _step("finish", message="항목을 넣었습니다.")]), "넣어 줘", lambda: "상태", tools)
+    assert "실제로 바뀐 것이 없다" in ep.steps[1]["observation"]
+    assert ep.final_message.startswith("요청하신 내용을 이번에는 문서에 반영하지 못했습니다")
+
+
+def test_finish_checks_report_all_problems_at_once():
+    """끝맺음 점검은 걸린 것을 모두 한 번에 알린다 — 하나씩 돌려보내 finish 를 서너 번 부르던 일(12-11 운영 평균 3.4번)."""
+    tools = [doc_agent.Tool("hwp_text_style", "모양", lambda a: "문단 3개에 첫 줄 5mm 을 입혔다.", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    bad = "들여쓰기를 했습니다. 합계는 40… 아니, 42입니다. 나머지는 기안기에서 직접 적용해 주십시오."
+    good = "본문 문단 세 개에 들여쓰기를 했습니다. 합계는 42입니다."
+    reviews = []
+    ep = doc_agent.run(_client([_step("hwp_text_style", scope="all", indent_mm=5), _step("finish", message=bad),
+                                _step("finish", message=good)]), "문단 들여쓰기", lambda: "상태", tools,
+                       review=lambda: reviews.append(1) or "작업본을 다시 읽는다 — 문제 후보 없음")
+    obs = ep.steps[1]["observation"]
+    assert "2가지" in obs and "직접 하라고 넘긴다" in obs and "셈하던 과정" in obs and "다시 읽는다" in obs
+    assert ep.finished and ep.final_message == good and len(ep.steps) == 3 and len(reviews) == 2   # 다시 읽기는 끝맺음마다 한 번만 부른다
+    # 고치지 않고 같은 글을 다시 내면 받는다(같은 안내로 맴돌지 않는다)
+    ep = doc_agent.run(_client([_step("hwp_text_style", scope="all", indent_mm=5), _step("finish", message=bad),
+                                _step("finish", message=bad)]), "문단 들여쓰기", lambda: "상태", tools)
+    assert ep.finished and len(ep.steps) == 3 and ep.final_message.startswith("들여쓰기를 했습니다")
 
 
 def test_same_call_reruns_after_document_changed():
@@ -312,3 +336,40 @@ def test_ask_after_bounced_finish_keeps_work_summary_as_lead():
                _step("ask_user", message="학번을 알려 주세요.", items=[{"name": "학번", "why": "자료에 없음"}])]
     doc_agent.run(_client(replies), "보고서 써 줘", lambda: "s", tools)
     assert asked and asked[0].startswith("본문 칸에 봉사활동 기록을 서술형으로 채웠습니다.") and asked[0].count("학번") == 1
+
+
+def test_repeated_guidance_in_tool_results_is_trimmed_for_the_model():
+    """최근 걸음에 이미 실린 긴 안내 문장은 새 결과에서 「n번째 걸음과 같음」 으로 줄인다 — 문서 글·표 줄·새 정보는 그대로(12-11)."""
+    guide = "표 번호는 hwp_tables 로, 칸 자리는 hwp_table_view {table, cell} 로 확인한 뒤 set_cells 로 고친다."
+    recent = [(2, "표3: 칸 2개에 값을 넣었다. " + guide, "")]
+    data, note = doc_agent.trim_repeats("표4: 칸 1개에 값을 넣었다. " + guide + "\n| 이름 | 표 번호는 hwp_tables 로 보는 긴 문서 줄이라도 그대로 둔다 |",
+                                        "", recent, ("hwp_tables", "hwp_table_view"))
+    assert data.startswith("표4: 칸 1개에 값을 넣었다.") and guide not in data and "2번째 걸음" in data
+    assert "| 이름 |" in data                                                     # 표 줄은 손대지 않는다
+    # 도구 이름이 없는 문서 글은 같아도 그대로
+    body = "본 사업은 지역 산업과 연계한 교육과정을 운영하여 취업률을 높이는 것을 목표로 한다."
+    assert doc_agent.trim_repeats(body, "", [(1, body, "")], ("hwp_tables",))[0] == body
+    # 코드가 쓴 안내(note)는 문장마다 줄인다 — 처음 보는 문장은 남는다
+    n1 = "쓰기 한도에 닿았다. 남은 절은 delegate_section 으로 묶어 맡기고, 짧은 절만 hwp_write 로 직접 쓴 뒤 이것으로 다음 걸음을 고른다."
+    _, note = doc_agent.trim_repeats("", n1 + " 새로 알리는 긴 안내 문장은 처음 나왔으니 줄이지 않고 그대로 모델에 건넨다.", [(3, "", n1)])
+    assert "새로 알리는" in note and "3번째 걸음" in note and "이것으로 다음 걸음을 고른다" not in note
+    # 최근 걸음이 없으면 그대로
+    assert doc_agent.trim_repeats("a " + guide, "n", [], ("hwp_tables",)) == ("a " + guide, "n")
+
+
+def test_loop_sends_trimmed_results_but_records_full_observation():
+    sent = []
+    guide = "칸 자리는 hwp_table_view 로 확인한 뒤 고친다 — 표 번호는 목록에서 보고 같은 칸을 두 번 넣지 않는다."
+    tools = [doc_agent.Tool("hwp_table_view", "표 보기", lambda a: f"표{a['table']} 보기. " + guide),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    replies = iter([_step("hwp_table_view", table=1), _step("hwp_table_view", table=2), _step("finish", message="봤습니다")])
+
+    class C:
+        def create(self, **kw):
+            sent.append(kw["messages"])
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=next(replies)))])
+    client = SimpleNamespace(model="m", client=SimpleNamespace(chat=SimpleNamespace(completions=C())))
+    ep = doc_agent.run(client, "표 봐 줘", lambda: "상태", tools)
+    assert ep.finished and guide in ep.steps[1]["observation"]                  # 기록은 그대로
+    last = "\n".join(str(m["content"]) for m in sent[-1])
+    assert last.count(guide) == 1 and "1번째 걸음 결과의 안내와 같음" in last
