@@ -35,9 +35,9 @@ def claude_token(request: Request):
 @router.post("/settings/claude/scope")
 def claude_scope(request: Request, scope: str = Form("off"), model: str = Form(""), pick: str = Form("")):
     """「AI 모델」 고르기 — pick: 「default」(기본 서버) · 「conn:연결 id」(관리자가 허용한 다른 서버) · 「claude:범위」(내 Claude).
-    예전 꼴(scope 만)도 받는다."""
+    예전 꼴(scope 만)도 받는다. 학생 계정은 고르지 않는다(보안 검토 12-10)."""
     me = _me(request)
-    if me:
+    if me and getattr(request.state, "role", "") != "student":
         from zzaimy.app import user_llm
         db = request.app.state.db
         if pick.startswith("conn:"):

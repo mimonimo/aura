@@ -50,7 +50,7 @@ def override_conn(role: str) -> dict | None:
         from zzaimy.app import claude_bridge
         from zzaimy.generate import llm_connections as lc
         user, db = claude_bridge.USER.get(), claude_bridge._DB["db"]
-        if not user or db is None:
+        if not user or db is None or not claude_bridge.may_choose(user):
             return None
         cid = get(db, user)
         conn = lc.get(cid) if cid else None

@@ -1464,7 +1464,7 @@ def create_app(
     app.include_router(notifications_router)
     from zzaimy.app import claude_bridge as _claude_bridge
     from zzaimy.app.claude_bridge_routes import router as _claude_bridge_router
-    _claude_bridge.install(db)                        # 내 Claude 구독 연결 — 모델 호출 감싸개가 계정 설정을 읽게
+    _claude_bridge.install(db, lambda u: _ap.role_class((accounts.get(u) or {}).get("role", "")))   # 내 Claude·계정별 모델 — 학생은 고르지 않는다
     app.include_router(_claude_bridge_router)
     if password is None and not db.get_setting("google_fallback_shared", ""):
         # 인증 없는 로컬 모드는 사용자가 한 사람뿐 — 연결된 계정 하나를 그대로 쓴다(운영은 각자 연결, gdrive_files.account_for)

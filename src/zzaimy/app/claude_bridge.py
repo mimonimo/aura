@@ -138,19 +138,29 @@ def _wants(scope: str, label: str) -> bool:
     return scope == "all" or (scope == "sub" and sub) or (scope == "main" and not sub)
 
 
-_DB = {"db": None}
+_DB = {"db": None, "role_of": None}
 
 
-def install(db) -> None:
-    """앱이 시작할 때 db 를 알려 둔다 — 모델 호출 감싸개(generate/client._create)는 db 를 모른다."""
+def install(db, role_of=None) -> None:
+    """앱이 시작할 때 db 와 계정 역할 찾기를 알려 둔다 — 모델 호출 감싸개(generate/client._create)는 db 를 모른다."""
     _DB["db"] = db
+    _DB["role_of"] = role_of
+
+
+def may_choose(user: str) -> bool:
+    """이 계정이 모델을 고를 수 있는가 — 학생 계정은 아니다(보안 검토 12-10: 저장된 값이 있어도 쓰지 않는다)."""
+    f = _DB.get("role_of")
+    try:
+        return bool(user) and (f is None or f(user) != "student")
+    except Exception:
+        return False
 
 
 def route(kw: dict):
     """이 호출을 보낸 사람의 Claude 연결로 보낼 수 있으면 보내고 응답(OpenAI 응답 꼴)을, 아니면 None(교내 모델로)."""
     user = USER.get()
     db = _DB["db"]
-    if not user or db is None or not alive(user):
+    if not user or db is None or not may_choose(user) or not alive(user):
         return None
     try:
         from zzaimy.app import llm_budget as _lb

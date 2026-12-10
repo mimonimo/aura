@@ -153,3 +153,19 @@ def test_user_can_pick_admin_allowed_connection(tmp_path, monkeypatch):
     lc.set_options(b["id"], user_pick=None)
     with cb.acting_as("kim"):
         assert model_config.current("")["model"] == "m-a"
+
+
+def test_student_cannot_choose_model(monkeypatch):
+    """보안 검토 12-10: 학생 계정은 저장된 고르기가 있어도 내 Claude·다른 연결을 쓰지 않는다."""
+    db = _fresh(monkeypatch)
+    cb.install(db, lambda u: "student" if u == "stu" else "staff")
+    cb.new_token(db, "stu")
+    cb.set_scope(db, "stu", "all")
+    cb.next_job("stu", 0)
+    with cb.acting_as("stu"):
+        assert cb.route({"messages": [{"role": "user", "content": "x"}]}) is None
+    from zzaimy.app import user_llm
+    db.set_setting("llm_choice:stu", "anything")
+    with cb.acting_as("stu"):
+        assert user_llm.override_conn("") is None
+    cb.install(db)
