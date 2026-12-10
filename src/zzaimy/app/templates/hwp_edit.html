@@ -390,7 +390,7 @@
       outsidePending = false;
       (j && j.lost || []).forEach(function (t) { if (eng && eng.keepCopy) eng.keepCopy('(칸 밖)', t, 'struct', ''); });
       if (j && j.moved) say('칸 밖에 쓴 글 ' + j.moved + '곳을 새 판에 옮겼습니다', 'ok');
-    }).catch(function (e) { say('칸 밖에 쓴 글을 옮기지 못했습니다 — 화면을 닫지 말고 다시 시도해 주세요', 'bad'); throw e; });
+    }).catch(function (e) { say('칸 밖에 쓴 글을 옮기지 못했습니다. 화면을 닫지 말고 다시 시도해 주세요', 'bad'); throw e; });
   }
 
   // ── 처음 배율 — 넓은 화면에서 「폭 맞춤」 이 너무 크게 보여(125~200%) 처음엔 100%, 사람이 바꾼 배율은 기억해 다음에도(이 브라우저) ──
