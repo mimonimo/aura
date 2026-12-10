@@ -1466,6 +1466,13 @@ def create_app(
     from zzaimy.app.claude_bridge_routes import router as _claude_bridge_router
     _claude_bridge.install(db, lambda u: _ap.role_class((accounts.get(u) or {}).get("role", "")))   # 내 Claude·계정별 모델 — 학생은 고르지 않는다
     app.include_router(_claude_bridge_router)
+
+    @app.get("/auth/dev-check", include_in_schema=False)
+    def _dev_check(request: Request):
+        """앞단 nginx 의 auth_request 가 묻는다 — 개발자 로그인이면 204, 아니면 403(로그인 없으면 앞의 인증이 401).
+        TensorBoard(/tb/)처럼 자체 로그인이 없는 학습 도구를 개발자 계정 뒤에 둔다(12-10: 80 번에서 누구나 열렸다)."""
+        from starlette.responses import Response as _Resp
+        return _Resp(status_code=204 if getattr(request.state, "role", "") == "dev" else 403)
     if password is None and not db.get_setting("google_fallback_shared", ""):
         # 인증 없는 로컬 모드는 사용자가 한 사람뿐 — 연결된 계정 하나를 그대로 쓴다(운영은 각자 연결, gdrive_files.account_for)
         db.set_setting("google_fallback_shared", "1")
