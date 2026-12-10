@@ -7,9 +7,17 @@
 <div class="card reveal" id="setup"><div class="card-in">
   <h2 class="setup-sum"><iconify-icon icon="solar:checklist-minimalistic-linear"></iconify-icon>초기 설정
     <span class="pill {{ 'reviewed' if setup_sum.complete else 'processing' }}">{{ setup_sum.done }}/{{ setup_sum.total }}</span>
-    <span class="muted" style="font-size:12px; font-weight:500;">{{ '필수 항목을 모두 마쳤습니다' if setup_sum.complete else '새로 설치한 서버에서 차례로' }}</span></h2>
-  <button type="button" class="addr-toggle" data-setup-toggle aria-expanded="{{ 'false' if setup_sum.complete else 'true' }}" aria-controls="setupBox">항목 보기</button>
-  <div id="setupBox"{% if setup_sum.complete %} hidden{% endif %}>
+    <span class="muted" style="font-size:12px; font-weight:500;">{{ '필수 항목을 모두 마쳤습니다' if setup_sum.complete else '확인이 필요한 항목이 있습니다' }}</span></h2>
+  {# 12-10 사용자: 쓰기 쉽게 — 안 된 필수 항목만 먼저 보이고(경고), 다 된 항목은 「모두 보기」 로 #}
+  {% for r in setup_rows if not r.ok and not r.optional %}
+  <div class="setup-row setup-warn">
+    <span class="setup-mark no">!</span>
+    <span class="setup-txt"><b>{{ r.label }}</b><span class="muted setup-detail">{{ r.detail }}</span></span>
+    {% if r.href %}<a class="setup-go" href="{{ r.href }}">설정</a>{% endif %}
+  </div>
+  {% endfor %}
+  <button type="button" class="addr-toggle" data-setup-toggle aria-expanded="false" aria-controls="setupBox">모두 보기</button>
+  <div id="setupBox" hidden>
   {% for r in setup_rows %}
   <div class="setup-row">
     <span class="setup-mark {{ 'ok' if r.ok else ('opt' if r.optional else 'no') }}">{{ '✓' if r.ok else ('·' if r.optional else '✗') }}</span>
@@ -37,6 +45,9 @@ document.querySelectorAll('[data-setup-toggle]').forEach(function (b) {
   .setup-mark.ok { color:var(--green, #2f7d4f); } .setup-mark.no { color:var(--red, #b3402f); } .setup-mark.opt { color:var(--muted); }
   .setup-detail { font-size:12px; overflow-wrap:anywhere; }
   .setup-go { flex:none; font-size:12px; }
+  .setup-warn { background:#FFF6EC; border:1px solid #F3D9B5; border-radius:8px; padding:8px 10px; margin:6px 0; }
+  .setup-warn .setup-mark { color:#B45309; }
+  .adv-toggle { margin:4px 0 14px; }
 </style>
 
 {% include "_tools_settings.html" %}
@@ -61,7 +72,19 @@ document.querySelectorAll('[data-setup-toggle]').forEach(function (b) {
 
 {# 서버 설정(11-15) — 설치한 곳마다 다른 주소·키·경로. 서버 파일(.env.local)을 고치지 않고 여기서 정한다(sysconf).
    화면 값을 되돌리면 서버 파일 값으로. 비밀 값은 다시 보이지 않는다 #}
-<div class="card reveal" id="server"><div class="card-in">
+{# 12-10 사용자: 쓰기 쉽게 — 설치 때 한 번 정하는 주소·키(서버 설정)는 「고급 설정」 아래로 접는다. 바로 가기 #server 로 오면 펼친다 #}
+<button type="button" class="addr-toggle adv-toggle" data-adv-toggle aria-expanded="false" aria-controls="server">고급 설정(서버 주소·키) 펼치기</button>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var b = document.querySelector('[data-adv-toggle]'), box = document.getElementById('server');
+  if (!b || !box) return;
+  function set(open) { box.hidden = !open; b.setAttribute('aria-expanded', open ? 'true' : 'false'); b.textContent = open ? '고급 설정 접기' : '고급 설정(서버 주소·키) 펼치기'; }
+  b.addEventListener('click', function () { set(box.hidden); });
+  set(location.hash === '#server');                     // 저장 뒤 돌아오기(/dev/tools?ok=…#server)·초기 설정의 「설정」 은 펼친 채로
+  window.addEventListener('hashchange', function () { if (location.hash === '#server') set(true); });
+});
+</script>
+<div class="card reveal" id="server" hidden><div class="card-in">
   <h2><iconify-icon icon="solar:settings-minimalistic-linear"></iconify-icon>서버 설정</h2>
   {% for g in sys_groups %}
   <h4 class="sys-group">{{ g }}</h4>
