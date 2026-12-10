@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 웹 기안기 단독 앱(src/zzaimy/webhwp_standalone) — python -m zzaimy.webhwp_standalone --data <저장 폴더> --editor-url <한컴 웹기안기 서버>. 기존 기안기 라우터(문서함·편집·공동 편집·내려받기)를 그대로 붙이고 로그인(accounts.json, 해시)·설정(기안기 주소·저장 폴더·계정·LLM 연결·MCP·내 Claude 구독)·에이전트(doc_agent 루프 + HwpTools·EditTools, 수치 관문 그대로)·/mcp(app/webhwp_mcp 도구: 자리·폴더·찾기·읽기·판·올리기·내려받기·칸 채우기·절 쓰기·편집 도구)를 더함. 판 목록·내려받기(/api/hwp/{id}/versions)는 AURA 에도. 단독 화면에서는 구글 드라이브 칸을 감춤
 - 12-10 웹 기안기 단독 설치본 설계(docs/design/webhwp-standalone.md) — 사용자 요청: 웹 기안기·문서함·공동 편집·에이전트 편집만 따로 설치하고 MCP 로도 부르게. 모듈 묶음·AURA 본체에 기대는 곳·이음매(저장·인증·LLM)·MCP 도구·묶음 규칙. 한컴 웹기안기 파일은 묶지 않고 사용 허가는 설치 기관이 확인
 - 12-10 http://192.168.16.226 이 플랫폼 대신 TensorBoard 로 감(사용자) — 옛 도구 사이트(nginx zzaimy-tools, 80 번)가 / 를 /tb/ 로 보내고, 로그인 없는 TensorBoard 와 /lf/(앱을 평문으로)를 누구에게나 열어 두었다. aura-https.conf 에 80 번 → https 301, /tb/ 는 https 에서 개발자 로그인 뒤에만(auth_request → 앱 /auth/dev-check 204/403/401→로그인). 옛 사이트 지우기·다시 읽히기는 sudo(README)
 - 12-10 서비스 이름 zzaimy.service → aura.service(사용자 요청) — 단위 틀은 deploy/systemd/aura.service.in, Alias=zzaimy.service 라 예전 이름으로 부르는 ~/ops·DGX 쪽 명령도 그대로. install.sh 는 옛 단위를 끄고 .old 로 치운 뒤 aura 를 켠다. 배포·확인·되살리기·이전 목록·안내 문서는 aura 로. 운영 VM 은 폴더 이름 바꾸기와 한 번에(끊김 한 번). 학습 쪽 단위(zzaimy-candidate-*·zzaimy-tb-feed)는 꺼져 있거나 학습 장비 담당이라 그대로

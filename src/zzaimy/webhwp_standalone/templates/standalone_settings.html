@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}설정{% endblock %}
+{% block head %}<style>
+  .set-grid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .set-nav { position: sticky; top: 72px; display: grid; gap: 2px; }
+  .set-nav a { padding: 8px 12px; border-radius: 8px; text-decoration: none; color: var(--muted); font-weight: 600; font-size: 14px; }
+  .set-nav a:hover { background: #fff; color: var(--navy); }
+  .row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px 14px; align-items: center; margin-bottom: 12px; }
+  .row > label { font-size: 13px; font-weight: 600; color: #5B6B82; }
+  .row input[type=text], .row input[type=url], .row input[type=password], .row select { width: 100%; max-width: 520px; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  table.users { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.users th, table.users td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.users th { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  table.users input[type=text] { width: 100%; min-width: 80px; }
+  .once { background: #FFFBEB; border: 1px solid #FCD34D; border-radius: 10px; padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }
+  .once code, pre { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.on { background: var(--green); }
+  @media (max-width: 860px) { .set-grid { grid-template-columns: 1fr; } .set-nav { position: static; display: flex; flex-wrap: wrap; } .row { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { table.users thead { display: none; } table.users tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); } table.users td { border: 0; padding: 2px; } }
+</style>{% endblock %}
+{% block content %}
+{% if ok %}<p class="note ok" role="status">{{ ok }}</p>{% endif %}
+{% if err %}<p class="note err" role="alert">{{ err }}</p>{% endif %}
+<div class="set-grid">
+  <nav class="set-nav" aria-label="설정 항목">
+    <a href="#me">내 계정</a>
+    {% if is_admin %}<a href="#editor">기안기 서버</a><a href="#storage">저장 폴더</a><a href="#accounts">계정</a><a href="#llm">LLM 연결</a>{% endif %}
+    <a href="#mcp">MCP 연결</a>
+    {% if claude_on %}<a href="#myClaude">내 Claude 구독</a>{% endif %}
+  </nav>
+  <div>
+  <section class="card" id="me"><div class="card-in">
+    <h2><iconify-icon icon="solar:user-rounded-linear"></iconify-icon>내 계정</h2>
+    <p class="muted">{{ me }}{% if me_name and me_name != me %} · {{ me_name }}{% endif %}</p>
+    <form action="/settings/password" method="post">
+      <div class="row"><label for="pwCur">지금 비밀번호</label><input id="pwCur" type="password" name="current" autocomplete="current-password" required></div>
+      <div class="row"><label for="pwNew">새 비밀번호</label><input id="pwNew" type="password" name="new" autocomplete="new-password" minlength="8" required></div>
+      <div class="acts"><button type="submit">비밀번호 바꾸기</button></div>
+    </form>
+  </div></section>
+
+  {% if is_admin %}
+  <section class="card" id="editor"><div class="card-in">
+    <h2><iconify-icon icon="solar:server-linear"></iconify-icon>기안기 서버</h2>
+    <p class="state"><span class="dot{{ ' on' if status.ok }}"></span>{% if status.ok %}연결됨 · 판 {{ status.version }}{% else %}연결 안 됨{% if status.error %} · {{ status.error }}{% endif %}{% endif %}</p>
+    <form action="/settings/editor" method="post">
+      <div class="row"><label for="edUrl">한컴 웹기안기 서버 주소</label><input id="edUrl" type="url" name="editor_url" value="{{ cfg.editor_url }}" required placeholder="http://127.0.0.1:8090"></div>
+      <div class="row"><label for="edTitle">화면 이름</label><input id="edTitle" type="text" name="title" value="{{ cfg.title }}" maxlength="40"></div>
+      <div class="acts"><button type="submit">저장</button></div>
+    </form>
+    <p class="muted">이 앱은 위 서버를 /webhwpctrl/ 아래로 그대로 넘깁니다. 한컴 웹기안기는 한컴 제품이라 이 설치본에 들어 있지 않습니다. 사용 허가는 설치하는 기관이 따로 확인합니다.</p>
+  </div></section>
+
+  <section class="card" id="storage"><div class="card-in">
+    <h2><iconify-icon icon="solar:folder-with-files-linear"></iconify-icon>저장 폴더</h2>
+    <div class="row"><label>저장 폴더</label><code>{{ data_dir }}</code></div>
+    <p class="muted">문서는 documents/기안기/&lt;부서&gt;/&lt;폴더&gt;, 앞 판은 같은 폴더의 .판, 지운 문서는 부서의 .휴지통. 바꾸려면 앱을 멈추고 --data 로 다른 폴더를 주어 다시 띄웁니다.</p>
+  </div></section>
+
+  <section class="card" id="accounts"><div class="card-in">
+    <h2><iconify-icon icon="solar:users-group-rounded-linear"></iconify-icon>계정</h2>
+    {% if acct_once %}<p class="once" role="status">「{{ acct_once.uid }}」 임시 비밀번호 <code>{{ acct_once.pw }}</code> · 이 화면을 벗어나면 다시 보이지 않습니다</p>{% endif %}
+    <table class="users">
+      <thead><tr><th>아이디</th><th>이름</th><th>부서</th><th>역할</th><th>사용</th><th></th></tr></thead>
+      <tbody>
+      {% for u in users %}
+      <tr><form action="/settings/accounts/{{ u.id }}/edit" method="post" id="ua{{ loop.index }}"></form>
+        <td>{{ u.id }}</td>
+        <td><input type="text" name="name" value="{{ u.name }}" form="ua{{ loop.index }}" aria-label="{{ u.id }} 이름"></td>
+        <td><input type="text" name="dept" value="{{ u.dept }}" form="ua{{ loop.index }}" aria-label="{{ u.id }} 부서" placeholder="공통"></td>
+        <td><select name="role" form="ua{{ loop.index }}" aria-label="{{ u.id }} 역할">{% for k, v in roles.items() %}<option value="{{ k }}"{{ ' selected' if k == u.role }}>{{ v }}</option>{% endfor %}</select></td>
+        <td><input type="checkbox" name="active" value="1" form="ua{{ loop.index }}"{{ ' checked' if u.active }} aria-label="{{ u.id }} 사용"></td>
+        <td class="acts"><button type="submit" form="ua{{ loop.index }}" class="secondary">저장</button>
+          <form action="/settings/accounts/{{ u.id }}/reset" method="post" style="margin:0"><button type="submit" class="secondary">임시 비밀번호</button></form></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <form action="/settings/accounts/add" method="post" style="margin-top:16px">
+      <div class="row"><label for="naId">새 아이디</label><input id="naId" type="text" name="uid" required pattern="[A-Za-z0-9_.\-]{2,40}"></div>
+      <div class="row"><label for="naName">이름</label><input id="naName" type="text" name="name" maxlength="40"></div>
+      <div class="row"><label for="naDept">부서</label><input id="naDept" type="text" name="dept" maxlength="40" placeholder="비우면 공통만"></div>
+      <div class="row"><label for="naRole">역할</label><select id="naRole" name="role">{% for k, v in roles.items() %}<option value="{{ k }}"{{ ' selected' if k == 'staff' }}>{{ v }}</option>{% endfor %}</select></div>
+      <div class="acts"><button type="submit">계정 만들기</button></div>
+    </form>
+    <p class="muted">부서는 문서함의 부서 폴더 이름입니다. 사용자는 자기 부서 폴더·공통·내 폴더를, 관리자는 모든 폴더를 씁니다.</p>
+  </div></section>
+
+  <section class="card" id="llm"><div class="card-in">
+    <h2><iconify-icon icon="solar:cpu-bolt-linear"></iconify-icon>LLM 연결</h2>
+    <form action="/settings/llm" method="post">
+      <div class="row"><label for="lUrl">OpenAI 호환 서버 주소</label><input id="lUrl" type="url" name="base_url" value="{{ cfg.llm.base_url }}" placeholder="http://127.0.0.1:8000/v1"></div>
+      <div class="row"><label for="lModel">모델 이름</label><input id="lModel" type="text" name="model" value="{{ cfg.llm.model }}" placeholder="비우면 서버의 첫 모델"></div>
+      <div class="row"><label for="lKey">API 열쇠</label><input id="lKey" type="password" name="api_key" autocomplete="off" placeholder="{{ '저장된 열쇠 있음 · 비우면 그대로' if cfg.llm.has_key else '없으면 비움' }}"></div>
+      {% if cfg.llm.has_key %}<div class="row"><label for="lClear">열쇠 지우기</label><input id="lClear" type="checkbox" name="clear_key" value="1"></div>{% endif %}
+      <div class="row"><label for="lSteps">에이전트 걸음 한도</label><input id="lSteps" type="number" name="agent_steps" min="3" max="40" value="{{ cfg.agent_steps }}"></div>
+      <div class="row"><label for="lClaude">내 Claude 구독 연결 허용</label><input id="lClaude" type="checkbox" name="claude_bridge" value="1"{{ ' checked' if claude_on }}></div>
+      <div class="acts"><button type="submit">저장</button></div>
+    </form>
+    <p class="muted">에이전트는 이 서버로 돕니다. 사용자가 내 Claude 구독을 켜고 연결 프로그램을 띄워 두면 그 사람의 요청은 그 사람의 Claude Code 로 갑니다.</p>
+  </div></section>
+  {% endif %}
+
+  <section class="card" id="mcp"><div class="card-in">
+    <h2><iconify-icon icon="solar:plug-circle-linear"></iconify-icon>MCP 연결</h2>
+    {% if mcp_token %}<p class="once" role="status">새 열쇠 <code>{{ mcp_token }}</code> · 이 화면을 벗어나면 다시 보이지 않습니다</p>{% endif %}
+    <p class="muted">{% if mcp.has_token %}열쇠 있음 · {{ mcp.created }} 만듦{% else %}열쇠 없음{% endif %}</p>
+    <div class="acts">
+      <form action="/settings/mcp/token" method="post" style="margin:0"><button type="submit">{{ '열쇠 새로 만들기' if mcp.has_token else '열쇠 만들기' }}</button></form>
+      {% if mcp.has_token %}<form action="/settings/mcp/revoke" method="post" style="margin:0"><button type="submit" class="secondary">열쇠 지우기</button></form>{% endif %}
+    </div>
+    <p class="muted" style="margin-top:14px">Claude Code 에서 잇기</p>
+    <pre>claude mcp add --transport http webhwp {{ mcp_url }} --header "Authorization: Bearer {{ mcp_token or '<열쇠>' }}"</pre>
+    <p class="muted">도구: 문서함 자리·폴더 보기·이름 찾기·문서 읽기(글·필드·표)·판 목록·내려받기·올리기·폴더 만들기·칸 채우기·절 쓰기·편집 도구. 내 계정이 열 수 있는 문서만, 쓰기는 고칠 수 있는 문서만.</p>
+  </div></section>
+
+  {% if claude_on %}
+  <section class="card" id="myClaude"><div class="card-in">
+    <h2><iconify-icon icon="solar:magic-stick-3-linear"></iconify-icon>내 Claude 구독</h2>
+    {% if claude_token %}<p class="once" role="status">새 열쇠 <code>{{ claude_token }}</code> · 이 화면을 벗어나면 다시 보이지 않습니다</p>{% endif %}
+    <p class="state"><span class="dot{{ ' on' if claude.alive }}"></span>{{ '연결 프로그램 켜짐' if claude.alive else '연결 프로그램 꺼짐' }} · {{ claude.scope_label }}</p>
+    <form action="/settings/claude/scope" method="post">
+      <div class="row"><label for="cPick">쓰는 곳</label><select id="cPick" name="pick">
+        <option value="default"{{ ' selected' if claude.scope == 'off' }}>기본 서버</option>
+        {% for k in ['main', 'all'] %}<option value="claude:{{ k }}"{{ ' selected' if claude.scope == k }}>{{ claude.scopes[k] }}</option>{% endfor %}
+      </select></div>
+      <div class="row"><label for="cModel">Claude 모델</label><select id="cModel" name="model">{% for k, v in claude.models.items() %}<option value="{{ k }}"{{ ' selected' if claude.model == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div class="acts"><button type="submit">저장</button></div>
+    </form>
+    <div class="acts">
+      <form action="/settings/claude/token" method="post" style="margin:0"><button type="submit" class="secondary">{{ '열쇠 새로 만들기' if claude.has_token else '열쇠 만들기' }}</button></form>
+      {% if claude.has_token %}<form action="/settings/claude/revoke" method="post" style="margin:0"><button type="submit" class="secondary">열쇠 지우기</button></form>{% endif %}
+      <a class="btn secondary" href="/static/aura_claude_bridge.py" download>연결 프로그램 받기</a>
+    </div>
+    <p class="muted" style="margin-top:14px">내 PC 에서(Claude Code 로그인 뒤)</p>
+    <pre>python3 aura_claude_bridge.py --server {{ request.base_url | string | trim('/') }} --token {{ claude_token or '<열쇠>' }}</pre>
+  </div></section>
+  {% endif %}
+  </div>
+</div>
+{% endblock %}

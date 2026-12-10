@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% if false %}{% block title %}{% endblock %}{% endif %}
+{%- set page_title = self.title() | trim -%}
+<title>{{ (page_title ~ " · " ~ site()) if page_title else site() }}</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+  integrity="sha384-GIdEBaqGN9mNkDkMkzMHW8EKUqtpPIe/sLj1X7DIrnc9uPtLROJgmuDlh+3rBw0j" crossorigin="anonymous">
+<script src="/static/aura-session.js?v={{ asset_v }}"></script>
+<script src="/static/aura-time.js?v={{ asset_v }}"></script>
+<script src="https://code.iconify.design/iconify-icon/2.1.0/iconify-icon.min.js"
+  integrity="sha384-GPb5RlngihS9H0z1D137JsvzmeZ7tCpWEF4t5YDoTZyMsPP8S7h7vFDh4XhheU83" crossorigin="anonymous"></script>
+<style>
+  :root { --navy: #1B3B75; --navy-deep: #14325A; --blue: #497BFB; --ink: #1F2937; --muted: #64748B; --faint: #94A3B8;
+          --bg: #F1F5F9; --panel: #F8FAFC; --line: #E2E8F0; --green: #15803D; --amber: #B45309; --red: #B3312F;
+          --ease: cubic-bezier(0.16, 1, 0.3, 1); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  html { overflow-y: scroll; }
+  body { background: var(--bg); color: var(--ink); font-size: 15px; word-break: keep-all;
+         font-family: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif; }
+  iconify-icon { display: inline-block; vertical-align: -0.15em; width: 1em; height: 1em; }
+  a { color: var(--navy); }
+  .top { display: flex; align-items: center; gap: 6px; padding: 10px 20px; background: #fff; border-bottom: 1px solid var(--line);
+         position: sticky; top: 0; z-index: 20; flex-wrap: wrap; }
+  .top .brand { font-weight: 700; color: var(--navy); text-decoration: none; margin-right: 12px; font-size: 16px; }
+  .top nav { display: flex; gap: 2px; flex-wrap: wrap; }
+  .top nav a { padding: 7px 12px; border-radius: 8px; text-decoration: none; color: var(--muted); font-weight: 600; font-size: 14px; }
+  .top nav a.on, .top nav a:hover { background: var(--panel); color: var(--navy); }
+  .top .who { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px; }
+  .top .who form { margin: 0; }
+  main.page { max-width: 1240px; margin: 0 auto; padding: 22px 20px 40px; }
+  .card { background: rgba(255,255,255,.72); border: 1px solid rgba(226,232,240,.9); border-radius: 20px; padding: 7px; margin-bottom: 20px; }
+  .card > .card-in { background: #fff; border-radius: 14px; padding: 22px 24px; }
+  .card h2 { font-size: 16px; margin: 0 0 15px; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .card h2 > iconify-icon { color: var(--navy); font-size: 20px; }
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: #EDF3FA; color: #294B73;
+         border: 1px solid #C8D7E8; border-radius: 10px; padding: 9px 16px; font-size: 13.5px; font-weight: 600; line-height: 1.2;
+         cursor: pointer; font-family: inherit; text-decoration: none; }
+  button:hover, .btn:hover { background: #E1EBF7; border-color: #AABFD8; }
+  button:disabled { background: var(--panel); color: var(--faint); border-color: var(--line); cursor: default; }
+  button.secondary, .btn.secondary { background: #fff; color: var(--ink); border-color: #CBD5E1; }
+  button.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+  button.primary:hover { background: var(--navy-deep); }
+  .muted { color: var(--muted); font-size: 13px; }
+  input[type=text], input[type=password], input[type=url], input[type=number], select, textarea {
+    font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid #CBD5E1; border-radius: 8px; background: #fff; color: var(--ink); }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); }
+  .modal-back { display: none; position: fixed; inset: 0; z-index: 70; background: rgba(15,23,42,.45); align-items: center; justify-content: center; }
+  .modal-back.open { display: flex; }
+  .modal-back > .card { width: 500px; max-width: 92vw; margin: 0; max-height: 88vh; overflow-y: auto; }
+  .note { padding: 10px 14px; border-radius: 10px; font-size: 14px; margin: 0 0 16px; }
+  .note.ok { background: #ECFDF3; color: var(--green); }
+  .note.err { background: #FEF3F2; color: var(--red); }
+  @media (max-width: 640px) { .top { padding: 8px 12px; } main.page { padding: 14px 10px 30px; } .top .who .name { display: none; } }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/hwp">{{ site() }}</a>
+  <nav aria-label="화면">
+    <a href="/hwp" class="{{ 'on' if request.url.path.startswith('/hwp') }}">문서함</a>
+    <a href="/agent" class="{{ 'on' if request.url.path.startswith('/agent') }}">에이전트</a>
+    <a href="/settings" class="{{ 'on' if request.url.path.startswith('/settings') }}">설정</a>
+  </nav>
+  <div class="who">{% if me %}<span class="name">{{ me_name }}</span>
+    <form action="/logout" method="post"><button type="submit" class="secondary">로그아웃</button></form>{% endif %}</div>
+</header>
+<main class="page">{% block content %}{% endblock %}</main>
+<script>
+  document.querySelectorAll("[data-modal-open]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var m = document.querySelector(btn.dataset.modalOpen);
+      if (m) { m.classList.add("open"); var f = m.querySelector("input,select,textarea"); if (f) f.focus(); }
+    });
+  });
+  document.addEventListener("click", function (e) {
+    if (e.target.classList && e.target.classList.contains("modal-back")) { e.target.classList.remove("open"); return; }
+    var cb = e.target.closest && e.target.closest("[data-modal-close]");
+    if (cb) { var m = cb.closest(".modal-back"); if (m) m.classList.remove("open"); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") document.querySelectorAll(".modal-back.open").forEach(function (m) { m.classList.remove("open"); });
+  });
+</script>
+</body>
+</html>

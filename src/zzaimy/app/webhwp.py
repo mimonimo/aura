@@ -259,6 +259,27 @@ def _versions(vdir: Path, p: Path) -> list[Path]:
     return sorted((x for x in vdir.iterdir() if pat.fullmatch(x.name)), key=lambda x: x.stat().st_mtime)
 
 
+def versions(f: dict) -> list[dict]:
+    """문서 하나의 남은 앞 판 — 새 것부터. [{"name", "size", "at"}] (at 은 판을 남긴 시각, ISO)."""
+    p = Path(f["path"])
+    vdir = p.parent / ".판"
+    if not vdir.is_dir():
+        return []
+    out = []
+    for x in _versions(vdir, p):
+        st = x.stat()
+        out.append({"name": x.name, "size": st.st_size, "at": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+    return out[::-1]
+
+
+def version_path(f: dict, name: str) -> Path | None:
+    """앞 판 파일 하나 — 이 문서의 판 이름(versions 의 name)이 아니면 None(다른 파일·경로로 새지 않게)."""
+    if not name or "/" in name or "\\" in name:
+        return None
+    hit = [v for v in versions(f) if v["name"] == name]
+    return Path(f["path"]).parent / ".판" / name if hit else None
+
+
 VERSION_GAP = 600        # 앞 판을 따로 남기는 최소 간격(초)
 VERSION_KEEP = 30        # 파일마다 남기는 앞 판 수
 

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}에이전트{% endblock %}
+{% block head %}<style>
+  .ag { display: grid; gap: 12px; }
+  .ag textarea { width: 100%; min-height: 120px; resize: vertical; }
+  .ag .pick { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .ag .pick input { flex: 1 1 260px; }
+  .ag ol { margin: 0; padding-left: 20px; font-size: 13.5px; color: var(--muted); }
+  .ag .msg { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .hits { display: grid; gap: 4px; }
+  .hits button { justify-content: flex-start; background: #fff; }
+</style>{% endblock %}
+{% block content %}
+<section class="card"><div class="card-in ag" data-agent data-id="{{ f.id if f else '' }}">
+  <h2><iconify-icon icon="solar:magic-stick-3-linear"></iconify-icon>문서 에이전트</h2>
+  {% if not has_llm %}<p class="note err">LLM 연결이 아직 없습니다. 관리자가 설정의 LLM 연결을 정하거나{% if claude_on %}, 설정의 내 Claude 구독을 켜고 연결 프로그램을 띄우면{% endif %} 쓸 수 있습니다.</p>{% endif %}
+  <div class="pick">
+    <b data-name>{{ f.name if f else '문서를 고르세요' }}</b>
+    {% if f %}<a class="btn secondary" href="/webhwpctrl/aura-edit?id={{ f.id }}" target="_blank" rel="noopener">기안기로 열기</a>{% endif %}
+  </div>
+  <div class="pick"><input type="text" data-q placeholder="문서 이름 찾기" aria-label="문서 이름 찾기"><button type="button" class="secondary" data-find>찾기</button></div>
+  <div class="hits" data-hits></div>
+  <label class="muted" for="agReq">요청</label>
+  <textarea id="agReq" data-req placeholder="예) 2절 추진 일정을 표로 정리해 줘. 기간은 3~6월."></textarea>
+  <div><button type="button" class="primary" data-run>보내기</button></div>
+  <div data-out></div>
+</div></section>
+<script>
+(function () {
+  var box = document.querySelector('[data-agent]'), out = box.querySelector('[data-out]'), hits = box.querySelector('[data-hits]');
+  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+  box.querySelector('[data-find]').onclick = function () {
+    var q = box.querySelector('[data-q]').value.trim(); hits.innerHTML = '';
+    if (!q) return;
+    fetch('/api/standalone/find?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (j) {
+      (j.items || []).forEach(function (x) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = x.name + (x.where ? '  ·  ' + x.where : '');
+        b.onclick = function () { location.href = '/agent?id=' + x.id; }; hits.appendChild(b);
+      });
+      if (!(j.items || []).length) hits.innerHTML = '<p class="muted">찾은 문서가 없습니다</p>';
+    });
+  };
+  box.querySelector('[data-run]').onclick = function () {
+    var id = box.dataset.id, req = box.querySelector('[data-req]').value.trim(), btn = this;
+    if (!id) { out.innerHTML = '<p class="note err">문서를 먼저 고르세요</p>'; return; }
+    if (!req) return;
+    btn.disabled = true; out.innerHTML = '<p class="muted">처리 중</p>';
+    fetch('/api/hwp/' + id + '/agent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: req }) })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        var h = '<div class="msg">' + esc(j.message || j.detail || '') + '</div>';
+        if ((j.steps || []).length) h += '<ol>' + j.steps.map(function (s) { return '<li>' + esc(s.action) + '</li>'; }).join('') + '</ol>';
+        out.innerHTML = h;
+      }).catch(function () { out.innerHTML = '<p class="note err">보내지 못했습니다</p>'; })
+      .finally(function () { btn.disabled = false; });
+  };
+})();
+</script>
+{% endblock %}

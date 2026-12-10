@@ -1288,6 +1288,26 @@ def hwp_file(request: Request, fid: int):
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(p.name)}", "Cache-Control": "no-store"})
 
 
+@router.get("/api/hwp/{fid}/versions")
+def hwp_versions(request: Request, fid: int):
+    """남은 앞 판 목록(새 것부터) — 저장할 때 .판/ 에 남긴 것. 문서를 열 수 있는 사람만."""
+    _need_staff(request)
+    f = _file(request, fid)
+    return {"id": fid, "name": f["name"], "versions": webhwp.versions(f)}
+
+
+@router.get("/hwp/{fid}/versions/{name}")
+def hwp_version_file(request: Request, fid: int, name: str):
+    """앞 판 하나 내려받기 — 이 문서의 판 이름만."""
+    _need_staff(request)
+    f = _file(request, fid)
+    p = webhwp.version_path(f, name)
+    if p is None or not p.exists():
+        raise HTTPException(404, "그 판이 없습니다")
+    return Response(p.read_bytes(), media_type="application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(p.name)}", "Cache-Control": "no-store"})
+
+
 @router.post("/hwp/{fid}/save")
 async def hwp_save(request: Request, fid: int, quiet: int = 0):
     """기안기에서 받은 HWPX 를 그대로(본문 바이트) 저장 — 앞 판은 .판/ 으로.

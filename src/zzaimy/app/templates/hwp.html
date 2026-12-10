@@ -47,7 +47,7 @@
         var open = b.getAttribute('aria-expanded') === 'true'; document.querySelectorAll('[data-quiet]').forEach(function (a) { a.hidden = open; });
         b.setAttribute('aria-expanded', open ? 'false' : 'true'); b.querySelector('.t').textContent = open ? '빈 부서 폴더' : '빈 부서 폴더 접기'; }); })();</script>{% endif %}
     </div>
-    {% if here %}
+    {% if here and not standalone %}{# 단독 설치본(webhwp_standalone)에는 구글 드라이브 잇기가 없다 #}
     <div class="hb-sec">
       <p class="hb-group">구글 드라이브</p>
       <button type="button" class="hb-place" data-drive-place="" data-drive-name="내 드라이브"><iconify-icon icon="solar:cloud-linear" aria-hidden="true"></iconify-icon><span class="t">내 드라이브</span></button>
@@ -118,6 +118,7 @@
     </div>
   </section>
 
+  {% if not standalone %}
   <section class="hb-main hb-drive" data-drive-view hidden aria-label="구글 드라이브">
     <div class="hb-bar">
       <div class="hb-loc">
@@ -131,6 +132,7 @@
       <input type="hidden" name="dept" value="{{ here.dept }}"><input type="hidden" name="folder" value="{{ here.folder }}"><input type="hidden" name="file_id">
     </form>
   </section>
+  {% endif %}
   {% else %}
   <section class="hb-main"><p class="hb-empty">쓸 수 있는 부서 폴더가 없습니다.</p></section>
   {% endif %}
