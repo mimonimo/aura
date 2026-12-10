@@ -6330,6 +6330,12 @@ class EditTools:
                     return (f"아직 만들지 않았다 — 이 절에 머리가 같은 빈 서식 표 표{hit0['no']}가 있다. 서식 표를 채우는 것이 맞으면 "
                             f"hwp_table_edit {call0[:1500]} 를 부른다(행·열은 서식 표의 머리·행 이름에 맞춘 자리). "
                             "서식과 다른 새 표가 맞으면 같은 인자에 new_table: true 를 더해 다시 부른다.")
+                if hit0:
+                    # 머리가 겹치는 서식 표는 있는데 칸 자리를 못 맞춘 때(두 줄 머리 「명칭|예산」·미리 적힌 영역·과제 행)도 알린다 — 알림 없이
+                    # 새 표가 붙어 양식의 산출내역 표가 빈 채 남았다(12-11 v4 10회차 요청 41·42: 표129·표133 옆에 새 표, 「서식 표라 지울 수 없음」)
+                    return (f"아직 만들지 않았다 — 이 절에 머리가 비슷한 서식 표 표{hit0['no']}(「{hit0['head'][:40]}」, 채운 칸 {int(hit0['fill'] * 100)}%)가 있다. "
+                            f"새 표를 만들면 서식 표가 빈 채 남고 서식 표는 지울 수 없다. hwp_table_view {{\"table\": {hit0['no']}}} 로 머리·행 이름을 보고 "
+                            "hwp_table_edit(set_cells, 행이 모자라면 add_rows)로 그 표를 채운다. 서식과 다른 새 표가 꼭 맞으면 같은 인자에 new_table: true 를 더해 다시 부른다.")
         from zzaimy.app.step_timing import stage as _stage0
         with _stage0("편집 · 앞 점검"):
             stale_ = self._stale_check(fid, a)

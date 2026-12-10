@@ -946,3 +946,21 @@ def test_scattered_cells_build_gate_evidence_once(tmp_path, monkeypatch):
     assert len(calls) == 1, calls
     et.run("hwp_table_edit", {"table": no, "op": "set_cells", "start": [2, 1], "values": [["120,000"]]})
     assert len(calls) == 2                                  # 묶음 밖 호출은 그때그때 새 근거
+
+
+def test_table_insert_notes_similar_form_table_even_when_cells_do_not_fit(tmp_path, monkeypatch):
+    """머리가 겹치는 서식 표가 있는데 칸 자리를 못 맞춰도 새 표 전에 한 번 알린다(12-11 v4 10회차 요청 41·42)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "서식 표 알림 시험"})
+    monkeypatch.setattr(eo, "form_table_for", lambda d, s, r: {"no": 7, "k": 5, "fill": 0.34, "head": "영역 | 과제 | 프로그램"})
+    monkeypatch.setattr(eo, "fit_form_table", lambda d, n, r: None)
+    monkeypatch.setattr(eo.EditTools, "_target_section", lambda self, fid, name, a: "절:1. 변경 사유")
+    args = {"at": {"field": "1. 변경 사유", "where": "end"}, "values": [["영역", "과제"], ["가", "나"]]}
+    out = et.run("hwp_table_insert", args)
+    assert out.startswith("아직 만들지 않았다") and "표7" in out and "new_table: true" in out
+    assert "을 만들었다" in et.run("hwp_table_insert", {**args, "new_table": True})
