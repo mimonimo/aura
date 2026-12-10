@@ -103,9 +103,10 @@ def test_archive_groups_never_share_a_shown_name_after_a_polluted_rebuild(client
     assert progs.label("program:abcd30") == NEW
     assert progs.label("program:기술") == "누리기술사관육성사업"
     page = client.get("/dev/archive").text
-    tree = page[page.index('aria-label="사업별 원본 수"'):]
-    tree = tree[:tree.index("</nav>")]
-    assert tree.count(f">{OLD}<span>") == 1 and tree.count(f">{NEW}<span>") == 1
+    # 12-11 사업 나무는 라이브러리 한 곳 — 원본 관리는 「사업」 고르기 목록(datalist)에 이름이 한 번씩
+    lst = page[page.index('<datalist id="arProgs">'):]
+    lst = lst[:lst.index("</datalist>")]
+    assert lst.count(f'value="{OLD}"') == 1 and lst.count(f'value="{NEW}"') == 1
 
 
 def test_graph_match_trusts_node_id_only_when_names_agree(client):
