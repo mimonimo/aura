@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-10 끝까지 시험(tests/test_claude_bridge_e2e.py) — 실제 서버(스레드)에 연결 프로그램을 따로 실행하고 가짜 claude 명령으로 일감 왕복(고른 모델·시스템 지시·사용량), 틀린 열쇠면 프로그램이 안내하고 끝남, nginx 뒤 모드에서 전달 헤더로 바깥 주소(https) 앎, 0.0.0.0 평문 모드는 시작 안 함
 - 12-10 보안 검토: 프록시 뒤 평문 모드(ZZAIMY_BEHIND_PROXY=1)는 ZZAIMY_HOST 가 127.0.0.1·::1 일 때만 — 0.0.0.0 이면 시작하지 않음(평문이 바깥에 열리지 않게)
 - 12-10 화면 이동 5초 넘게 — 접속자 둘 다 서버로 HTTPS 연결 6개가 꽉 참(크롬 HTTP/1.1 출처당 상한), 앱 서버 uvicorn 이 HTTP/1.1 뿐이라 기안기 알림 흐름·주기 요청이 칸을 차지하면 화면 요청이 줄 섬. 사용자와 정함: 가장 범용인 앞단 nginx(HTTP/2) — deploy/nginx/aura-https.conf·README(적용 순서, sudo 단계는 관리자), 앱은 ZZAIMY_BEHIND_PROXY=1 이면 127.0.0.1 평문·전달 헤더. 적용은 사용자 sudo 대기
 - 12-10 보안 검토: 학생 계정은 「AI 모델」 고르기·내 Claude 를 쓰지 않음 — 고르기 경로에서 막고, 저장된 값이 있어도 모델 호출(claude_bridge.route·user_llm.override_conn)에서 무시(claude_bridge.install 에 계정 역할 찾기)
