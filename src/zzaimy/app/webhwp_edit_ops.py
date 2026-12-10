@@ -4600,57 +4600,71 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None =
     from zzaimy.app import webhwp_coedit as ce
     # 읽고 고쳐 저장하는 사이 다른 저장(칸 글 써 넣기·칸 밖 글 살리기·문서 틀 저장)이 끼면 이 저장이 그 판을 옛 판으로 덮는다 —
     # 다른 파일 저장 길과 같은 파일 잠금 안에서 읽기부터 저장까지(11-13 동시 편집 유실 조사에서 찾은 빈틈)
-    with ce.file_lock(fid):
-        data = Path(f["path"]).read_bytes()
-        try:
+    from contextlib import ExitStack
+    from zzaimy.app.step_timing import stage as _stage
+    with ExitStack() as held:
+        with _stage("편집 · 잠금 기다림"):              # 걸음 기록에 단계별 시간 — 칸 하나 고치기가 어디서 오래 걸리는지(12-10)
+            held.enter_context(ce.file_lock(fid))
+        return _apply_locked(db, base, fid, f, fn, user, sid, _stage)
+
+
+def _apply_locked(db, base, fid, f, fn, user, sid, _stage) -> str:
+    """apply 의 잠금 안쪽 — 읽기부터 저장까지."""
+    data = Path(f["path"]).read_bytes()
+    try:
+        with _stage("편집 · 연산"):
             new, summary = fn(data)
-        except EditError as e:
-            return "바꾸지 않았다 — " + str(e)
-        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:     # 도구 밖 연산(쓰기·서식)도 파일은 그대로
-            return f"바꾸지 않았다 — 인자를 읽지 못했다({type(e).__name__}: {str(e)[:80]})"
-        if new == data:
-            return "바뀐 것이 없다."
-        try:
-            # 행을 늘리거나 긴 글을 채운 표가 쪽 아래로 넘치지 않게 — 다음 쪽으로 이어지는 표로(webhwp_write.split_tables, 11-15)
-            from zzaimy.app import webhwp_write as _ww
+    except EditError as e:
+        return "바꾸지 않았다 — " + str(e)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:     # 도구 밖 연산(쓰기·서식)도 파일은 그대로
+        return f"바꾸지 않았다 — 인자를 읽지 못했다({type(e).__name__}: {str(e)[:80]})"
+    if new == data:
+        return "바뀐 것이 없다."
+    try:
+        # 행을 늘리거나 긴 글을 채운 표가 쪽 아래로 넘치지 않게 — 다음 쪽으로 이어지는 표로(webhwp_write.split_tables, 11-15)
+        from zzaimy.app import webhwp_write as _ww
+        with _stage("편집 · 표 다듬기"):
             new, _flowed = _ww.split_tables(new)
             new, _renum = renumber_table_fields(new)          # 표 수가 바뀌었으면 표 칸 필드 이름 번호도 지금 번호로
-            try:                                      # 이 대화 자료의 고유 낱말이 아직 작업본에 없으면 쓰는 때 바로 알린다(다시 읽기 후보만으로는 넘어갔다, 12-03 C·E)
-                sid_t = sid
-                if sid_t is not None and len(_text(" ".join(_Doc(new).secs.values()))) > 300:
-                    from zzaimy.app.attach_terms import attachment_terms_missing as _atm
+        try:                                      # 이 대화 자료의 고유 낱말이 아직 작업본에 없으면 쓰는 때 바로 알린다(다시 읽기 후보만으로는 넘어갔다, 12-03 C·E)
+            sid_t = sid
+            if sid_t is not None and len(_text(" ".join(_Doc(new).secs.values()))) > 300:
+                from zzaimy.app.attach_terms import attachment_terms_missing as _atm
+                with _stage("편집 · 첨부 낱말"):
                     miss_t = _atm(db, sid_t, new)
-                    # 같은 목록을 걸음마다 되풀이하지 않는다 — 표 칸을 고칠 때마다 「작업 내역」「문서 쓰자」(첨부 논문 속 화면 글) 같은 낱말이
-                    # 붙어 판단을 흐렸다(12-07 캡스톤 21걸음 중 12번). 목록이 바뀌었을 때(새로 들어갔거나 빠졌을 때)만 다시 알린다
-                    key_t = (int(fid), tuple(miss_t[:8]))
-                    if miss_t and _TERMS_SAID.get(int(fid)) == key_t:
-                        miss_t = []
-                    elif miss_t:
-                        _TERMS_SAID[int(fid)] = key_t
-                    if miss_t:
-                        summary = (summary or "") + (" [이 대화 자료에 있는데 아직 작업본에 없는 낱말: " + ", ".join(f"「{x}」" for x in miss_t[:8])
-                                                     + " — 요청이 그 자료로 쓰라는 것이면 본문에 넣는다]")
-            except Exception:
-                pass
-            try:                                      # 쪽 넘김용으로 나눈 긴 글 칸이 있으면 — 들여쓰기·간격이 저절로 든다고 알린다
-                from zzaimy.app import webhwp_flow as _fl
-                _z = zipfile.ZipFile(io.BytesIO(new))
-                _h = _z.read("Contents/header.xml").decode("utf-8")
-                if any(_fl.unflow_xml(_z.read(n_).decode("utf-8"), _h)[1] for n_ in _z.namelist() if _SEC.search(n_)):
-                    summary = (summary or "") + (" [긴 글 칸: 쪽 경계에서 이어지게 나눠 두었고 산문 문단은 첫 줄 들여쓰기·문단 간격이 저절로 들어간다 — "
-                                                 "공백으로 들여 쓰거나 글자 모양으로 따로 맞추지 않는다. 도구에는 한 칸으로 보인다]")
-            except Exception:
-                pass
-            try:                                      # 항목 단계 글자(절 제목 > 1) > 가) > (1)) — AURA 양식만(app/level_ladder)
-                from zzaimy.app import level_ladder as _ll
-                new = _ll.apply(new)
-            except Exception:
-                pass
+                # 같은 목록을 걸음마다 되풀이하지 않는다 — 표 칸을 고칠 때마다 「작업 내역」「문서 쓰자」(첨부 논문 속 화면 글) 같은 낱말이
+                # 붙어 판단을 흐렸다(12-07 캡스톤 21걸음 중 12번). 목록이 바뀌었을 때(새로 들어갔거나 빠졌을 때)만 다시 알린다
+                key_t = (int(fid), tuple(miss_t[:8]))
+                if miss_t and _TERMS_SAID.get(int(fid)) == key_t:
+                    miss_t = []
+                elif miss_t:
+                    _TERMS_SAID[int(fid)] = key_t
+                if miss_t:
+                    summary = (summary or "") + (" [이 대화 자료에 있는데 아직 작업본에 없는 낱말: " + ", ".join(f"「{x}」" for x in miss_t[:8])
+                                                 + " — 요청이 그 자료로 쓰라는 것이면 본문에 넣는다]")
         except Exception:
             pass
+        try:                                      # 쪽 넘김용으로 나눈 긴 글 칸이 있으면 — 들여쓰기·간격이 저절로 든다고 알린다
+            from zzaimy.app import webhwp_flow as _fl
+            _z = zipfile.ZipFile(io.BytesIO(new))
+            _h = _z.read("Contents/header.xml").decode("utf-8")
+            if any(_fl.unflow_xml(_z.read(n_).decode("utf-8"), _h)[1] for n_ in _z.namelist() if _SEC.search(n_)):
+                summary = (summary or "") + (" [긴 글 칸: 쪽 경계에서 이어지게 나눠 두었고 산문 문단은 첫 줄 들여쓰기·문단 간격이 저절로 들어간다 — "
+                                             "공백으로 들여 쓰거나 글자 모양으로 따로 맞추지 않는다. 도구에는 한 칸으로 보인다]")
+        except Exception:
+            pass
+        try:                                      # 항목 단계 글자(절 제목 > 1) > 가) > (1)) — AURA 양식만(app/level_ladder)
+            from zzaimy.app import level_ladder as _ll
+            new = _ll.apply(new)
+        except Exception:
+            pass
+    except Exception:
+        pass
+    with _stage("편집 · 파일 점검"):
         probs = check_bytes(new)
-        if probs:
-            return "바꾸지 않았다 — 고친 파일이 점검을 통과하지 못했다: " + "; ".join(probs[:3])
+    if probs:
+        return "바꾸지 않았다 — 고친 파일이 점검을 통과하지 못했다: " + "; ".join(probs[:3])
+    with _stage("편집 · 저장"):
         snap = _snapshot(db, base, fid)
         webhwp.save(db, base, fid, new, user=user)
     m = webhwp.meta(db, fid)
@@ -6236,20 +6250,26 @@ class EditTools:
                     return (f"아직 만들지 않았다 — 이 절에 머리가 같은 빈 서식 표 표{hit0['no']}가 있다. 서식 표를 채우는 것이 맞으면 "
                             f"hwp_table_edit {call0[:1500]} 를 부른다(행·열은 서식 표의 머리·행 이름에 맞춘 자리). "
                             "서식과 다른 새 표가 맞으면 같은 인자에 new_table: true 를 더해 다시 부른다.")
-        stale_ = self._stale_check(fid, a)
+        from zzaimy.app.step_timing import stage as _stage0
+        with _stage0("편집 · 앞 점검"):
+            stale_ = self._stale_check(fid, a)
         if stale_:
             return stale_
         why_ = self._numbers_check(fid, name, a)
         if why_:
             return "넣지 않았다 — " + why_
-        heads0 = self._heads(fid)
+        from zzaimy.app.step_timing import stage as _stage
+        with _stage("편집 · 앞 점검"):
+            heads0 = self._heads(fid)
         try:
             self._data0 = Path(webhwp.get(db, fid)["path"]).read_bytes() if name == "hwp_table_insert" else None
         except Exception:
             self._data0 = None
         self.hw._mark(fid, LABELS.get(name, name))
-        sec_ = self._target_section(fid, name, a)              # 이 도구가 채우는 절 — 다 쓴 절의 빨간 안내 글을 끝낼 때 지우려고(quiet_hints)
-        wrong_ = self._wrong_section(fid, sec_) if name in ("hwp_table_insert", "hwp_table_edit") else ""
+        with _stage("편집 · 앞 점검"):
+            sec_ = self._target_section(fid, name, a)          # 이 도구가 채우는 절 — 다 쓴 절의 빨간 안내 글을 끝낼 때 지우려고(quiet_hints)
+        with _stage("편집 · 앞 점검"):
+            wrong_ = self._wrong_section(fid, sec_) if name in ("hwp_table_insert", "hwp_table_edit") else ""
         if wrong_:
             return "넣지 않았다 — " + wrong_
         if sec_ and name in ("hwp_table_insert", "hwp_table_edit"):
@@ -6286,23 +6306,27 @@ class EditTools:
             try:
                 nos_ = [int(x) for x in re.findall(r"표(\d+)", out)] or ([int(a["table"])] if str(a.get("table") or "").isdigit() else [])
                 if nos_:
-                    out += table_check_text(Path(webhwp.get(db, fid)["path"]).read_bytes(), nos_[-1] if name != "hwp_table_edit" else nos_[0])
+                    with _stage("편집 · 표 보기 검사"):
+                        out += table_check_text(Path(webhwp.get(db, fid)["path"]).read_bytes(), nos_[-1] if name != "hwp_table_edit" else nos_[0])
             except Exception:
                 pass
         if name == "hwp_table_edit" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             if self._stale is not None and str(a.get("table") or "").isdigit():
                 self._fresh.add(int(a["table"]))              # 지금 번호로 고친 표 — 다음 부름도 지금 번호다
-            out += self._ledger_hint(fid, a)
-            out += self._cross_total(fid, a)
-            out += self._one_cell_streak(a)
+            with _stage("편집 · 뒤 점검"):
+                out += self._ledger_hint(fid, a)
+                out += self._cross_total(fid, a)
+                out += self._one_cell_streak(a)
         if name == "hwp_table_insert" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += body_cell_note(getattr(self, "_data0", None) or b"", a)
         if name == "hwp_picture" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += caption_note(a.get("image"), a.get("captions"))
         placed_, self._placed = getattr(self, "_placed", None), None
         if placed_ and name in ("hwp_table_edit", "hwp_table_insert") and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
-            out += self._misplaced(*placed_) or ""
-        heads1 = self._heads(fid)
+            with _stage("편집 · 뒤 점검"):
+                out += self._misplaced(*placed_) or ""
+        with _stage("편집 · 뒤 점검"):
+            heads1 = self._heads(fid)
         if heads0 and heads1 and len(heads0) != len(heads1):
             self._stale = heads0                           # 옛 번호 차례를 둔다 — 다음 부름이 옛 번호면 _stale_check 가 잡는다
             self._fresh = {int(x) for x in re.findall(r"표(\d+)", out)}   # 이 결과가 알려 준 번호(새로 만든 표)는 지금 번호다
