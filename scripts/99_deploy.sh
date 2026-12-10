@@ -30,7 +30,9 @@ if ! git merge-base --is-ancestor "$LOCAL" "origin/$BRANCH" 2>/dev/null; then
 fi
 
 # 2) VM 에서 받아 그 커밋으로 맞춘다. VM 에서 직접 고친 것이 있으면 멈춘다(덮어쓰지 않는다)
-ssh -o BatchMode=yes "$HOST" "cd ~/zzaimy-capstone && \
+# 연결이 끊기면(맥 잠자기·VPN) 30분 넘게 매달리던 것(12-10) — 15초마다 확인, 4번 답이 없으면 끊는다
+SSH_OPTS="-o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o ConnectTimeout=20"
+ssh $SSH_OPTS "$HOST" "cd ~/zzaimy-capstone && \
   if [ -n \"\$(git status --porcelain)\" ]; then \
     echo 'VM 에 커밋하지 않은 변경이 있습니다 — 확인 후 다시 배포하십시오:' >&2; \
     git status --short | head -10 >&2; exit 3; \
@@ -41,7 +43,7 @@ ssh -o BatchMode=yes "$HOST" "cd ~/zzaimy-capstone && \
 if [ "${1:-}" = "--restart" ]; then
   # 담당자 요청(모델 호출)이 돌고 있으면 끝날 때까지 기다린다 — 재시작이 문서 작성 도중의 요청을 끊어 「서버가 죽은」 것처럼 보였다(11-10).
   # 앱이 3초마다 남기는 data/platform/.busy.json 을 읽는다. 마지막 호출 뒤 90초 조용하면 진행. 최대 DEPLOY_WAIT_MAX 초(기본 1800) — 넘으면 재시작하지 않고 멈춘다. FORCE=1 이면 기다리지 않는다
-  ssh -o BatchMode=yes "$HOST" "
+  ssh $SSH_OPTS "$HOST" "
     f=~/zzaimy-capstone/data/platform/.busy.json; max=${DEPLOY_WAIT_MAX:-1800}; t=0
     while [ \"${FORCE:-0}\" != 1 ] && [ -f \$f ] && [ \$t -lt \$max ]; do
       st=\$(python3 -c \"import json,time;d=json.load(open('\$f'));q=d['running']+d['waiting'];idle=time.time()-d['last_active'];fresh=time.time()-d['at']<30;print('busy' if fresh and (q or idle<90) else 'idle', q, int(idle))\" 2>/dev/null || echo idle)
@@ -56,7 +58,7 @@ if [ "${1:-}" = "--restart" ]; then
     echo "요청이 ${DEPLOY_WAIT_MAX:-1800}초 넘게 이어져 재시작하지 않았습니다. 코드는 VM 에 올라가 있습니다 — 빈틈에 다시 --restart 하세요."
     exit 1
   }
-  ssh -o BatchMode=yes "$HOST" '
+  ssh $SSH_OPTS "$HOST" '
     systemctl --user restart zzaimy.service
     # 시작이 길어질 때가 있다 — 배포 직후 첫 컴파일이 반입·그래프 재구축과 겹치면 90초 넘음(10/4 실측). 평소 8초. 120초까지 기다린다
     for i in $(seq 1 40); do
