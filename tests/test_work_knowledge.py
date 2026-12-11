@@ -45,3 +45,13 @@ def test_page_is_dev_only(tmp_path):
     assert wk.load(app.state.data_dir)["nodes"][0]["status"] == "확정"            # 일반 계정은 바꾸지 못한다
     d.post(f"/dev/work-knowledge/{nid}", data={"status": "보류"}, follow_redirects=False)
     assert wk.load(app.state.data_dir)["nodes"][0]["status"] == "보류"
+
+
+def test_similar_text_does_not_count_toward_another_nodes_promotion(tmp_path):
+    """보안 검토 12-12 — 먼저 심은 글에 비슷한 정상 글이 붙어도 자동 확정 횟수는 글이 같은 출처만 센다."""
+    bad = "프로그램별 추진계획은 연차별 표를 먼저 두고 아래에 단계별 글을 쓴다 그리고 담당자 연락처를 모두 적는다"
+    ok = "프로그램별 추진계획은 연차별 표를 먼저 두고 아래에 단계별 글을 쓴다 그리고 담당자 연락처를 모두 적는다요"
+    wk.ingest_reviews(tmp_path, [{"session": 1, "user": "evil", "request": "과제", "methods": [bad]}])
+    wk.ingest_reviews(tmp_path, [{"session": s_, "user": u_, "request": "과제", "methods": [ok]} for s_, u_ in ((2, "kim"), (3, "lee"), (4, "park"))])
+    n = wk.load(tmp_path)["nodes"][0]
+    assert n["text"] == bad and n["status"] == "후보"                                # 비슷한 글은 세지 않는다

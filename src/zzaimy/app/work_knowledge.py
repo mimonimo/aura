@@ -51,6 +51,10 @@ def _save(base: Path, g: dict) -> None:
     tmp.replace(p)
 
 
+def _norm(t: str) -> str:
+    return re.sub(r"[\s\W_]+", "", str(t or ""))[:600]
+
+
 def _grams(t: str) -> set[str]:
     s = re.sub(r"[\s\W_]+", "", str(t or ""))
     return {s[i:i + 3] for i in range(max(0, len(s) - 2))}
@@ -76,6 +80,8 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
         hit = next((x for x in g["nodes"] if x.get("kind") == kind and similar(x.get("text", ""), text) >= SIMILAR), None)
         src = {**(source or {"from": "dev"}), "at": time.strftime("%Y-%m-%d %H:%M")}
         if hit:
+            # 자동 확정 횟수는 글이 그대로 같은 출처만 — 비슷한 글로 다른 노드(먼저 심은 글)의 횟수를 채우지 못하게(보안 검토 12-12)
+            src["exact"] = _norm(hit.get("text", "")) == _norm(text)
             refs = {str(s.get("ref")) for s in hit.get("sources", [])}
             if str(src.get("ref")) not in refs:
                 hit.setdefault("sources", []).append(src)
@@ -89,6 +95,7 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
             nid = hit["id"]
         else:
             nid = _new_id(g)
+            src["exact"] = True
             g["nodes"].append({"id": nid, "kind": kind, "title": title.strip()[:80], "text": text.strip()[:600],
                                "keys": sorted({str(k) for k in keys if str(k).strip()}),
                                "tools": sorted({str(t) for t in tools if str(t).strip()}),
@@ -110,7 +117,7 @@ def suspicious(text: str) -> bool:
 
 def _auto_ok(n: dict) -> bool:
     """다시 보기에서 온 후보를 자동 확정해도 되나 — 서로 다른 사용자 2명·대화 3개 넘게에서 나왔을 때만(한 사람이 심은 글이 퍼지지 않게)."""
-    srcs = [x for x in n.get("sources", []) if x.get("from") == "review"]
+    srcs = [x for x in n.get("sources", []) if x.get("from") == "review" and x.get("exact")]
     users = {str(x.get("user")) for x in srcs if x.get("user")}
     sess = {str(x.get("session")) for x in srcs if x.get("session") not in (None, "")}
     return len(users) >= 2 and len(sess) >= PROMOTE_SEEN
