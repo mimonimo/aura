@@ -1893,7 +1893,8 @@ def parse_body(text: str) -> list[tuple[str, object]]:
             flush_text()
             if _sep.fullmatch(s):
                 continue
-            table.append([wf.HTML_BREAK.sub("\n", c).strip() for c in s.strip("|").split("|")])   # 칸 안 「<br>」 → 칸 안 줄바꿈
+            # 칸 안 「<br>」 → 칸 안 줄바꿈. 「｜」 는 지금 글(section_body)이 칸 안 「|」 를 표 구분자와 가르려 바꾼 글자 — 되돌린다(12-12 v4 11회차 요청 37)
+            table.append([wf.HTML_BREAK.sub("\n", c).strip().replace("｜", "|") for c in s.strip("|").split("|")])
             continue
         if table:
             items.append(("table", table))

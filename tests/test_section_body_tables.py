@@ -18,7 +18,7 @@ def test_table_becomes_markdown_rows():
 
 def test_rows_parse_back_as_table():
     items = ww.parse_body("앞 글\n" + ww._pipe_rows(TBL) + "\n뒤 글")
-    assert items == [("text", "앞 글"), ("table", [["단계", "내용"], ["① 점검", "월 1회 a｜b"]]), ("text", "뒤 글")]
+    assert items == [("text", "앞 글"), ("table", [["단계", "내용"], ["① 점검", "월 1회 a|b"]]), ("text", "뒤 글")]   # 칸 안 「|」 는 되돌아온다
 
 
 def test_record_with_diagram_matches_document_text():
