@@ -196,11 +196,10 @@ def asked_fields(request: str, snap: dict, data: bytes | None = None, chapter: s
             return out | _cells(request, snap, rw, _chap(data))
     # 장만 짚은 요청(「Ⅱ장 쓰면서 그림 빠뜨린 데 봐 줘」) — 그 장의 절 전부
     chs = {m.group(1) for m in ww._REF_CHAPTER.finditer(request)}
+    whole: set[str] = set()
     if chs and data is not None:
         chap = _chap(data) or {}
-        whole = {n for n in order if chap.get(n) in chs}
-        if whole:
-            return whole | _cells(request, snap, rw, chap)
+        whole = {n for n in order if chap.get(n) in chs}     # 장을 짚었으면 그 장 전부 + 아래 제목 낱말로 맞춘 절(「성과지표 … Ⅱ장 총괄표」 의 Ⅲ장 지표)
     scores = {name: _word_score(rw, name) for name in order}
     best_s = max(scores.values(), default=0.0)
     if best_s >= 2:
@@ -209,7 +208,7 @@ def asked_fields(request: str, snap: dict, data: bytes | None = None, chapter: s
         lv = min(_level(n) for n in near)
         picked = [n for n in near if _level(n) == lv]
     out = _with_children(order, picked) if best_s >= 2 else set()
-    return out | _cells(request, snap, rw, _chap(data))
+    return out | whole | _cells(request, snap, rw, _chap(data))
 
 
 def _cells(request: str, snap: dict, rw: set[str], chap: dict | None = None) -> set[str]:
