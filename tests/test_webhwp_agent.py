@@ -474,3 +474,23 @@ def test_tidy_lines_headings_marks_and_unfenced_diagram():
     d = tidy_lines("로드맵: 3단계\n열: 1단계 | 2단계\n위계: 축별\n- 학사 | 정비\n- 교육 | 설계\n끝 문단")
     assert d.startswith("```도식\n제목: 로드맵 | 3단계\n열:") and d.endswith("```\n끝 문단")
     assert "```" not in tidy_lines("단계: 이 문장은 글이다\n- 하나\n- 둘")      # 갈래 줄 하나·「|」 없는 항목은 글 그대로
+
+
+def test_same_blocked_number_again_is_written_as_tbd(tmp_path, monkeypatch):
+    """같은 자리에서 같은 수치가 관문에 다시 막히면 그 수치만 「확인 필요」 로 바꿔 넣는다 — 숫자 하나로 절 전체를 잃지 않게
+    (12-11 v4 10회차 요청 31: 「총 9명」 에서 셈한 「위원 8명」 으로 8천 자 절을 끝내 못 씀). 근거 없는 수치는 들어가지 않는다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 81, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "위원회 구성 시험"})
+    f = webhwp.get(db, wa.bound(db, 81))
+    name = next(x["name"] for x in ww.fields(Path(f["path"]).read_bytes()) if x["kind"] == "절")
+    hw.evidence = lambda: ["특성화사업추진위원회는 총 19명으로 구성한다."]
+    first = hw.write({"field": name, "text": "추진위원회는 총 19명이며 위원은 18명이다."})
+    assert first.startswith("쓰지 않았다") and "18명" in first
+    second = hw.write({"field": name, "text": "추진위원회는 총 19명으로 꾸리고 위원 18명을 둔다."})
+    assert "「확인 필요」 로 바꿔 넣었다" in second and "18" in second
+    body = {x["name"]: x["text"] for x in ww.fields(Path(webhwp.get(db, f["id"])["path"]).read_bytes())}[name]
+    assert "확인 필요" in body and "18명" not in body and "19명" in body

@@ -2345,6 +2345,10 @@ class HwpTools:
                                        fields=[field] if field.startswith(("절:", "칸:")) else [])
         with self._gated():
             out = self._write(a, by=by)
+        masked = self.__dict__.pop("_num_masked", None)
+        if masked:
+            out = (str(out) + f" (같은 본문이 수치 관문에 다시 와서 근거에 없는 수치 {', '.join(masked[:8])} 는 「확인 필요」 로 바꿔 넣었다 — "
+                   "근거를 찾으면 그 자리만 고친다)")
         return out + tail if tail and isinstance(out, str) else out
 
     def fill(self, a: dict) -> str:
@@ -2853,6 +2857,14 @@ class HwpTools:
             return "text 가 생각 글뿐이었다 — 문서에 넣을 본문만 다시 쓴다."
         with _stage("쓰기 · 관문"):
             why = self.room_problem(field, text) or self.gate(text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
+        if why and why.startswith("근거에 없는 수치"):
+            text2, masked = self._mask_after_repeat(field, text, why)
+            if masked:
+                with _stage("쓰기 · 관문"):
+                    why2 = self.room_problem(field, text2) or self.gate(text2, by=by)
+                if not why2:
+                    text, why = text2, None
+                    self.__dict__["_num_masked"] = masked
         if why:
             return "쓰지 않았다 — " + why
         if by == "메인" and field.startswith("절:") and field not in self.repeat_notes:
@@ -3262,6 +3274,30 @@ class HwpTools:
             self.start_text = (fid, self.form_text()) if fid else None
         except Exception:
             self.start_text = None
+
+    def _mask_after_repeat(self, field: str, text: str, why: str) -> tuple[str, list[str]]:
+        """같은 자리에서 같은 수치가 관문에 다시 막히면(글은 조금 바꿨어도) 막힌 수치만 「확인 필요」 로 바꾼 글 — (새 글, 바꾼 수치).
+        처음이면 ("", []). 근거 없는 수치는 그대로 들어가지 않는다(관문 규칙은 같다). 12-11 v4 10회차 요청 31: 「총 9명」 에서 셈한
+        「위원 8명」 하나로 8천 자 절을 글만 조금씩 바꿔 여섯 번 다시 내다 끝내 쓰지 못했다(똑같은 호출은 루프가 앞 결과로 돌려준다)."""
+        from zzaimy.app.webhwp_edit_ops import gate_bad
+        got = gate_bad(why)
+        if not got or not got[0]:
+            return "", []
+        seen = self.__dict__.setdefault("_num_blocked", {})
+        prev = seen.get(field, set())
+        now = set(got[0])
+        seen[field] = prev | now
+        if not (now & prev):
+            return "", []
+        from zzaimy.verify.numbers import context_check_on, mask_unsupported
+        ev = self._gate_evidence()
+        if not ev:
+            return "", []
+        new, bad = mask_unsupported(text, [e for e in ev if e], context=context_check_on())
+        if not bad:
+            return "", []
+        new = re.sub(r"○○[가-힣%A-Za-z]*", "확인 필요", new)
+        return new, list(dict.fromkeys(bad))[:12]
 
     def numbers_gate(self, text: str) -> str | None:
         """표 도구(표 만들기·표 고치기)로 넣는 값의 수치 관문 — 본문(check_body)과 같은 근거로 대조한다. 통과면 None.
