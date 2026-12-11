@@ -50,7 +50,7 @@ def work_knowledge_page(request: Request):
             "td,th{border:1px solid #ddd;padding:6px;vertical-align:top}th{background:#f3f5f9}.t{color:#667;font-size:12px;margin-top:4px}"
             "button{font-size:12px;margin:1px}</style>"
             f"<h2>작업 방법 지식</h2><p>확정 {cnt['확정']} · 후보 {cnt['후보']} · 보류 {cnt['보류']} — 확정만 에이전트가 꺼내 쓴다. "
-            f"다시 보기에서 온 후보는 서로 다른 사용자 2명·대화 {wk.PROMOTE_SEEN}개 넘게에서 나오면 자동 확정(「자동」 표시), 아니면 여기서 확정한다. <a href='/dev/claude-reviews'>다시 보기 기록</a></p>"
+            f"마무리 검수에서 온 후보는 서로 다른 사용자 2명·대화 {wk.PROMOTE_SEEN}개 넘게에서 나오면 자동 확정(「자동」 표시), 아니면 여기서 확정한다. <a href='/dev/final-reviews'>마무리 검수 기록</a></p>"
             "<table><tr><th>상태</th><th>갈래</th><th>내용</th><th>적용 낱말·도구</th><th>확인</th><th>출처</th><th>바꾸기</th></tr>"
             + "".join(rows) + "</table>")
     return Response(html, media_type="text/html")

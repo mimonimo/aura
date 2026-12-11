@@ -78,6 +78,8 @@
   .gx-seg { display: flex; gap: 3px; background: #E9EEF5; border-radius: 10px; padding: 3px; }
   .gx-seg button { height: 26px; background: transparent; border: 0; box-shadow: none; color: var(--muted); border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; }
   .gx-seg button:hover { background: rgba(255,255,255,.6); color: var(--navy); }
+  .gx-seg .gx-seg-link { display: inline-flex; align-items: center; height: 26px; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; }
+  .gx-seg .gx-seg-link:hover { background: rgba(255,255,255,.6); color: var(--navy); }
   .gx-seg button.on { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(27,59,117,.15); }
   .gx-where { font-size: 12.5px; color: var(--muted); }
   .gx-head .gx-tools { margin-left: auto; display: flex; gap: 6px; }
@@ -181,7 +183,8 @@
     <div class="gx-head">
       <div class="gx-seg" id="gxMode" role="tablist">
         <button type="button" role="tab" data-mode="kg">지식그래프</button>
-        {% if request.state.role == 'dev' %}<button type="button" role="tab" data-mode="onto">온톨로지</button>{% endif %}
+        {% if request.state.role == 'dev' %}<button type="button" role="tab" data-mode="onto">온톨로지</button>
+        <a role="tab" href="/dev/work-knowledge" class="gx-seg-link">작업 방법</a>{% endif %}
       </div>
       <span class="gx-where" id="gxWhere"></span>
       <span class="gx-tools">

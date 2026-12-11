@@ -1,4 +1,4 @@
-"""작업 다시 보기 담당(12-12) — 켜져 있고 연결이 살아 있을 때만, 짚은 점은 에이전트에게, 기록은 개발자 화면에."""
+"""마무리 검수 담당(12-12) — 켜져 있고 연결이 살아 있을 때만, 짚은 점은 에이전트에게, 기록은 개발자 화면에."""
 from pathlib import Path
 
 from zzaimy.app import claude_bridge, claude_review as cr
@@ -30,7 +30,7 @@ def test_review_only_when_on_and_alive(tmp_path, monkeypatch):
     assert sent[0][0] == "jun" and "새 글" in sent[0][1][1]["content"] and "2.1 써 줘" in sent[0][1][1]["content"]
     rec = cr.recent(tmp_path)[0]
     assert rec["user"] == "kim" and len(rec["issues"]) == 2 and rec["methods"] == ["번호만 준 요청은 앞 요청의 장을 따른다"]
-    monkeypatch.setattr(claude_bridge, "alive", lambda u: False)               # 연결 프로그램이 꺼지면 다시 보기 없이
+    monkeypatch.setattr(claude_bridge, "alive", lambda u: False)               # 연결 프로그램이 꺼지면 마무리 검수 없이
     assert cr.review(db, tmp_path, **kw) == ""
     monkeypatch.setattr(claude_bridge, "alive", lambda u: True)
     monkeypatch.setattr(claude_bridge, "call_as", lambda *a, **k: "문제 없음")
@@ -38,7 +38,7 @@ def test_review_only_when_on_and_alive(tmp_path, monkeypatch):
 
 
 def test_reviews_page_and_toggle_are_dev_only(tmp_path):
-    """다시 보기 기록·켜기는 개발자 계정만 — 일반 계정은 기록 화면이 없고(404) 켜기도 바뀌지 않으며 설정 화면에 그 줄이 없다."""
+    """마무리 검수 기록·켜기는 개발자 계정만 — 일반 계정은 기록 화면이 없고(404) 켜기도 바뀌지 않으며 설정 화면에 그 줄이 없다."""
     from fastapi.testclient import TestClient
     from tests.test_accounts import _app, _login
     app = _app(tmp_path)
@@ -46,16 +46,16 @@ def test_reviews_page_and_toggle_are_dev_only(tmp_path):
     app.state.accounts["dv"] = app.state.new_account("dv", "pass-12345678", "dev")
     c = TestClient(app)
     _login(c, "kim", "pass-12345678")
-    assert c.get("/dev/claude-reviews", follow_redirects=False).status_code in (303, 403, 404)
+    assert c.get("/dev/final-reviews", follow_redirects=False).status_code in (303, 403, 404)
     c.post("/settings/claude/review", data={"on": "1"}, follow_redirects=False)
     assert not cr.load(app.state.db).get("on")
-    assert "작업 다시 보기" not in c.get("/settings").text
+    assert "마무리 검수" not in c.get("/settings").text
     d = TestClient(app)
     _login(d, "dv", "pass-12345678")
     d.post("/settings/claude/review", data={"on": "1"}, follow_redirects=False)
     assert cr.load(app.state.db) == {**cr.load(app.state.db), "on": True, "reviewer": "dv"}
-    assert d.get("/dev/claude-reviews").status_code == 200 and "다시 보기 기록" in d.get("/dev/claude-reviews").text
-    assert "작업 다시 보기" in d.get("/settings").text or "작업 다시 보기" in d.get("/settings?tab=ai").text
+    assert d.get("/dev/final-reviews").status_code == 200 and "마무리 검수 기록" in d.get("/dev/final-reviews").text
+    assert "마무리 검수" in d.get("/settings").text or "마무리 검수" in d.get("/settings?tab=ai").text
 
 
 def test_reviewer_must_still_be_dev_and_masking_failure_blocks(tmp_path, monkeypatch):

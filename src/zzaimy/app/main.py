@@ -4829,7 +4829,7 @@ def create_app(
                 _asks.set_kinds(db, session_id, step_["ask_kinds"])
 
         def _second_look(msg_: str, log_: list[str]) -> str:
-            # 다시 보기(12-12) — 검토 담당 연결이 켜져 있고 살아 있을 때만. 의견은 에이전트에게만, 기록은 개발자 화면에만
+            # 마무리 검수(12-12) — 검토 담당 연결이 켜져 있고 살아 있을 때만. 의견은 에이전트에게만, 기록은 개발자 화면에만
             if hw is None or not hw.fid():
                 return ""
             from zzaimy.app import claude_review as _cr
@@ -6929,7 +6929,7 @@ def create_app(
                           "gimport": gst, "gimport_folder": _gimport.FOLDER_NAME,
                           "gimport_minutes": _gimport.interval_minutes(), "gimport_stalled": _gimport.stalled(gst),
                           "claude": None if is_student or not uid else _claude_bridge.status(db, uid),
-                          # 작업 다시 보기 담당(개발자만 보임 — app/claude_review)
+                          # 마무리 검수 담당(개발자만 보임 — app/claude_review)
                           "second_look": ({"on": False, "reviewer": "", **__import__("zzaimy.app.claude_review", fromlist=["load"]).load(db)}
                                           if getattr(request.state, "role", "") == "dev" else None),
                           "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else "",

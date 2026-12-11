@@ -376,7 +376,7 @@ def test_loop_sends_trimmed_results_but_records_full_observation():
 
 
 def test_second_look_once_at_first_finish_and_hidden_from_answer():
-    """다시 보기(12-12) — 쓴 요청을 처음 마치려 할 때 한 번 짚은 점을 돌려주고, 고친 뒤 끝맺음은 그대로 받는다."""
+    """마무리 검수(12-12) — 쓴 요청을 처음 마치려 할 때 한 번 짚은 점을 돌려주고, 고친 뒤 끝맺음은 그대로 받는다."""
     tools = [doc_agent.Tool("hwp_write", "쓰기", lambda a: "썼다", writes=True),
              doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
     seen = []
@@ -385,8 +385,8 @@ def test_second_look_once_at_first_finish_and_hidden_from_answer():
                                 _step("hwp_write", field="2. 특성화 계획", text="2.1. 비전"), _step("finish", message="Ⅰ장 2.1을 썼습니다")]),
                        "2.1 비전 써 줘", lambda: "상태", tools, second_look=look)
     obs = ep.steps[1]["observation"]
-    assert "다시 보기에서 짚은 점" in obs and "Ⅰ장 「2.」" in obs and "언급하지 않는다" in obs
+    assert "마무리 검수에서 짚은 점" in obs and "Ⅰ장 「2.」" in obs and "언급하지 않는다" in obs
     assert ep.finished and ep.final_message == "Ⅰ장 2.1을 썼습니다" and len(seen) == 1     # 요청마다 한 번
-    # 아무것도 안 바꾼 요청·다시 보기가 빈 글이면 끼어들지 않는다
+    # 아무것도 안 바꾼 요청·마무리 검수가 빈 글이면 끼어들지 않는다
     ep = doc_agent.run(_client([_step("finish", message="답입니다")]), "질문", lambda: "상태", tools, second_look=look)
     assert ep.finished and len(seen) == 1

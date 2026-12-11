@@ -1,11 +1,11 @@
 """검토 담당 연결 — 로컬 에이전트가 문서를 쓰고 마치려 할 때, 개발자 계정에 연결된 Claude(로컬 구독, claude_bridge)가 검토 의견을 준다(12-12 사용자 요청).
 
 흐름: 요청 → 로컬 에이전트 초안·작성 → (처음 마치려 할 때) 검토 담당에게 검토 꾸러미 → 의견을 에이전트 끝맺음 점검으로 돌려줌 → 에이전트가 고쳐 이어 함.
-- 검토 의견은 에이전트가 고치는 데 쓴다. 검토 기록(무엇을 짚었나)·켜기는 개발자만 보는 화면(/dev/claude-reviews·설정의 개발자 줄)에 둔다 —
+- 검토 의견은 에이전트가 고치는 데 쓴다. 검토 기록(무엇을 짚었나)·켜기는 개발자만 보는 화면(/dev/final-reviews·설정의 개발자 줄)에 둔다 —
   일반 화면에는 항목을 두지 않는다. 사용자 고지는 운영 측이 직접(구두로) 한다(12-12 사용자 결정).
   이 기록이 작업 방법 지식(GraphRAG)의 후보가 된다.
 - 기본은 꺼짐. 개발자 계정만 켤 수 있고, 켠 계정이 검토 담당이 된다(그 계정의 연결 프로그램이 떠 있을 때만 — 없으면 검토 없이 지금처럼).
-- 꾸러미는 요청 글·이번에 바뀐 절의 앞뒤 글·끝맺음·걸음 요약만. 보내기 전 외부 전송 관문(generate/outbound)과 같은 가림을 거친다.
+- 꾸러미는 요청 글·이번에 바뀐 절의 앞뒤 글·끝맺음·걸음 요약만. 보내기 전 보내기 전 가리기(generate/outbound)를 거친다.
 """
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ SETTING = "claude_review"
 LOG_NAME = "claude_reviews.jsonl"
 FIELD_CHARS = 5000            # 절 하나의 앞·뒤 글을 이만큼까지
 TOTAL_CHARS = 60000           # 꾸러미 전체 상한
-WAIT_S = 600.0                # 검토 답을 기다리는 최대 초
+WAIT_S = 300.0                # 검토 답을 기다리는 최대 초 — 넘으면 검수 없이 마친다(요청이 오래 멈추지 않게)
+ISSUE_CHARS = 300             # 짚은 점 한 줄 상한 — 긴 의견이 에이전트 지시를 밀어내지 않게
 OK_MARK = "문제 없음"
 
 _lock = threading.Lock()
@@ -153,7 +154,7 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
         return ""
     t0 = time.monotonic()
     msgs = packet(request, final_msg, before, after, steps)
-    # 바깥 연결로 나가는 글 — 외부 전송 관문(generate/outbound)과 같은 가림을 거치고 답에서 되돌린다. 가리지 못하면 보내지 않는다(보안 검토 12-12)
+    # 보내기 전 가리기(generate/outbound) — 가린 글을 보내고 답에서 되돌린다. 가리지 못하면 보내지 않는다(보안 검토 12-12)
     from zzaimy.generate.outbound import OutboundBlocked, Vault, mask_messages
     vault = Vault()
     try:
@@ -182,4 +183,4 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
             pass
     if is_ok(text) or not issues(text):
         return ""
-    return "\n".join("- " + x for x in issues(text)[:7])
+    return "\n".join("- " + x[:ISSUE_CHARS] for x in issues(text)[:7])

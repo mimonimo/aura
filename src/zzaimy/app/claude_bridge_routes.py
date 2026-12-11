@@ -148,7 +148,7 @@ async def mcp_post(request: Request):
 
 @router.post("/settings/claude/review")
 def claude_review_toggle(request: Request, on: str = Form("")):
-    """작업 다시 보기 담당 켜기·끄기 — 개발자 계정만. 켜면 이 계정의 연결이 모든 문서 작업을 다시 본다(app/claude_review)."""
+    """마무리 검수 담당 켜기·끄기 — 개발자 계정만. 켜면 이 계정의 연결이 모든 문서 작업을 검수한다(app/claude_review)."""
     from zzaimy.app import claude_review as cr
     me = _me(request)
     if me and getattr(request.state, "role", "") == "dev":
@@ -165,9 +165,9 @@ def _result(r: dict) -> str:
     return f"{len(r.get('issues') or [])}건"
 
 
-@router.get("/dev/claude-reviews")
+@router.get("/dev/final-reviews")
 def claude_reviews_page(request: Request):
-    """다시 보기 기록 — 개발자 계정만(무엇을 짚었나·작업 방법 후보)."""
+    """마무리 검수 기록 — 개발자 계정만(무엇을 짚었나·작업 방법 후보)."""
     from html import escape
     from pathlib import Path
     from zzaimy.app import claude_review as cr
@@ -185,9 +185,9 @@ def claude_reviews_page(request: Request):
             f"<td>{escape(str(r.get('request', ''))[:120])}</td>"
             f"<td>{_result(r)}</td>"
             f"<td><ul>{iss}</ul>{'<b>작업 방법</b><ul>' + mth + '</ul>' if mth else ''}</td><td>{escape(str(r.get('sec', '')))}초</td></tr>")
-    html = ("<!doctype html><meta charset='utf-8'><title>다시 보기 기록</title>"
+    html = ("<!doctype html><meta charset='utf-8'><title>마무리 검수 기록</title>"
             "<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;margin:24px;font-size:13px}table{border-collapse:collapse;width:100%}"
             "td,th{border:1px solid #ddd;padding:6px;vertical-align:top}th{background:#f3f5f9}ul{margin:0;padding-left:16px}</style>"
-            f"<h2>다시 보기 기록</h2><p>담당: {escape(str(st.get('reviewer') or '없음'))} · {'켜짐' if st.get('on') else '꺼짐'} · 최근 {len(rows)}건 · <a href='/dev/work-knowledge'>작업 방법 지식</a></p>"
+            f"<h2>마무리 검수 기록</h2><p>담당: {escape(str(st.get('reviewer') or '없음'))} · {'켜짐' if st.get('on') else '꺼짐'} · 최근 {len(rows)}건 · <a href='/dev/work-knowledge'>작업 방법 지식</a></p>"
             "<table><tr><th>때</th><th>계정</th><th>요청</th><th>결과</th><th>짚은 점</th><th>걸린 시간</th></tr>" + "".join(items) + "</table>")
     return Response(html, media_type="text/html")

@@ -3333,7 +3333,7 @@ class HwpTools:
         try:
             fid = self.fid()
             self.start_text = (fid, self.form_text()) if fid else None
-            self.start_bytes = (fid, self._doc_bytes()) if fid else None     # 다시 보기 — 이번 요청에서 바뀐 절의 앞 글
+            self.start_bytes = (fid, self._doc_bytes()) if fid else None     # 마무리 검수 — 이번 요청에서 바뀐 절의 앞 글
         except Exception:
             self.start_text = None
             self.start_bytes = None

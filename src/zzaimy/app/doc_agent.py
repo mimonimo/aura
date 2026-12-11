@@ -704,7 +704,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     noop_args: dict[str, list[str]] = {}               # 그때 찾던 글 — 끝맺음 안내에 쓴다
     grace = last_step_tools(tools)
     finish_bounced: dict[str, int] = {}               # 돌려보낸 끝맺음 글 → 그때의 쓰기 수(같은 글을 바뀐 것 없이 다시 내면 받는다)
-    looked = {"n": 0}                                  # 다시 보기(second_look)를 받은 횟수 — 요청마다 한 번
+    looked = {"n": 0}                                  # 마무리 검수(second_look)를 받은 횟수 — 요청마다 한 번
 
     def _finish_check(args: dict) -> str:
         """끝맺음 점검을 한 번에 — 걸린 것을 모두 모아 한 안내로 돌려보낸다. 통과면 빈 글.
@@ -778,7 +778,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 probs.append("끝맺음이 " + ", ".join(f"「{x}」" for x in _abs[:3]) + " 을(를) 자료와 같다(일치)고 적었지만 다시 읽기에서 그 값은 첨부 자료 글에 없었다 — "
                              "자료와 같다고 쓰지 않는다. 담당자가 준 값이 아니면 그 칸을 「확인 필요」 로 바꾸거나, 그대로 둘 거면 양식에 적혀 있던 예시값이 남았다고 사실대로 알린다.")
         if second_look is not None and changed and mkey and looked["n"] < 1:
-            # 쓴 요청을 처음 마치려 할 때 한 번 — 다시 보기에서 짚은 점을 다른 점검과 함께 돌려준다(12-12). 담당자에게는 보이지 않는다
+            # 쓴 요청을 처음 마치려 할 때 한 번 — 마무리 검수에서 짚은 점을 다른 점검과 함께 돌려준다(12-12). 담당자에게는 보이지 않는다
             looked["n"] += 1
             try:
                 sl_ = str(second_look(msg, list(log)) or "").strip()
@@ -1315,7 +1315,7 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
 _HANDOFF = re.compile(r"(?:직접|손으로|수동으로)\s*(?:\S+\s*){0,2}?(?:적용|편집|설정|맞춰)(?:해|하여|하시|하셔|해야|하셔야)")
 
 
-SECOND_LOOK = ("다시 보기에서 짚은 점이다(끝맺음·답에 이 점검을 언급하지 않는다 — 담당자에게는 고친 결과만 알린다). "
+SECOND_LOOK = ("마무리 검수에서 짚은 점이다(끝맺음·답에 이 점검을 언급하지 않는다 — 담당자에게는 고친 결과만 알린다). "
                "맞는 것은 지금 고치고, 맞지 않다고 판단한 것은 그대로 두고 마친다:\n")
 
 

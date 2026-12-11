@@ -1,4 +1,4 @@
-"""작업 방법 지식(12-12) — 확정만 꺼내 쓰고, 다시 보기의 작업 방법은 후보로 쌓여 거듭 나오면 확정, 화면은 개발자만."""
+"""작업 방법 지식(12-12) — 확정만 꺼내 쓰고, 마무리 검수의 작업 방법은 후보로 쌓여 거듭 나오면 확정, 화면은 개발자만."""
 from zzaimy.app import work_knowledge as wk
 
 
@@ -55,3 +55,18 @@ def test_similar_text_does_not_count_toward_another_nodes_promotion(tmp_path):
     wk.ingest_reviews(tmp_path, [{"session": s_, "user": u_, "request": "과제", "methods": [ok]} for s_, u_ in ((2, "kim"), (3, "lee"), (4, "park"))])
     n = wk.load(tmp_path)["nodes"][0]
     assert n["text"] == bad and n["status"] == "후보"                                # 비슷한 글은 세지 않는다
+
+
+def test_graph_screen_shows_work_method_tab_only_to_dev(tmp_path):
+    """지식그래프 화면 — 일반 계정은 문서 지식그래프만, 개발 계정은 「작업 방법」 탭이 더 보인다(12-12)."""
+    from fastapi.testclient import TestClient
+    from tests.test_accounts import _app, _login
+    app = _app(tmp_path)
+    app.state.accounts["kim"] = app.state.new_account("kim", "pass-12345678", "staff")
+    app.state.accounts["dv"] = app.state.new_account("dv", "pass-12345678", "dev")
+    c = TestClient(app)
+    _login(c, "kim", "pass-12345678")
+    d = TestClient(app)
+    _login(d, "dv", "pass-12345678")
+    assert "/dev/work-knowledge" not in c.get("/graph/explore").text
+    assert "/dev/work-knowledge" in d.get("/graph/explore").text
