@@ -23,3 +23,13 @@ def _isolate_google(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("ZZAIMY_CHAT_TITLES", "0")        # 새 대화 제목 짓기(검토 연결, 뒤 스레드) — 모델 서버가 없다. test_chat_titles 가 직접 부른다
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "0")          # 문서 작업 에이전트는 모델 서버가 있어야 돈다 — 에이전트 테스트가 따로 켠다(test_doc_agent)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_llm_budget():
+    """연결별 문맥 한도 기억(llm_budget._LEN_CACHE, 5분)을 시험마다 비운다 — 가짜 모델은 모두 이름이 같아(fake) 앞 시험이 기본 16K 로
+    기억한 한도를 뒤 시험이 받아, ZZAIMY_WRITER_CONTEXT 를 올려도 첫 걸음이 압축 호출로 다시 불려 가짜 걸음이 밀렸다
+    (12-11 test_resolve_asks 가 전체 스위트에서만 실패)."""
+    from zzaimy.app import llm_budget
+    llm_budget.reset_cache()
+    yield

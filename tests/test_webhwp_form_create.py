@@ -269,8 +269,11 @@ def test_forms_set_scoring_counts_inclusion_not_exact_answers():
 def test_model_trial_sets_and_hides_candidate(monkeypatch):
     import os
     from zzaimy.eval import model_trial
-    monkeypatch.delenv("ZZAIMY_LLM_TRY_CONN", raising=False)
-    monkeypatch.delenv("ZZAIMY_LLM_TRY_MODEL", raising=False)
+    # 없던 변수는 delenv(raising=False) 가 기록하지 않아 시험이 넣은 값이 프로세스에 남았다 — 뒤 시험의 검색어 늘리기가 후보 모델 시험으로
+    # 모델을 한 번 더 불러 가짜 걸음이 밀렸다(12-11 test_resolve_asks 가 전체 스위트에서만 실패). setenv 로 먼저 기록해 끝나면 되돌린다
+    for k_ in ("ZZAIMY_LLM_TRY_CONN", "ZZAIMY_LLM_TRY_MODEL", "ZZAIMY_LLM_TRY_URL"):
+        monkeypatch.setenv(k_, "x")
+        monkeypatch.delenv(k_)
     assert model_trial.apply("", "") == {} and "ZZAIMY_LLM_TRY_CONN" not in os.environ
     assert model_trial.apply("c1", "writer-lora") == {"ZZAIMY_LLM_TRY_CONN": "c1", "ZZAIMY_LLM_TRY_MODEL": "writer-lora"}
     with model_trial.without_trial():                                  # 채점자는 후보 설정 없이(운영 연결)
