@@ -144,3 +144,50 @@ async def mcp_post(request: Request):
         return JSONResponse(outs) if outs else Response(status_code=202)
     out = await anyio.to_thread.run_sync(_mcp.handle, ctx, msg)
     return JSONResponse(out) if out is not None else Response(status_code=202)
+
+
+@router.post("/settings/claude/review")
+def claude_review_toggle(request: Request, on: str = Form("")):
+    """작업 다시 보기 담당 켜기·끄기 — 개발자 계정만. 켜면 이 계정의 연결이 모든 문서 작업을 다시 본다(app/claude_review)."""
+    from zzaimy.app import claude_review as cr
+    me = _me(request)
+    if me and getattr(request.state, "role", "") == "dev":
+        cr.set_on(request.app.state.db, me, on in ("1", "on", "true"))
+    return RedirectResponse("/settings?tab=ai", status_code=303)
+
+
+def _result(r: dict) -> str:
+    from html import escape
+    if r.get("ok"):
+        return "문제 없음"
+    if r.get("error"):
+        return escape(str(r["error"]))
+    return f"{len(r.get('issues') or [])}건"
+
+
+@router.get("/dev/claude-reviews")
+def claude_reviews_page(request: Request):
+    """다시 보기 기록 — 개발자 계정만(무엇을 짚었나·작업 방법 후보)."""
+    from html import escape
+    from pathlib import Path
+    from zzaimy.app import claude_review as cr
+    if getattr(request.state, "role", "") != "dev":
+        return Response(status_code=404)
+    base = Path(getattr(request.app.state, "data_dir", "."))
+    rows = cr.recent(base, 200)
+    st = cr.load(request.app.state.db)
+    items = []
+    for r in rows:
+        iss = "".join(f"<li>{escape(x)}</li>" for x in (r.get("issues") or []))
+        mth = "".join(f"<li>{escape(x)}</li>" for x in (r.get("methods") or []))
+        items.append(
+            f"<tr><td>{escape(str(r.get('at', '')))}</td><td>{escape(str(r.get('user', '')))}</td>"
+            f"<td>{escape(str(r.get('request', ''))[:120])}</td>"
+            f"<td>{_result(r)}</td>"
+            f"<td><ul>{iss}</ul>{'<b>작업 방법</b><ul>' + mth + '</ul>' if mth else ''}</td><td>{escape(str(r.get('sec', '')))}초</td></tr>")
+    html = ("<!doctype html><meta charset='utf-8'><title>다시 보기 기록</title>"
+            "<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;margin:24px;font-size:13px}table{border-collapse:collapse;width:100%}"
+            "td,th{border:1px solid #ddd;padding:6px;vertical-align:top}th{background:#f3f5f9}ul{margin:0;padding-left:16px}</style>"
+            f"<h2>다시 보기 기록</h2><p>담당: {escape(str(st.get('reviewer') or '없음'))} · {'켜짐' if st.get('on') else '꺼짐'} · 최근 {len(rows)}건</p>"
+            "<table><tr><th>때</th><th>계정</th><th>요청</th><th>결과</th><th>짚은 점</th><th>걸린 시간</th></tr>" + "".join(items) + "</table>")
+    return Response(html, media_type="text/html")

@@ -3326,8 +3326,10 @@ class HwpTools:
         try:
             fid = self.fid()
             self.start_text = (fid, self.form_text()) if fid else None
+            self.start_bytes = (fid, self._doc_bytes()) if fid else None     # 다시 보기 — 이번 요청에서 바뀐 절의 앞 글
         except Exception:
             self.start_text = None
+            self.start_bytes = None
 
     def _mask_after_repeat(self, field: str, text: str, why: str, first: bool = False) -> tuple[str, list[str]]:
         """같은 자리에서 같은 수치가 관문에 다시 막히면(글은 조금 바꿨어도) 막힌 수치만 「확인 필요」 로 바꾼 글 — (새 글, 바꾼 수치).

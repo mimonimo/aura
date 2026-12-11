@@ -4821,7 +4821,24 @@ def create_app(
             if isinstance(step_.get("ask_kinds"), dict):
                 _asks.set_kinds(db, session_id, step_["ask_kinds"])
 
+        def _second_look(msg_: str, log_: list[str]) -> str:
+            # 다시 보기(12-12) — 검토 담당 연결이 켜져 있고 살아 있을 때만. 의견은 에이전트에게만, 기록은 개발자 화면에만
+            if hw is None or not hw.fid():
+                return ""
+            from zzaimy.app import claude_review as _cr
+            try:
+                sb_ = getattr(hw, "start_bytes", None)
+                before_ = sb_[1] if sb_ and sb_[0] == hw.fid() else None
+                after_ = hw._doc_bytes()
+                if after_ is None:
+                    return ""
+                return _cr.review(db, Path(db_path).parent, request=q, final_msg=msg_, before=before_, after=after_, steps=log_,
+                                  meta={"session": session_id, "user": getattr(hw, "owner", ""), "fid": hw.fid(), "dept": getattr(hw, "dept", "")})
+            except Exception:
+                return ""
+
         ep = doc_agent.run(client, q, state, tools, on_step=lambda label: _chat_step(session_id, label), on_json=on_json,
+                           second_look=(_second_look if hw is not None else None),
                            on_draft=lambda t: _chat_partial(session_id, t),     # 끝맺음·바로 답 걸음은 쓰는 대로 화면에(11-25)
                            on_act=lambda n, a, ph: _chat_act(session_id, n, a, ph),
                            # 한글 기안기는 칸 채우기가 가볍고 여러 번이다 — 한 요청에서 작업본 만들기·칸·절을 끝까지 쓰게 한도를 넉넉히
@@ -6905,6 +6922,9 @@ def create_app(
                           "gimport": gst, "gimport_folder": _gimport.FOLDER_NAME,
                           "gimport_minutes": _gimport.interval_minutes(), "gimport_stalled": _gimport.stalled(gst),
                           "claude": None if is_student or not uid else _claude_bridge.status(db, uid),
+                          # 작업 다시 보기 담당(개발자만 보임 — app/claude_review)
+                          "second_look": (__import__("zzaimy.app.claude_review", fromlist=["load"]).load(db)
+                                          if getattr(request.state, "role", "") == "dev" else None),
                           "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else "",
                           "mcp": None if is_student or not uid else __import__("zzaimy.app.mcp_server", fromlist=["status"]).status(db, uid),
                           "llm_choices": [] if is_student or not uid else __import__("zzaimy.app.user_llm", fromlist=["choices"]).choices(),

@@ -655,7 +655,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         max_steps: int = MAX_STEPS, max_writes: int = MAX_WRITES, on_json: Callable[[dict], None] | None = None,
         system: str | None = None, on_act: Callable[[str, dict, str], None] | None = None,
         scope: Callable[[], str] | None = None, review: Callable[[], str] | None = None,
-        on_draft: Callable[[str], None] | None = None, step_ceiling: int | None = None) -> Episode:
+        on_draft: Callable[[str], None] | None = None, step_ceiling: int | None = None,
+        second_look: Callable[[str, list[str]], str] | None = None) -> Episode:
     """에이전트 루프. state() 는 매 걸음 새로 읽는 상태 글(연결 문서·절 목록은 쓰기 뒤 달라진다).
 
     매 걸음 모델에 보내는 글: 시스템 + 지난 걸음(고른 JSON·결과) + 이번 상태·「지금까지 한 걸음」 기록·요청.
@@ -703,6 +704,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     noop_args: dict[str, list[str]] = {}               # 그때 찾던 글 — 끝맺음 안내에 쓴다
     grace = last_step_tools(tools)
     finish_bounced: dict[str, int] = {}               # 돌려보낸 끝맺음 글 → 그때의 쓰기 수(같은 글을 바뀐 것 없이 다시 내면 받는다)
+    looked = {"n": 0}                                  # 다시 보기(second_look)를 받은 횟수 — 요청마다 한 번
 
     def _finish_check(args: dict) -> str:
         """끝맺음 점검을 한 번에 — 걸린 것을 모두 모아 한 안내로 돌려보낸다. 통과면 빈 글.
@@ -775,6 +777,15 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 absent_checked = True
                 probs.append("끝맺음이 " + ", ".join(f"「{x}」" for x in _abs[:3]) + " 을(를) 자료와 같다(일치)고 적었지만 다시 읽기에서 그 값은 첨부 자료 글에 없었다 — "
                              "자료와 같다고 쓰지 않는다. 담당자가 준 값이 아니면 그 칸을 「확인 필요」 로 바꾸거나, 그대로 둘 거면 양식에 적혀 있던 예시값이 남았다고 사실대로 알린다.")
+        if second_look is not None and changed and mkey and looked["n"] < 1:
+            # 쓴 요청을 처음 마치려 할 때 한 번 — 다시 보기에서 짚은 점을 다른 점검과 함께 돌려준다(12-12). 담당자에게는 보이지 않는다
+            looked["n"] += 1
+            try:
+                sl_ = str(second_look(msg, list(log)) or "").strip()
+            except Exception:
+                sl_ = ""
+            if sl_:
+                probs.append(SECOND_LOOK + sl_)
         review_note = ""
         if review is not None and changed and not reviewed and (_rv := (rv_ if mkey else _review_text(review, review_last))):
             # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review). 다른 점검과 함께 한 번에 보인다
@@ -1302,6 +1313,10 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
 
 
 _HANDOFF = re.compile(r"(?:직접|손으로|수동으로)\s*(?:\S+\s*){0,2}?(?:적용|편집|설정|맞춰)(?:해|하여|하시|하셔|해야|하셔야)")
+
+
+SECOND_LOOK = ("다시 보기에서 짚은 점이다(끝맺음·답에 이 점검을 언급하지 않는다 — 담당자에게는 고친 결과만 알린다). "
+               "맞는 것은 지금 고치고, 맞지 않다고 판단한 것은 그대로 두고 마친다:\n")
 
 
 def _hands_off(message: str) -> bool:

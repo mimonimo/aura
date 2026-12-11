@@ -373,3 +373,20 @@ def test_loop_sends_trimmed_results_but_records_full_observation():
     assert ep.finished and guide in ep.steps[1]["observation"]                  # 기록은 그대로
     last = "\n".join(str(m["content"]) for m in sent[-1])
     assert last.count(guide) == 1 and "1번째 걸음 결과의 안내와 같음" in last
+
+
+def test_second_look_once_at_first_finish_and_hidden_from_answer():
+    """다시 보기(12-12) — 쓴 요청을 처음 마치려 할 때 한 번 짚은 점을 돌려주고, 고친 뒤 끝맺음은 그대로 받는다."""
+    tools = [doc_agent.Tool("hwp_write", "쓰기", lambda a: "썼다", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    seen = []
+    look = lambda msg, log: seen.append((msg, len(log))) or "- [2.1] Ⅱ장 과제 절에 썼다 — Ⅰ장 「2.」 절 안 소제목으로 옮긴다"
+    ep = doc_agent.run(_client([_step("hwp_write", field="2.1", text="글"), _step("finish", message="썼습니다"),
+                                _step("hwp_write", field="2. 특성화 계획", text="2.1. 비전"), _step("finish", message="Ⅰ장 2.1을 썼습니다")]),
+                       "2.1 비전 써 줘", lambda: "상태", tools, second_look=look)
+    obs = ep.steps[1]["observation"]
+    assert "다시 보기에서 짚은 점" in obs and "Ⅰ장 「2.」" in obs and "언급하지 않는다" in obs
+    assert ep.finished and ep.final_message == "Ⅰ장 2.1을 썼습니다" and len(seen) == 1     # 요청마다 한 번
+    # 아무것도 안 바꾼 요청·다시 보기가 빈 글이면 끼어들지 않는다
+    ep = doc_agent.run(_client([_step("finish", message="답입니다")]), "질문", lambda: "상태", tools, second_look=look)
+    assert ep.finished and len(seen) == 1

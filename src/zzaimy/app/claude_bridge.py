@@ -169,6 +169,11 @@ def route(kw: dict):
         label = ""
     if not _wants(load(db, user)["scope"], label):
         return None
+    return _send(user, kw, label, load(db, user).get("model", ""))
+
+
+def _send(user: str, kw: dict, label: str, model: str, pickup: float | None = None, wait: float | None = None):
+    """user 의 연결 프로그램 줄에 일감을 넣고 답(OpenAI 응답 꼴)을 기다린다 — 못 받으면 None."""
     msgs = []
     for m in kw.get("messages") or []:
         c = m.get("content") if isinstance(m, dict) else None
@@ -185,13 +190,13 @@ def route(kw: dict):
         if len(q) >= MAX_QUEUE:
             return None
         _jobs[jid] = job
-        q.append({"id": jid, "messages": msgs, "label": label, "model": load(db, user).get("model", "")})
+        q.append({"id": jid, "messages": msgs, "label": label, "model": model})
         _cond.notify_all()
     try:
         t0 = time.monotonic()
         while not job["event"].wait(1.0):
             waited = time.monotonic() - t0
-            if (not job["taken"] and waited > PICKUP_S) or waited > WAIT_S:
+            if (not job["taken"] and waited > (pickup or PICKUP_S)) or waited > (wait or WAIT_S):
                 return None
         res = job["result"] or {}
         if not res.get("ok") or not str(res.get("content") or "").strip():
@@ -205,6 +210,18 @@ def route(kw: dict):
                 for x in list(q):
                     if x["id"] == jid:
                         q.remove(x)
+
+
+def call_as(user: str, messages: list[dict], label: str, wait: float = 600.0) -> str | None:
+    """보낸 사람과 상관없이 user 의 연결로 한 번 묻는다(검토 담당 — claude_review). 연결이 없거나 답이 없으면 None."""
+    db = _DB["db"]
+    if not user or db is None or not alive(user):
+        return None
+    resp = _send(user, {"messages": messages}, label, load(db, user).get("model", ""), wait=wait)
+    try:
+        return str(resp.choices[0].message.content or "") if resp is not None else None
+    except Exception:
+        return None
 
 
 def _response(text: str, usage: dict, stream: bool, model: str):

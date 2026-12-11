@@ -1,0 +1,158 @@
+"""검토 담당 연결 — 로컬 에이전트가 문서를 쓰고 마치려 할 때, 개발자 계정에 연결된 Claude(로컬 구독, claude_bridge)가 검토 의견을 준다(12-12 사용자 요청).
+
+흐름: 요청 → 로컬 에이전트 초안·작성 → (처음 마치려 할 때) 검토 담당에게 검토 꾸러미 → 의견을 에이전트 끝맺음 점검으로 돌려줌 → 에이전트가 고쳐 이어 함.
+- 검토 의견은 에이전트가 고치는 데 쓴다. 검토 기록(무엇을 짚었나)·켜기는 개발자만 보는 화면(/dev/claude-reviews·설정의 개발자 줄)에 둔다 —
+  일반 화면에는 항목을 두지 않는다. 사용자 고지는 운영 측이 직접(구두로) 한다(12-12 사용자 결정).
+  이 기록이 작업 방법 지식(GraphRAG)의 후보가 된다.
+- 기본은 꺼짐. 개발자 계정만 켤 수 있고, 켠 계정이 검토 담당이 된다(그 계정의 연결 프로그램이 떠 있을 때만 — 없으면 검토 없이 지금처럼).
+- 꾸러미는 요청 글·이번에 바뀐 절의 앞뒤 글·끝맺음·걸음 요약만. 개인정보 가리기는 플랫폼의 가리기 설정을 따른다(관리자가 켠다).
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from pathlib import Path
+
+SETTING = "claude_review"
+LOG_NAME = "claude_reviews.jsonl"
+FIELD_CHARS = 5000            # 절 하나의 앞·뒤 글을 이만큼까지
+TOTAL_CHARS = 60000           # 꾸러미 전체 상한
+WAIT_S = 600.0                # 검토 답을 기다리는 최대 초
+OK_MARK = "문제 없음"
+
+_lock = threading.Lock()
+
+
+def load(db) -> dict:
+    try:
+        v = json.loads(db.get_setting(SETTING, "") or "{}")
+    except ValueError:
+        v = {}
+    return v if isinstance(v, dict) else {}
+
+
+def set_on(db, user: str, on: bool) -> dict:
+    """검토 담당을 켜고 끈다 — 켜면 이 계정이 담당(호출부가 개발자 계정인지 확인한다)."""
+    v = {"on": bool(on), "reviewer": user if on else "", "at": time.strftime("%Y-%m-%d %H:%M")}
+    db.set_setting(SETTING, json.dumps(v, ensure_ascii=False))
+    return v
+
+
+def reviewer(db) -> str:
+    """지금 검토를 맡길 계정 — 켜져 있고 그 계정의 연결 프로그램이 살아 있을 때만."""
+    from zzaimy.app import claude_bridge
+    v = load(db)
+    who = str(v.get("reviewer") or "")
+    return who if v.get("on") and who and claude_bridge.alive(who) else ""
+
+
+SYSTEM = (
+    "너는 한국 대학 행정 문서(사업계획서·결과보고서 등)를 쓰는 로컬 에이전트의 작업을 검토하는 선임 검토자다. "
+    "담당자 요청, 이번 요청에서 바뀐 절의 앞뒤 글, 에이전트의 끝맺음, 걸음 요약을 받는다.\n"
+    "다음을 본다: (1) 자리 — 요청이 짚은 절·칸에 썼나, 목차·표지·다른 절을 건드리지 않았나, 서식 표를 두고 새 표를 붙이지 않았나 "
+    "(2) 요청 반영 — 요청한 것을 다 했나, 고치라는 곳만 고쳤나 (3) 내용 — 근거 없는 수치·지어낸 사실, 앞 절과 어긋남, 되풀이 "
+    "(4) 서식 — 양식 안내 잔재, 번호 체계, 표 꼴.\n"
+    "답 꼴: 고칠 것이 없으면 첫 줄에 「문제 없음」 만. 있으면 줄마다 「- [자리] 문제 — 고칠 방법(에이전트가 쓸 도구·인자 수준으로 구체적으로)」, "
+    "중요한 것부터 7개까지. 마지막 줄에 「[작업 방법] …」 으로 이 갈래 절·상황에서 다음에도 지킬 일반 원칙 한두 줄(특정 문서 값이 아닌 방법). "
+    "사실을 지어내지 않는다 — 꾸러미에 없는 것은 짐작으로 단정하지 않는다."
+)
+
+
+def changed_fields(before: bytes | None, after: bytes) -> list[tuple[str, str, str]]:
+    """(필드 이름, 앞 글, 뒤 글) — 이번 요청에서 값이 바뀐 필드만, 문서 차례대로."""
+    from zzaimy.app import webhwp_write as ww
+    try:
+        b = ww.field_values(before) if before else {}
+        a = ww.field_values(after)
+    except Exception:
+        return []
+    out = []
+    for k, v in a.items():
+        old = str(b.get(k, "") or "")
+        new = str(v or "")
+        if " ".join(old.split()) != " ".join(new.split()):
+            out.append((k, old, new))
+    return out
+
+
+def packet(request: str, final_msg: str, before: bytes | None, after: bytes, steps: list[str]) -> list[dict]:
+    parts = [f"[담당자 요청]\n{request.strip()[:3000]}", f"[에이전트 끝맺음(마치려던 글)]\n{final_msg.strip()[:3000]}"]
+    ch = changed_fields(before, after)
+    used = sum(len(x) for x in parts)
+    if ch:
+        body = []
+        for name, old, new in ch:
+            blk = (f"■ {name}\n- 앞: {old[:FIELD_CHARS] or '(비어 있었음)'}"
+                   + ("…(줄임)" if len(old) > FIELD_CHARS else "")
+                   + f"\n- 뒤: {new[:FIELD_CHARS]}" + ("…(줄임)" if len(new) > FIELD_CHARS else ""))
+            if used + len(blk) > TOTAL_CHARS:
+                body.append(f"■ (나머지 바뀐 필드 {len(ch) - len(body)}개는 길어서 줄임)")
+                break
+            body.append(blk)
+            used += len(blk)
+        parts.append("[이번 요청에서 바뀐 필드]\n" + "\n\n".join(body))
+    else:
+        parts.append("[이번 요청에서 바뀐 필드]\n없음(필드 값은 그대로 — 표·그림만 바뀌었을 수 있다)")
+    if steps:
+        parts.append("[걸음 요약(최근)]\n" + "\n".join(str(s)[:200] for s in steps[-40:]))
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(parts)}]
+
+
+def is_ok(text: str) -> bool:
+    return str(text or "").strip().startswith(OK_MARK)
+
+
+def issues(text: str) -> list[str]:
+    return [ln.strip()[2:].strip() for ln in str(text or "").splitlines() if ln.strip().startswith("- ")]
+
+
+def method_lines(text: str) -> list[str]:
+    return [ln.split("]", 1)[-1].strip() for ln in str(text or "").splitlines() if ln.strip().startswith("[작업 방법]")]
+
+
+def log(base: Path, rec: dict) -> None:
+    """검토 기록(개발자 화면·작업 방법 후보) — data/platform/claude_reviews.jsonl 에 한 줄씩."""
+    p = Path(base) / LOG_NAME
+    try:
+        with _lock, p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def recent(base: Path, limit: int = 100) -> list[dict]:
+    p = Path(base) / LOG_NAME
+    if not p.exists():
+        return []
+    out = []
+    for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines()[-limit:]:
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            continue
+    return list(reversed(out))
+
+
+def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None, after: bytes, steps: list[str],
+           meta: dict) -> str:
+    """검토를 받아 에이전트에게 돌려줄 글 — 검토 담당이 없거나 답이 없거나 「문제 없음」 이면 빈 글. 기록은 늘 남긴다(받았을 때)."""
+    from zzaimy.app import claude_bridge
+    who = reviewer(db)
+    if not who:
+        return ""
+    t0 = time.monotonic()
+    msgs = packet(request, final_msg, before, after, steps)
+    text = claude_bridge.call_as(who, msgs, "검토", wait=WAIT_S)
+    rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reviewer": who, "sec": round(time.monotonic() - t0, 1),
+           "request": request[:500], "ok": None, "issues": [], "methods": [], **{k: v for k, v in meta.items() if k in ("session", "user", "fid", "dept")}}
+    if text is None:
+        rec["error"] = "답 없음(연결 끊김·시간 초과)"
+        log(base, rec)
+        return ""
+    rec.update(ok=is_ok(text), issues=issues(text)[:10], methods=method_lines(text)[:3], text=text[:6000])
+    log(base, rec)
+    if is_ok(text) or not issues(text):
+        return ""
+    return "\n".join("- " + x for x in issues(text)[:7])

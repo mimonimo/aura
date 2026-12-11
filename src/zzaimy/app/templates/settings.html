@@ -239,6 +239,13 @@
         <span class="ms-note">연결 프로그램 <a href="/static/aura_claude_bridge.py" download>내려받기</a></span></dd>
       <div class="ms-act"></div></div>
     {% endif %}
+    {% if second_look is not none %}
+    <div class="ms-row"><dt>작업 다시 보기</dt>
+      <dd>{% if second_look.on %}<span class="ms-state" style="margin-left:0">켜짐</span> 담당 {{ second_look.reviewer }}{% else %}<span class="ms-state off" style="margin-left:0">꺼짐</span>{% endif %}
+        <span class="ms-note">모든 문서 작업을 마치기 전에 이 연결로 다시 보고 고칩니다. <a href="/dev/claude-reviews">기록</a></span></dd>
+      <div class="ms-act"><form action="/settings/claude/review" method="post"><input type="hidden" name="on" value="{{ '' if second_look.on else '1' }}">
+        <button type="submit" class="secondary"{% if not second_look.on and not claude.has_token %} disabled{% endif %}>{{ '끄기' if second_look.on else '켜기' }}</button></form></div></div>
+    {% endif %}
   </dl>
 </div></section>
 <style>
