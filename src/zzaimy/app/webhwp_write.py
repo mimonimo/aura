@@ -888,6 +888,47 @@ def _ink_fields(zin: zipfile.ZipFile, new: dict[str, str], names: set[str]) -> d
     return out
 
 
+def _outer_para_bounds(xml: str, at: int) -> tuple[int, int] | None:
+    """at 을 품은 바깥 문단(안에 각주·글상자 문단을 품어도) 범위 — 겹친 <hp:p> 를 세어 닫는 짝을 찾는다."""
+    a = xml.rfind("<hp:p ", 0, at + 1)
+    while a >= 0:
+        depth = 0
+        for m in re.finditer(r"<hp:p\b|</hp:p>", xml[a:]):
+            depth += 1 if m.group(0) != "</hp:p>" else -1
+            if depth == 0:
+                end = a + m.end()
+                if a <= at < end:
+                    return a, end
+                break
+        a = xml.rfind("<hp:p ", 0, a)
+    return None
+
+
+def _split_before_object(xml: str, at: int, ids) -> str:
+    """at 을 품은 바깥 문단이 표·그림을 품으면 그 표·그림이 든 run 앞에서 문단을 둘로 나눈다(뒤 문단은 같은 모양, 새 id). 못 나누면 그대로."""
+    a = xml.rfind("<hp:p ", 0, at + 1)
+    if a < 0:
+        return xml
+    depth, end = 0, -1
+    for m in re.finditer(r"<hp:p\b|</hp:p>", xml[a:]):
+        depth += 1 if m.group(0) != "</hp:p>" else -1
+        if depth == 0:
+            end = a + m.end()
+            break
+    if end < 0 or not (a <= at < end):
+        return xml
+    blk = xml[a:end]
+    obj = re.compile(r"<hp:(?:tbl|pic)\b").search(blk, at - a)
+    if not obj:
+        return xml
+    run = blk.rfind("<hp:run", 0, obj.start())
+    run_open = re.match(r"<hp:run\b[^>]*>", blk[run:]).group(0) if run >= 0 else "<hp:run>"
+    open_ = re.match(r"<hp:p\b[^>]*>", blk).group(0)
+    open2 = re.sub(r'\bid="\d+"', f'id="{ids.new()}"', open_, count=1)
+    # 표·그림 바로 앞에서 run·문단을 닫고, 같은 모양의 새 문단·run 을 열어 표·그림부터 잇는다(표·그림은 run 안에 있다)
+    return xml[:a] + blk[:obj.start()] + "</hp:run></hp:p>" + open2 + run_open + blk[obj.start():] + xml[end:]
+
+
 def _para_bounds(xml: str, at: int) -> tuple[int, int] | None:
     """at 을 품은 가장 안쪽 문단 <hp:p …>…</hp:p> 의 범위."""
     for m in wf._LEAF_P.finditer(xml):
@@ -1427,6 +1468,15 @@ def write_section(data: bytes, name: str, items: list[tuple[str, object]], writt
             xml = _drop_paras(xml, old_ids)
         hit = _find(xml, name)
         pb = _para_bounds(xml, hit.start()) if hit else None
+        if not pb and hit:
+            # 칸 끝 표시와 표·그림이 한 문단에 있던 절 — 칸 안을 비우면 칸 첫 문단과 표가 든 문단이 합쳐져 칸이 든 문단을 못 찾았다
+            # (12-12 v4 11회차 요청 14: 「2. 특성화 계획 …」 에 「그런 절 필드가 없다」 열 번). 표·그림 앞에서 문단을 나눠 표는 제 문단에 둔다
+            xml = _split_before_object(xml, hit.start(), ids)
+            hit = _find(xml, name)
+            pb = _para_bounds(xml, hit.start()) if hit else None
+            if not pb and hit:
+                # 각주처럼 문단 안에 문단을 품은 꼴(칸 끝 뒤에 단 각주) — 바깥 문단 전체를 칸 문단으로(각주는 칸 글 끝에 그대로)
+                pb = _outer_para_bounds(xml, hit.start())
         if not pb:
             continue
         head_text = re.sub(r"<[^>]+>", "", name)[2:] if name.startswith("절:") else ""
