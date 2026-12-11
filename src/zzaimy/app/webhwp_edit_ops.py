@@ -898,6 +898,55 @@ class _Table:
                        for ln in (hf.split_lines(str(text)) or [""]))
         cell["xml"] = x[:sub.start(2)] + body + x[sub.end(2):]
 
+    def rebuild(self, head_rows: int, values: list, merge_cols, ids) -> int:
+        """머리줄(head_rows 행)과 칸 모양은 두고 본문 행을 values 로 다시 짠다 — 고정된 묶음 틀(과제마다 프로그램 2칸) 양식 표에
+        자료의 묶음 수가 달라 행을 끼워 맞추다 걸음이 다 떨어지고 새 표를 붙이던 것(12-11 v4 10회차 요청 41·42).
+        merge_cols(0부터): 차례대로 위 열의 묶음 안에서 같은 값이 이어지면 세로로 합친다. 합친 수를 돌려준다."""
+        H = max(1, min(int(head_rows), self.nr - 1))
+        nc = self.nc
+        rows = [[str(v if v is not None else "") for v in (r if isinstance(r, list) else [r])][:nc] for r in values]
+        rows = [r + [""] * (nc - len(r)) for r in rows]
+        if not rows:
+            raise EditError("rebuild 는 values(본문 행 목록)를 준다.")
+        if H + len(rows) > MAX_ROWS or (H + len(rows)) * nc > MAX_CELLS:
+            raise EditError(f"표가 너무 커진다(행 {MAX_ROWS}·칸 {MAX_CELLS} 상한) — 표를 나누어 넣는다.")
+        look = {c: self.covering(H, c) for c in range(nc)}           # 첫 본문 행의 칸 모양
+        body_h = self.row_h[H] if H < len(self.row_h) else hs.MIN_ROW_HEIGHT
+        # 묶음 — 열마다 [시작 행, 끝 행] 구간. 앞 열의 구간 경계를 넘지 않는다
+        spans: list[tuple[int, int, int]] = []
+        starts = {0}                                            # 묶음이 새로 시작하는 행 — 앞 열에서 나뉜 곳은 뒤 열도 나뉜다
+        for c in merge_cols:
+            if not 0 <= c < nc:
+                continue
+            runs, i = set(), 0
+            while i < len(rows):
+                j = i + 1
+                while j < len(rows) and j not in starts and rows[i][c].strip() and rows[j][c] == rows[i][c]:
+                    j += 1
+                if j - i > 1:
+                    spans.append((c, i, j - 1))
+                runs.add(i)
+                i = j
+            starts |= runs
+        covered = {(i, c) for c, a, b in spans for i in range(a + 1, b + 1)}
+        keep = []
+        for x in self.cells:
+            if x["r"] < H:
+                x["rs"] = min(x["rs"], H - x["r"])
+                keep.append(x)
+        for i, r in enumerate(rows):
+            for c in range(nc):
+                like = look.get(c) or next(x for x in self.cells if x["r"] >= H)
+                cell = self.new_cell(like, "" if (i, c) in covered else r[c], ids=ids)
+                cell.update(r=H + i, c=c, cs=1, rs=1)
+                keep.append(cell)
+        self.cells = keep
+        self.row_h = self.row_h[:H] + [body_h] * len(rows)
+        self.nr = H + len(rows)
+        for c, a, b in spans:
+            self.merge(H + a, c, H + b, c)
+        return len(spans)
+
     def merge(self, r1: int, c1: int, r2: int, c2: int) -> None:
         r1, r2 = sorted((r1, r2))
         c1, c2 = sorted((c1, c2))
@@ -1540,7 +1589,7 @@ def section_insert(data: bytes, a: dict) -> tuple[bytes, str]:
 
 
 TABLE_OPS = ("add_rows", "delete_rows", "add_cols", "delete_cols", "set_cells", "set_paragraph", "merge", "split", "widths", "head",
-             "align", "shade", "valign", "delete_table")
+             "align", "shade", "valign", "delete_table", "rebuild")
 
 
 def _range(a: dict, tb: _Table) -> dict | None:
@@ -2636,6 +2685,16 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         heights_ = {m.group(1): int(m.group(2)) for m in re.finditer(r'<hh:charPr\b[^>]*\bid="(\d+)"[^>]*\bheight="(\d+)"', doc.hdr.xml)}
         if tb.autofit_narrow(touched, size=heights_):
             msg += " · 낱말 가운데서 접히던 열을 넓힘(다른 열의 남는 폭에서)"
+    elif op == "rebuild":
+        hr = a.get("head_rows")
+        if hr in (None, ""):
+            hr = max([c["rs"] for c in tb.cells if c["r"] == 0] or [1])     # 첫 행에서 세로로 합친 칸만큼이 머리줄
+        mc = [int(x) - 1 for x in (a.get("merge_cols") or []) if str(x).strip().lstrip("-").isdigit()]
+        n_fields = sum(1 for c in tb.cells if c["r"] >= int(hr) and 'type="CLICK_HERE"' in c["xml"])
+        k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc, doc.ids)
+        msg = (f"머리줄 {hr}행은 두고 본문을 {len(a.get('values') or [])}행으로 다시 짰다(세로 합침 {k}곳)"
+               + (f" · 본문 칸의 입력 칸 {n_fields}개는 값으로 바뀌었다" if n_fields else "")
+               + " — 소계·합계처럼 가로로 합칠 행은 merge {cells: [[행, 열, 행, 열], …]} 한 번으로")
     elif op == "merge" and isinstance(a.get("cells"), list) and a["cells"] and all(isinstance(x, list) for x in a["cells"]):
         # 범위 여럿을 한 번에 — 합치기는 행·열 수를 바꾸지 않아 처음 좌표 그대로 차례로 합친다. 한 칸씩 부르면 쓰기 한도(30)에
         # 닿았다(12-11 v4 10회차 요청 41: 산출내역 표의 영역·과제 열 합치기 25번에 한도, 남은 합치기를 못 함)
@@ -5805,7 +5864,9 @@ TOOLS: list[dict] = [
     {"name": "hwp_table_edit", "writes": True, "label": "표 고치기", "doing": "표 고치는 중",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
              "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]} 또는 떨어진 칸 여럿을 한 번에 {cells: [[행, 열, 값], …]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "
-             "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]}(여러 곳은 cells: [[…], […]] 로 한 번에) · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
+             "merge {cells: [첫 행, 첫 열, 끝 행, 끝 열]}(여러 곳은 cells: [[…], […]] 로 한 번에) · "
+             "rebuild {head_rows, values: [[본문 행], …], merge_cols: [묶음 열, 앞 단계부터]}(머리줄·칸 모양은 두고 본문 행을 자료대로 다시 짬 — "
+             "묶음 수가 정해진 양식 표(과제마다 프로그램 2칸)에 자료의 묶음 수가 다를 때, 같은 값이 이어지는 묶음 열은 세로로 합침) · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
              "widths {widths: [비율…]} · head {rows: 머리줄 행 수, fill} · align {align: 가운데|왼쪽|오른쪽|양쪽, cells|row|col} · "
              "valign {valign: 위|가운데|아래, cells|row|col} · shade {fill: 색(#RRGGBB·회색·연파랑·노랑·없음), cells|row|col} · "
              "delete_table {}(잘못 만든 표를 통째로 지움 — 칸 필드가 든 서식 표는 지우지 않음)",
@@ -5958,9 +6019,15 @@ class EditTools:
         if not rows:
             return None
         if name == "hwp_table_edit":
-            if str(a.get("op") or "").strip() != "set_cells":
+            op_ = str(a.get("op") or "").strip()
+            if op_ not in ("set_cells", "rebuild"):
                 return None
             start = a.get("start") if isinstance(a.get("start"), list) else [1, 1]
+            if op_ == "rebuild":                               # 본문 다시 짜기 — 머리줄 아래 첫 행부터 넣는 값과 같다
+                try:
+                    start = [int(a.get("head_rows") or 1) + 1, 1]
+                except (TypeError, ValueError):
+                    start = [2, 1]
             try:
                 r0, c0 = int(start[0]), int(start[1])
             except (TypeError, ValueError, IndexError):
@@ -6348,7 +6415,7 @@ class EditTools:
                     # 새 표가 붙어 양식의 산출내역 표가 빈 채 남았다(12-11 v4 10회차 요청 41·42: 표129·표133 옆에 새 표, 「서식 표라 지울 수 없음」)
                     return (f"아직 만들지 않았다 — 이 절에 머리가 비슷한 서식 표 표{hit0['no']}(「{hit0['head'][:40]}」, 채운 칸 {int(hit0['fill'] * 100)}%)가 있다. "
                             f"새 표를 만들면 서식 표가 빈 채 남고 서식 표는 지울 수 없다. hwp_table_view {{\"table\": {hit0['no']}}} 로 머리·행 이름을 보고 "
-                            "hwp_table_edit(set_cells, 행이 모자라면 add_rows)로 그 표를 채운다. 서식과 다른 새 표가 꼭 맞으면 같은 인자에 new_table: true 를 더해 다시 부른다.")
+                            "hwp_table_edit(set_cells, 행이 모자라면 add_rows — 묶음 수가 자료와 다른 묶음 표면 op: rebuild 한 번에 본문을 자료대로)로 그 표를 채운다. 서식과 다른 새 표가 꼭 맞으면 같은 인자에 new_table: true 를 더해 다시 부른다.")
         from zzaimy.app.step_timing import stage as _stage0
         with _stage0("편집 · 앞 점검"):
             stale_ = self._stale_check(fid, a)

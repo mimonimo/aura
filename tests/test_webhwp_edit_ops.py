@@ -981,3 +981,24 @@ def test_merge_many_ranges_in_one_call(tmp_path, monkeypatch):
     got = et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 1], [4, 1, 5, 1], [2, 2, 2, 3]]})
     assert "범위 3곳을 합쳤다" in got and "5행×3열" in got
     assert hw.writes - w0 <= 1
+
+
+def test_rebuild_body_keeps_head_and_merges_groups(tmp_path, monkeypatch):
+    """묶음 틀 양식 표의 본문을 자료대로 다시 짠다 — 머리줄은 두고 묶음 열은 위 단계 안에서만 합친다(12-11 v4 10회차 요청 41·42)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "본문 다시 짜기 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["과제", "프로그램", "비목"], ["", "", ""], ["", "", ""]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    vals = [["가", "ㄱ", "인건비"], ["가", "ㄱ", "운영비"], ["가", "ㄴ", "운영비"], ["나", "ㄴ", "운영비"]]
+    got = et.run("hwp_table_edit", {"table": no, "op": "rebuild", "head_rows": 1, "values": vals, "merge_cols": [1, 2]})
+    assert "본문을 4행으로" in got and "5행×3열" in got, got
+    view = et.run("hwp_table_view", {"table": no})
+    assert "과제" in view.splitlines()[1]
+    assert "가[합침 3×1]" in view and "ㄱ[합침 2×1]" in view
+    assert "ㄴ[합침" not in view                                   # 「가」 의 ㄴ 과 「나」 의 ㄴ 은 다른 묶음

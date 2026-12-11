@@ -37,8 +37,8 @@ def _hit(title, text, doc_id=PROJECT_DOC):
 
 def _app(tmp_path, monkeypatch, project_hits, library_hits=()):
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "1")
-    # 운영 모델 문맥(26만)과 달리 기본 16K 로 두면 도구 설명이 한 줄만 늘어도 첫 걸음이 「문맥 한도에 맞춰 줄였다」 로 다시 불려 가짜 걸음이 밀린다
-    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "32768")
+    # 운영 모델 문맥(26만)과 달리 작게(16K·32K) 두면 도구 설명이 한 줄만 늘어도(12-11 칸 합치기·본문 다시 짜기 설명으로 32K 도 넘침) 첫 걸음이 「문맥 한도에 맞춰 줄였다」 로 다시 불려 가짜 걸음이 밀린다
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "65536")
     app = create_app(db_path=tmp_path / "t.db", inbox_dir=tmp_path / "inbox", processor=FakeProcessor(),
                      drafter=FakeDrafter(), responder=FakeResponder())
     monkeypatch.setattr(drafting.Materials, "search_project", lambda self, query, k=4: list(project_hits))
@@ -321,7 +321,7 @@ class _FollowsState:
 def test_fact_asks_resolve_quickly_decision_ask_is_not_searched_and_run_closes_with_summary(tmp_path, monkeypatch):
     from zzaimy.app import effort as _effort
     monkeypatch.setattr(_effort, "DEFAULT", _effort.FAST)          # 걸음 한도 자체를 보는 시험 — 기본 깊이(꼼꼼하게 1.5배)와 떼어 둔다
-    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "32768")       # 가짜 모델은 문맥 한도를 알려 주지 않아 기본 16384 — 도구 설명이 몇 줄만 늘어도 앞 결과가 잘려 걸음 수가 흔들린다(운영 27B 는 262144)
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "65536")       # 가짜 모델은 문맥 한도를 알려 주지 않아 기본 16384 — 도구 설명이 몇 줄만 늘어도 앞 결과가 잘려 걸음 수가 흔들린다(운영 27B 는 262144)
     monkeypatch.setattr(__import__("zzaimy.app.llm_budget", fromlist=["_LEN_CACHE"]), "_LEN_CACHE", {})   # 앞 시험이 남긴 한도 기억 없이
     from zzaimy.generate import client as _gc
 
@@ -362,7 +362,7 @@ def test_fact_asks_resolve_quickly_decision_ask_is_not_searched_and_run_closes_w
 
 def test_three_failed_searches_for_one_ask_mark_it_not_found_for_this_run(tmp_path, monkeypatch):
     from zzaimy.generate import client as _gc
-    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "32768")       # 가짜 모델은 문맥 한도를 알려 주지 않아 기본 16384 — 도구 설명이 몇 줄만 늘어도 앞 결과가 잘려 걸음 수가 흔들린다(운영 27B 는 262144)
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "65536")       # 가짜 모델은 문맥 한도를 알려 주지 않아 기본 16384 — 도구 설명이 몇 줄만 늘어도 앞 결과가 잘려 걸음 수가 흔들린다(운영 27B 는 262144)
     monkeypatch.setattr(__import__("zzaimy.app.llm_budget", fromlist=["_LEN_CACHE"]), "_LEN_CACHE", {})   # 앞 시험이 남긴 한도 기억 없이
 
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "1")
