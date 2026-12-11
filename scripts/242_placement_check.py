@@ -194,6 +194,13 @@ def asked_fields(request: str, snap: dict, data: bytes | None = None, chapter: s
             exact = [r["name"] for r in refs if r["how"] == "같은 번호"]
             out = _with_children(order, exact) | {r["name"] for r in refs if r["how"] == "아래 항목"}
             return out | _cells(request, snap, rw, _chap(data))
+    # 장만 짚은 요청(「Ⅱ장 쓰면서 그림 빠뜨린 데 봐 줘」) — 그 장의 절 전부
+    chs = {m.group(1) for m in ww._REF_CHAPTER.finditer(request)}
+    if chs and data is not None:
+        chap = _chap(data) or {}
+        whole = {n for n in order if chap.get(n) in chs}
+        if whole:
+            return whole | _cells(request, snap, rw, chap)
     scores = {name: _word_score(rw, name) for name in order}
     best_s = max(scores.values(), default=0.0)
     if best_s >= 2:
