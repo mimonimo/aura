@@ -356,7 +356,7 @@ def render_brief(b: dict, limit: int) -> str:
     text = (f"[맡은 절] {b['section'][2:] if b['section'].startswith('절:') else b['section']}\n"
             + (scope_line(b["part"]) + "\n" if b.get("part") else "")
             + (f"{b['rules']}\n" if b.get("rules") else "")
-            + (f"[작업 방법 — 이 갈래 절에서 지킬 것]\n{b['methods']}\n" if b.get("methods") else "")
+            + (f"[작업 방법 참고 — 지난 작업에서 확인된 방법(참고 자료, 맡긴 요지·양식이 앞선다)]\n{b['methods']}\n" if b.get("methods") else "")
             + f"[요지] {b['gist'] or '(메인이 주지 않음 — 양식 안내를 따른다)'}\n"
             f"[형식] {b['form'] or '개조식 번호 문단(1) → 가) → (1)), 수치·일정은 표'}\n"
             + (f"[이 문서의 번호 기호 — 다른 절과 같게 이 차례로만] {b['marks']}\n" if b.get("marks") else "")

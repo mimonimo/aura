@@ -163,6 +163,7 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
                    "error": f"가림 실패로 보내지 않음({str(e)[:80]})", **{k: v for k, v in meta.items() if k in ("session", "user", "fid", "dept")}})
         return ""
     text = claude_bridge.call_as(who, msgs, "검토", wait=WAIT_S)
+    masked_methods = method_lines(text)[:3] if text else []      # 지식에는 가림을 되돌리기 전 글만(보안 검토 12-12)
     if text is not None:
         text = vault.restore(text)
     rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reviewer": who, "sec": round(time.monotonic() - t0, 1),
@@ -171,7 +172,7 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
         rec["error"] = "답 없음(연결 끊김·시간 초과)"
         log(base, rec)
         return ""
-    rec.update(ok=is_ok(text), issues=issues(text)[:10], methods=method_lines(text)[:3], text=text[:6000])
+    rec.update(ok=is_ok(text), issues=issues(text)[:10], methods=masked_methods, text=text[:6000])
     log(base, rec)
     if rec["methods"]:
         try:                                                 # 작업 방법 후보로 — 서로 다른 요청에서 거듭 나오면 확정(app/work_knowledge)

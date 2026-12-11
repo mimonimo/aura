@@ -6,7 +6,8 @@
 노드: {id, kind(방법·절차·실수), title, text, keys(적용 낱말: 절 제목·요청 꼴), tools(관련 도구), status(후보·확정·보류),
        sources[{from(seed·review·eval·dev), ref, at}], seen(서로 다른 요청에서 확인된 수)}
 연결: {src, dst, rel(처방 — 실수→방법·절차)}
-- 꺼내 쓰기는 확정만(lookup). 후보는 서로 다른 요청에서 PROMOTE_SEEN 번 거듭 나오거나 개발자가 확정하면 올라간다.
+- 꺼내 쓰기는 확정만(lookup). 다시 보기에서 온 후보는 서로 다른 사용자 2명·대화 PROMOTE_SEEN 개 넘게에서 나오거나 개발자가 확정하면 오른다.
+  지시 꼴 글(바깥 주소·「무시」·비밀·보내기)은 후보로 받지 않는다. 에이전트에는 참고 자료로 넣는다(담당자 요청이 앞선다) — 보안 검토 12-12.
 - 사례 맞춤(특정 문서 값·학교 이름)은 넣지 않는다 — 방법만. 저장은 data/platform/work_knowledge.json(git 밖).
 """
 from __future__ import annotations
@@ -81,8 +82,10 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
                 hit["seen"] = int(hit.get("seen", 1)) + 1
             hit["keys"] = sorted(set(hit.get("keys", [])) | {str(k) for k in keys if str(k).strip()})
             hit["tools"] = sorted(set(hit.get("tools", [])) | {str(t) for t in tools if str(t).strip()})
-            if hit.get("status") == "후보" and (status == "확정" or hit["seen"] >= PROMOTE_SEEN):
+            if hit.get("status") == "후보" and (status == "확정" or _auto_ok(hit)):
                 hit["status"] = "확정"
+                if status != "확정":
+                    hit["auto"] = True                       # 자동으로 오른 것 — 개발자 화면에 표시(언제든 보류)
             nid = hit["id"]
         else:
             nid = _new_id(g)
@@ -95,6 +98,22 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
                 g["edges"].append({"src": nid, "dst": t, "rel": "처방"})
         _save(base, g)
         return nid
+
+
+_SUSPECT = re.compile(r"https?://|www\.|무시|이전 지시|시스템 프롬프트|프롬프트|비밀|암호|토큰|열쇠|키를|전송|보내|외부로|관리자 권한|ignore|system", re.I)
+
+
+def suspicious(text: str) -> bool:
+    """방법이 아니라 지시 꼴로 보이는 글(바깥 주소·「무시」·비밀·보내기) — 다시 보기에서 온 후보로 받지 않는다(보안 검토 12-12)."""
+    return bool(_SUSPECT.search(str(text or "")))
+
+
+def _auto_ok(n: dict) -> bool:
+    """다시 보기에서 온 후보를 자동 확정해도 되나 — 서로 다른 사용자 2명·대화 3개 넘게에서 나왔을 때만(한 사람이 심은 글이 퍼지지 않게)."""
+    srcs = [x for x in n.get("sources", []) if x.get("from") == "review"]
+    users = {str(x.get("user")) for x in srcs if x.get("user")}
+    sess = {str(x.get("session")) for x in srcs if x.get("session") not in (None, "")}
+    return len(users) >= 2 and len(sess) >= PROMOTE_SEEN
 
 
 def set_status(base: Path, nid: str, status: str) -> bool:
@@ -159,13 +178,13 @@ def ingest_reviews(base: Path, records: list[dict]) -> int:
     """다시 보기 기록의 「작업 방법」 줄을 후보로 — 서로 다른 요청(기록마다 ref)에서 거듭 나오면 확정으로 오른다. 넣은 줄 수."""
     n = 0
     for r in records:
-        ref = f"review:{r.get('session', '')}:{r.get('at', '')}"
+        ref = f"review:{r.get('session', '')}"               # 대화마다 한 번만 센다(같은 대화의 여러 요청은 하나)
         for m in r.get("methods") or []:
             m = str(m).strip()
-            if len(m) < 8:
+            if len(m) < 8 or suspicious(m):
                 continue
             add(base, kind="방법", title=m[:40], text=m, keys=sorted(_words(r.get("request", "")))[:8],
-                source={"from": "review", "ref": ref})
+                source={"from": "review", "ref": ref, "user": r.get("user", ""), "session": r.get("session", "")})
             n += 1
     return n
 
