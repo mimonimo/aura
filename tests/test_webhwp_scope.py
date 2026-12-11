@@ -251,3 +251,21 @@ def test_asked_sections_reads_every_named_chapter():
     got = wa.asked_sections(DATA, "Ⅱ장 교육인프라 구축 틀 잡고, Ⅲ장 자율성과지표 칸도 맞춰 줘")
     assert {II22, II221, III1} <= got and II21 not in got and I2 not in got
     assert wa.scope_note(DATA, "Ⅱ장 교육인프라 구축 틀 잡고, Ⅲ장 자율성과지표 칸도 맞춰 줘", [III1]) == ""
+
+
+def test_ref_note_settles_on_chapter_most_titles_match(monkeypatch):
+    """제목이 맞은 절이 한 장에 몰리면 덤으로 맞은 다른 장 하나 때문에 갈리지 않는다(12-11 v4 11회차 요청 5)."""
+    from zzaimy.app import webhwp_write as ww
+    every = [{"name": "절:1. 대학 현황", "chapter": "", "how": "같은 번호", "num": "1"},
+             {"name": "절:1. 여건 분석", "chapter": "Ⅰ", "how": "같은 번호", "num": "1"},
+             {"name": "절:2. 대학 기구표", "chapter": "", "how": "같은 번호", "num": "2"},
+             {"name": "절:2. 특성화 계획", "chapter": "Ⅰ", "how": "같은 번호", "num": "2"},
+             {"name": "절:3. 특성화분야 현황", "chapter": "", "how": "같은 번호", "num": "3"},
+             {"name": "절:3. 진로 지원", "chapter": "Ⅱ", "how": "같은 번호", "num": "3"}]
+    chap = {c["name"]: c["chapter"] for c in every}
+    monkeypatch.setattr(ww, "ref_targets", lambda data, req: every)
+    monkeypatch.setattr(ww, "field_chapters", lambda data: chap)
+    monkeypatch.setattr(wa, "title_hits", lambda req, names: {"절:1. 대학 현황", "절:2. 대학 기구표", "절:3. 특성화분야 현황", "절:2. 특성화 계획"})
+    q = "현황 1~3번, 대학 현황이랑 기구표, 특성화분야 현황 채워 줘"
+    assert wa.ref_note(b"", q, "절:3. 특성화분야 현황", None) == ""
+    assert wa.ref_note(b"", q, "절:3. 진로 지원", None).startswith("번호 확인")

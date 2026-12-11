@@ -975,8 +975,15 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) 
     cands, settled = every, explicit
     if not explicit:
         named = title_hits(req, [c["name"] for c in every])
-        if named and len({c["chapter"] for c in every if c["name"] in named}) == 1:
-            cands, settled = [c for c in every if c["name"] in named], True
+        by_ch: dict[str, int] = {}
+        for c in every:
+            if c["name"] in named:
+                by_ch[c["chapter"]] = by_ch.get(c["chapter"], 0) + 1
+        top = sorted(by_ch.items(), key=lambda kv: -kv[1])
+        # 제목이 맞은 절이 한 장에 몰리면(둘째 장의 두 배 넘게) 그 장 — 「현황 1~3번, 대학 현황이랑 기구표, 특성화분야 현황」 에서 낱말
+        # 「특성화」 로 Ⅰ장 「2. 특성화 계획 …」 하나가 덤으로 맞아 장이 갈린다고 번호 확인이 일곱 번 막았다(12-11 v4 11회차 요청 5)
+        if top and (len(top) == 1 or top[0][1] > 2 * top[1][1]):
+            cands, settled = [c for c in every if c["name"] in named and c["chapter"] == top[0][0]], True
         elif chapter is not None:                            # 「」 도 맥락이다 — 장 앞 현황 쪽(「4-1」)을 쓰던 대화
             got = [c for c in every if c["chapter"] == chapter]
             if got:
