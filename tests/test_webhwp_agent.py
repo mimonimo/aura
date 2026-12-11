@@ -511,3 +511,12 @@ def test_sub_writer_blocked_number_is_written_as_tbd_at_once(tmp_path, monkeypat
     assert out.startswith("「") and "「확인 필요」 로 바꿔 넣었다" in out
     body = {x["name"]: x["text"] for x in ww.fields(Path(webhwp.get(db, f["id"])["path"]).read_bytes())}[name]
     assert "37명" not in body and "19명" in body
+
+
+def test_mask_numbers_never_glues_tbd_to_a_word():
+    """막힌 수를 「확인 필요」 로 바꿀 때 낱말에 붙은 번호면 바꾸지 않는다 — 「과제확인 필요」 같은 글이 들어가지 않게(12-12)."""
+    from zzaimy.app.webhwp_agent import mask_numbers
+    ev = ["위원회는 총 19명으로 구성한다."]
+    assert mask_numbers("위원 18명, 총 19명", ev) == ("위원 확인 필요, 총 19명", ["18"])
+    out, bad = mask_numbers("총 19명 가운데 과제18건", ev)
+    assert "과제확인 필요" not in out

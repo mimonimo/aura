@@ -407,7 +407,11 @@ def mask_numbers(text: str, evidence: list[str]) -> tuple[str, list[str]]:
     new, bad = mask_unsupported(text, [e for e in evidence if e], context=context_check_on())
     if not bad:
         return text, []
-    return re.sub(r"○○[가-힣%A-Za-z]*", "확인 필요", new), list(dict.fromkeys(bad))[:12]
+    out = re.sub(r"○○[가-힣%A-Za-z]*", "확인 필요", new)
+    if re.search(r"[가-힣A-Za-z]확인 필요", out) and not re.search(r"[가-힣A-Za-z]확인 필요", text):
+        # 낱말에 붙은 번호(「과제2」)를 바꾸면 「과제확인 필요」 처럼 글이 망가진다 — 바꾸지 않고 막힌 대로 둔다(에이전트가 고친다, 12-12)
+        return text, []
+    return out, list(dict.fromkeys(bad))[:12]
 
 
 def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
