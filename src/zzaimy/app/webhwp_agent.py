@@ -2910,9 +2910,9 @@ class HwpTools:
             return "text 가 생각 글뿐이었다 — 문서에 넣을 본문만 다시 쓴다."
         with _stage("쓰기 · 관문"):
             why = self.room_problem(field, text) or self.gate(text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
-        if why and why.startswith("근거에 없는 수치"):
+        if why and why.startswith("근거에 없는 수치") and by in ("메인", "서브"):   # 시연·MCP 는 제 고쳐 쓰기·막힌 까닭을 그대로
             # 서브가 쓴 글(절 맡기기)은 메인이 직접 고칠 수 없어 처음 막힐 때 바로 — 메인 글은 한 번은 스스로 고칠 기회를 준다
-            text2, masked = self._mask_after_repeat(field, text, why, first=(by != "메인"))
+            text2, masked = self._mask_after_repeat(field, text, why, first=(by == "서브"))
             if masked:
                 with _stage("쓰기 · 관문"):
                     why2 = self.room_problem(field, text2) or self.gate(text2, by=by)
