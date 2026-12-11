@@ -2377,6 +2377,10 @@ def _right_align_ragged(tb: "_Table", r0: int, c0: int, values: list) -> tuple[l
     return out, c0 - k, f" · 다른 줄보다 긴 값 줄({', '.join(str(r0 + i + 1) + '행' for i, _ in over[:4])})은 오른쪽 끝 열에 맞춰 넣음"
 
 
+REBUILD_TIP = ("견본 행(OOO·고정된 묶음 수)이 자료와 맞지 않으면 새 표를 만들지 말고 op: rebuild {head_rows, values, merge_cols} 한 번으로 "
+               "머리줄·칸 모양은 두고 본문 행을 자료대로 다시 짠다(같은 값이 이어지는 묶음 열은 세로로 합침)")
+
+
 @_guarded
 def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
     cl_ = a.get("cells")
@@ -2398,7 +2402,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         # 두 개 남고 hwp_replace 로 글을 걷다 본문 글자까지 지움(12-06 71차 G 2단계)
         form_f = [f for f in (t.get("fields") or []) if not str(f).startswith("문단:")]
         if form_f:
-            raise EditError(f"표{t['no']} 은 서식 표다(필드 {len(form_f)}개) — 지우지 않는다. 칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다.")
+            raise EditError(f"표{t['no']} 은 서식 표다(필드 {len(form_f)}개) — 지우지 않는다. 칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다. " + REBUILD_TIP + ".")
         if t.get("outer"):
             raise EditError(f"표{t['no']} 안에 다른 표가 들었다 — 통째로 지우지 않는다.")
         sx = doc.secs[t["sec"]]
@@ -6313,7 +6317,8 @@ class EditTools:
                 # 첫 칸과 머리 칸 절반 넘게가 양식 글(값 칸은 채워 바뀌었을 수 있다) — 새 표가 우연히 「날짜」 하나 같은 것은 아니다
                 if st_ and keys_ and keys_[0] in st_ and 2 * sum(k_ in st_ for k_ in keys_) >= len(keys_):
                     return (f"바꾸지 않았다 — 표{t_['no']} 은 양식에 처음부터 있던 서식 표다(머리 「{' | '.join(first_)[:40]}」) — 지우지 않는다. "
-                            "칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다.")
+                            "칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다. " + REBUILD_TIP + ".")
+                    # 12-11 v4 11회차 요청 1: 견본 총괄표(「1. OOO」) 지우기가 거절되자 new_table 로 새 표를 붙이고 견본 표가 남았다
             except Exception:
                 pass
         if name == "hwp_table_edit" and str(a.get("op") or "") == "delete_rows":

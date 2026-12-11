@@ -912,12 +912,21 @@ def asked_sections(data: bytes, request: str) -> set[str] | None:
     if not chap:
         return None
     hit = {x["name"] for x in ww.ref_targets(data, req)}
-    cm = ww._REF_CHAPTER.search(req)
-    if cm and not hit:                                       # 「Ⅲ장 써 줘」 — 그 장 전부
-        hit = {n for n, c in chap.items() if c == cm.group(1)}
-    if cm:                                                   # 장을 짚었으면 장 제목 절(장 머리의 총괄표 자리)도
-        hit |= {n for n in chap if re.match(rf"절:\s*{cm.group(1)}\s*[.．]", n)}
-    hit |= title_hits(req, list(chap))
+    cms = list(ww._REF_CHAPTER.finditer(req))
+    # 장을 여럿 짚은 요청(「Ⅱ장 과제랑 프로그램은 …, Ⅲ장 자율성과지표 칸도 …」)은 장마다 그 뒤 글로 그 장 안의 제목을 맞춘다 — 첫 장만 읽고
+    # 제목 맞추기도 가장 높은 무리만 골라, Ⅲ장 지표 표를 고칠 때마다 범위 밖 알림이 떠 걸음이 두 배로 들었다(12-11 v4 11회차 요청 1)
+    for i, cm in enumerate(cms):
+        ch = cm.group(1)
+        seg = req[cm.end():cms[i + 1].start() if i + 1 < len(cms) else len(req)]
+        names_c = [n for n, c in chap.items() if c == ch]
+        got = title_hits(seg, names_c) if names_c else set()
+        if got and not (len(got) == 1 and re.match(rf"절:\s*{ch}\s*[.．]", next(iter(got)))):
+            hit |= got
+        elif not any(chap.get(n) == ch for n in hit):         # 「Ⅲ장 써 줘」 — 그 장 전부
+            hit |= set(names_c)
+        hit |= {n for n in chap if re.match(rf"절:\s*{ch}\s*[.．]", n)}   # 장 제목 절(장 머리의 총괄표 자리)도
+    if not cms:
+        hit |= title_hits(req, list(chap))
     if not hit:
         return None
     return with_children(hit, chap)

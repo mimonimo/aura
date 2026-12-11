@@ -244,3 +244,10 @@ def test_fields_list_shows_remaining_sections_when_cut():
             return ps
     out = _L().fields({"under": "Ⅲ"})
     assert "나머지 필드" in out and "남은 절" in out and "절:2.3. 성과 공유·확산" in out
+
+
+def test_asked_sections_reads_every_named_chapter():
+    """장을 여럿 짚은 요청은 장마다 그 뒤 글로 그 장 안의 제목을 맞춘다(12-11 v4 11회차 요청 1: Ⅲ장 지표 표가 범위 밖으로 잡힘)."""
+    got = wa.asked_sections(DATA, "Ⅱ장 교육인프라 구축 틀 잡고, Ⅲ장 자율성과지표 칸도 맞춰 줘")
+    assert {II22, II221, III1} <= got and II21 not in got and I2 not in got
+    assert wa.scope_note(DATA, "Ⅱ장 교육인프라 구축 틀 잡고, Ⅲ장 자율성과지표 칸도 맞춰 줘", [III1]) == ""
