@@ -973,6 +973,23 @@ def _num_style(name: str) -> str:
     return m.group(1) if m else "."
 
 
+def _parent_title(sec: str, chap: dict[str, str]) -> str:
+    """절의 바로 위 번호 절 제목(「2.1.1.」 → 「2.1. …」) — 같은 장에서 문서 차례로 앞에 있는 더 얕은 번호 절. 없으면 빈 글."""
+    names = list(chap)
+    if sec not in chap:
+        return ""
+    k = _sec_num(sec)
+    if not k or "." not in k:
+        return ""
+    want = k.rsplit(".", 1)[0]
+    for n in reversed(names[:names.index(sec)]):
+        if chap.get(n) != chap.get(sec):
+            break
+        if _sec_num(n) == want:
+            return n.split(":", 1)[-1][:28]
+    return ""
+
+
 def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) -> str:
     """요청의 번호(「2.2」)가 가리킬 수 있는 절과 쓰려는 필드가 맞는가 — 맞으면 빈 글, 아니면 후보를 적은 안내.
     후보 고르기: 요청에 장(「Ⅱ장」)이 있으면 그 장, 제목 낱말이 맞는 후보가 있으면 그것, 아니면 chapter(이 대화에서 마지막으로 쓴 절의 장).
@@ -1029,9 +1046,19 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) 
     listing = " / ".join(_ref_label(c, chap) for c in cands[:6])
     nums = "·".join(dict.fromkeys(f"「{c['num']}」" for c in cands))
     if not any(ok(c) for c in cands):
-        return (f"번호 확인 — 요청의 {nums} 가 가리킬 수 있는 자리: {listing}. 「{field.split(':', 1)[-1][:30]}」 는 그 가운데 없다. "
-                "field 를 맞는 후보로 바꿔 다시 쓴다(「아래 항목」 이면 그 절에 소제목을 달아 append). "
-                "이 자리가 맞다고 판단하면 같은 호출을 그대로 다시 낸다.")
+        # 쓰려던 칸이 어느 장의 무엇인지와 바로 부를 인자를 함께 — 「2.1 비전이랑 목표」 에 Ⅰ장 「2.」 아래 항목이라고 네 번 알렸는데도
+        # Ⅱ장 과제 2.1 의 「2.1.1. 추진배경 및 목표」 에 같은 호출로 밀어 넣었다(12-11 v4 11회차 요청 12). 소제목을 큰 절에 쓰는 길을 몰랐다
+        here = (f"({chap[sec]}장 「{_parent_title(sec, chap)}」 아래 절)" if chap.get(sec) and _parent_title(sec, chap) else
+                f"({chap[sec]}장)" if chap.get(sec) else "")
+        top = cands[0]
+        call = ""
+        if top.get("how") == "아래 항목":
+            call = (f" 바로 부르기: delegate_section {json.dumps({'section': top['name'][2:], 'part': top['num']}, ensure_ascii=False)} "
+                    f"(그 절 안 소제목 「{top['num']}」 만 맡김) 또는 hwp_write field 「{top['name'][2:]}」 · append: true 로 「{top['num']}. 제목」 소제목을 달아 잇기.")
+        elif top.get("name", "").startswith("절:"):
+            call = f" 바로 부르기: field 를 「{top['name'][2:]}」 로."
+        return (f"번호 확인 — 요청의 {nums} 가 가리킬 수 있는 자리: {listing}. 「{field.split(':', 1)[-1][:30]}」{here} 는 그 가운데 없다."
+                + call + " 이 자리가 맞다고 판단하면 같은 호출을 그대로 다시 낸다.")
     if len({c["chapter"] for c in cands}) > 1 and not settled:
         return (f"번호 확인 — 요청의 {nums} 가 장마다 있다: {listing}. 요청과 앞 대화로 어느 장인지 정해지지 않으면 "
                 "ask_user 로 담당자에게 묻는다. 이 자리가 맞다고 확신하면 같은 호출을 그대로 다시 낸다.")
