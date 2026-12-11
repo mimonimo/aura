@@ -401,6 +401,15 @@ def dates_note(text: str, evidence: list[str]) -> str | None:
               "연도만 바꾼다(예: 자료 「2025. 09. 01.」 → 「2026. 09. 01.」). 자료에 없으면 「확인 필요」 로 두고 끝맺음에 알린다.")
 
 
+def mask_numbers(text: str, evidence: list[str]) -> tuple[str, list[str]]:
+    """근거에 없는 수치만 「확인 필요」 로 바꾼 글과 바꾼 수치 — 같은 숫자라도 근거가 있는 자리는 그대로(mask_unsupported 가 자리마다 판단)."""
+    from zzaimy.verify.numbers import context_check_on, mask_unsupported
+    new, bad = mask_unsupported(text, [e for e in evidence if e], context=context_check_on())
+    if not bad:
+        return text, []
+    return re.sub(r"○○[가-힣%A-Za-z]*", "확인 필요", new), list(dict.fromkeys(bad))[:12]
+
+
 def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     """절 본문 품질 관문 — 메인 직접 쓰기와 서브(절 맡기기)가 같은 것을 지난다. 통과면 None, 아니면 거절 까닭.
     - 양식 예시 글자(○○·OO·000·□□)가 남은 줄
@@ -2875,7 +2884,8 @@ class HwpTools:
         with _stage("쓰기 · 관문"):
             why = self.room_problem(field, text) or self.gate(text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
         if why and why.startswith("근거에 없는 수치"):
-            text2, masked = self._mask_after_repeat(field, text, why)
+            # 서브가 쓴 글(절 맡기기)은 메인이 직접 고칠 수 없어 처음 막힐 때 바로 — 메인 글은 한 번은 스스로 고칠 기회를 준다
+            text2, masked = self._mask_after_repeat(field, text, why, first=(by != "메인"))
             if masked:
                 with _stage("쓰기 · 관문"):
                     why2 = self.room_problem(field, text2) or self.gate(text2, by=by)
@@ -3292,7 +3302,7 @@ class HwpTools:
         except Exception:
             self.start_text = None
 
-    def _mask_after_repeat(self, field: str, text: str, why: str) -> tuple[str, list[str]]:
+    def _mask_after_repeat(self, field: str, text: str, why: str, first: bool = False) -> tuple[str, list[str]]:
         """같은 자리에서 같은 수치가 관문에 다시 막히면(글은 조금 바꿨어도) 막힌 수치만 「확인 필요」 로 바꾼 글 — (새 글, 바꾼 수치).
         처음이면 ("", []). 근거 없는 수치는 그대로 들어가지 않는다(관문 규칙은 같다). 12-11 v4 10회차 요청 31: 「총 9명」 에서 셈한
         「위원 8명」 하나로 8천 자 절을 글만 조금씩 바꿔 여섯 번 다시 내다 끝내 쓰지 못했다(똑같은 호출은 루프가 앞 결과로 돌려준다)."""
@@ -3304,17 +3314,13 @@ class HwpTools:
         prev = seen.get(field, set())
         now = set(got[0])
         seen[field] = prev | now
-        if not (now & prev):
+        if not (now & prev) and not first:
             return "", []
-        from zzaimy.verify.numbers import context_check_on, mask_unsupported
         ev = self._gate_evidence()
         if not ev:
             return "", []
-        new, bad = mask_unsupported(text, [e for e in ev if e], context=context_check_on())
-        if not bad:
-            return "", []
-        new = re.sub(r"○○[가-힣%A-Za-z]*", "확인 필요", new)
-        return new, list(dict.fromkeys(bad))[:12]
+        new, bad = mask_numbers(text, ev)
+        return (new, bad) if bad else ("", [])
 
     def numbers_gate(self, text: str) -> str | None:
         """표 도구(표 만들기·표 고치기)로 넣는 값의 수치 관문 — 본문(check_body)과 같은 근거로 대조한다. 통과면 None.

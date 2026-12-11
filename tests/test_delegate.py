@@ -92,8 +92,10 @@ def test_gate_rejects_invented_numbers_and_redo_limit(tmp_path, monkeypatch):
     hw.client, hw.evidence, hw.delegating = client, (lambda: ["자료"]), True
     dlg = delegate.Delegator(client, db, hw.sid, hw, "써 줘", quality=False)
     out = dlg.run({"section": secs[0], "gist": "목표"})
-    assert "관문에서 막혔다" in out and "4,500" in out
-    assert not {x["name"]: x["text"] for x in hw._fields()}[secs[0]]       # 쓰지 않았다
+    # 12-11: 서브 글은 메인이 고칠 수 없어 막힌 수치만 「확인 필요」 로 넣는다 — 근거 없는 수치는 문서에 들어가지 않는다
+    assert "근거에 없는 수치 4,500 는 「확인 필요」 로 바꿔 넣었다" in out and "쓴 값: 4,500" not in out
+    got = {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
+    assert "4,500" not in got and "확인 필요" in got
     dlg.run({"section": secs[0], "gist": "목표", "redo_note": "수치 빼기"})
     assert "한 번까지" in dlg.run({"section": secs[0], "gist": "목표"})   # 다시 맡기기는 한 번
     # 양식 예시 글자도 같은 관문
@@ -298,8 +300,9 @@ def test_revise_problems_and_invented_numbers_block(tmp_path, monkeypatch):
     client = FakeClient(['{"길이": "늘림"}'] + ["[본문]\n1) 학생 4,500명 대상 교육을 매주 운영함\n[확인 필요]\n- 없음"] * 2)
     hw.client = client
     out = delegate.Reviser(client, db, hw.sid, hw, "더 구체적으로").run({"field": secs[0], "instruction": "더 구체적으로"})
-    assert "고쳐 쓰지 못했다" in out and "4,500" in out
-    assert {x["name"]: x["text"] for x in hw._fields()}[secs[0]] == "1) 교육 운영함"
+    assert "고쳐 썼다" in out and "근거에 없는 수치 4,500 는 「확인 필요」 로 바꿔 넣었다" in out   # 12-11: 수치만 막히면 그 수치만 바꿔 넣음
+    got = {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
+    assert "4,500" not in got and "확인 필요" in got
 
 
 def test_resolve_number_and_state_guidance(tmp_path, monkeypatch):
@@ -556,7 +559,7 @@ def test_redo_reuses_same_plan_and_queries_prompt(tmp_path, monkeypatch):
     hw.client, hw.evidence, hw.delegating = client, (lambda: ["써 줘"]), True
     search = lambda q: [{"title": "기본계획", "text": "지원 대상은 1학년 학생임.", "doc_id": None, "chunk_id": None}]
     dlg = delegate.Delegator(client, db, hw.sid, hw, "써 줘", search=search, quality=True)
-    assert "관문에서 막혔다" in dlg.run({"section": secs[0], "gist": "대상"})
+    assert "「확인 필요」 로 바꿔 넣었다" in dlg.run({"section": secs[0], "gist": "대상"})   # 12-11: 막힌 수치만 바꿔 넣음
     assert len(client.sent) == 3                                        # 검색어 · 계획 · 쓰기
     dlg.run({"section": secs[0], "gist": "대상", "redo_note": "수치 빼기"})
     assert len(client.sent) == 4                                        # 다시 맡김은 쓰기 한 번만

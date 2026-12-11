@@ -494,3 +494,20 @@ def test_same_blocked_number_again_is_written_as_tbd(tmp_path, monkeypatch):
     assert "「확인 필요」 로 바꿔 넣었다" in second and "18" in second
     body = {x["name"]: x["text"] for x in ww.fields(Path(webhwp.get(db, f["id"])["path"]).read_bytes())}[name]
     assert "확인 필요" in body and "18명" not in body and "19명" in body
+
+
+def test_sub_writer_blocked_number_is_written_as_tbd_at_once(tmp_path, monkeypatch):
+    """서브가 쓴 글(절 맡기기)은 메인이 직접 고칠 수 없어 수치 관문에 처음 막혀도 그 수치만 「확인 필요」 로 넣는다(12-11 v4 11회차 요청 10)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 82, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "서브 쓰기 시험"})
+    f = webhwp.get(db, wa.bound(db, 82))
+    name = next(x["name"] for x in ww.fields(Path(f["path"]).read_bytes()) if x["kind"] == "절")
+    hw.evidence = lambda: ["참여교수는 공학계열 소속이며 총 19명이 위원회를 꾸린다."]
+    out = hw.write({"field": name, "text": "위원회는 총 19명이고 참여교수 37명이 함께한다."}, by="서브")
+    assert out.startswith("「") and "「확인 필요」 로 바꿔 넣었다" in out
+    body = {x["name"]: x["text"] for x in ww.fields(Path(webhwp.get(db, f["id"])["path"]).read_bytes())}[name]
+    assert "37명" not in body and "19명" in body

@@ -1022,14 +1022,22 @@ class Delegator:
         short = (" — 서브가 자료가 모자라 짧게 썼다고 알렸다: 같은 자료로 다시 맡기면 지어낸 글이 된다, 늘리려면 자료를 더 받는다" if thin
                  else f" — 요청의 {round(100 * len(body) / want)}%: 근거가 없어 짧은 것이 아니면 redo_note 로 더 쓰게 맡긴다"
                  if want and len(body) < want * 0.5 else "")
+        mk_ = re.search(r"근거에 없는 수치 (.+?) 는 「확인 필요」 로 바꿔 넣었다", res)
+        masked_ = mk_.group(1).strip() if mk_ else ""                 # 수에 쉼표가 있어(4,500) 나누지 않고 그대로
+        if masked_:                                        # 문서에 들어간 글(막힌 수치를 「확인 필요」 로 바꾼 글)로 보고한다
+            try:
+                body = self.hw.current_body(section) or body
+            except Exception:
+                pass
         self.written[section[2:]] = body
         return (f"「{section[2:]}」 을 맡겨 썼다({len(body)}자, 요청 분량 약 {want}자{short}).\n"
+                + (f"근거에 없는 수치 {masked_} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다.\n" if masked_ else "")
                 + (f"범위: 소제목 「{job['part']}」 만 — 같은 절의 다른 소제목은 쓰지 않았다(담당자가 따로 요청한다)"
                    + (", 절에 있던 글 뒤에 이었다" if rec.get("merged") else "") + ".\n" if job.get("part") else "")
                 + f"쓴 값: {', '.join(facts_in(body)) or '(수치 없음)'}\n"
                 f"비운 칸·확인 필요: {'; '.join(unknown) or '없음'}\n"
                 + (f"쓴 근거: {', '.join(sources)}\n" if sources else "")
-                + f"검토 재료: 수치 관문 통과 · 요지 낱말 {len(words) - len(miss)}/{len(words)} 반영"
+                + f"검토 재료: 수치 관문 {'통과' if not masked_ else '일부 「확인 필요」'} · 요지 낱말 {len(words) - len(miss)}/{len(words)} 반영"
                 + (f"(빠짐: {', '.join(miss[:6])})" if miss else "")
                 + f" · 근거 {cinfo['before']}→{cinfo['after']} 토큰({'압축' if cinfo['method'] == 'rerank' else '원문 그대로: ' + cinfo['note']})"
                 + (f" · 검색어 {len(job.get('queries') or [])}개" if self.quality else "")
@@ -1382,7 +1390,18 @@ class Reviser:
                 messages = messages + [{"role": "assistant", "content": raw[:6000]},
                                        {"role": "user", "content": "점검에서 걸린 것:\n- " + "\n- ".join(probs)
                                         + "\n이것을 고쳐 절 전체를 같은 꼴([본문] … [확인 필요] …)로 다시 낸다."}]
-        hard = bool(body) and _wa.check_body(body, ev_all, limit) is None and not (probs and probs[0].startswith("지금 글과 같다"))
+        masked: list[str] = []
+        why_last = _wa.check_body(body, ev_all, limit) if body else "빈 본문"
+        if body and why_last and why_last.startswith("근거에 없는 수치") and ev_all is not None:
+            # 두 번 고쳐도 수치 관문에만 걸리면 막힌 수치만 「확인 필요」 로 — 메인은 서브 글을 직접 고칠 수 없어 고쳐 쓰기 전체를 버렸다
+            # (12-11 v4 11회차 요청 10: 교원 표 행을 센 「참여교수 37명」 하나로 「강점 더 살려」 를 반영하지 못하고 되물음)
+            body2, masked = _wa.mask_numbers(body, ev_all)
+            if masked and _wa.check_body(body2, ev_all, limit) is None:
+                body, why_last = body2, None
+                probs = [x for x in probs if not x.startswith("근거에 없는 수치")]
+            else:
+                masked = []
+        hard = bool(body) and why_last is None and not (probs and probs[0].startswith("지금 글과 같다"))
         # 거꾸로 간 길이는 넣지 않는다 — 12-05 52차 E: 「늘려 줘」 에 두 번 다 줄인 글(376→325자)을 넣어 절이 더 짧아졌다
         nb_, na_ = _plain_chars(current), _plain_chars(body)
         backwards = ((any(x.startswith("길이를 늘려야") for x in probs) and na_ < nb_)
@@ -1409,6 +1428,7 @@ class Reviser:
         if not rec["written"]:
             return f"「{field[2:]}」 고친 글이 관문에서 막혔다 — {res}"
         sb, sa = _wa.body_shape(current), _wa.body_shape(body)
+        tail = (f"\n근거에 없는 수치 {', '.join(masked[:8])} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다." if masked else "") + tail
         return (f"「{field[2:]}」 을 고쳐 썼다({rec['before_chars']}자 → {rec['after_chars']}자, 표 {sb['tables']} → {sa['tables']}, "
                 f"도식 {sb['diagrams']} → {sa['diagrams']}). 점검표: {plan.get('의도') or instruction[:60]}"
                 + (f"\n못 지킨 점: {'; '.join(probs[:3])}" if probs else "\n점검표 셀 수 있는 항목 모두 지킴")
