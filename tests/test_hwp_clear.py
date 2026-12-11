@@ -225,6 +225,9 @@ def test_same_filled_table_in_another_section_is_found(monkeypatch):
     hit = eo.same_table_elsewhere(doc, sec5, kpi)
     assert hit and hit["no"] == 1 and "3. 성과지표" in hit["section"]
     assert eo.same_table_elsewhere(doc, sec5, [["구분", "내용"], ["개선", "저녁 강좌"]]) is None
+    # 머리·행 이름은 같아도 값이 다르면 같은 표가 아니다 — 과제마다 같은 꼴 연차 표(12-12 v4 11회차 요청 24)
+    other = [["성과지표", "목표", "실적", "달성률(%)"], ["교육 이수 인원(명)", "120", "110", "91.7"], ["산업체 협약(건)", "4", "4", "100.0"]]
+    assert eo.same_table_elsewhere(doc, sec5, other) is None
 
 
 def test_field_cell_where_names_the_column_of_a_filled_cell():

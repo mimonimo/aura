@@ -4043,6 +4043,11 @@ def same_table_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> di
         have = {_lab(c) for c in cells}
         filled = sum(1 for c in cells if c.strip() and not _hint_cell(c)) / max(len(cells), 1)
         if len(labels & have) >= max(4, int(len(labels) * 0.8)) and filled >= 0.6:
+            # 머리·행 이름만 같고 값이 다르면 같은 표가 아니다 — 과제마다 「구분 | 1차 | 2차 …」 꼴 표가 들어가는데 내용이 달라도
+            # 막아 과제5 절을 두 번 못 썼다(12-12 v4 11회차 요청 24). 새 표 값 칸의 60% 넘게가 그 표에 그대로 있을 때만 되풀이로 본다
+            vals = [_lab(c) for r in rows[1:] for c in (r[1:] if len(r) > 1 else []) if _lab(c)]
+            if vals and sum(1 for v in vals if v in have) / len(vals) < 0.6:
+                continue
             return {"no": x["no"], "section": sec}
     return None
 
