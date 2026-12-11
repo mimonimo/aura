@@ -1,0 +1,225 @@
+"""작업 방법 지식그래프 — 로컬 에이전트가 꺼내 쓰는 「어떻게 쓰나·어떤 도구를 어떤 순서로·자주 틀리는 것과 처방」(12-12 사용자 방향).
+
+문서 지식그래프(사업·문서·사실, 모든 계정)와 따로 둔다 — 이 그래프는 개발자 화면(/dev/work-knowledge)에서만 보이고 고친다.
+목표: 검토(다시 보기)·시험 회차 점검에서 나온 방법을 계속 쌓아, 나중에는 로컬 모델만으로 문서 품질이 나오게.
+
+노드: {id, kind(방법·절차·실수), title, text, keys(적용 낱말: 절 제목·요청 꼴), tools(관련 도구), status(후보·확정·보류),
+       sources[{from(seed·review·eval·dev), ref, at}], seen(서로 다른 요청에서 확인된 수)}
+연결: {src, dst, rel(처방 — 실수→방법·절차)}
+- 꺼내 쓰기는 확정만(lookup). 후보는 서로 다른 요청에서 PROMOTE_SEEN 번 거듭 나오거나 개발자가 확정하면 올라간다.
+- 사례 맞춤(특정 문서 값·학교 이름)은 넣지 않는다 — 방법만. 저장은 data/platform/work_knowledge.json(git 밖).
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from pathlib import Path
+
+FILE = "work_knowledge.json"
+KINDS = ("방법", "절차", "실수")
+STATUSES = ("후보", "확정", "보류")
+PROMOTE_SEEN = 3              # 서로 다른 요청에서 이만큼 나온 후보는 확정
+SIMILAR = 0.55                # 같은 지식으로 볼 글 겹침(세 글자 묶음 자카드)
+
+_lock = threading.Lock()
+
+
+def _path(base: Path) -> Path:
+    return Path(base) / FILE
+
+
+def load(base: Path) -> dict:
+    p = _path(base)
+    if not p.exists():
+        return {"nodes": [], "edges": []}
+    try:
+        g = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"nodes": [], "edges": []}
+    g.setdefault("nodes", [])
+    g.setdefault("edges", [])
+    return g
+
+
+def _save(base: Path, g: dict) -> None:
+    p = _path(base)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(g, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+
+
+def _grams(t: str) -> set[str]:
+    s = re.sub(r"[\s\W_]+", "", str(t or ""))
+    return {s[i:i + 3] for i in range(max(0, len(s) - 2))}
+
+
+def similar(a: str, b: str) -> float:
+    ga, gb = _grams(a), _grams(b)
+    return len(ga & gb) / len(ga | gb) if ga and gb else 0.0
+
+
+def _new_id(g: dict) -> str:
+    n = 1 + max([int(x["id"][1:]) for x in g["nodes"] if re.fullmatch(r"k\d+", str(x.get("id", "")))] or [0])
+    return f"k{n}"
+
+
+def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), status: str = "후보",
+        source: dict | None = None, treat: list[str] | None = None) -> str:
+    """노드를 넣거나(비슷한 것이 있으면 그 노드에 출처·확인 수를 더한다) 그 id 를 돌려준다. treat: 이 실수의 처방 노드 id."""
+    kind = kind if kind in KINDS else "방법"
+    status = status if status in STATUSES else "후보"
+    with _lock:
+        g = load(base)
+        hit = next((x for x in g["nodes"] if x.get("kind") == kind and similar(x.get("text", ""), text) >= SIMILAR), None)
+        src = {**(source or {"from": "dev"}), "at": time.strftime("%Y-%m-%d %H:%M")}
+        if hit:
+            refs = {str(s.get("ref")) for s in hit.get("sources", [])}
+            if str(src.get("ref")) not in refs:
+                hit.setdefault("sources", []).append(src)
+                hit["seen"] = int(hit.get("seen", 1)) + 1
+            hit["keys"] = sorted(set(hit.get("keys", [])) | {str(k) for k in keys if str(k).strip()})
+            hit["tools"] = sorted(set(hit.get("tools", [])) | {str(t) for t in tools if str(t).strip()})
+            if hit.get("status") == "후보" and (status == "확정" or hit["seen"] >= PROMOTE_SEEN):
+                hit["status"] = "확정"
+            nid = hit["id"]
+        else:
+            nid = _new_id(g)
+            g["nodes"].append({"id": nid, "kind": kind, "title": title.strip()[:80], "text": text.strip()[:600],
+                               "keys": sorted({str(k) for k in keys if str(k).strip()}),
+                               "tools": sorted({str(t) for t in tools if str(t).strip()}),
+                               "status": status, "sources": [src], "seen": 1})
+        for t in treat or []:
+            if not any(e for e in g["edges"] if e["src"] == nid and e["dst"] == t and e["rel"] == "처방"):
+                g["edges"].append({"src": nid, "dst": t, "rel": "처방"})
+        _save(base, g)
+        return nid
+
+
+def set_status(base: Path, nid: str, status: str) -> bool:
+    if status not in STATUSES:
+        return False
+    with _lock:
+        g = load(base)
+        n = next((x for x in g["nodes"] if x["id"] == nid), None)
+        if not n:
+            return False
+        n["status"] = status
+        n.setdefault("sources", []).append({"from": "dev", "ref": f"상태 {status}", "at": time.strftime("%Y-%m-%d %H:%M")})
+        _save(base, g)
+        return True
+
+
+def _words(t: str) -> set[str]:
+    return {w for w in re.findall(r"[가-힣A-Za-z]{2,}", str(t or ""))}
+
+
+def _key_hit(key: str, text: str, ws: set[str]) -> bool:
+    """적용 낱말 하나가 글과 맞나 — 「re:」 로 시작하면 정규식(번호 꼴 같은 요청 모양), 한 글자는 낱말 머리에서만(「목표」 의 「표」 는 아니다)."""
+    key = str(key or "")
+    if key.startswith("re:"):
+        try:
+            return bool(re.search(key[3:], text or ""))
+        except re.error:
+            return False
+    if len(key) < 2:
+        return any(w.startswith(key) for w in ws)
+    return any(key in w or (len(w) >= 2 and w in key) for w in ws)
+
+
+def lookup(base: Path, text: str = "", tools=(), k: int = 6, kinds=KINDS) -> list[dict]:
+    """확정된 지식 가운데 글(요청·절 제목)·도구와 맞는 것 — 적용 낱말이 없는 노드는 늘 후보(일반 원칙)."""
+    g = load(base)
+    ws = _words(text)
+    ts = {str(t) for t in tools}
+    scored = []
+    for n in g["nodes"]:
+        if n.get("status") != "확정" or n.get("kind") not in kinds:
+            continue
+        keys = n.get("keys") or []
+        kh = sum(1 for key in keys if _key_hit(key, text, ws)) if keys else 0
+        th = len(ts & set(n.get("tools") or []))
+        if keys and not kh and not th:
+            continue
+        scored.append((kh * 2 + th + (0.5 if not keys else 0) + min(int(n.get("seen", 1)), 5) * 0.1, n))
+    scored.sort(key=lambda x: -x[0])
+    return [n for _, n in scored[:k]]
+
+
+def lines(base: Path, text: str = "", tools=(), k: int = 6, kinds=KINDS) -> str:
+    """에이전트에게 줄 한 덩이 — 「[작업 방법] …」 줄들. 맞는 것이 없으면 빈 글."""
+    got = lookup(base, text, tools, k, kinds)
+    if not got:
+        return ""
+    return "\n".join(f"- ({n['kind']}) {n['text']}" for n in got)
+
+
+def ingest_reviews(base: Path, records: list[dict]) -> int:
+    """다시 보기 기록의 「작업 방법」 줄을 후보로 — 서로 다른 요청(기록마다 ref)에서 거듭 나오면 확정으로 오른다. 넣은 줄 수."""
+    n = 0
+    for r in records:
+        ref = f"review:{r.get('session', '')}:{r.get('at', '')}"
+        for m in r.get("methods") or []:
+            m = str(m).strip()
+            if len(m) < 8:
+                continue
+            add(base, kind="방법", title=m[:40], text=m, keys=sorted(_words(r.get("request", "")))[:8],
+                source={"from": "review", "ref": ref})
+            n += 1
+    return n
+
+
+SEED = [
+    # 12-11~12 시험 회차에서 찾아 코드·시험으로 확인한 것(사례 값 없이 방법만)
+    ("실수", "번호만 준 요청을 다른 장 같은 번호 절에 씀",
+     "「2.1 써 줘」처럼 번호만 준 요청에서 같은 번호가 여러 장에 있으면, 앞 요청에서 쓰던 장과 제목 낱말로 장을 정한다. 다른 장 과제의 「추진배경 및 목표」 같은 절에 넣지 않는다.",
+     [r"re:^\s*\d{1,2}[.\-]\d", "번호"], ["hwp_write", "delegate_section"]),
+    ("절차", "서식에 칸이 없는 소절은 큰 절 안 소제목으로",
+     "서식에 칸이 없는 소절(예: 큰 절 「2.」 아래 「2.1」)은 그 큰 절에 소제목을 달아 쓴다 — delegate_section 에 section(큰 절)과 part(소절 번호)를 주거나, hwp_write append 로 「2.1. 제목」 소제목을 달아 잇는다.",
+     [r"re:^\s*\d{1,2}[.\-]\d", "소절", "아래"], ["delegate_section", "hwp_write"]),
+    ("절차", "묶음 양식 표는 rebuild 로 본문을 다시 짠다",
+     "과제마다 프로그램 칸 수가 정해진 묶음 양식 표에 자료의 묶음 수가 다르면, 행을 하나씩 끼우지 말고 hwp_table_edit op: rebuild(head_rows·values·merge_cols) 한 번으로 머리줄은 두고 본문을 자료대로 다시 짠다. 소계 행은 merge 의 cells 목록으로 한 번에 가로로 합친다.",
+     ["산출", "총괄표", "세부", "내역", "사업비"], ["hwp_table_edit", "hwp_table_insert"]),
+    ("실수", "서식 표를 두고 같은 꼴 새 표를 붙임",
+     "양식에 같은 머리의 서식 표가 있으면 새 표를 만들지 않는다 — 서식 표는 지울 수 없어 빈 채 남는다. 서식 표를 채우고(set_cells), 짜임이 다르면 rebuild 한다.",
+     ["표", "채워"], ["hwp_table_insert", "hwp_table_edit"]),
+    ("방법", "같은 절을 다시 쓸 때 앞서 넣은 표·도식을 지킨다",
+     "이미 쓴 절을 이어 쓰거나 고칠 때는 그 절의 지금 글(표는 마크다운 표, 도식은 ```도식 블록)을 그대로 두고 필요한 부분만 바꾼다. 표를 한 줄 글로 바꾸지 않는다.",
+     ["이어서", "고쳐", "나머지"], ["hwp_write", "hwp_revise"]),
+    ("실수", "근거 글에 없는 셈 수치를 씀",
+     "자료에 적힌 수치만 쓴다 — 표 행을 센 수(참여교수 37명), 빼기로 만든 수(총 9명 → 위원 8명), 나머지 비율 같은 셈 값은 근거 문구가 없으면 쓰지 않거나 「확인 필요」 로 둔다. 같은 수치로 막히면 그 줄만 고쳐 다시 쓴다.",
+     [], ["hwp_write", "delegate_section", "hwp_revise"]),
+    ("절차", "칸 합치기는 한 번에 여러 곳",
+     "세로·가로로 합칠 칸이 여럿이면 hwp_table_edit op: merge 의 cells 를 [[첫 행, 첫 열, 끝 행, 끝 열], …] 목록으로 한 번에 준다 — 한 곳씩 부르면 쓰기 한도에 닿는다.",
+     ["합치", "합침", "표"], ["hwp_table_edit"]),
+    ("방법", "고쳐 달라는 요청은 짚은 부분만",
+     "「1.2 대내 여건에 강점을 더 살려」 같은 고쳐 쓰기 요청은 그 소절만 고친다 — hwp_revise 지시에 소절과 살릴 근거(자료의 성과 수치·경험)를 구체적으로 적고, 다른 소절은 그대로 둔다.",
+     ["고쳐", "살려", "보강", "더"], ["hwp_revise"]),
+    ("방법", "점검만 하라는 요청은 바꾸지 않는다",
+     "「맞는지 확인해 줘」「봐 줘」처럼 점검 요청은 문서를 바꾸지 않고 찾은 문제와 고칠 안을 답에 적는다 — 고치라는 말이 함께 있을 때만 고친다.",
+     ["확인", "봐 줘", "점검", "맞는지"], []),
+    ("절차", "여러 장을 짚은 요청은 장마다 해당 부분만",
+     "「Ⅱ장 …, Ⅲ장 … 칸도」처럼 장을 여럿 짚은 요청은 장마다 그 뒤에 적힌 부분만 손댄다.",
+     ["장"], []),
+]
+
+
+def seed(base: Path) -> int:
+    """처음 한 번 — 시험 회차에서 확인된 방법을 확정으로 넣는다(이미 있으면 출처만 더하지 않는다)."""
+    g = load(base)
+    if any(any(s.get("from") == "seed" for s in n.get("sources", [])) for n in g["nodes"]):
+        return 0
+    ids: dict[str, str] = {}
+    for kind, title, text, keys, tools in SEED:
+        ids[title] = add(base, kind=kind, title=title, text=text, keys=keys, tools=tools, status="확정",
+                         source={"from": "seed", "ref": "12-11 v4 10·11회차"})
+    pairs = [("번호만 준 요청을 다른 장 같은 번호 절에 씀", "서식에 칸이 없는 소절은 큰 절 안 소제목으로"),
+             ("서식 표를 두고 같은 꼴 새 표를 붙임", "묶음 양식 표는 rebuild 로 본문을 다시 짠다")]
+    with _lock:
+        g = load(base)
+        for a, b in pairs:
+            if ids.get(a) and ids.get(b):
+                g["edges"].append({"src": ids[a], "dst": ids[b], "rel": "처방"})
+        _save(base, g)
+    return len(SEED)

@@ -1466,6 +1466,8 @@ def create_app(
     from zzaimy.app.claude_bridge_routes import router as _claude_bridge_router
     _claude_bridge.install(db, lambda u: _ap.role_class((accounts.get(u) or {}).get("role", "")))   # 내 Claude·계정별 모델 — 학생은 고르지 않는다
     app.include_router(_claude_bridge_router)
+    from zzaimy.app.work_knowledge_routes import router as _work_knowledge_router   # 작업 방법 지식(개발자만, 12-12)
+    app.include_router(_work_knowledge_router)
 
     @app.get("/auth/dev-check", include_in_schema=False)
     def _dev_check(request: Request):
@@ -1485,6 +1487,11 @@ def create_app(
     from zzaimy.app.user_admin import router as user_admin_router
     app.state.accounts = accounts
     app.state.data_dir = Path(db_path).parent      # 부서 목록(user_admin.known_depts)이 RAG 공간 설정을 읽는 자리
+    try:                                            # 작업 방법 지식 — 처음 한 번 시험 회차에서 확인된 방법을 확정으로(12-12)
+        from zzaimy.app import work_knowledge as _wk_seed
+        _wk_seed.seed(app.state.data_dir)
+    except Exception:
+        pass
     if password is not None:                       # 운영 — 배포 스크립트가 진행 중인 요청을 보고 재시작을 미룬다(busy_beacon)
         from zzaimy.app import busy_beacon
         busy_beacon.register(lambda: len(_chat_running))   # 도구만 쓰는 동안의 대화 요청도 진행 중으로

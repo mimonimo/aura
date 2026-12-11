@@ -188,6 +188,6 @@ def claude_reviews_page(request: Request):
     html = ("<!doctype html><meta charset='utf-8'><title>다시 보기 기록</title>"
             "<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;margin:24px;font-size:13px}table{border-collapse:collapse;width:100%}"
             "td,th{border:1px solid #ddd;padding:6px;vertical-align:top}th{background:#f3f5f9}ul{margin:0;padding-left:16px}</style>"
-            f"<h2>다시 보기 기록</h2><p>담당: {escape(str(st.get('reviewer') or '없음'))} · {'켜짐' if st.get('on') else '꺼짐'} · 최근 {len(rows)}건</p>"
+            f"<h2>다시 보기 기록</h2><p>담당: {escape(str(st.get('reviewer') or '없음'))} · {'켜짐' if st.get('on') else '꺼짐'} · 최근 {len(rows)}건 · <a href='/dev/work-knowledge'>작업 방법 지식</a></p>"
             "<table><tr><th>때</th><th>계정</th><th>요청</th><th>결과</th><th>짚은 점</th><th>걸린 시간</th></tr>" + "".join(items) + "</table>")
     return Response(html, media_type="text/html")

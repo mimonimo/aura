@@ -173,6 +173,12 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
         return ""
     rec.update(ok=is_ok(text), issues=issues(text)[:10], methods=method_lines(text)[:3], text=text[:6000])
     log(base, rec)
+    if rec["methods"]:
+        try:                                                 # 작업 방법 후보로 — 서로 다른 요청에서 거듭 나오면 확정(app/work_knowledge)
+            from zzaimy.app import work_knowledge as _wk
+            _wk.ingest_reviews(base, [rec])
+        except Exception:
+            pass
     if is_ok(text) or not issues(text):
         return ""
     return "\n".join("- " + x for x in issues(text)[:7])

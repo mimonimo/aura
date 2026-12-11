@@ -1365,6 +1365,13 @@ class HwpTools:
             lines += self.budget_lines(fl)
         lines.append("모양 고치기(페이지 설정·표 만들기·행·열·칸 합치기·쪽 번호·머리말·글꼴·각주·그림·찾아 바꾸기)는 hwp_page_setup·hwp_table_* 같은 "
                      "편집 도구로 — 표 번호는 hwp_tables, 칸 자리는 hwp_table_view 로 확인한다.")
+        try:                                                 # 작업 방법 지식(확정만) — 이번 요청에 맞는 절차·흔한 실수(12-12, app/work_knowledge)
+            from zzaimy.app import work_knowledge as _wk
+            km_ = _wk.lines(self.base, self.request or "", k=4)
+            if km_:
+                lines.append("[작업 방법 — 이번 요청에 맞는 확정 방법. 그대로 따른다]\n" + km_)
+        except Exception:
+            pass
         return lines
 
     def needs_map(self) -> dict[str, list[str]]:

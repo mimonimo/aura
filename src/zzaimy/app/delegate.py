@@ -356,6 +356,7 @@ def render_brief(b: dict, limit: int) -> str:
     text = (f"[맡은 절] {b['section'][2:] if b['section'].startswith('절:') else b['section']}\n"
             + (scope_line(b["part"]) + "\n" if b.get("part") else "")
             + (f"{b['rules']}\n" if b.get("rules") else "")
+            + (f"[작업 방법 — 이 갈래 절에서 지킬 것]\n{b['methods']}\n" if b.get("methods") else "")
             + f"[요지] {b['gist'] or '(메인이 주지 않음 — 양식 안내를 따른다)'}\n"
             f"[형식] {b['form'] or '개조식 번호 문단(1) → 가) → (1)), 수치·일정은 표'}\n"
             + (f"[이 문서의 번호 기호 — 다른 절과 같게 이 차례로만] {b['marks']}\n" if b.get("marks") else "")
@@ -748,6 +749,12 @@ class Delegator:
         part = str(a.get("part") or "").strip()[:80] or asked_part(self.request, section, self._own_fields(section))
         if part:
             b["part"] = part
+        try:                                                 # 이 갈래 절에서 지킬 작업 방법(확정만, 12-12 app/work_knowledge)
+            from zzaimy.app import work_knowledge as _wk
+            b["methods"] = _wk.lines(self.hw.base, f"{section} {gist} {self.request}", tools=("delegate_section", "hwp_write"),
+                                     k=4, kinds=("방법", "실수"))
+        except Exception:
+            pass
         sib_ = {k: v for k, v in (getattr(self, "_siblings", None) or {}).items()
                 if k and v and k.removeprefix("절:") != section.removeprefix("절:")}
         if sib_:
