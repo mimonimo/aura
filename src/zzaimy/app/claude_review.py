@@ -5,7 +5,7 @@
   일반 화면에는 항목을 두지 않는다. 사용자 고지는 운영 측이 직접(구두로) 한다(12-12 사용자 결정).
   이 기록이 작업 방법 지식(GraphRAG)의 후보가 된다.
 - 기본은 꺼짐. 개발자 계정만 켤 수 있고, 켠 계정이 검토 담당이 된다(그 계정의 연결 프로그램이 떠 있을 때만 — 없으면 검토 없이 지금처럼).
-- 꾸러미는 요청 글·이번에 바뀐 절의 앞뒤 글·끝맺음·걸음 요약만. 개인정보 가리기는 플랫폼의 가리기 설정을 따른다(관리자가 켠다).
+- 꾸러미는 요청 글·이번에 바뀐 절의 앞뒤 글·끝맺음·걸음 요약만. 보내기 전 외부 전송 관문(generate/outbound)과 같은 가림을 거친다.
 """
 from __future__ import annotations
 
@@ -45,7 +45,16 @@ def reviewer(db) -> str:
     from zzaimy.app import claude_bridge
     v = load(db)
     who = str(v.get("reviewer") or "")
-    return who if v.get("on") and who and claude_bridge.alive(who) else ""
+    if not (v.get("on") and who and claude_bridge.alive(who)):
+        return ""
+    # 담당 계정이 지금도 개발자인가 — 켠 뒤 역할이 바뀌거나 계정이 꺼졌으면 맡기지 않는다(보안 검토 12-12)
+    f = claude_bridge._DB.get("role_of")
+    try:
+        if f is not None and f(who) != "dev":
+            return ""
+    except Exception:
+        return ""
+    return who
 
 
 SYSTEM = (
@@ -144,7 +153,18 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
         return ""
     t0 = time.monotonic()
     msgs = packet(request, final_msg, before, after, steps)
+    # 바깥 연결로 나가는 글 — 외부 전송 관문(generate/outbound)과 같은 가림을 거치고 답에서 되돌린다. 가리지 못하면 보내지 않는다(보안 검토 12-12)
+    from zzaimy.generate.outbound import OutboundBlocked, Vault, mask_messages
+    vault = Vault()
+    try:
+        msgs = mask_messages(msgs, vault)
+    except OutboundBlocked as e:
+        log(base, {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reviewer": who, "request": request[:500], "ok": None,
+                   "error": f"가림 실패로 보내지 않음({str(e)[:80]})", **{k: v for k, v in meta.items() if k in ("session", "user", "fid", "dept")}})
+        return ""
     text = claude_bridge.call_as(who, msgs, "검토", wait=WAIT_S)
+    if text is not None:
+        text = vault.restore(text)
     rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reviewer": who, "sec": round(time.monotonic() - t0, 1),
            "request": request[:500], "ok": None, "issues": [], "methods": [], **{k: v for k, v in meta.items() if k in ("session", "user", "fid", "dept")}}
     if text is None:

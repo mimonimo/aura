@@ -18,6 +18,9 @@ def test_review_only_when_on_and_alive(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_bridge, "alive", lambda u: u == "jun")
     monkeypatch.setattr(claude_bridge, "call_as", lambda u, m, label, wait=0: sent.append((u, m)) or
                         "- [2.1] 다른 장에 썼다 — 옮긴다\n- [표5] 서식 표가 빈 채 남았다 — rebuild\n[작업 방법] 번호만 준 요청은 앞 요청의 장을 따른다")
+    from zzaimy.generate import outbound
+    monkeypatch.setattr(outbound, "mask_messages", lambda m, v: m)          # 가림 도구 없이 — 가림은 아래 따로 본다
+    monkeypatch.setitem(claude_bridge._DB, "role_of", lambda u: "dev")
     kw = dict(request="2.1 써 줘", final_msg="썼다", before=None, after=b"", steps=["hwp_write"], meta={"session": 1, "user": "kim"})
     monkeypatch.setattr(cr, "changed_fields", lambda b, a: [("절:2.1.1. 추진배경", "", "새 글")])
     assert cr.review(db, tmp_path, **kw) == "" and not sent                   # 꺼짐
@@ -52,3 +55,23 @@ def test_reviews_page_and_toggle_are_dev_only(tmp_path):
     d.post("/settings/claude/review", data={"on": "1"}, follow_redirects=False)
     assert cr.load(app.state.db) == {**cr.load(app.state.db), "on": True, "reviewer": "dv"}
     assert d.get("/dev/claude-reviews").status_code == 200 and "다시 보기 기록" in d.get("/dev/claude-reviews").text
+    assert "작업 다시 보기" in d.get("/settings").text or "작업 다시 보기" in d.get("/settings?tab=ai").text
+
+
+def test_reviewer_must_still_be_dev_and_masking_failure_blocks(tmp_path, monkeypatch):
+    """보안 검토 12-12 — 담당이 개발자 권한을 잃으면 맡기지 않고, 가림을 못 하면 보내지 않는다."""
+    from zzaimy.generate import outbound
+    db = _DB()
+    cr.set_on(db, "jun", True)
+    monkeypatch.setattr(claude_bridge, "alive", lambda u: True)
+    sent = []
+    monkeypatch.setattr(claude_bridge, "call_as", lambda *a, **k: sent.append(a) or "- [x] y — z")
+    monkeypatch.setattr(cr, "changed_fields", lambda b, a: [("절:1", "", "글")])
+    kw = dict(request="써 줘", final_msg="썼다", before=None, after=b"", steps=[], meta={})
+    monkeypatch.setitem(claude_bridge._DB, "role_of", lambda u: "staff")
+    assert cr.reviewer(db) == "" and cr.review(db, tmp_path, **kw) == "" and not sent
+    monkeypatch.setitem(claude_bridge._DB, "role_of", lambda u: "dev")
+    def _boom(m, v):
+        raise outbound.OutboundBlocked("가림 도구 없음")
+    monkeypatch.setattr(outbound, "mask_messages", _boom)
+    assert cr.review(db, tmp_path, **kw) == "" and not sent and "가림 실패" in cr.recent(tmp_path)[0]["error"]
