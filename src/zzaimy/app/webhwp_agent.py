@@ -864,7 +864,7 @@ def _req_words(request: str) -> list[str]:
     return w + [a + b for a, b in zip(w, w[1:])]
 
 
-def title_hits(request: str, names: list[str]) -> set[str]:
+def title_hits(request: str, names: list[str], floor: float = 0.5) -> set[str]:
     """요청 글과 절 제목 낱말이 겹치는 절 — 낱말마다 그 낱말이 든 제목 수로 나눈 무게(여러 제목에 흔한 「계획」「추진」 은 가볍다)를 더해
     가장 높은 절과 그 절의 절반 넘는 절(가장 높은 값이 0.5 이상일 때). 「과제6 교육인프라 구축」 → 「2.6. … 교육인프라 구축」."""
     words = _req_words(request)
@@ -873,9 +873,11 @@ def title_hits(request: str, names: list[str]) -> set[str]:
     for ts in toks.values():
         for t in ts:
             df[t] = df.get(t, 0) + 1
-    score = {n: sum(1.0 / df[t] for t in ts if any(w.startswith(t) for w in words)) for n, ts in toks.items()}
+    # 낱말 머리가 제목 낱말이거나(「교육인프라를」), 세 글자 넘는 낱말이 제목 낱말의 끝이면(「성과지표」 → 「자율성과지표」) 맞다
+    score = {n: sum(1.0 / df[t] for t in ts if any(w.startswith(t) or (len(w) >= 4 and t.endswith(w)) for w in words))
+             for n, ts in toks.items()}
     best = max(score.values(), default=0.0)
-    if best < 0.5:
+    if best < floor or best <= 0:
         return set()
     return {n for n, v in score.items() if v >= 0.5 * best - 1e-9 and v > 0}
 
@@ -927,6 +929,10 @@ def asked_sections(data: bytes, request: str) -> set[str] | None:
         hit |= {n for n in chap if re.match(rf"절:\s*{ch}\s*[.．]", n)}   # 장 제목 절(장 머리의 총괄표 자리)도
     if not cms:
         hit |= title_hits(req, list(chap))
+    elif _req_words(req[:cms[0].start()]):
+        # 첫 장 이름 앞의 글(「성과지표 목표값이 Ⅱ장 총괄표…와 맞는지」 의 「성과지표 목표값」)은 문서 전체 제목과 맞춘다 — 장마다 맞추기만
+        # 하면 이 글이 버려져 Ⅲ장 지표 표 고치기가 범위 밖으로 잡혔다(12-11 다시 돌리기, v4 10회차 요청 35)
+        hit |= title_hits(req[:cms[0].start()], list(chap), floor=0.15)   # 범위는 넓게 — 여러 제목에 든 낱말(「자율성과지표」 다섯 곳)도
     if not hit:
         return None
     return with_children(hit, chap)
@@ -990,7 +996,11 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) 
                 cands, settled = got, True
     if not settled:
         # 번호 꼴이 요청과 같은 후보 — 「4-1」 은 붙임표로 매긴 절(「4-1.」), 「4.1」 은 점으로 매긴 절
-        same = [c for c in cands if _num_style(c["name"]) == ("-" if re.search(rf"(?<![\d.\-]){re.escape(c['num'].replace('.', '-'))}(?![\d])", req) else ".")]
+        # 요청의 번호 꼴은 한 번만 정한다 — 「4-1~4-3」 의 4-2 처럼 범위 안 번호는 글에 그대로 없어 후보마다 찾으면 꼴이 갈렸다(12-11 v4 11회차 요청 6)
+        dash_ = bool(re.search(r"(?<![\d.\-])\d{1,2}-\d{1,2}(?![\d\-])", req))
+        dot_ = bool(re.search(r"(?<![\d.\-])\d{1,2}\.\d{1,2}(?![\d])", req))
+        want_ = "-" if dash_ and not dot_ else "." if dot_ and not dash_ else None
+        same = [c for c in cands if want_ and _num_style(c["name"]) == want_]
         if same and len({c["chapter"] for c in same}) == 1 and len(same) < len(cands):
             cands, settled = same, True
     sec = field if field.startswith("절:") else (ww.section_of_field(data, field) or "")

@@ -269,3 +269,23 @@ def test_ref_note_settles_on_chapter_most_titles_match(monkeypatch):
     q = "현황 1~3번, 대학 현황이랑 기구표, 특성화분야 현황 채워 줘"
     assert wa.ref_note(b"", q, "절:3. 특성화분야 현황", None) == ""
     assert wa.ref_note(b"", q, "절:3. 진로 지원", None).startswith("번호 확인")
+
+
+def test_title_word_matches_end_of_longer_title_word():
+    """「성과지표」 는 제목 낱말 「자율성과지표」 의 끝과 맞는다 — 범위 알림이 지표 표를 범위 밖으로 잡지 않게(12-11 다시 돌리기, 요청 35)."""
+    names = ["절:2.2. 자율성과지표", "절:1. 대학 현황", "절:3. 진로 지원"]
+    assert wa.title_hits("성과지표 목표값 맞는지 봐 줘", names) == {"절:2.2. 자율성과지표"}
+    assert wa.title_hits("지표 봐 줘", names) == set()                      # 짧은 낱말은 끝 맞추기를 하지 않는다
+
+
+def test_ref_note_dash_range_counts_numbers_inside(monkeypatch):
+    """「4-1~4-3」 의 4-2 처럼 범위 안 번호도 요청의 번호 꼴(붙임표)로 본다(12-11 v4 11회차 요청 6)."""
+    from zzaimy.app import webhwp_write as ww
+    every = [{"name": "절:4-1. 교육비", "chapter": "", "how": "같은 번호", "num": "4.1"},
+             {"name": "절:4.1. 1차년도", "chapter": "Ⅳ", "how": "같은 번호", "num": "4.1"},
+             {"name": "절:4-2. 취업률", "chapter": "", "how": "같은 번호", "num": "4.2"},
+             {"name": "절:4.2. 2차년도", "chapter": "Ⅳ", "how": "같은 번호", "num": "4.2"}]
+    monkeypatch.setattr(ww, "ref_targets", lambda data, req: every)
+    monkeypatch.setattr(ww, "field_chapters", lambda data: {c["name"]: c["chapter"] for c in every})
+    assert wa.ref_note(b"", "4-1~4-3 교육 여건 표 채워 줘", "절:4-2. 취업률", None) == ""
+    assert wa.ref_note(b"", "4-1~4-3 교육 여건 표 채워 줘", "절:4.2. 2차년도", None).startswith("번호 확인")
