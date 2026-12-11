@@ -72,6 +72,9 @@ def snapshot(data: bytes) -> dict:
             v = _text(xml[sp[0]:sp[1]])
             if v and ww._is_own_hint(m.group(0), v):
                 v = ""
+            npic = xml[sp[0]:sp[1]].count("<hp:pic")              # 필드 안에 넣은 그림도 그 필드의 변화로(글이 그대로여도)
+            if npic:
+                v = " ".join(x for x in (v, "[그림]" * npic) if x)
             vals[own] = " ".join(x for x in (vals.get(own, ""), v) if x)
             if name.startswith("절:") and not ww.is_cont(name) and own not in order:
                 order.append(own)
@@ -94,10 +97,10 @@ def snapshot(data: bytes) -> dict:
                 if mk.startswith("절:"):
                     region = mk
             rest = " ".join(re.sub(r"⟦[^⟧]*⟧", " ", t).split())
-            if not rest and "<hp:tbl" not in blk:
+            if not rest and "<hp:tbl" not in blk and "<hp:pic" not in blk:
                 continue
             toc = bool(_TOC_LINE.search(rest[-200:])) or bool(_TOC_HEAD.match(rest))
-            paras.append((rest, region, "<hp:tbl" in blk or "<hp:pic" in blk, toc))
+            paras.append((rest, region, "<hp:tbl" in blk or "<hp:pic" in blk, toc, (blk.count("<hp:tbl"), blk.count("<hp:pic"))))
             for mk in marks:
                 where.setdefault(mk, region if not mk.startswith("절:") else mk)
     return {"fields": vals, "order": order, "paras": paras, "where": where}
@@ -160,6 +163,13 @@ def _with_children(order: list[str], picked: list[str]) -> set[str]:
     return out
 
 
+def _chap(data: bytes | None) -> dict | None:
+    try:
+        return ww.field_chapters(data) if data is not None else None
+    except Exception:
+        return None
+
+
 def asked_fields(request: str, snap: dict, data: bytes | None = None, chapter: str | None = None) -> set[str]:
     """요청 글이 가리키는 절(과 그 아래 절). 번호가 있으면 webhwp_write.ref_targets(장 맥락 — 요청의 「Ⅱ장」, 없으면 앞 요청이 쓴 장)로,
     없으면 필드 제목과 낱말 겹침으로. 칸 필드는 요청 낱말이 칸 이름과 겹치면, 「표지·신청서」 면 앞쪽 칸 모두."""
@@ -183,7 +193,7 @@ def asked_fields(request: str, snap: dict, data: bytes | None = None, chapter: s
             refs = [r for r in refs if r["chapter"] in keep]
             exact = [r["name"] for r in refs if r["how"] == "같은 번호"]
             out = _with_children(order, exact) | {r["name"] for r in refs if r["how"] == "아래 항목"}
-            return out | _cells(request, snap, rw)
+            return out | _cells(request, snap, rw, _chap(data))
     scores = {name: _word_score(rw, name) for name in order}
     best_s = max(scores.values(), default=0.0)
     if best_s >= 2:
@@ -192,13 +202,15 @@ def asked_fields(request: str, snap: dict, data: bytes | None = None, chapter: s
         lv = min(_level(n) for n in near)
         picked = [n for n in near if _level(n) == lv]
     out = _with_children(order, picked) if best_s >= 2 else set()
-    return out | _cells(request, snap, rw)
+    return out | _cells(request, snap, rw, _chap(data))
 
 
-def _cells(request: str, snap: dict, rw: set[str]) -> set[str]:
+def _cells(request: str, snap: dict, rw: set[str], chap: dict | None = None) -> set[str]:
     out = {n for n in snap["fields"] if not n.startswith("절:") and rw & _words(n.split(":", 1)[-1])}
     if re.search(r"표지|신청서|요약", request):
-        out |= {n for n in snap["fields"] if not n.startswith("절:") and snap["where"].get(n) == FRONT}
+        # 앞쪽 — 첫 절 앞, 또는 첫 장(Ⅰ.) 앞의 절 아래(신청서·대학 현황이 「1. 대학 현황」 같은 장 없는 절 아래에 있는 서식)
+        front = lambda reg: reg == FRONT or (chap is not None and reg in chap and not chap.get(reg))
+        out |= {n for n in snap["fields"] if not n.startswith("절:") and front(snap["where"].get(n))}
     return out
 
 
@@ -211,8 +223,9 @@ def compare(old: bytes, new: bytes, request: str = "", chapter: str | None = Non
     changed = sorted(n for n in set(a["fields"]) | set(b["fields"])
                      if " ".join(a["fields"].get(n, "").split()) != " ".join(b["fields"].get(n, "").split()))
     asked = asked_fields(request, b, new, chapter) if request else set()
-    ka = [(t, tb) for t, _, tb, _ in a["paras"]]
-    kb = [(t, tb) for t, _, tb, _ in b["paras"]]
+    # 표·그림 개수까지 맞댄다 — 「그림 자리」 상자를 그림으로 바꾸면 「표·그림 있음」 은 그대로라 변화가 안 보였다(12-11 v4 11회차 요청 2)
+    ka = [(p[0], p[4]) for p in a["paras"]]
+    kb = [(p[0], p[4]) for p in b["paras"]]
     sm = difflib.SequenceMatcher(None, ka, kb, autojunk=False)
     # 요청이 가리킨 자리 — 가리킨 절의 영역, 가리킨 칸이 든 영역(표지·신청서 칸이면 앞쪽도). 못 골랐으면 바뀐 필드의 영역
     base = asked or set(changed)
@@ -227,7 +240,7 @@ def compare(old: bytes, new: bytes, request: str = "", chapter: str | None = Non
                 x[3] and y[3] and re.sub(r"\d+", "#", x[0]) == re.sub(r"\d+", "#", y[0]) for x, y in zip(olds, news)):
             continue                                       # 목차 쪽 번호만 새로 매김 — 목차 새로 고침(글 자리 변화가 아니다)
         for side, ps in (("-", olds), ("+", news)):
-            for t, reg, tbl, toc in ps:
+            for t, reg, tbl, toc, _sig in ps:
                 if not t and not tbl:
                     continue
                 # 절 자리에 넣은 표·도식, 그 절의 작성방법 상자·빈 서식 표 떼기는 그 절 쓰기의 일부다
