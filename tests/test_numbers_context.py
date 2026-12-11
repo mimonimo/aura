@@ -261,3 +261,14 @@ def test_scaled_values_memo_matches_plain_scan():
     for m in n._NUM_UNIT.finditer(cleaned):
         assert n._money_value(cleaned, m, memo=memo) == n._money_value(cleaned, m)
         assert n._money_value(cleaned, m, draft=True, memo={}) == n._money_value(cleaned, m, draft=True)
+
+
+def test_particle_or_generic_word_after_number_is_not_a_unit():
+    """숫자 뒤 조사(「과제2는」「학과 2의」)·두 글자 넘는 일반어(「3전체」)는 셈 단위가 아니다 — 단위가 다르다며 막고
+    「확인 필요」 로 바꿔 「과제확인 필요」 가 되던 것(12-12 v4 11회차 요청 22). 근거 없는 셈 값(4명·5회)은 그대로 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["과제는 세 갈래로 운영한다. 기대효과를 정리한다. 이수생 250명. 학과 운영."]
+    for ok in ("과제2는 맡는다", "학과 2의 운영", "1) 3전체 학과 대상"):
+        assert mask_unsupported(ok, ev, context=True)[1] == [], ok
+    for bad, got in (("참여 학생 4명이 참가", "4명"), ("총 5회 운영", "5회"), ("참여 학생 14명이 참가", "14")):
+        assert mask_unsupported(bad, ev, context=True)[1] == [got], bad

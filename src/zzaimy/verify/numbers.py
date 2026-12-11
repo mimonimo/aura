@@ -400,6 +400,11 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         # 개조식·서술 끝말(「112시간임」「28명이었음」「112시간이었으며」「45명입니다」)은 단위가 아니다 — 12-04 G 43차: 「시간임」,
         # 12-06 65차 G: 「시간이었으며」 로 읽혀 자료의 「총 봉사 시간: 112시간」 이 근거가 못 되고 본문이 열 번 막혔다
         raw = m.group(0)
+        # 숫자 뒤가 조사 한 덩이(「과제2는」「학과 2의」)나 일반어(「3전체」)뿐이면 셈 단위가 없다 — 조사·일반어를 단위로 읽어
+        # 근거와 단위가 다르다며 막고, 막힌 수를 「확인 필요」 로 바꾸며 「과제확인 필요」 가 됐다(12-12 v4 11회차 요청 22)
+        base_ = _strip_particle(raw)
+        if raw in _PARTICLES or (len(base_) >= 2 and base_ in _GENERIC_WORDS):   # 한 글자 일반어(명·회·년)는 셈 단위다
+            return ""
         t2 = _COPULA_END.sub("", raw)
         t = _strip_particle(t2 if t2 else raw)
         t2 = _COPULA_END.sub("", t)
