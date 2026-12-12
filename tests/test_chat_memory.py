@@ -105,3 +105,14 @@ def test_memo_drops_prompt_echo_lines():
             "- 영남이공대학교 직원 정년퇴임 연령 확인\n확정된 것:\n- 담당자가 정했거나 알려 준 것(이름·날짜)\n- 없음")
     out = cm.drop_echo(memo)
     assert "직원 정년퇴임 연령 확인" in out and "결국 얻으려는" not in out and "정했거나 알려 준 것" not in out
+
+
+def test_compact_output_is_bounded_on_huge_context(tmp_path, monkeypatch):
+    """26만 토큰 문맥에서도 메모 정리 출력은 상한까지만, 출력 한도를 남은 문맥 전체로 넓히지 않는다(12-13: 15분 넘게 서빙 장비를 붙잡음)."""
+    db, sid = _db(tmp_path)
+    monkeypatch.setattr(llm_budget, "context_len", lambda client: 262144)
+    fake = _Fake("지금 목표:\n- 계획서 완성")
+    fake.flex_aware = True                                   # 출력 넓히기를 아는 실제 클라이언트처럼
+    assert cm.compact(db, sid, fake)
+    kw = fake.sent[0]
+    assert kw.get("_exact_max") is True and kw["max_tokens"] <= cm.SUMMARY_MAX + 64

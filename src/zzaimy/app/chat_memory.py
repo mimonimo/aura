@@ -20,6 +20,8 @@ from zzaimy.app import llm_budget
 
 RECENT_SHARE = 0.30          # 최근 대화 원문에 쓰는 문맥 몫
 SUMMARY_SHARE = 0.06         # 요약 길이 상한(토큰) — 문맥 몫
+SUMMARY_MAX = 4000           # 요약 길이 상한(토큰) 절대값 — 26만 토큰 문맥 모델에서 문맥 몫(6%)이 1.5만 토큰이 되어 메모 정리 한 번이
+                             # 서빙 장비를 15분 넘게 붙잡고 배포 재시작까지 기다리게 했다(12-13). 작업 메모는 목표·확정·진행·남은 일 몇천 자면 된다
 MSG_CAP = 4000               # 메시지 하나에서 넣는 글자 상한(아주 긴 답 하나가 창을 다 먹지 않게)
 MIN_FOLD = 1                 # 새 메시지가 하나라도 있으면 메모를 고친다(목표가 매 턴 구체화되게)
 
@@ -117,7 +119,7 @@ def compact(db, session_id: int, client, *, force: bool = False) -> bool:
     fresh = taken
     if not fresh or (len(fresh) < MIN_FOLD and not force):
         return False
-    cap_tokens = max(200, int(limit * SUMMARY_SHARE))
+    cap_tokens = max(200, min(int(limit * SUMMARY_SHARE), SUMMARY_MAX))
     cap_chars = cap_tokens * 2                               # 한국어 어림(글자 ≈ 토큰의 2배 안쪽)
     convo = "\n".join(f"[{'담당자' if m['role'] == 'user' else 'AURA'}] {str(m.get('content') or '')[:MSG_CAP]}" for m in fresh)
     messages = [{"role": "system", "content": SUMMARY_PROMPT.format(limit=cap_chars, final_head=FINAL_HEAD if goal_lock() else "",
@@ -125,7 +127,8 @@ def compact(db, session_id: int, client, *, force: bool = False) -> bool:
                 {"role": "user", "content": f"[지난 작업 메모]\n{s.get('text') or '(없음 — 대화 처음)'}\n\n[대화]\n{convo}"}]
     try:
         resp = llm_budget.create_fitted(client, messages, cap_tokens + 64, [llm_budget.Cut(msg=1, text=convo)], floor=200,
-                                        temperature=0.1, extra_body=getattr(client, "_extra", {}))
+                                        temperature=0.1, extra_body=getattr(client, "_extra", {}),
+                                        _exact_max=True)          # 메모는 상한까지만 — 출력 한도를 남은 문맥 전체로 넓히지 않는다
         text = (resp.choices[0].message.content or "").strip()
     except Exception:
         return False
