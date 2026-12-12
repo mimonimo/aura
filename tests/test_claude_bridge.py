@@ -178,14 +178,18 @@ def test_bridge_login_by_browser_approval(tmp_path, monkeypatch):
     app = _setup(tmp_path, monkeypatch)
     anon = TestClient(app)
     p = anon.post("/api/claude-bridge/pair/start").json()
-    assert len(p["code"]) == 8 and p["path"].endswith(p["code"])
+    assert len(p["code"]) == 8 and p["code"] not in p["path"]           # 주소에 번호를 싣지 않는다
     assert anon.get(f"/api/claude-bridge/pair/poll?pair={p['pair']}").status_code == 204
     assert anon.get(p["path"], follow_redirects=False).status_code in (302, 303, 401)   # 로그인 없이는 승인 화면 없음
     kim = TestClient(app)
     assert _login(kim, "kim", "pass-12345678")
-    assert p["code"] in kim.get(p["path"]).text
-    assert kim.post("/claude/connect", data={"code": "WRONGCOD"}, follow_redirects=False).status_code == 303
-    assert "연결했습니다" in kim.post("/claude/connect", data={"code": p["code"]}).text
+    page = kim.get(p["path"]).text
+    assert "name='code'" in page and p["code"] not in page
+    same = {"origin": "http://testserver"}
+    assert kim.post("/claude/connect", data={"code": p["code"]}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert kim.post("/claude/connect", data={"code": p["code"]}).status_code == 403                 # 출처 없는 것도
+    assert kim.post("/claude/connect", data={"code": "WRONGCOD"}, headers=same, follow_redirects=False).status_code == 303
+    assert "연결했습니다" in kim.post("/claude/connect", data={"code": p["code"].lower()}, headers=same).text
     got = anon.get(f"/api/claude-bridge/pair/poll?pair={p['pair']}").json()
     assert got["user"] == "kim" and cb.user_of_token(app.state.db, got["token"], ["kim"]) == "kim"
     assert anon.get(f"/api/claude-bridge/pair/poll?pair={p['pair']}").status_code == 404          # 한 번만

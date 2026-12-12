@@ -101,7 +101,7 @@ def _login(server: str, cafile: str) -> str:
     with urllib.request.urlopen(req, timeout=20, context=_ctx(cafile)) as r:
         p = json.loads(r.read())
     url = server.rstrip("/") + p["path"]
-    print(f"브라우저에서 AURA 에 로그인한 채로 이 주소를 열어 승인하세요(10분 안):\n  {url}\n연결 번호: {p['code']}", flush=True)
+    print(f"브라우저에서 AURA 에 로그인한 채로 이 주소를 열고 연결 번호를 넣어 승인하세요(10분 안):\n  {url}\n연결 번호: {p['code']}", flush=True)
     try:
         import webbrowser
         webbrowser.open(url)

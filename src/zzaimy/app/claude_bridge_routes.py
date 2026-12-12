@@ -58,8 +58,10 @@ def pair_start(request: Request):
         return JSONResponse({"detail": "잠시 뒤 다시"}, status_code=429)
     pid = _s.token_urlsafe(24)
     code = "".join(_s.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
-    d[pid] = {"code": code, "at": _t.time(), "token": None, "user": ""}
-    return {"pair": pid, "code": code, "path": f"/claude/connect?code={code}", "ttl": int(_PAIR_TTL)}
+    ip = request.client.host if request.client else ""
+    d[pid] = {"code": code, "at": _t.time(), "token": None, "user": "", "ip": ip}
+    # 주소에 번호를 싣지 않는다 — 남이 받은 번호를 링크로 보내 승인을 낚지 못하게, 승인하는 사람이 프로그램 창의 번호를 직접 넣는다(보안 검토 12-12)
+    return {"pair": pid, "code": code, "path": "/claude/connect", "ttl": int(_PAIR_TTL)}
 
 
 @router.get("/api/claude-bridge/pair/poll")
@@ -79,37 +81,51 @@ def _pair_by_code(request: Request, code: str):
     return next(((k, v) for k, v in _pairs(request).items() if v["code"] == code and not v["token"]), (None, None))
 
 
+def _same_origin(request: Request) -> bool:
+    from urllib.parse import urlparse
+    src = request.headers.get("origin") or request.headers.get("referer") or ""
+    return bool(src) and urlparse(src).netloc == request.url.netloc
+
+
+_CSS = ("<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;background:#f3f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}"
+        ".c{background:#fff;border-radius:14px;padding:28px 32px;box-shadow:0 4px 20px #0001;max-width:440px}input{font:700 20px monospace;letter-spacing:3px;width:12em;padding:6px 8px}"
+        "button{background:#1f3a6b;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:14px;cursor:pointer;margin-left:6px}.t{color:#667;font-size:13px}</style>")
+
+
+def _page(body: str) -> Response:
+    return Response(f"<!doctype html><meta charset='utf-8'><title>Claude 연결</title>{_CSS}<div class='c'>{body}</div>", media_type="text/html")
+
+
 @router.get("/claude/connect")
-def pair_page(request: Request, code: str = ""):
+def pair_page(request: Request, err: str = ""):
     from html import escape
     me = _me(request)
     if not me or getattr(request.state, "role", "") == "student":
         return RedirectResponse("/settings", status_code=303)
-    pid, v = _pair_by_code(request, code)
-    css = ("<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;background:#f3f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}"
-           ".c{background:#fff;border-radius:14px;padding:28px 32px;box-shadow:0 4px 20px #0001;max-width:420px}.k{font:700 22px monospace;letter-spacing:3px;margin:10px 0}"
-           "button{background:#1f3a6b;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:14px;cursor:pointer}</style>")
-    if not v:
-        body = "<h3>연결 번호를 찾지 못했습니다</h3><p>10분이 지났거나 이미 승인한 번호입니다. 연결 프로그램을 다시 띄워 주세요.</p>"
-    else:
-        body = (f"<h3>이 PC 의 Claude 구독 연결</h3><p>연결 프로그램 창에 보이는 번호와 같은지 확인하세요.</p><div class='k'>{escape(v['code'])}</div>"
-                f"<p>승인하면 계정 <b>{escape(me)}</b> 의 연결 키가 새로 만들어져 그 PC 로 갑니다(옛 키는 무효).</p>"
-                f"<form method='post' action='/claude/connect'><input type='hidden' name='code' value='{escape(v['code'])}'><button>승인</button></form>")
-    return Response(f"<!doctype html><meta charset='utf-8'><title>Claude 연결</title>{css}<div class='c'>{body}</div>", media_type="text/html")
+    msg = "<p style='color:#b42318'>번호가 맞지 않거나 10분이 지났습니다.</p>" if err else ""
+    return _page("<h3>이 PC 의 Claude 구독 연결</h3>"
+                 "<p>내 PC 에서 직접 띄운 연결 프로그램 창의 번호를 넣으세요. 남이 보낸 번호는 넣지 않습니다.</p>" + msg +
+                 f"<form method='post' action='/claude/connect'><input name='code' maxlength='8' autocomplete='off' autofocus required><button>승인</button></form>"
+                 f"<p class='t'>승인하면 계정 <b>{escape(me)}</b> 의 연결 키가 새로 만들어져 그 PC 로 갑니다(옛 키는 무효).</p>")
 
 
 @router.post("/claude/connect")
 def pair_approve(request: Request, code: str = Form("")):
+    import time as _t
+    from html import escape
     me = _me(request)
     if not me or getattr(request.state, "role", "") == "student":
         return RedirectResponse("/settings", status_code=303)
+    if not _same_origin(request):
+        return Response("다른 곳에서 온 승인은 받지 않습니다.", status_code=403)
     pid, v = _pair_by_code(request, code)
     if not v:
-        return RedirectResponse(f"/claude/connect?code={code[:12]}", status_code=303)
+        return RedirectResponse("/claude/connect?err=1", status_code=303)
     v["token"] = cb.new_token(request.app.state.db, me)
     v["user"] = me
-    return Response("<!doctype html><meta charset='utf-8'><title>Claude 연결</title><p style='font-family:sans-serif;margin:40px'>연결했습니다. 이 창은 닫아도 됩니다. "
-                    "<a href='/settings?s=ai#myClaude'>설정으로</a></p>", media_type="text/html")
+    when = _t.strftime("%H:%M:%S", _t.localtime(v["at"]))
+    return _page(f"<h3>연결했습니다</h3><p class='t'>요청한 PC {escape(v.get('ip') or '')} · {when} 시작</p>"
+                 "<p>이 창은 닫아도 됩니다. <a href='/settings?s=ai#myClaude'>설정으로</a></p>")
 
 
 @router.post("/settings/claude/scope")
