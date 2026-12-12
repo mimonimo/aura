@@ -22,6 +22,7 @@ TOTAL_CHARS = 60000           # 꾸러미 전체 상한
 WAIT_S = 300.0                # 검토 답을 기다리는 최대 초 — 넘으면 검수 없이 마친다(요청이 오래 멈추지 않게)
 ISSUE_CHARS = 300             # 짚은 점 한 줄 상한 — 긴 의견이 에이전트 지시를 밀어내지 않게
 OK_MARK = "문제 없음"
+_MASK_MARK = re.compile(r"\[\[[A-Z_]+_\d+\]\]")
 
 _lock = threading.Lock()
 
@@ -66,7 +67,8 @@ SYSTEM = (
     "(4) 서식 — 양식 안내 잔재, 번호 체계, 표 꼴.\n"
     "답 꼴: 고칠 것이 없으면 첫 줄에 「문제 없음」 만. 있으면 줄마다 「- [자리] 문제 — 고칠 방법(에이전트가 쓸 도구·인자 수준으로 구체적으로)」, "
     "중요한 것부터 7개까지. 마지막 줄에 「[작업 방법] …」 으로 이 갈래 절·상황에서 다음에도 지킬 일반 원칙 한두 줄(특정 문서 값이 아닌 방법). "
-    "사실을 지어내지 않는다 — 꾸러미에 없는 것은 짐작으로 단정하지 않는다."
+    "사실을 지어내지 않는다 — 꾸러미에 없는 것은 짐작으로 단정하지 않는다. "
+    "[[KR_NAME_1]] 처럼 겹대괄호 표지는 보낼 때 개인정보를 가린 자리라 문서에는 원래 글이 있다 — 표지 자체를 문제로 짚지 않는다."
 )
 
 
@@ -164,7 +166,8 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
                    "error": f"가림 실패로 보내지 않음({str(e)[:80]})", **{k: v for k, v in meta.items() if k in ("session", "user", "fid", "dept")}})
         return ""
     text = claude_bridge.call_as(who, msgs, "검토", wait=WAIT_S)
-    masked_methods = method_lines(text)[:3] if text else []      # 지식에는 가림을 되돌리기 전 글만(보안 검토 12-12)
+    masked_methods = [m for m in (method_lines(text)[:3] if text else []) if "[[" not in m]   # 지식에는 가림을 되돌리기 전 글만(보안 검토 12-12)
+    masked_issues = {i for i, x in enumerate(issues(text or "")) if _MASK_MARK.search(x)}
     if text is not None:
         text = vault.restore(text)
     rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reviewer": who, "sec": round(time.monotonic() - t0, 1),
@@ -181,6 +184,8 @@ def review(db, base: Path, *, request: str, final_msg: str, before: bytes | None
             _wk.ingest_reviews(base, [rec])
         except Exception:
             pass
-    if is_ok(text) or not issues(text):
+    # 가림 표지를 문서 글로 보고 짚은 점은 빼고 돌려준다 — 「정원」 이 이름으로 가려진 자리를 고치라 했다(12-12 첫 검수)
+    keep = [x for i, x in enumerate(issues(text)) if i not in masked_issues and "가림" not in x]
+    if is_ok(text) or not keep:
         return ""
-    return "\n".join("- " + x[:ISSUE_CHARS] for x in issues(text)[:7])
+    return "\n".join("- " + x[:ISSUE_CHARS] for x in keep[:7])

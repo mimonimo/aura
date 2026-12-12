@@ -75,3 +75,18 @@ def test_reviewer_must_still_be_dev_and_masking_failure_blocks(tmp_path, monkeyp
         raise outbound.OutboundBlocked("가림 도구 없음")
     monkeypatch.setattr(outbound, "mask_messages", _boom)
     assert cr.review(db, tmp_path, **kw) == "" and not sent and "가림 실패" in cr.recent(tmp_path)[0]["error"]
+
+
+def test_issue_about_mask_token_is_not_passed_to_agent(tmp_path, monkeypatch):
+    """보낼 때 가린 표지([[KR_NAME_1]])를 문서 글로 보고 짚은 점은 에이전트에게 돌려주지 않는다(12-12 첫 검수)."""
+    db = _DB()
+    monkeypatch.setattr(claude_bridge, "alive", lambda u: True)
+    monkeypatch.setitem(claude_bridge._DB, "role_of", lambda u: "dev")
+    monkeypatch.setattr(claude_bridge, "call_as", lambda *a, **k:
+                        "- [표 머리] 「[[KR_NAME_1]] 감축」 가림 표지가 남았다 — 고친다\n- [표23] 같은 표를 하나 더 붙였다 — 지운다")
+    from zzaimy.generate import outbound
+    monkeypatch.setattr(outbound, "mask_messages", lambda m, v: m)
+    monkeypatch.setattr(cr, "changed_fields", lambda b, a: [("절:1.1", "", "새 글")])
+    cr.set_on(db, "jun", True)
+    out = cr.review(db, tmp_path, request="1.1 써 줘", final_msg="썼다", before=None, after=b"", steps=[], meta={})
+    assert "표23" in out and "KR_NAME" not in out and "가림" not in out
