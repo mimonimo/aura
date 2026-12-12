@@ -393,6 +393,10 @@ def _line_bounds(text: str, pos: int, memo: dict | None = None) -> tuple[int, in
     return (nl[k - 1] + 1 if k else 0), (nl[k] if k < len(nl) else len(text))
 
 
+_SPACED_COUNTERS = {"명", "개", "건", "회", "곳", "개소", "개사", "대", "점", "년", "개월", "월", "일", "주", "시간", "분", "학점", "과목", "팀", "권",
+                    "편", "종", "학과", "단계", "차", "배", "%"}
+
+
 def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
     """숫자 바로 뒤에 붙은 셈 단위 — 띄어 쓰지 않은 한글 덩이에서 조사를 뗀 것(「학년을」→학년). 없으면 표 열 머리의 「(명)」 단위."""
     m = _COUNTER_RUN.match(text, end)
@@ -587,6 +591,10 @@ def _occ_one(text: str, is_given: bool) -> tuple:
             lead[ls] = src[first[ls]:first[ls] + 64]
         head0 = lead[ls] if first[ls] < m.start() else ""            # 숫자 앞에 글이 없으면 앞머리도 없다
         unit = _counter_at(src, m.end(), memo)
+        if unit and src[m.end(1):m.end(1) + 1].isspace() and unit not in _SPACED_COUNTERS:
+            # 숫자와 띄어 쓴 다음 낱말(「+31,600 대경권」「181 실적:」)은 셈 단위가 아니다 — 단위로 읽어 본문의 「31,600명」 을
+            # 단위가 다르다며 막고 「확인 필요」 로 바꿨다(12-12 v4 회차 12: 자료에 있는 값이 비었다)
+            unit = ""
         occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit, memo=memo)),
                    is_given or lead[ls].startswith("◇ 집계"),
                    head0.startswith("|"), _date_before(src, m.start(), 40, memo),
@@ -876,6 +884,9 @@ def _column_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
     return spans, vals
 
 
+_YEAR_RANGE_N = re.compile(r"((?:19|20)\d{2})\s*(?:년)?\s*[~∼〜\-–]\s*((?:19|20)?\d{2})\s*년?[^\d\n]{0,12}?(\d{1,2})\s*(?:년|개년)")
+
+
 def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
     """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다."""
     spans: list[tuple[int, int]] = []
@@ -897,6 +908,13 @@ def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
     sp_, va_ = _column_totals(src)
     spans += sp_
     vals |= va_
+    for m in _YEAR_RANGE_N.finditer(src):
+        # 「2023~2025년 3년 연속」 — 같은 문장의 연도 범위에서 센 햇수(양 끝 넣기). 근거의 「2023~26」 과 꼴이 달라 막혔다(12-12 v4 회차 12)
+        y1, y2, n = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        y2 = y2 + (y1 // 100) * 100 if y2 < 100 else y2
+        if 0 < y2 - y1 < 30 and n == y2 - y1 + 1:
+            spans.append((m.start(3), m.end(3)))
+            vals.add(str(n))
     for m in _SPAN.finditer(src):
         y1, m1, y2, m2, n = (int(m.group(i)) for i in range(1, 6))
         diff = (y2 - y1) * 12 + (m2 - m1)
