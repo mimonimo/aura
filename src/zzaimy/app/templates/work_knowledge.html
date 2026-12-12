@@ -109,6 +109,7 @@
   if (window.cytoscapeFcose) cytoscape.use(window.cytoscapeFcose);
   var G = JSON.parse(document.getElementById("wkData").textContent);
   var KC = {{ kind_color|tojson }};
+  var KORDER = {{ kind_color.keys()|list|tojson }};      // tojson 은 키를 가나다로 늘어놓는다 — 스킬부터 보이게 차례를 따로
   var STATUSES = {{ statuses|tojson }};
   var by = {}; G.nodes.forEach(function (n) { by[n.id] = n; });
   var filt = { st: "", q: "" }, picked = "";
@@ -158,7 +159,7 @@
   function drawList() {
     var box = document.getElementById("wkList"); box.textContent = "";
     var groups = {}; G.nodes.forEach(function (n) { if (visible(n)) (groups[n.kind] = groups[n.kind] || []).push(n); });
-    Object.keys(KC).forEach(function (k) {
+    KORDER.forEach(function (k) {
       if (!groups[k]) return;
       box.appendChild(el("div", "wk-cap", k + " " + groups[k].length));
       groups[k].forEach(function (n) {
