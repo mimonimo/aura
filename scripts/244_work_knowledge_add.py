@@ -46,11 +46,15 @@ def main() -> int:
                       source={"from": "점검", "ref": f"eval:{a.ref}:{it['title']}"},
                       treat=res(it.get("treat")) if rel else None, warn=res(it.get("warn")) if rel else None,
                       **{f: it[f] for f in wk.SKILL_FIELDS if it.get(f)})
+    links = [it for it in items if not (it.get("text") or it.get("desc"))]    # 글 없이 제목·관계만 — 있는 노드끼리 잇기만
+    items = [it for it in items if it.get("text") or it.get("desc")]
     for it in items:                                       # 먼저 노드를 다 넣고(이어질 제목이 생기게), 다음에 처방·주의 잇기
         ids[it["title"]] = put(it, False)
     for it in items:
         if it.get("treat") or it.get("warn"):
             put(it, True)
+    for it in links:
+        ids[it["title"]] = f"이음 {wk.link(base, it['title'], '주의', it.get('warn') or []) + wk.link(base, it['title'], '처방', it.get('treat') or [])}"
     print(json.dumps(ids, ensure_ascii=False, indent=1))
     return 0
 

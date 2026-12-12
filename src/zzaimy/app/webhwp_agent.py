@@ -407,8 +407,10 @@ def mask_numbers(text: str, evidence: list[str]) -> tuple[str, list[str]]:
     new, bad = mask_unsupported(text, [e for e in evidence if e], context=context_check_on())
     if not bad:
         return text, []
-    out = re.sub(r"○○[가-힣%A-Za-z]*", "확인 필요", new)
-    if re.search(r"[가-힣A-Za-z]확인 필요", out) and not re.search(r"[가-힣A-Za-z]확인 필요", text):
+    # 바꾼 자리는 [확인 필요] 로 — 맨 글자로 바꾸면 「약 확인 필요 증가함」「AI데이터센터 +확인 필요 반도체」 처럼 문장이 깨져 보였다
+    # (12-12 v4 회차 12 요청 26 마무리 검수). 괄호가 있으면 담당자가 채울 빈칸으로 바로 읽힌다
+    out = re.sub(r"○○[가-힣%A-Za-z]*", "[확인 필요]", new)
+    if re.search(r"[가-힣A-Za-z]\[확인 필요\]", out) and not re.search(r"[가-힣A-Za-z]\[?확인 필요", text):
         # 낱말에 붙은 번호(「과제2」)를 바꾸면 「과제확인 필요」 처럼 글이 망가진다 — 바꾸지 않고 막힌 대로 둔다(에이전트가 고친다, 12-12)
         return text, []
     return out, list(dict.fromkeys(bad))[:12]

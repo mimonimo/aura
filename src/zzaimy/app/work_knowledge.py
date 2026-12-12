@@ -132,6 +132,25 @@ def _auto_ok(n: dict) -> bool:
     return len(users) >= 2 and len(sess) >= PROMOTE_SEEN
 
 
+def link(base: Path, src_title: str, rel: str, dst_titles: list[str]) -> int:
+    """제목으로 찾아 관계만 잇는다(스킬 —주의→ 원칙·오류 사례 등) — 새 노드를 만들지 않는다. 이은 수."""
+    n = 0
+    with _lock:
+        g = load(base)
+        by = {x["title"]: x["id"] for x in g["nodes"]}
+        s_ = by.get(src_title)
+        if not s_:
+            return 0
+        for t in dst_titles:
+            d_ = by.get(t)
+            if d_ and d_ != s_ and not any(e for e in g["edges"] if e["src"] == s_ and e["dst"] == d_ and e.get("rel") == rel):
+                g["edges"].append({"src": s_, "dst": d_, "rel": rel})
+                n += 1
+        if n:
+            _save(base, g)
+    return n
+
+
 def set_texts(base: Path, texts: dict[str, dict]) -> int:
     """제목으로 찾아 글(text·desc·steps·checks·examples)을 바꾼다 — 문구를 다듬을 때(비슷한 글 합치기로 새 노드가 생기지 않게). 바꾼 수."""
     n = 0

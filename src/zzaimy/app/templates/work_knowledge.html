@@ -136,7 +136,7 @@
     style: [
       { selector: "node", style: { "background-color": "data(color)", label: "data(short)", width: "data(size)", height: "data(size)",
         "font-size": 10, color: "#33405A", "text-valign": "bottom", "text-margin-y": 4, "text-wrap": "wrap", "text-max-width": 96,
-        "min-zoomed-font-size": 9, "text-background-color": "#fff", "text-background-opacity": 0.9, "text-background-padding": 1,
+        "min-zoomed-font-size": 7, "text-background-color": "#fff", "text-background-opacity": 0.9, "text-background-padding": 1,
         "border-width": 2, "border-color": "#fff" } },
       { selector: "node[status = '후보']", style: { "background-opacity": 0.25, "border-style": "dashed", "border-color": "data(color)", "border-width": 2.5 } },
       { selector: "node[status = '보류']", style: { "background-color": "#CBD5E1", opacity: 0.6 } },
@@ -151,18 +151,22 @@
       { selector: ".hl", style: { "font-size": 11, "z-index": 20, opacity: 1 } },
       { selector: ".dim", style: { opacity: 0.15 } },
       { selector: ".faded", style: { opacity: 0.1 } },
-      { selector: ".hidetool", style: { display: "none" } }
+      { selector: ".hidetool", style: { display: "none" } },
+      { selector: ".hidecand", style: { display: "none" } }
     ]
   });
   var showTools = false;
   function toolsVisibility() { cy.elements("node[kind = 'tool'], edge[rel = 'tool']").toggleClass("hidetool", !showTools); }
   function runLayout() {
+    // 도구 노드까지 넣고 자리를 잡은 뒤 도구만 숨긴다 — 도구를 빼고 잡으면 스킬끼리 이어 주던 선이 사라져 한쪽에 뭉쳤다
+    cy.elements().removeClass("hidetool");
+    cy.nodes("[status = '후보']").toggleClass("hidecand", filt.st !== "후보");
     cy.layout({ name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, quality: "proof", randomize: true, packComponents: true,
-                nodeRepulsion: function () { return 26000; }, idealEdgeLength: function (e) { return e.data("rel") === "tool" ? 70 : 130; },
-                nodeSeparation: 110, gravity: 0.2, padding: 40, eles: cy.elements(":visible") }).run();
-    cy.fit(cy.elements(":visible"), 40);
+                nodeRepulsion: function () { return 30000; }, idealEdgeLength: function (e) { return e.data("rel") === "tool" ? 90 : 120; },
+                nodeSeparation: 120, gravity: 0.35, gravityRange: 2.4, padding: 30 }).run();
+    toolsVisibility();
+    cy.fit(cy.elements(":visible"), 30);
   }
-  toolsVisibility(); runLayout();
   function focus(id) {
     cy.elements().removeClass("dim hl");
     if (!id) return;
@@ -195,6 +199,8 @@
       var n = by[c.id()]; var show = n ? visible(n) : c.connectedEdges().connectedNodes().some(function (x) { return by[x.id()] && visible(by[x.id()]); });
       c.toggleClass("faded", !show);
     });
+    // 후보(아직 에이전트가 쓰지 않는 것)는 「후보」 를 고를 때만 그림에 — 이어진 데 없는 후보가 한쪽에 겹쳐 뭉쳤다
+    cy.nodes("[status = '후보']").toggleClass("hidecand", filt.st !== "후보");
   }
   function rel(title, ids) {
     if (!ids.length) return null;
@@ -242,16 +248,16 @@
   document.getElementById("wkFit").addEventListener("click", function () { focus(""); cy.fit(cy.elements(":visible"), 40); });
   document.getElementById("wkTools").addEventListener("click", function (e) {
     showTools = !showTools; e.currentTarget.classList.toggle("main", showTools); e.currentTarget.textContent = showTools ? "도구 숨기기" : "도구 표시";
-    toolsVisibility(); runLayout();
+    toolsVisibility(); cy.fit(cy.elements(":visible"), 30);
   });
   document.getElementById("wkQ").addEventListener("input", function (e) { filt.q = e.target.value.trim().toLowerCase(); drawList(); });
   document.querySelectorAll("#wkFilter button").forEach(function (b) {
     b.addEventListener("click", function () {
       document.querySelectorAll("#wkFilter button").forEach(function (x) { x.classList.toggle("on", x === b); });
-      filt.st = b.dataset.st; drawList();
+      filt.st = b.dataset.st; drawList(); runLayout();
     });
   });
-  drawList();
+  drawList(); runLayout();
   var want = new URLSearchParams(location.search).get("id"); if (want) pick(want, true);
 })();
 </script>
