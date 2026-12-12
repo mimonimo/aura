@@ -305,3 +305,23 @@ def test_period_columns_alone_do_not_point_to_other_form_table(monkeypatch):
     monkeypatch.setattr(ww, "section_before", lambda data, sec, off: "절:2) 비특성화 학과 지원")
     new = [["구분", "1차년도", "2차년도", "3차년도", "4차년도", "5차년도"], ["JA교원", "12명", "12명", "14명", "14명", "16명"]]
     assert eo.columns_form_elsewhere(doc, "절:(1) 5개년 추진계획#10", new) is None
+
+
+def test_tidy_widens_column_wrapped_vertically_even_with_merged_header():
+    """머리줄에 가로로 합친 칸이 있어도, 세로로 줄줄이 접힌 열은 모든 열이 같은 줄 수 안에 드는 폭으로(12-12 총괄표 쪽 그림 점검)."""
+    import re, zipfile, io
+    from zzaimy.app import webhwp_templates as wt, webhwp_write as ww
+    data = wt.build(wt.GRANT["budget_change"])
+    long_ = "규정 및 전담조직 정비, 정원 감축 및 학과구조 개편을 위한 방법 및 절차"
+    vals = [["영역", "과제", "프로그램", "1차", "2차", "3차", "4차"]] + [["정원 감축", "체계 구축", long_, "➜", "➜", "➜", "➜"] for _ in range(4)]
+    d, _ = eo.table_insert(data, {"values": vals})
+    t = max(x["no"] for x in eo.list_tables(eo._Doc(d)))
+    d, _ = eo.table_edit(d, {"table": t, "op": "widths", "widths": [20, 20, 6, 13, 13, 14, 14]})
+    d, _ = eo.table_edit(d, {"table": t, "op": "merge", "cells": [1, 4, 1, 7], "overwrite": True})
+    def prog_width(b):
+        x = "".join(zipfile.ZipFile(io.BytesIO(b)).read(n).decode() for n in zipfile.ZipFile(io.BytesIO(b)).namelist() if n.startswith("Contents/section"))
+        tc = [c for c in re.findall(r"<hp:tc\b.*?</hp:tc>", x, re.S) if long_[:8] in c][0]
+        return int(re.search(r'<hp:cellSz width="(\d+)"', tc).group(1))
+    before = prog_width(d)
+    out, n = ww.split_tables(d)
+    assert n and prog_width(out) > before * 1.5

@@ -804,7 +804,7 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
 # ── 채운 표 다듬기(저장 때) ── 양식 표를 채운 뒤에도 보이는 어긋남만 고친다(12-06 서식 검토). 선·음영·글꼴 같은 양식 모양은 두고:
 # 1) 수·금액 열은 정렬을 하나로 — 양식 표(모양 보존)는 값 갈래별 정렬을 건너뛰어 같은 열이 왼쪽·양쪽·가운데로 섞였다.
 # 2) 합계 행 구분 — 머리줄에 음영이 있는 표의 마지막 「합계」 행에 음영이 없으면 합계 음영·굵게.
-# 3) 열 폭 — 좁은 열에 긴 글이 세 줄 넘게 꺾이는데 옆 열은 텅 빈 때만, 빈 열의 남는 폭을 넘겨 준다(표 전체 폭은 그대로).
+# 3) 열 폭 — 좁은 열에 긴 글이 세 줄 넘게 꺾이면, 한 줄로 다 드는 열(빈 열, 「➜」「①」 같은 짧은 글 열)의 남는 폭을 넘겨 준다(표 전체 폭은 그대로, 합친 칸은 열 폭의 합).
 # 4) 값 칸 정렬 — 머리줄 아래 같은 열의 값 칸은 그 열의 다수 정렬로. 학번·연번·전화 같은 식별 수는 금액처럼 오른쪽에 두지 않는다(12-09).
 # 5) 값 칸 글꼴·크기 — 양식 빈 칸이 칸마다 다른 글자 모양을 들고 있어도 표 값 칸의 다수 글꼴·크기로(굵게·색은 칸 것). 머리·음영·굵은 칸·합계 행은 둔다.
 _NUM_VALUE = re.compile(r"[-+△▲▽]?\s*[\d,]+(?:\.\d+)?\s*(?:%|명|원|천원|백만원|억원|만원|회|건|시간|점|개|일|팀|과목|곳)?")
@@ -861,17 +861,20 @@ def _cell_text_lines(x: str) -> str:
 
 def _rebalance(tbl: str, cells: list[dict], hdr: _Header) -> str:
     ncols = max(c["c"] + c["cs"] for c in cells)
-    if any(c["cs"] != 1 for c in cells) or ncols < 3:
+    if ncols < 3:
         return tbl
+    # 가로로 합친 칸(머리줄 「연차별 추진일정」)이 있어도 다듬는다 — 열 폭은 한 열짜리 칸에서 읽고, 합친 칸은 그 열 폭의 합으로 맞춘다.
+    # 합친 칸이 하나라도 있으면 건너뛰어 총괄표의 「프로그램」 열이 두세 글자 폭으로 세로로 접혔다(12-12 v4 회차 12, 쪽 그림 점검)
+    single = [c for c in cells if c["cs"] == 1]
     widths: dict[int, int] = {}
-    for c in cells:
+    for c in single:
         w = re.search(r'<hp:cellSz width="(\d+)"', c["xml"])
         if w:
             widths.setdefault(c["c"], int(w.group(1)))
     if len(widths) != ncols:
         return tbl
     char = max(_char_hu(hdr, c["xml"]) for c in cells)
-    texts = {k: [_cell_text_lines(c["xml"]) for c in cells if c["c"] == k] for k in range(ncols)}
+    texts = {k: [_cell_text_lines(c["xml"]) for c in single if c["c"] == k] for k in range(ncols)}
 
     def lines(k: int, w: int) -> int:
         return max([_lines(t, w - _PAD, char) for t in texts[k]] or [1])
@@ -892,6 +895,38 @@ def _rebalance(tbl: str, cells: list[dict], hdr: _Header) -> str:
     # 넘겨 줄 수 있는 폭 — 한 줄로 다 드는 열이 그 글(머리 낱말 포함)을 한 줄에 두고 남는 폭(하한은 지킨다)
     spare = {k: widths[k] - max(need(k, 1), floor) for k in range(ncols) if k not in cramped and lines(k, widths[k]) == 1}
     spare = {k: v for k, v in spare.items() if v >= max(2 * char, SPARE_SHARE * widths[k])}   # 눈에 띄게 빈 열만(조금 남는 열은 양식 폭 그대로)
+    severe = [k for k in cramped if lines(k, widths[k]) >= 2 * WRAP_LINES]
+    if not spare and severe:
+        # 글자가 세로로 줄줄이 접히는 열(여섯 줄 넘게)이 있으면 — 모든 열이 같은 줄 수 안에 드는 가장 작은 줄 수를 찾아 열마다 그 줄 수에
+        # 드는 폭을 준다(표 전체 폭은 그대로, 남는 폭은 지금 폭 비율로). 한 열만 넓히면 다른 열이 세로로 접혔다 — 총괄표의 「프로그램」 열이
+        # 두세 글자 폭으로 12줄 꺾여 한 쪽에 행 두세 개만 들어갔다(12-12 쪽 그림 점검)
+        total = sum(widths.values())
+        # 열마다 가장 긴 낱말이 한 줄에 드는 폭(네 글자 이상)은 지킨다 — 「영역」 열이 세 글자 폭으로 줄자 합친 칸에 첫 줄만 보였다
+        word = {k: _PAD + char * max([4] + [len(w_) for t_ in texts[k] for ln_ in (t_ if isinstance(t_, list) else [t_])
+                                            for w_ in str(ln_).split()][:200]) for k in range(ncols)}
+        best = None
+        for t_ in range(2, max(lines(k, widths[k]) for k in range(ncols)) + 1):
+            req = {k: max(need(k, t_), floor, 0 if k in severe else min(word[k], widths[k])) for k in range(ncols)}
+            if sum(req.values()) <= total:
+                best = req
+                break
+        if best is None:
+            return tbl
+        left = total - sum(best.values())
+        new = {k: best[k] + int(left * widths[k] / total) for k in range(ncols)}
+        new[max(new, key=new.get)] += total - sum(new.values())
+        if max(lines(k, new[k]) for k in range(ncols)) >= max(lines(k, widths[k]) for k in range(ncols)):
+            return tbl
+
+        def sub_(m: re.Match) -> str:
+            x = m.group(0)
+            a_ = re.search(r'<hp:cellAddr colAddr="(\d+)"', x)
+            if not a_:
+                return x
+            sp_ = re.search(r'<hp:cellSpan colSpan="(\d+)"', x)
+            c0, cs = int(a_.group(1)), int(sp_.group(1)) if sp_ else 1
+            return re.sub(r'(<hp:cellSz width=")\d+', rf"\g<1>{sum(new.get(k, 0) for k in range(c0, c0 + cs))}", x, count=1)
+        return _TC.sub(sub_, tbl)
     if not spare:
         return tbl
     want = {k: max(0, need(k, 2) - widths[k]) for k in cramped}  # 두 줄 안에 들 만큼
@@ -914,7 +949,10 @@ def _rebalance(tbl: str, cells: list[dict], hdr: _Header) -> str:
         a = re.search(r'<hp:cellAddr colAddr="(\d+)"', x)
         if not a:
             return x
-        return re.sub(r'(<hp:cellSz width=")\d+', rf"\g<1>{new[int(a.group(1))]}", x, count=1)
+        sp = re.search(r'<hp:cellSpan colSpan="(\d+)"', x)
+        c0, cs = int(a.group(1)), int(sp.group(1)) if sp else 1
+        w = sum(new.get(k, 0) for k in range(c0, c0 + cs))
+        return re.sub(r'(<hp:cellSz width=")\d+', rf"\g<1>{w}", x, count=1)
     return _TC.sub(sub, tbl)
 
 

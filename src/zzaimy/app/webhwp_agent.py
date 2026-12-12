@@ -2942,6 +2942,8 @@ class HwpTools:
             return "쓰지 않았다 — 「입력:」 은 사람 칸(날짜·서명·결재)이다. ask_user 로 물어 받은 값을 hwp_fill(from_user: true)로 넣는다."
         # 근거 묶음의 머리 이름(묶음 결과·실적 장부·실적 집계)을 출처로 적은 괄호는 뺀다 — 문서 이름이 아니다(11-23 녹화 09: 「(출처: 묶음 결과)」)
         text = re.sub(r"\s*[(（]\s*(?:출처|근거)\s*[:：]\s*(?:모은\s*)?(?:묶음\s*결과|실적\s*장부|실적\s*집계|집계\s*결과)\s*[)）]", "", text)
+        # 서브가 근거 번호로 단 꼬리표(「[근거 3]」「[근거 9][근거 3]」「[근거 2, 5]」)는 문서 글이 아니다 — 회차 12 작업본에 39곳 남았다(12-12 쪽 그림 점검)
+        text = re.sub(r"[ \t]*\[근거\s*\d+(?:\s*[,·~\-–]\s*\d+)*\]", "", text)
         text = ww.drop_heading_echo(ww.drop_double_markers(text), field)            # 절 머리와 같은 첫 줄은 빼고 넣는다(번호만 다른 「1. 제목」 도)
         if field.startswith("절:"):
             text = self._unify_numbering(fid, text, field)   # 한 문서 안 항목 부호를 하나로(첫 절이 정한 꼴, 11-10)

@@ -611,3 +611,12 @@ def test_brief_names_place_and_child_fields():
     txt = delegate.render_brief({"section": "절:1) 유연학사제도 혁신", "place": place, "kids": kids, "gist": "", "form": "", "length": "",
                                  "goal": "", "confirmed": "", "outline": "", "prev": "", "quotes": ""}, 20000)
     assert "이 칸의 자리" in txt and "개요만 짧게" in txt and "(1) 5개년 추진계획 / (2) 1단계 세부 추진계획" in txt
+
+
+def test_write_strips_evidence_number_tags(tmp_path, monkeypatch):
+    """서브의 근거 번호 꼬리표(「[근거 3]」)는 본문에 넣지 않는다(12-12 쪽 그림 점검: 39곳)."""
+    monkeypatch.delenv("ZZAIMY_RERANK_URL", raising=False)
+    app, db, hw, secs = _work(tmp_path, monkeypatch)
+    assert hw.write({"field": secs[0], "text": "1) 충원율은 100%를 유지함 [근거 3]\n2) 취업률은 높음 [근거 9][근거 3]\n3) 협약 5건 [근거 2, 5]"}).startswith("「")
+    body = hw.current_body(secs[0])
+    assert "근거 3" not in body and "[근거" not in body and "충원율은 100%를 유지함" in body
