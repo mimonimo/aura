@@ -96,3 +96,19 @@ def test_merge_part_drops_echoed_request_heading():
     assert "분야랑" not in out and out.count("1.3 ") == 1 and out.startswith("1.2 대내 여건")
     one = d.merge_part("", "1.3 특성화 분야랑 특성화 학과 선정 타당성", "1.3 특성화 분야랑 특성화 학과 선정 타당성\n가) 근거")
     assert one.startswith("1.3 특성화 분야랑")                       # 한 줄뿐이면 그대로
+
+
+def test_part_title_taken_from_same_chapter_material():
+    """소제목 이름은 같은 장·같은 번호 자료 제목으로(「2.4 사업수행 의지」 → 「2.4. 대학 및 학과의 사업수행 의지」, 12-12 회차 12 요청 14)."""
+    from zzaimy.app import delegate as d
+    class HW:
+        def _paths(self):
+            return {"절:2. 특성화 계획 및 사업수행 의지": ["Ⅰ. 사업추진 목표"]}
+    dl = d.Delegator.__new__(d.Delegator)
+    dl.hw = HW()
+    dl.whole = lambda q, n: [{"title": "메모_Ⅱ 2.4. [과제 4] 특성화학과 학생 모집·충원 및 학습지속 지원체계"},
+                             {"title": "메모_Ⅰ 2.4. 대학 및 학과의 사업수행 의지"}]
+    assert dl._canonical_part("2.4 사업수행 의지", "절:2. 특성화 계획 및 사업수행 의지") == "2.4. 대학 및 학과의 사업수행 의지"
+    assert dl._canonical_part("2.4 전혀 다른 말", "절:2. 특성화 계획 및 사업수행 의지") == "2.4 전혀 다른 말"   # 낱말이 안 맞으면 그대로
+    dl.whole = lambda q, n: []
+    assert dl._canonical_part("2.4 사업수행 의지", "절:2. 특성화 계획 및 사업수행 의지") == "2.4 사업수행 의지"

@@ -791,6 +791,7 @@ class Delegator:
         b = brief(self.db, self.sid, self.hw, section, gist, form, length, self.request, limit)
         part = str(a.get("part") or "").strip()[:80] or asked_part(self.request, section, self._own_fields(section))
         if part:
+            part = self._canonical_part(part, section)
             b["part"] = part
         try:                                                 # 이 갈래 절에서 지킬 작업 방법(확정만, 12-12 app/work_knowledge)
             from zzaimy.app import work_knowledge as _wk
@@ -1247,6 +1248,33 @@ class Delegator:
         except Exception:
             return True                                          # 모르면 예전처럼(막지 않는다)
         return ":지난문서" in src or ":구조사본" in src
+
+    def _canonical_part(self, part: str, section: str) -> str:
+        """소제목 이름을 같은 장·같은 번호 자료의 제목으로 — 요청 글투(「2.4 사업수행 의지」)를 그대로 제목으로 써
+        완성본 제목(「2.4. 대학 및 학과의 사업수행 의지」)과 달랐다(12-12 v4 회차 12 요청 14). 자료 제목은 「메모_Ⅰ 2.4. …」 꼴.
+        장이 맞고, 요청 소제목 낱말이 그 제목에 하나라도 있을 때만 바꾼다. 못 찾으면 그대로."""
+        num = part_num(part)
+        if not num or self.whole is None:
+            return part
+        try:
+            chain = [str(t) for t in (self.hw._paths().get(section) or [])] if hasattr(self.hw, "_paths") else []
+        except Exception:
+            chain = []
+        roman = next((m.group(0) for t in chain[:1] for m in [re.match(r"\s*[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+", t)] if m), "")
+        try:
+            docs = self.whole(part, 4000) or []
+        except Exception:
+            docs = []
+        words = {w for w in re.findall(r"[가-힣A-Za-z]{2,}", part.split(num, 1)[-1])}
+        for d in docs:
+            title = str(d.get("title") or "")
+            m = re.search(r"(?:^|[\s_])" + (re.escape(roman) + r"\s*" if roman else "") + re.escape(num) + r"\.?\s+(.+?)\s*$", title)
+            if not m:
+                continue
+            rest = re.sub(r"\[[^\]]*\]\s*", "", m.group(1)).strip()
+            if rest and (not words or any(w in rest for w in words)):
+                return f"{num}. {rest}"[:80]
+        return part
 
     def _own_fields(self, section: str) -> list[str]:
         """이 절 아래(위 제목 사슬에 이 절 제목이 든) 절 필드 이름 — 요청이 짚은 소제목 번호에 제 필드가 있는지 볼 때.

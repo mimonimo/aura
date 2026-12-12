@@ -179,10 +179,27 @@ def match(answer: list[Section], result: list[Section], threshold: float = 0.6) 
     for i, r in enumerate(result):
         by_key.setdefault(r.key, []).append(i)
     pairs = []
+    def lead(t: str) -> str:
+        m = re.match(r"\s*(\d+(?:\s*\.\s*\d+)*)", norm(t))
+        return re.sub(r"\s", "", m.group(1)) if m else ""
+
+    def pick(cands: list[int], a_title: str):
+        # 같은 열쇠(번호를 뗀 제목)가 여럿이면 앞 번호가 같은 것 먼저 — 과제마다 「프로그램별 추진계획」 이 있어 차례로 맞추면 한 칸씩 밀렸다
+        free = [i for i in cands if i not in used]
+        want = lead(a_title)
+        same = [i for i in free if want and lead(result[i].title) == want]
+        return (same or free or [None])[0]
+
     for a in answer:
         if not a.key:
             continue
-        hit = next((i for i in by_key.get(a.key, []) if i not in used), None)
+        hit = pick(by_key.get(a.key, []), a.title)
+        if hit is None:
+            # 끝 괄호 꼬리만 다른 제목(「프로그램별 추진계획 (5개년 / 1단계)」 ↔ 「프로그램별 추진계획」)은 같은 절 — 완성본 제목에만 꼬리가 붙어
+            # 이미 쓴 절을 못 맞추고 0자로 셌다(12-12)
+            bare = head_key(re.sub(r"\s*[(（][^)）]*[)）]\s*$", "", a.title))
+            if bare and bare != a.key:
+                hit = pick(by_key.get(bare, []), a.title)
         if hit is None:
             ab = _bigrams(a.key)
             best, score = None, 0.0
