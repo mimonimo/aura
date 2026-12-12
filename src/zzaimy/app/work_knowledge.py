@@ -97,6 +97,8 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
             for f in SKILL_FIELDS:                           # 스킬의 단계·확인·사례는 새로 준 것이 있으면 바꾼다(회차에서 다듬은 판)
                 if extra.get(f):
                     hit[f] = extra[f]
+            if extra.get("steps") and keys:                  # 스킬을 다듬어 다시 넣으면 적용 낱말도 그 판으로(쌓지 않는다 — 넓은 낱말을 뺄 수 있게)
+                hit["keys"] = sorted({str(k) for k in keys if str(k).strip()})
             nid = hit["id"]
         else:
             nid = _new_id(g)
