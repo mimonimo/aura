@@ -947,7 +947,7 @@ class _Table:
             self.merge(H + a, c, H + b, c)
         return len(spans)
 
-    def merge(self, r1: int, c1: int, r2: int, c2: int) -> None:
+    def merge(self, r1: int, c1: int, r2: int, c2: int, mix_ok: bool = True) -> None:
         r1, r2 = sorted((r1, r2))
         c1, c2 = sorted((c1, c2))
         self._check_rc(r1, c1)
@@ -964,6 +964,16 @@ class _Table:
         anchor = next((x for x in inside if x["r"] == r1 and x["c"] == c1), None)
         if anchor is None or len(inside) < 2:
             raise EditError("합칠 칸이 둘 이상이어야 한다.")
+        if c2 > c1 and r2 > r1 and not mix_ok:
+            # 여러 행·여러 열을 한 칸으로 — 열마다 다른 글(과제 명칭·과제 예산)이 한 칸에 섞인다(12-12 v4 11회차 요청 41: 3,2~5,3)
+            cols_txt = {}
+            for x in inside:
+                t_ = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)).strip()
+                if t_:
+                    cols_txt.setdefault(x["c"], set()).add(t_)
+            if len(cols_txt) > 1 and len({frozenset(v) for v in cols_txt.values()}) > 1:
+                raise EditError("여러 열을 한 칸으로 합치면 열마다 다른 글(이름·예산 같은)이 한 칸에 섞인다 — 열마다 따로 세로로 합친다"
+                                "(범위를 [첫 행, 열, 끝 행, 같은 열] 로, 또는 rebuild 의 merge_cols 로 묶음 열을 앞 단계부터). 정말 한 칸으로 합칠 거면 overwrite: true.")
         # 글이 있는 다른 칸의 문단을 첫 칸 뒤에 잇는다(한글의 칸 합치기와 같다)
         extra = []
         for x in sorted(inside, key=lambda x: (x["r"], x["c"])):
@@ -2698,6 +2708,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc, doc.ids)
         msg = (f"머리줄 {hr}행은 두고 본문을 {len(a.get('values') or [])}행으로 다시 짰다(세로 합침 {k}곳)"
                + (f" · 본문 칸의 입력 칸 {n_fields}개는 값으로 바뀌었다" if n_fields else "")
+               + (" — 묶음 열(영역·과제 명칭·과제 예산·프로그램…)은 merge_cols 로 주면 위 단계 안에서 세로로 합친다" if not mc else "")
                + " — 소계·합계처럼 가로로 합칠 행은 merge {cells: [[행, 열, 행, 열], …]} 한 번으로")
     elif op == "merge" and isinstance(a.get("cells"), list) and a["cells"] and all(isinstance(x, list) for x in a["cells"]):
         # 범위 여럿을 한 번에 — 합치기는 행·열 수를 바꾸지 않아 처음 좌표 그대로 차례로 합친다. 한 칸씩 부르면 쓰기 한도(30)에
@@ -2707,7 +2718,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             rng = _range({"cells": v}, tb)
             if not rng or rng["rows"][0] == rng["rows"][1] and rng["cols"][0] == rng["cols"][1]:
                 continue
-            tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1])
+            tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1], mix_ok=bool(a.get("overwrite")))
             done_.append(f"{rng['rows'][0] + 1},{rng['cols'][0] + 1}~{rng['rows'][1] + 1},{rng['cols'][1] + 1}")
         if not done_:
             raise EditError("cells 는 [[첫 행, 첫 열, 끝 행, 끝 열], …](1부터)이다.")
@@ -2717,7 +2728,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         if not rng:
             raise EditError("cells 로 칸을 짚는다 — merge 는 [첫 행, 첫 열, 끝 행, 끝 열], split 은 [행, 열].")
         if op == "merge":
-            tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1])
+            tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1], mix_ok=bool(a.get("overwrite")))
             msg = f"{rng['rows'][0] + 1}행 {rng['cols'][0] + 1}열 ~ {rng['rows'][1] + 1}행 {rng['cols'][1] + 1}열을 합쳤다"
         else:
             tb.split(rng["rows"][0], rng["cols"][0], a.get("rows"), a.get("cols"), doc.ids)

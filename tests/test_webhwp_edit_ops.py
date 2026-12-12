@@ -54,7 +54,7 @@ def test_table_insert_and_edit():
     tb = {"head": "구분"}
     d, _ = eo.table_edit(d, {"table": tb, "op": "add_rows", "row": 2, "count": 2})
     d, _ = eo.table_edit(_ok(d), {"table": tb, "op": "add_cols", "col": 1, "where": "left"})
-    d, msg = eo.table_edit(_ok(d), {"table": tb, "op": "merge", "cells": [2, 2, 3, 3]})
+    d, msg = eo.table_edit(_ok(d), {"table": tb, "op": "merge", "cells": [2, 2, 3, 3], "overwrite": True})   # 열마다 다른 글을 한 칸으로 — 12-12 부터 overwrite 로 뜻을 밝힌다
     _ok(d)
     assert "4행×3열" in msg
     tbl = eo._Table(_sec(d)[eo.list_tables(eo._Doc(d))[no - 1]["s"]:eo.list_tables(eo._Doc(d))[no - 1]["e"]])
@@ -1002,3 +1002,20 @@ def test_rebuild_body_keeps_head_and_merges_groups(tmp_path, monkeypatch):
     assert "과제" in view.splitlines()[1]
     assert "가[합침 3×1]" in view and "ㄱ[합침 2×1]" in view
     assert "ㄴ[합침" not in view                                   # 「가」 의 ㄴ 과 「나」 의 ㄴ 은 다른 묶음
+
+
+def test_merge_refuses_mixing_different_columns(tmp_path, monkeypatch):
+    """여러 행·여러 열을 한 칸으로 합칠 때 열마다 글이 다르면 막는다 — 과제 명칭과 예산이 한 칸에 섞이지 않게(12-12 요청 41)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 57, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "합치기 막기 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["과제", "예산", "비목"], ["가", "14", "인건비"], ["가", "14", "운영비"]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    got = et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 2]]})
+    assert "섞인다" in got and "overwrite: true" in got
+    assert "합쳤다" in et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 1], [2, 2, 3, 2]]})
