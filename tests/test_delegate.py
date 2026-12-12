@@ -594,3 +594,20 @@ def test_main_write_warns_once_before_shrinking_long_section(tmp_path, monkeypat
     hw.request = "1.2 절 짧게 줄여 줘"
     assert hw.write({"field": secs[0], "text": long_}).startswith("「")
     assert hw.write({"field": secs[0], "text": "1) 줄인 글"}).startswith("「")          # 줄이라는 요청이면 알리지 않는다
+
+
+def test_brief_names_place_and_child_fields():
+    """같은 이름 칸이 프로그램마다 있을 때 자리(프로그램)와 아래 칸을 지시서에 — 회차 12 검수: 다른 프로그램 내용, 위 칸에 아래 칸 본문 통째로."""
+    class HW:
+        def _paths(self):
+            base = ["Ⅱ. 사업추진 계획", "2. 특성화", "2.3. 인재육성", "2.3.2 프로그램별 추진계획"]
+            return {"절:1) 유연학사제도 혁신": base, "절:(1) 5개년 추진계획#8": base + ["1) 유연학사제도 혁신"],
+                    "절:(2) 1단계 세부 추진계획#8": base + ["1) 유연학사제도 혁신"], "절:2) 역량인증 제도": base,
+                    "절:(2) 1단계 세부 추진계획#14": base + ["2) 역량인증 제도"]}
+    place, kids = delegate.field_place(HW(), "절:(2) 1단계 세부 추진계획#14")
+    assert place.endswith("2) 역량인증 제도 › (2) 1단계 세부 추진계획") and kids == []
+    place, kids = delegate.field_place(HW(), "절:1) 유연학사제도 혁신")
+    assert kids == ["(1) 5개년 추진계획", "(2) 1단계 세부 추진계획"]
+    txt = delegate.render_brief({"section": "절:1) 유연학사제도 혁신", "place": place, "kids": kids, "gist": "", "form": "", "length": "",
+                                 "goal": "", "confirmed": "", "outline": "", "prev": "", "quotes": ""}, 20000)
+    assert "이 칸의 자리" in txt and "개요만 짧게" in txt and "(1) 5개년 추진계획 / (2) 1단계 세부 추진계획" in txt

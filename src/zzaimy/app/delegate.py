@@ -338,7 +338,8 @@ def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: s
             marks = hw.numbering_text() if hasattr(hw, "numbering_text") else ""
     except Exception:
         marks = ""
-    return {"section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(),
+    place, kids = field_place(hw, section)
+    return {"section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(), "place": place, "kids": kids,
             "institution": inst, "marks": marks, "rules": project_rules_block(db, hw),
             "goal": goal or "(작업 메모 없음 — 담당자 인용에서 판단)",
             "confirmed": memo.get("확정된 것", "") or "(없음)",
@@ -367,8 +368,27 @@ def diagram_asks(ev: str) -> list[str]:
                 out.append(t)
     return out[:4]
 
+def field_place(hw, section: str) -> tuple[str, list[str]]:
+    """(이 칸의 자리 「… › 2.3.2 프로그램별 추진계획 › 1) 유연학사제도 혁신 › 이 칸」, 바로 아래 칸 이름들).
+    같은 이름 칸(「(2) 1단계 세부 추진계획#8·#14」)이 프로그램마다 있어 서브가 다른 프로그램 내용을 쓰고, 위 칸(「1) 프로그램명」)에 아래 칸
+    본문을 통째로 써 같은 문장·표가 되풀이되던 것(12-12 v4 회차 12 마무리 검수 6건 중 4·5건)."""
+    try:
+        paths = hw._paths() if hasattr(hw, "_paths") else {}
+    except Exception:
+        paths = {}
+    here = [str(t) for t in (paths.get(section) or [])]
+    name = section[2:] if section.startswith("절:") else section
+    place = " › ".join([*here[-3:], re.sub(r"#\d+$", "", name)]) if here else ""
+    kids = [re.sub(r"#\d+$", "", n[2:]) for n, pth in paths.items()
+            if n.startswith("절:") and n != section and pth and _sq(pth[-1]) == _sq(name)]
+    return place, kids[:12]
+
+
 def render_brief(b: dict, limit: int) -> str:
     text = (f"[맡은 절] {b['section'][2:] if b['section'].startswith('절:') else b['section']}\n"
+            + (f"[이 칸의 자리 — 이 자리(과제·프로그램)의 내용만 쓴다. 같은 이름 칸이 다른 프로그램에도 있다] {b['place']}\n" if b.get("place") else "")
+            + (f"[이 칸 아래에 따로 있는 칸 — 그 내용(5개년·1단계 세부·연차 표·기대효과 등)은 그 칸이 쓴다. 이 칸에는 개요만 짧게(3~6줄) 쓰고 "
+               f"아래 칸과 같은 문장·표를 쓰지 않는다] {' / '.join(b['kids'])}\n" if b.get("kids") else "")
             + (scope_line(b["part"]) + "\n" if b.get("part") else "")
             + (f"{b['rules']}\n" if b.get("rules") else "")
             + (f"[작업 방법 참고 — 지난 작업에서 확인된 방법(참고 자료, 맡긴 요지·양식이 앞선다)]\n{b['methods']}\n" if b.get("methods") else "")
@@ -662,7 +682,12 @@ class Delegator:
         return pieces
 
     def _evidence(self, section: str, gist: str, limit: int, queries: list[str] | None = None, part: str = "") -> tuple[str, dict, list[str]]:
-        q = f"{part or (section[2:] if section.startswith('절:') else section)} {gist}".strip()[:120]
+        try:                                                 # 같은 이름 칸(「(2) 1단계 …#8」)은 바로 위 제목(프로그램 이름)까지 넣어 찾는다
+            up_ = [str(t) for t in (self.hw._paths().get(section) or [])][-1:] if hasattr(self.hw, "_paths") and not part else []
+        except Exception:
+            up_ = []
+        nm_ = re.sub(r"#\d+$", "", part or (section[2:] if section.startswith('절:') else section))
+        q = f"{' '.join(up_)} {nm_} {gist}".strip()[:160]
         pieces = self._gather(list(dict.fromkeys([q, *(queries or [])])))
         if self.notes is not None:
             try:
