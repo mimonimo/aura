@@ -780,6 +780,43 @@ def _row_ratios(src: str) -> tuple[list[tuple[int, int]], set[str]]:
     return spans, vals
 
 
+_SENT_PCT = re.compile(r"(\d{1,3}(?:\.\d{1,2})?)\s*%")
+_SENT_NUM = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|(?<![\d.,])\d+(?:\.\d+)?(?![\d,.%])")
+
+
+def _sentence_ratios(src: str) -> tuple[list[tuple[int, int]], set[str]]:
+    """표 밖 문장에서 「사업비 120,000천원 대비 집행률 43.0%」 처럼 같은 문장의 다른 두 수의 a/b×100 과 보인 자릿수까지 맞는 비율 —
+    표 행(_row_ratios)만 셈을 받아 결과보고서 본문의 집행률·달성률이 늘 「확인 필요」 가 되었다(12-12 결과보고서 A·B 집행률 ✗).
+    셈은 코드가 검산하고, 두 수 자체는 따로 대조된다."""
+    spans: list[tuple[int, int]] = []
+    vals: set[str] = set()
+    for seg in re.finditer(r"[^\n。]+?(?:[다임함음]\.|[.。](?=\s)|$|\n)", src):
+        text, base = seg.group(0), seg.start()
+        if text.lstrip().startswith("|"):
+            continue
+        pcts = list(_SENT_PCT.finditer(text))
+        if not pcts:
+            continue
+        nums = []
+        for m in _SENT_NUM.finditer(text):
+            if any(m.start() == q.start(1) for q in pcts):
+                continue
+            try:
+                nums.append(Decimal(m.group(0).replace(",", "")))
+            except Exception:
+                pass
+        nums = [n for n in nums if n > 0]
+        if len(nums) < 2:
+            continue
+        for m in pcts:
+            p = Decimal(m.group(1))
+            q = Decimal(1).scaleb(-len(m.group(1).partition(".")[2]))
+            if any(a is not b and abs((a / b * 100).quantize(q) - p) <= q / 2 + Decimal("0.0001") for a in nums for b in nums):
+                spans.append((base + m.start(1), base + m.end(1)))
+                vals.add(_fmt(p))
+    return spans, vals
+
+
 _TOTAL_ROW = re.compile(r"^\s*(?:합\s*계|총\s*계|소\s*계|계|전\s*체|총\s*합)\s*$")
 
 
@@ -852,6 +889,9 @@ def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
             spans.append((m.start(2), m.end(2)))
             vals.add(_fmt(Decimal(want.numerator) / Decimal(want.denominator)))   # 결과 전체 값만(「1억 800만」 의 800 따로는 아니다)
     sp_, va_ = _row_ratios(src)
+    spans += sp_
+    vals |= va_
+    sp_, va_ = _sentence_ratios(src)
     spans += sp_
     vals |= va_
     sp_, va_ = _column_totals(src)

@@ -272,3 +272,13 @@ def test_particle_or_generic_word_after_number_is_not_a_unit():
         assert mask_unsupported(ok, ev, context=True)[1] == [], ok
     for bad, got in (("참여 학생 4명이 참가", "4명"), ("총 5회 운영", "5회"), ("참여 학생 14명이 참가", "14")):
         assert mask_unsupported(bad, ev, context=True)[1] == [got], bad
+
+
+def test_sentence_ratio_from_two_supported_numbers_is_allowed():
+    """본문 문장의 집행률·달성률 — 같은 문장 두 근거 수의 a/b×100 과 맞으면 셈한 값(12-12 결과보고서 A·B 집행률 ✗)."""
+    from zzaimy.verify import numbers as N
+    ev = ["사업비 지출 내역 합계 51,600천원", "협약 사업비 총 120,000천원", "수료 171명, 목표 250명"]
+    assert N.mask_unsupported("총 집행액은 51,600천원으로 사업비 120,000천원 대비 집행률 43.0%임.", ev)[1] == []
+    assert N.mask_unsupported("수료 171명으로 목표 250명 대비 68.4% 달성함.", ev)[1] == []
+    assert N.mask_unsupported("수료 171명으로 목표 250명 대비 70.0% 달성함.", ev)[1] == ["70.0"]          # 셈이 틀리면 막는다
+    assert N.mask_unsupported("집행률은 44.0%임. 사업비는 120,000천원, 집행액은 51,600천원임.", ev)[1] == ["44.0"]   # 다른 문장 수로는 셈하지 않는다
