@@ -4103,6 +4103,9 @@ def empty_form_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> di
 _GENERIC_HEADS = {"구분", "항목", "내용", "번호", "순번", "no", "연번", "비고", "분류", "합계", "계"}
 
 
+_PERIOD_HEAD = re.compile(r"\d+\s*차\s*(?:년\s*도)?|\d{2,4}\s*(?:년|학년도)|['’‘]\d{2}|\d\s*단계|상반기|하반기|\d\s*분기|\d{1,2}\s*월|연차|연도|년도")
+
+
 def columns_form_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> dict | None:
     """다른 절에 열 머리가 새 표와 겹치는(구분·비고 같은 흔한 머리 빼고 두 개 넘게, 새 표 열의 절반 넘게) 빈 서식 표가 있으면 그 표.
     12-07 캡스톤 결과보고서: 「1. 개요」 를 맡은 서브가 참여 구성원 표(구분 | 직위 | 학번 | 성명)를 새로 붙이고, 「5) 참여학생 인적사항」
@@ -4111,7 +4114,9 @@ def columns_form_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> 
     from zzaimy.app import webhwp_write as ww
     if not rows or not rows[0]:
         return None
-    mine = {_head_key(h) for h in rows[0] if str(h).strip()} - _GENERIC_HEADS - {""}
+    # 연차·연도·단계 같은 시기 열은 어느 계획 표에나 있다 — 겹쳐도 같은 표라는 근거가 아니다(12-12 v4 회차 12 요청 24:
+    # 과제5 의 5개년 표를 「1차년도~4차년도」 가 겹친다고 다른 과제(비특성화 학과 지원)의 빈 서식 표로 안내)
+    mine = {h for h in (_head_key(h) for h in rows[0] if str(h).strip()) if not _PERIOD_HEAD.search(h)} - _GENERIC_HEADS - {""}
     if len(mine) < 2:
         return None
     doc = _Doc(data)
@@ -4123,7 +4128,7 @@ def columns_form_elsewhere(data: bytes, section: str, rows: list[list[str]]) -> 
             cells = ws._cells(_table_xml(doc, x))
         except Exception:
             continue
-        heads = {_head_key(c.get("text") or "") for c in cells if c["r"] <= 1} - _GENERIC_HEADS - {""}
+        heads = {h for h in (_head_key(c.get("text") or "") for c in cells if c["r"] <= 1) if not _PERIOD_HEAD.search(h)} - _GENERIC_HEADS - {""}
         common = mine & heads
         body = [str(c.get("text") or "") for c in cells if c["r"] > 1]
         if len(common) < 2 or len(common) * 2 < len(mine) or not body:

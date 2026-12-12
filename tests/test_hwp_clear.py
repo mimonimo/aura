@@ -295,3 +295,13 @@ def test_empty_form_table_with_same_columns_in_other_section_is_found(monkeypatc
     assert hit and hit["no"] == 1 and hit["common"] == ["성명", "학번"]
     assert eo.columns_form_elsewhere(doc, "절:1. 개요", [["구분", "수치", "비고"], ["가", "1", "나"]]) is None
     assert eo.columns_form_elsewhere(doc, "절:5) 참여학생 인적사항", new) is None          # 같은 절은 form_table_for 몫
+
+
+def test_period_columns_alone_do_not_point_to_other_form_table(monkeypatch):
+    # 12-12 회차 12 요청 24: 5개년 표의 「1차년도~4차년도」 만 겹쳐 다른 과제의 빈 서식 표로 안내했다
+    form = [["프로그램", "1차년도(’26)", "2차년도(’27)", "3차년도(’28)", "4차년도(’29)", "5차년도(’30)"], ["", "", "", "", "", ""], ["", "", "", "", "", ""]]
+    doc = _hwpx(_p("2) 비특성화 학과 지원", 2) + _table(form, 100))
+    from zzaimy.app import webhwp_write as ww
+    monkeypatch.setattr(ww, "section_before", lambda data, sec, off: "절:2) 비특성화 학과 지원")
+    new = [["구분", "1차년도", "2차년도", "3차년도", "4차년도", "5차년도"], ["JA교원", "12명", "12명", "14명", "14명", "16명"]]
+    assert eo.columns_form_elsewhere(doc, "절:(1) 5개년 추진계획#10", new) is None
