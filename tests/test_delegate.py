@@ -579,3 +579,18 @@ def test_write_records_stage_times(tmp_path, monkeypatch):
     got = step_timing.end(tk)
     assert {"쓰기 · 관문", "쓰기 · 채우기", "쓰기 · 저장"} <= set(got)
     assert hw.write({"field": secs[1], "text": "1) 운영함"}).startswith("「")      # 그릇 없이도 그대로
+
+
+def test_main_write_warns_once_before_shrinking_long_section(tmp_path, monkeypatch):
+    """글이 있는 절을 절반 넘게 줄여 덮어쓰면 한 번 알리고, 같은 호출을 다시 부르면 쓴다(12-12 회차 12 요청 19)."""
+    monkeypatch.delenv("ZZAIMY_RERANK_URL", raising=False)
+    app, db, hw, secs = _work(tmp_path, monkeypatch)
+    long_ = "\n".join(f"{i}) 의견 수렴 채널을 운영하고 결과를 심의 자료로 반영하는 절차를 정례화함 {i}" for i in range(1, 15))
+    assert hw.write({"field": secs[0], "text": long_}).startswith("「")
+    short = {"field": secs[0], "text": "1) 아래 절 참조"}
+    first = hw.write(short)
+    assert first.startswith("쓰지 않았다") and "append: true" in first and "hwp_revise" in first
+    assert hw.write(short).startswith("「")                                      # 같은 호출 다시 — 쓴다
+    hw.request = "1.2 절 짧게 줄여 줘"
+    assert hw.write({"field": secs[0], "text": long_}).startswith("「")
+    assert hw.write({"field": secs[0], "text": "1) 줄인 글"}).startswith("「")          # 줄이라는 요청이면 알리지 않는다

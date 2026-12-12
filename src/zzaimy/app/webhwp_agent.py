@@ -2920,6 +2920,22 @@ class HwpTools:
             prev = self.current_body(field).strip()
             if prev and not _wb.PLACEHOLDER.fullmatch(prev) and prev not in ("본문 입력",):
                 text = prev + "\n\n" + text
+        elif field.startswith("절:") and by == "메인":
+            # 글이 있는 절을 절반 넘게 줄여 덮어쓰면 한 번 알린다 — hwp_write 는 칸 전체를 바꾼다(12-12 v4 회차 12 요청 19: 1.2.2 본문이
+            # 「… — 아래 1) 참조」 한 줄로 덮였다). 같은 호출을 다시 부르면 쓴다
+            try:
+                old_ = self.current_body(field).strip()
+            except Exception:
+                old_ = ""
+            new_len, old_len = len(re.sub(r"\s+", "", text)), len(re.sub(r"\s+", "", old_))
+            warned_ = self.__dict__.setdefault("_shrink_warned", set())
+            key_ = (field, new_len)
+            shrink_ok = bool(re.search(r"줄여|줄이|짧게|요약|간단히|간추|빼 줘|빼고|덜어|압축", self.request or ""))
+            if old_len >= 400 and new_len < old_len * 0.5 and key_ not in warned_ and not shrink_ok:
+                warned_.add(key_)
+                return (f"쓰지 않았다 — 「{field.removeprefix('절:')}」 에는 지금 글 {old_len}자가 있는데 {new_len}자로 덮어쓴다(hwp_write 는 칸 전체를 바꾼다). "
+                        "뒤에 덧붙이려면 append: true, 일부만 고치려면 hwp_revise {field, instruction} 나 hwp_replace 로 한다. "
+                        "정말 줄여 바꿀 거면 같은 호출을 한 번 더 부른다.")
         if field.startswith("입력:"):
             return "쓰지 않았다 — 「입력:」 은 사람 칸(날짜·서명·결재)이다. ask_user 로 물어 받은 값을 hwp_fill(from_user: true)로 넣는다."
         # 근거 묶음의 머리 이름(묶음 결과·실적 장부·실적 집계)을 출처로 적은 괄호는 뺀다 — 문서 이름이 아니다(11-23 녹화 09: 「(출처: 묶음 결과)」)
