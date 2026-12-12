@@ -197,3 +197,16 @@ def test_hwp_diagram_tool_scenario(tmp_path, monkeypatch):
     assert (webhwp.meta(db, fid) or {}).get("diagram_specs")          # 옆 장부에도
     assert "도식 1개" in et.run("hwp_diagram", {})
     assert "hwp_diagram" in eo.LABELS
+
+
+def test_bar_line_charts_and_keywordless_diagrams_render():
+    """막대·선 차트와 갈래 낱말 없이 쓴 도식도 그림이 된다(12-12 v4 회차 12: 차트 계획이 글 상자로, 메인 도식 13개 중 8개가 표로 남음)."""
+    from zzaimy.app import diagram as D
+    spec = D.parse("제목: 정원 추이\n막대: 입학정원(명)\n- 연도 | 입학정원 | 특성화\n- '26 | 2,161 | 577\n- '27 | 2,140 | 600\n선: 비율(%)\n- '26 | 26.7\n- '27 | 28.0")
+    assert [s["kind"] for s in spec["sections"]] == ["bar", "line"]
+    assert D.render("제목: 정원 추이\n막대: 입학정원(명)\n- '26 | 2,161\n- '27 | 2,140")[:4] == b"\x89PNG"
+    inf = D.parse("VISION2030 전략\n가 | 나\n가 → 과제 1\n나 → 과제 2")
+    assert inf and inf["title"]["head"] == "VISION2030 전략" and inf["sections"][-1]["kind"] == "flow" and inf["sections"][-1]["map"]
+    assert all(s["kind"] != "column" for s in inf["sections"])                 # 화살표 앞쪽을 늘어놓은 줄은 되풀이라 뺀다
+    assert D.parse("- 열: 역할\n- 총괄 | 사업단\n- 운영 | 운영팀")["sections"][0]["kind"] == "column"   # 「- 열:」 도 갈래 줄
+    assert D.parse("그냥 문장 한 줄") is None

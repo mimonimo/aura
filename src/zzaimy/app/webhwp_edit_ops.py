@@ -5927,7 +5927,7 @@ TOOLS: list[dict] = [
              "align: 가운데|왼쪽|오른쪽, " + _AT + "}",
      "args": {"image": "str", "width_mm": "float", "align": "str", "at": "dict", "layout": "str", "cols": "int", "captions": "list"}},
     {"name": "hwp_diagram", "writes": True, "label": "도식 그리기", "doing": "도식 그리는 중",
-     "desc": "개념도(추진전략 띠·역할 열·PDCA 순환·단계 로드맵·조직도)를 도식 글로 그려 넣거나 고쳐 그리기 — 담당자가 내용·느낌만 말해도 갈래를 골라 짠다. "
+     "desc": "개념도(추진전략 띠·역할 열·PDCA 순환·단계 로드맵·조직도)와 막대·선 차트를 도식 글로 그려 넣거나 고쳐 그리기 — 담당자가 내용·느낌만 말해도 갈래를 골라 짠다. "
              "args {spec: 도식 글(빼면 목록·지금 글·문법 안내), which: 고칠 도식 차례·제목(빼면 새로 넣기, 「오른쪽 칸 빼 줘」는 지금 글을 읽어 고친 글 전체로), at: 넣을 자리(hwp_picture 와 같은 꼴)}",
      "args": {"spec": "str", "which": "any", "at": "dict"}},
     {"name": "hwp_picture_remove", "writes": True, "label": "그림 빼기", "doing": "그림 빼는 중",

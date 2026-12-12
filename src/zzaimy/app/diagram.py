@@ -46,12 +46,14 @@ _KINDS = {
     "roadmap": ("단계", "로드맵", "추진단계", "연차", "일정", "roadmap", "stage", "stages", "timeline"),
     "tree": ("위계", "조직", "조직도", "체계도", "tree", "org"),
     "flow": ("흐름", "flow"),
+    "bar": ("막대", "막대그래프", "막대차트", "차트", "그래프", "bar", "chart"),
+    "line": ("선", "선그래프", "꺾은선", "꺾은선그래프", "line"),
     "footer": ("아래", "주석", "하단", "꼬리", "바닥", "요약", "footer", "note"),
     "color": ("색", "색상", "색깔", "color", "colour"),
     "size": ("글자", "글씨", "글자크기", "크기", "font", "size"),
 }
 _KW = {w: k for k, ws in _KINDS.items() for w in ws}
-_KW_RE = re.compile(r"^\s*(?:#+|>|[■□◆◇●▶▷★☆]|\d+[.)])?\s*[\[【〔(]?\s*(" + "|".join(sorted(map(re.escape, _KW), key=len, reverse=True))
+_KW_RE = re.compile(r"^\s*(?:#+|>|[-–·*•■□◆◇●▶▷★☆]|\d+[.)])?\s*[\[【〔(]?\s*(" + "|".join(sorted(map(re.escape, _KW), key=len, reverse=True))
                     + r")\s*(?:([\]】〕)])\s*[:：]?|[:：])\s*(.*)$", re.I)
 _KW_BARE = re.compile(r"^\s*[\[【〔]?\s*(" + "|".join(sorted(map(re.escape, _KW), key=len, reverse=True)) + r")\s*[\]】〕]?\s*$", re.I)
 _ITEM = re.compile(r"^(\s*)(?:([-–+])|([*•·○◦▪●□■※ㆍ])|(\d{1,2}[.)])|([①-⑳]))\s*(.*)$")
@@ -177,9 +179,46 @@ def parse(text: str) -> dict | None:
         sec["items"] = sec["items"][:MAX_ITEMS if sec["kind"] != "tree" else 30]
         sec["points"] = sec["points"][:6]
     spec["sections"] = [s for s in spec["sections"] if s["items"] or s["rows"] or s["points"]]
-    if not seen_kw or (not spec["sections"] and not (spec["title"] and spec["title"]["head"])):
+    if not seen_kw:
+        return _infer(src)
+    if not spec["sections"] and not (spec["title"] and spec["title"]["head"]):
         return None
     return spec
+
+
+def _infer(src: str) -> dict | None:
+    """갈래 낱말 없이 쓴 도식 — 첫 맨 글 줄은 제목, 「|」 로 나눈 줄은 나란한 상자(열), 「A → B」 줄은 흐름으로 읽는다.
+    갈래 낱말을 빼먹으면 옛 화살표 칸 표로만 남아 그림이 되지 않았다(12-12 v4 회차 12: 메인 도식 13개 중 8개)."""
+    lines = [ln.strip() for ln in src.split("\n") if ln.strip() and not re.fullmatch(r"[↓⇓▼]+", ln.strip())]
+    arrows = [ln for ln in lines if re.search(r"→|->|⇒", ln)]
+    pipes = [ln for ln in lines if re.search(r"[|｜]", ln) and ln not in arrows]
+    if not arrows and not pipes:
+        return None
+    pairs = [ln for ln in arrows if len(re.split(r"\s*(?:→|->|⇒|=>)\s*", ln.strip())) == 2]
+    if not pipes and not (len(arrows) >= 2 and len(pairs) == len(arrows)):
+        return None                                    # 「상자 → 상자」 흐름만 있으면 한글에서 고치기 쉬운 옛 표 도식 그대로
+    spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
+    first = lines[0] if lines else ""
+    rest = lines
+    if first and first not in arrows and first not in pipes:
+        spec["title"] = {"head": _clean(first.rstrip(":：")), "text": ""}
+        rest = lines[1:]
+    lefts = {_clean(re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", ln))[0]) for ln in arrows}
+    pipes = [ln for ln in pipes if not set(_parts(ln)) <= lefts]   # 화살표 줄 앞쪽을 늘어놓은 줄은 되풀이라 뺀다
+    if pipes:
+        parts = [p for ln in pipes for p in _parts(re.sub(r"^\s*[-*•·]\s+", "", ln))]
+        if len(pipes) == 1:
+            spec["sections"].append({"kind": "column", "title": "", "points": [], "note": "", "rows": [],
+                                     "items": [{"parts": [x], "points": [], "depth": 0} for x in parts[:MAX_ITEMS]]})
+        else:
+            spec["sections"].append({"kind": "column", "title": "", "points": [], "note": "", "rows": [],
+                                     "items": [{"parts": _parts(re.sub(r"^\s*[-*•·]\s+", "", ln)), "points": [], "depth": 0} for ln in pipes[:MAX_ITEMS]]})
+    if arrows:
+        rows = [[_clean(b) for b in re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", ln)) if _clean(b)][:6] for ln in arrows]
+        spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "rows": [r for r in rows if r][:8], "items": [],
+                                 "map": len(arrows) > 1 and all(len(r) == 2 for r in rows if r)})
+    spec["sections"] = [x for x in spec["sections"] if x["items"] or x["rows"]]
+    return spec if spec["sections"] else None
 
 
 def describe(spec: dict) -> str:
@@ -725,12 +764,87 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
                 p.arrow(bx + cw + 6, y + rh / 2, bx + cw + ag - 6, y + rh / 2, p.t["main"], 14)
         y += rh
         if i < len(rows) - 1:
-            p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
+            if not sec.get("map"):                          # 짝 목록(「A → B」 줄들)은 줄 사이에 차례가 없다
+                p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
             y += vg
     return h
 
 
-_DRAW = {"column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow}
+def _num(s: str):
+    m = re.search(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?", str(s or ""))
+    try:
+        return float(m.group(0).replace(",", "")) if m else None
+    except ValueError:
+        return None
+
+
+def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
+    """막대·선 차트 — 항목 줄 「- 라벨 | 값 | 값2 …」, 머리 줄 「- 구분 | 계열1 | 계열2」(값 없는 첫 줄)는 계열 이름.
+    정원 추이·예산 비율 같은 차트 계획이 글 상자로만 그려지던 것(12-12 v4 회차 12)."""
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    items = [it["parts"] for it in sec["items"] if it.get("parts")]
+    series: list[str] = []
+    if items and all(_num(c) is None for c in items[0][1:]) and len(items[0]) > 1:
+        series, items = items[0][1:], items[1:]
+    rows = [(r[0], [_num(c) for c in r[1:]]) for r in items if len(r) > 1]
+    rows = [(lab, vals) for lab, vals in rows if any(v is not None for v in vals)][:12]
+    plot_h = int((380 if sec["kind"] == "bar" else 260) * p.s)
+    fl, fv = p.f(22), p.f(20, True)
+    leg_h = p.lh(fl) + 8 if len(series) > 1 else 0
+    base = (y - y0) + plot_h + p.lh(fl) * 2 + 16 + leg_h
+    if dry or not rows:
+        return base
+    nser = max(len(v) for _, v in rows)
+    allv = [v for _, vals in rows for v in vals if v is not None]
+    vmax = max(allv, default=1) or 1
+    vmin = min(0.0, min(allv, default=0))
+    if sec["kind"] == "line" and allv and min(allv) > 0:
+        lo, hi = min(allv), max(allv)                       # 선은 값 범위에 맞춰 — 26.7~30.4% 가 평평한 줄로 보였다
+        pad_ = max((hi - lo) * 0.35, hi * 0.02)
+        vmin, vmax = max(0.0, lo - pad_), hi + pad_ * 0.6
+    top, bottom = y + leg_h + 10, y + leg_h + 10 + plot_h
+    left, right = x + 20, x + w - 20
+    palette = [p.t["main"], p.t.get("accent", (230, 140, 60)), (90, 160, 110), (150, 110, 190)]
+    if leg_h:
+        lx = left
+        for k, name in enumerate(series[:4]):
+            p.box(lx, y + 4, 22, 22, palette[k % 4], r=4)
+            p.text(lx + 28, y + 2, 240, name, fl, p.t["ink"], align="left")
+            lx += 28 + p.d.textlength(name, font=fl) + 30
+    p.d.line([left, bottom, right, bottom], fill=(170, 176, 186), width=2)
+    span = (vmax - vmin) or 1
+    yv = lambda v: bottom - (v - vmin) / span * (plot_h - 30)
+    slot = (right - left) / len(rows)
+    if sec["kind"] == "line":
+        for k in range(nser):
+            pts = [(left + slot * (i + 0.5), yv(vals[k])) for i, (_, vals) in enumerate(rows) if k < len(vals) and vals[k] is not None]
+            if len(pts) > 1:
+                p.d.line(pts, fill=palette[k % 4], width=5)
+            for (px, py), (_, vals) in zip(pts, rows):
+                p.d.ellipse([px - 8, py - 8, px + 8, py + 8], fill=palette[k % 4])
+    for i, (lab, vals) in enumerate(rows):
+        cx = left + slot * i
+        if sec["kind"] == "bar":
+            bw = slot * 0.7 / max(nser, 1)
+            for k, v in enumerate(vals):
+                if v is None:
+                    continue
+                bx = cx + slot * 0.15 + k * bw
+                p.box(bx, yv(v), bw - 6, bottom - yv(v), palette[k % 4], r=4)
+                txt = f"{v:,.1f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v):,}"
+                p.text(bx - 20, yv(v) - p.lh(fv) - 2, bw + 34, txt, fv, p.t["ink"])
+        else:
+            for k, v in enumerate(vals):
+                if v is not None:
+                    txt = f"{v:,.1f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v):,}"
+                    p.text(cx, yv(v) - p.lh(fv) - 10, slot, txt, fv, p.t["ink"])
+        p.text(cx, bottom + 8, slot, lab, fl, p.t["ink"])
+    return h
+
+
+_DRAW = {"column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
+         "bar": _sec_chart, "line": _sec_chart}
 
 
 def _weight(sec) -> float:
@@ -742,6 +856,8 @@ def _weight(sec) -> float:
         return 2.4
     if sec["kind"] == "flow":
         return max(1.5, max((len(r) for r in sec["rows"]), default=2) * 0.7)
+    if sec["kind"] in ("bar", "line"):
+        return 3.0
     return 1.0
 
 
@@ -768,7 +884,7 @@ def render(text_or_spec, width: int = W) -> bytes:
     src = text_or_spec if isinstance(text_or_spec, str) else ""
     spec = parse(text_or_spec) if isinstance(text_or_spec, str) else text_or_spec
     if not spec:
-        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름) 줄이 없다")
+        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름·막대·선) 줄이 없다")
     th = theme(spec.get("color") or [])
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     pen = _Pen(probe, float(spec.get("size") or 1.0), th)

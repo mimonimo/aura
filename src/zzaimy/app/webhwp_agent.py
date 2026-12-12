@@ -55,7 +55,7 @@ _DASH_TIGHT = re.compile(r"(?m)^(\s*)-(?=[가-힣A-Za-z\"'「『(])")
 _MD_HEAD = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]+")
 _MARK_TIGHT = re.compile(r"(?m)^(\s*)((?:\d{1,2}|[가-하])\)|\((?:\d{1,2}|[가-하])\))(?=[가-힣A-Za-z「『\"'(])")
 _ANGLE_HEAD = re.compile(r"(?m)^[ \t]*<\s*(\d{1,2}(?:\.\d{1,2})*\.?\s+[^<>\n]{2,60}?)\s*>[ \t]*$")
-_DIAG_KW = re.compile(r"^\s*(열|순환|단계|위계|흐름)\s*[:：]\s*\S")
+_DIAG_KW = re.compile(r"^\s*(열|순환|단계|위계|흐름|막대|선)\s*[:：]\s*\S")
 _DIAG_ITEM = re.compile(r"^\s*[-·•]\s+\S")
 
 
