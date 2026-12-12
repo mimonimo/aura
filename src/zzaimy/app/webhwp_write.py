@@ -1052,7 +1052,7 @@ def unify_markers(text: str, pattern: list[int] | None) -> tuple[str, list[int]]
 
 def below_heading(pattern: list[int] | None, heading: str) -> list[int]:
     """문서 번호 꼴(pattern) 가운데 절 제목의 부호 단계보다 아래 단계만 — 「1. 대내·외 여건 분석」 절 본문이 다시 「1.」「2.」 로 시작해
-    위 절 번호와 헷갈리던 것(12-07 v4 7회차 요청 8). 제목 부호가 꼴에 없으면 꼴 그대로, 제목이 마지막 단계면 빈 목록(맞출 꼴 없음)."""
+    위 절 번호와 헷갈리던 것(12-07 v4 7회차 요청 8). 제목에 부호가 없으면 꼴 그대로, 꼴에 아래 단계가 없으면 기본 차례(1. 가. 1) 가) (1) (가) ①)에서 제목 아래 단계."""
     pat = list(pattern or [])
     head = re.sub(r"^[^:]{1,3}:", "", str(heading or "")).strip()
     lv = marker_level(head)
@@ -1060,9 +1060,12 @@ def below_heading(pattern: list[int] | None, heading: str) -> list[int]:
         # 「1.1.1 추진배경」「2.3 성과관리」 처럼 점 번호 제목은 「1.」 단계 위다 — 본문이 다시 「1. 추진배경」「2. 목표」 로 써서
         # 문서 번호와 부딪히고 절이 갈려 읽혔다(12-10 v4: 같은 소제목 53번, 「1. 추진배경」 만 14번)
         lv = 0
-    if lv is None or lv not in pat:
+    if lv is None or not pat:
         return pat
-    return pat[pat.index(lv) + 1:]
+    # 제목 부호가 꼴에 없거나 꼴의 마지막 단계여도 본문은 제목보다 아래 단계로 — 「(1) 5개년 추진계획」 절 본문의 「1)」「가)」 가
+    # 문서 꼴 첫 단계 「1.」「가.」 로 올라가 번호 차례가 거꾸로 되고 같은 소제목이 절마다 되풀이되던 것(12-12 v4 회차 11: 「1. 프로그램 개요」 19번)
+    below = pat[pat.index(lv) + 1:] if lv in pat else [x for x in pat if x > lv]
+    return below or list(range(lv + 1, len(_LEVELS)))
 
 
 def marker_level(line: str) -> int | None:

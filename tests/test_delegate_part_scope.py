@@ -30,7 +30,11 @@ def test_body_markers_start_below_section_heading_level():
     assert ww.below_heading([0, 2], "절:1.1.1. 추진배경") == [2]             # 점 번호 제목 아래는 「1.」 단계를 쓰지 않는다(12-10)
     assert ww.below_heading([0, 1, 2], "절:2.3 성과관리 체계") == [1, 2]
     assert ww.below_heading([1, 2], "절:□ 추진배경") == [1, 2]                # 제목 부호가 꼴에 없으면 그대로
-    assert ww.below_heading([0, 2], "절:1) 규정 정비") == []                  # 제목이 마지막 단계 — 맞출 꼴 없음
+    assert ww.below_heading([0, 2], "절:1) 규정 정비") == [3, 4, 5, 6]        # 제목이 마지막 단계 — 기본 차례에서 아래 단계
+    assert ww.below_heading([0, 1, 2], "절:(1) 5개년 추진계획") == [5, 6]      # 꼴에 없는 제목 부호 — 「1.」 로 올라가지 않게(12-12)
+    assert ww.below_heading([], "절:(1) 5개년 추진계획") == []                 # 꼴이 아직 없으면 첫 절이 정한다
+    txt, _ = ww.unify_markers("1) 프로그램 개요\n가) 대상 학과", ww.below_heading([0, 1, 2], "절:(1) 5개년 추진계획"))
+    assert txt.startswith("(가) 프로그램 개요") and "\n① 대상 학과" in txt
     text = "1.1. 소제목\n1. 국가\n1) 정부\n2. 지역\n1) 대구\n가) 세부"
     got, _ = ww.unify_markers(text, [2, 3])
     assert got.split("\n") == ["1.1. 소제목", "1) 국가", "가) 정부", "2) 지역", "가) 대구", "(1) 세부"]
@@ -83,3 +87,12 @@ def test_delegate_part_scope_reaches_brief_and_appends_to_section(tmp_path, monk
     assert text.index("국가 정책") < text.index("1.2. 대내 여건")
     rec = delegate.load_log(db, hw.sid)[-1]
     assert rec["part"] == "1.2. 대내 여건" and rec["han"] == ["办学"] and rec["han_left"] == []
+
+
+def test_merge_part_drops_echoed_request_heading():
+    from zzaimy.app import delegate as d
+    body = "1.3 특성화 분야랑 특성화 학과 선정 타당성\n1.3 특성화 분야 및 특성화 학과 선정의 타당성\n가) 근거"
+    out = d.merge_part("1.2 대내 여건\n가) 글", "1.3 특성화 분야랑 특성화 학과 선정 타당성", body)
+    assert "분야랑" not in out and out.count("1.3 ") == 1 and out.startswith("1.2 대내 여건")
+    one = d.merge_part("", "1.3 특성화 분야랑 특성화 학과 선정 타당성", "1.3 특성화 분야랑 특성화 학과 선정 타당성\n가) 근거")
+    assert one.startswith("1.3 특성화 분야랑")                       # 한 줄뿐이면 그대로

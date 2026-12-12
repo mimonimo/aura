@@ -964,7 +964,7 @@ class _Table:
         anchor = next((x for x in inside if x["r"] == r1 and x["c"] == c1), None)
         if anchor is None or len(inside) < 2:
             raise EditError("합칠 칸이 둘 이상이어야 한다.")
-        if c2 > c1 and r2 > r1 and not mix_ok:
+        if c2 > c1 and r2 > r1 and not mix_ok and not (c1 == 0 and c2 == self.nc - 1):   # 가로 전체(제목 줄 합치기)는 그대로
             # 여러 행·여러 열을 한 칸으로 — 열마다 다른 글(과제 명칭·과제 예산)이 한 칸에 섞인다(12-12 v4 11회차 요청 41: 3,2~5,3)
             cols_txt = {}
             for x in inside:
@@ -6437,6 +6437,34 @@ class EditTools:
                     return (f"아직 만들지 않았다 — 이 절에 머리가 비슷한 서식 표 표{hit0['no']}(「{hit0['head'][:40]}」, 채운 칸 {int(hit0['fill'] * 100)}%)가 있다. "
                             f"새 표를 만들면 서식 표가 빈 채 남고 서식 표는 지울 수 없다. hwp_table_view {{\"table\": {hit0['no']}}} 로 머리·행 이름을 보고 "
                             "hwp_table_edit(set_cells, 행이 모자라면 add_rows — 묶음 수가 자료와 다른 묶음 표면 op: rebuild 한 번에 본문을 자료대로)로 그 표를 채운다. 서식과 다른 새 표가 꼭 맞으면 같은 인자에 new_table: true 를 더해 다시 부른다.")
+        if name == "hwp_table_insert" and a.get("new_table"):
+            # new_table 이어도 같은 절의 견본 표(「1. OOO」 같은 견본 행이 든 서식 표)와 머리가 같으면 한 번은 알린다 — 견본 표는 지울 수 없어
+            # 새 표 옆에 견본 표가 그대로 남았다(12-11 v4 회차 11 요청 1: 총괄표 견본 표17 뒤에 28행 새 표, 끝까지 「1. OOO」 남음)
+            try:
+                sec1 = self._target_section(fid, name, a)
+                vals1 = a.get("values") if isinstance(a.get("values"), list) else []
+                rows1 = [[str(c if c is not None else "") for c in (r if isinstance(r, list) else [r])] for r in vals1]
+                if isinstance(a.get("head"), list) and a.get("head"):
+                    rows1 = [[str(x) for x in a["head"]]] + rows1
+                hit1 = None
+                if sec1 and len(rows1) >= 2:
+                    raw1 = Path(webhwp.get(db, fid)["path"]).read_bytes()
+                    hit1 = form_table_for(raw1, sec1, rows1)
+                    if hit1:
+                        d1 = _Doc(raw1)
+                        t1 = next((x for x in list_tables(d1) if x["no"] == hit1["no"]), None)
+                        if not (t1 and re.search(r"O{3,}|○{3,}", _text(_table_xml(d1, t1)))):
+                            hit1 = None
+                warned1 = getattr(self, "_sample_warned", None)
+                if warned1 is None:
+                    warned1 = self._sample_warned = set()
+                if hit1 and (fid, hit1["no"]) not in warned1:
+                    warned1.add((fid, hit1["no"]))
+                    return (f"아직 만들지 않았다 — 이 절의 표{hit1['no']}(「{hit1['head'][:40]}」)는 견본 행(OOO)이 든 서식 표다. 새 표를 붙이면 견본 표가 "
+                            "그대로 남고 서식 표는 지울 수 없다. " + REBUILD_TIP + f" — hwp_table_edit {{\"table\": {hit1['no']}, \"op\": \"rebuild\", ...}}. "
+                            "그래도 서식과 다른 새 표가 맞으면 같은 호출을 한 번 더 부른다.")
+            except Exception:
+                pass
         from zzaimy.app.step_timing import stage as _stage0
         with _stage0("편집 · 앞 점검"):
             stale_ = self._stale_check(fid, a)

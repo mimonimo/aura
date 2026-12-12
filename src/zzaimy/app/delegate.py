@@ -252,11 +252,26 @@ def part_num(part: str) -> str:
     return m.group(1) if m else ""
 
 
+def _drop_echo_head(body: str, num: str, part: str) -> str:
+    """본문 머리에 같은 번호 소제목이 두 줄 붙어 있으면 하나만 — 지시서의 소제목(요청 글투 「1.3 특성화 분야랑 …」)을 첫 줄로 쓰고
+    양식 제목(「1.3 특성화 분야 및 … 타당성」)을 또 써서 제목이 둘이 되던 것(12-11 v4 회차 11 요청 11). 요청 글과 같은 줄을 뺀다."""
+    if not num:
+        return body
+    lines = body.split("\n")
+    idx = [k for k, ln in enumerate(lines) if ln.strip()][:2]
+    head = re.compile(rf"^\s*{re.escape(num)}\.?(?:\s|$)")
+    if len(idx) == 2 and all(head.match(lines[k]) for k in idx):
+        a, b = (lines[k].strip() for k in idx)
+        drop = idx[0] if _sq(a) == _sq(part) or _sq(b) != _sq(part) else idx[1]
+        del lines[drop]
+    return "\n".join(lines).strip()
+
+
 def merge_part(prev: str, part: str, body: str) -> str:
     """절의 지금 글(prev)에 소제목 하나(part)의 글(body)을 잇는다 — 같은 소제목이 이미 있으면 그 덩이(다음 같은 깊이 소제목 앞까지)만 바꾸고,
     없으면 끝에 덧붙인다. 1.1 을 쓴 뒤 1.2 를 부탁하면 1.1 은 그대로 두고 1.2 가 뒤에 붙는다."""
     num = part_num(part)
-    body = (body or "").strip()
+    body = _drop_echo_head((body or "").strip(), num, part)
     first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
     if num and not re.match(rf"{re.escape(num)}\.?(?:\s|$)", first) and part.strip() != num:
         body = part.strip() + "\n" + body                   # 소제목 줄이 빠진 글 — 요청의 소제목을 머리로
@@ -278,7 +293,7 @@ def merge_part(prev: str, part: str, body: str) -> str:
 
 def scope_line(part: str) -> str:
     """지시서·계획·점검에 넣는 범위 한 줄."""
-    return (f"[이번 요청 범위] 맡은 절 안의 소제목 「{part}」 만 쓴다 — 본문 첫 줄은 이 소제목. 같은 절의 다른 소제목·작성방법의 다른 항목은 "
+    return (f"[이번 요청 범위] 맡은 절 안의 소제목 「{part}」 만 쓴다 — 본문 첫 줄은 이 소제목(양식·작성 예시에 이 번호의 제목이 있으면 그 제목 글 그대로, 한 번만). 같은 절의 다른 소제목·작성방법의 다른 항목은 "
             "담당자가 따로 요청한다: 그 내용은 쓰지 않는다(이미 쓴 글도 다시 쓰지 않는다). 소제목 아래 항목 부호는 [이 문서의 번호 기호] 차례대로.")
 
 

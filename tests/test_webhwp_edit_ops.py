@@ -966,6 +966,26 @@ def test_table_insert_notes_similar_form_table_even_when_cells_do_not_fit(tmp_pa
     assert "을 만들었다" in et.run("hwp_table_insert", {**args, "new_table": True})
 
 
+def test_new_table_next_to_sample_form_table_warns_once(tmp_path, monkeypatch):
+    """견본 행(OOO)이 든 서식 표와 머리가 같은 새 표는 new_table 이어도 한 번 알린다 — 견본 표가 남던 것(12-11 v4 회차 11 요청 1)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "견본 표 알림 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "values": [["영역", "과제", "프로그램"], ["①", "1. OOO", "① OOO"]], "new_table": True})
+    no = int(re.search(r"표(\d+)", out).group(1))
+    monkeypatch.setattr(eo, "form_table_for", lambda d, s, r: {"no": no, "k": 3, "fill": 0.3, "head": "영역 | 과제 | 프로그램"})
+    monkeypatch.setattr(eo.EditTools, "_target_section", lambda self, fid, name, a: "절:1. 변경 사유")
+    args = {"at": {"table": no, "where": "after"}, "values": [["영역", "과제", "프로그램"], ["정원", "체계 구축", "규정 정비"]], "new_table": True}
+    got = et.run("hwp_table_insert", args)
+    assert got.startswith("아직 만들지 않았다") and f"표{no}" in got and "rebuild" in got
+    assert "을 만들었다" in et.run("hwp_table_insert", args)          # 같은 호출을 다시 부르면 만든다
+    monkeypatch.setattr(eo, "form_table_for", lambda d, s, r: None)
+
+
 def test_merge_many_ranges_in_one_call(tmp_path, monkeypatch):
     """칸 합치기 여러 곳을 한 번에(12-11 v4 10회차 요청 41: 한 곳씩 25번에 쓰기 한도)."""
     app = _setup(tmp_path, monkeypatch)
