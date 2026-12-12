@@ -132,6 +132,26 @@ def _auto_ok(n: dict) -> bool:
     return len(users) >= 2 and len(sess) >= PROMOTE_SEEN
 
 
+def set_texts(base: Path, texts: dict[str, dict]) -> int:
+    """제목으로 찾아 글(text·desc·steps·checks·examples)을 바꾼다 — 문구를 다듬을 때(비슷한 글 합치기로 새 노드가 생기지 않게). 바꾼 수."""
+    n = 0
+    with _lock:
+        g = load(base)
+        for x in g["nodes"]:
+            t = texts.get(x.get("title", ""))
+            if not t:
+                continue
+            for f in ("text", *SKILL_FIELDS):
+                if t.get(f):
+                    x[f] = t[f]
+            if t.get("desc") and x.get("kind") == "스킬":
+                x["text"] = t["desc"]
+            n += 1
+        if n:
+            _save(base, g)
+    return n
+
+
 def rename(base: Path, mapping: dict[str, str]) -> int:
     """노드 제목 바꾸기(옛 제목 → 새 제목) — 화면·에이전트가 보는 이름을 다듬을 때. 바꾼 수."""
     n = 0
@@ -227,34 +247,34 @@ def ingest_reviews(base: Path, records: list[dict]) -> int:
 SEED = [
     # 12-11~12 시험 회차에서 찾아 코드·시험으로 확인한 것(사례 값 없이 방법만)
     ("실수", "번호가 같은 다른 장에 작성",
-     "「2.1 써 줘」처럼 번호만 준 요청에서 같은 번호가 여러 장에 있으면, 앞 요청에서 쓰던 장과 제목 낱말로 장을 정한다. 다른 장 과제의 「추진배경 및 목표」 같은 절에 넣지 않는다.",
+     "「2.1 써 줘」처럼 번호만 준 요청에서 같은 번호가 여러 장에 있으면, 직전 요청에서 작성하던 장과 제목의 낱말을 보고 장을 정한다. 다른 장 과제의 같은 번호 절에는 쓰지 않는다.",
      [r"re:^\s*\d{1,2}[.\-]\d", "번호"], ["hwp_write", "delegate_section"]),
     ("절차", "양식에 없는 하위 항목은 상위 항목 안 소제목으로",
-     "서식에 칸이 없는 소절(예: 큰 절 「2.」 아래 「2.1」)은 그 큰 절에 소제목을 달아 쓴다 — delegate_section 에 section(큰 절)과 part(소절 번호)를 주거나, hwp_write append 로 「2.1. 제목」 소제목을 달아 잇는다.",
+     "양식에 별도 칸이 없는 하위 항목(예: 2. 아래 2.1)은 상위 절 안에 소제목을 달아 작성한다. delegate_section에 section은 상위 절, part는 하위 항목 번호로 지정하거나, hwp_write의 append로 소제목과 본문을 덧붙인다.",
      [r"re:^\s*\d{1,2}[.\-]\d", "소절", "아래"], ["delegate_section", "hwp_write"]),
     ("절차", "행 수가 다른 양식 표는 rebuild로 재구성",
-     "과제마다 프로그램 칸 수가 정해진 묶음 양식 표에 자료의 묶음 수가 다르면, 행을 하나씩 끼우지 말고 hwp_table_edit op: rebuild(head_rows·values·merge_cols) 한 번으로 머리줄은 두고 본문을 자료대로 다시 짠다. 소계 행은 merge 의 cells 목록으로 한 번에 가로로 합친다.",
+     "과제별 프로그램 칸 수가 정해진 양식 표와 자료의 행 수가 다르면 행을 하나씩 추가하지 않는다. hwp_table_edit의 rebuild(head_rows, values, merge_cols)로 머리행은 유지하고 본문 행을 자료대로 한 번에 재구성한다. 소계 행은 merge의 cells 목록으로 한 번에 병합한다.",
      ["산출", "총괄표", "세부", "내역", "사업비"], ["hwp_table_edit", "hwp_table_insert"]),
     ("실수", "양식 표 대신 새 표 추가",
-     "양식에 같은 머리의 서식 표가 있으면 새 표를 만들지 않는다 — 서식 표는 지울 수 없어 빈 채 남는다. 서식 표를 채우고(set_cells), 짜임이 다르면 rebuild 한다.",
+     "양식에 같은 머리행의 표가 있으면 새 표를 만들지 않는다. 양식 표는 삭제할 수 없어 빈 표로 남게 된다. 양식 표를 set_cells로 채우고, 구조가 다르면 rebuild로 재구성한다.",
      ["표", "채워"], ["hwp_table_insert", "hwp_table_edit"]),
     ("방법", "수정 시 기존 표·도식 유지",
-     "이미 쓴 절을 이어 쓰거나 고칠 때는 그 절의 지금 글(표는 마크다운 표, 도식은 ```도식 블록)을 그대로 두고 필요한 부분만 바꾼다. 표를 한 줄 글로 바꾸지 않는다.",
+     "작성된 절을 이어 쓰거나 수정할 때는 기존 본문과 표, 도식을 유지하고 필요한 부분만 바꾼다. 표를 문장으로 풀어 쓰지 않는다.",
      ["이어서", "고쳐", "나머지"], ["hwp_write", "hwp_revise"]),
     ("실수", "근거 없는 계산 수치 기재",
-     "자료에 적힌 수치만 쓴다 — 표 행을 센 수(참여교수 37명), 빼기로 만든 수(총 9명 → 위원 8명), 나머지 비율 같은 셈 값은 근거 문구가 없으면 쓰지 않거나 「확인 필요」 로 둔다. 같은 수치로 막히면 그 줄만 고쳐 다시 쓴다.",
+     "자료에 적힌 수치만 쓴다. 표의 행을 세어 만든 수, 빼거나 나누어 만든 수는 근거 문구가 없으면 쓰지 않거나 「확인 필요」로 둔다. 수치 확인에서 막히면 해당 줄만 고쳐 다시 쓴다.",
      [], ["hwp_write", "delegate_section", "hwp_revise"]),
     ("절차", "셀 병합은 한 번에 묶어서",
-     "세로·가로로 합칠 칸이 여럿이면 hwp_table_edit op: merge 의 cells 를 [[첫 행, 첫 열, 끝 행, 끝 열], …] 목록으로 한 번에 준다 — 한 곳씩 부르면 쓰기 한도에 닿는다.",
+     "병합할 셀이 여러 곳이면 hwp_table_edit의 merge에 cells 목록([첫 행, 첫 열, 끝 행, 끝 열]의 목록)으로 한 번에 지정한다. 한 곳씩 호출하면 작성 한도에 걸린다.",
      ["합치", "합침", "표"], ["hwp_table_edit"]),
     ("방법", "수정은 요청한 부분만",
-     "「1.2 대내 여건에 강점을 더 살려」 같은 고쳐 쓰기 요청은 그 소절만 고친다 — hwp_revise 지시에 소절과 살릴 근거(자료의 성과 수치·경험)를 구체적으로 적고, 다른 소절은 그대로 둔다.",
+     "「1.2 대내 여건에 강점을 더 살려 줘」 같은 수정 요청은 지정한 항목만 고친다. hwp_revise 지시에 대상 항목과 반영할 근거(자료의 성과 수치, 경험)를 구체적으로 적고, 나머지 항목은 그대로 둔다.",
      ["고쳐", "살려", "보강", "더"], ["hwp_revise"]),
     ("방법", "검토 요청은 내용을 바꾸지 않음",
-     "「맞는지 확인해 줘」「봐 줘」처럼 점검 요청은 문서를 바꾸지 않고 찾은 문제와 고칠 안을 답에 적는다 — 고치라는 말이 함께 있을 때만 고친다.",
+     "「맞는지 확인해 줘」「검토해 줘」 같은 요청은 문서를 수정하지 않고, 확인한 문제와 수정안을 답변에 정리한다. 수정하라는 말이 함께 있을 때만 고친다.",
      ["확인", "봐 줘", "점검", "맞는지"], []),
     ("절차", "여러 장 요청은 장별 해당 부분만",
-     "「Ⅱ장 …, Ⅲ장 … 칸도」처럼 장을 여럿 짚은 요청은 장마다 그 뒤에 적힌 부분만 손댄다.",
+     "「Ⅱ장 …, Ⅲ장 …」처럼 여러 장을 지정한 요청은 장마다 지정된 부분만 수정한다.",
      ["장"], []),
 ]
 
@@ -311,20 +331,20 @@ def skill_card(base: Path, name: str) -> str:
         names = [x["title"] for x in g["nodes"] if x.get("kind") == "스킬" and x.get("status") == "확정"]
         return "그런 스킬이 없다. 있는 스킬: " + ", ".join(f"「{t}」" for t in names)
     by = {x["id"]: x for x in g["nodes"]}
-    out = [f"[작업 스킬] {n['title']}", f"언제: {n.get('desc') or n.get('text', '')}"]
+    out = [f"[작업 스킬] {n['title']}", f"적용 상황: {n.get('desc') or n.get('text', '')}"]
     if n.get("steps"):
-        out.append("단계:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(n["steps"], 1)))
+        out.append("절차:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(n["steps"], 1)))
     if n.get("checks"):
-        out.append("마치기 전 확인:\n" + "\n".join(f"- {x}" for x in n["checks"]))
+        out.append("완료 기준:\n" + "\n".join(f"- {x}" for x in n["checks"]))
     warns = [by[e["dst"]] for e in g["edges"] if e["src"] == n["id"] and e.get("rel") == "주의" and e["dst"] in by
              and by[e["dst"]].get("status") == "확정"]
     if warns:
         lines_ = []
         for w in warns:
             fx = [by[e["dst"]]["title"] for e in g["edges"] if e["src"] == w["id"] and e.get("rel") == "처방" and e["dst"] in by]
-            lines_.append(f"- {w['text']}" + (f" → 처방: {', '.join(fx)}" if fx else ""))
-        out.append("자주 틀리는 것:\n" + "\n".join(lines_))
+            lines_.append(f"- {w['text']}" + (f" 해결 방법: {', '.join(fx)}" if fx else ""))
+        out.append("주의 사항:\n" + "\n".join(lines_))
     if n.get("examples"):
         out.append("사례:\n" + "\n".join(f"- {x}" for x in n["examples"][:3]))
-    out.append("(참고 자료 — 담당자 요청·양식과 다르면 그쪽을 따른다)")
+    out.append("담당자 요청이나 양식과 다르면 그쪽을 따른다.")
     return "\n".join(out)

@@ -24,13 +24,16 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("file", nargs="?")
     ap.add_argument("--rename", help="옛 제목 → 새 제목 JSON(이름 다듬기)")
+    ap.add_argument("--texts", help="제목 → 새 글(text·desc·steps·checks·examples) JSON(문구 다듬기)")
     ap.add_argument("--base", default="data/platform")
     ap.add_argument("--ref", default="", help="출처 이름(회차 등)")
     a = ap.parse_args()
     if a.rename:
         print("이름 바꿈", wk.rename(Path(a.base), json.loads(Path(a.rename).read_text(encoding="utf-8"))))
-        if not a.file:
-            return 0
+    if a.texts:
+        print("글 바꿈", wk.set_texts(Path(a.base), json.loads(Path(a.texts).read_text(encoding="utf-8"))))
+    if (a.rename or a.texts) and not a.file:
+        return 0
     items = json.loads(Path(a.file).read_text(encoding="utf-8"))
     base = Path(a.base)
     ids: dict[str, str] = {}

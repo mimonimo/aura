@@ -6,9 +6,9 @@ def test_seed_lookup_and_matching(tmp_path):
     assert wk.seed(tmp_path) == len(wk.SEED) and wk.seed(tmp_path) == 0          # 한 번만
     got = wk.lines(tmp_path, "2.1 비전이랑 목표 써 줘")
     assert "번호만 준 요청" in got and "소제목" in got
-    assert "서식 표가 있으면" not in got                                           # 「목표」 의 「표」 로 표 규칙이 딸려 오지 않는다
+    assert "같은 머리행의 표가 있으면" not in got                                           # 「목표」 의 「표」 로 표 규칙이 딸려 오지 않는다
     assert "rebuild" in wk.lines(tmp_path, "4.1 1차년도 세부 산출내역 채워 줘")
-    assert "점검 요청은 문서를 바꾸지 않고" in wk.lines(tmp_path, "목표값이 맞는지 확인해 줘")
+    assert "문서를 수정하지 않고" in wk.lines(tmp_path, "목표값이 맞는지 확인해 줘")
 
 
 def test_review_methods_need_distinct_users_and_sessions_and_drop_instructions(tmp_path):
@@ -94,5 +94,13 @@ def test_skill_retrieval_and_card_follow_graph(tmp_path):
     assert [n["title"] for n in wk.skills_for(tmp_path, "Ⅱ장 총괄표 채워 줘")] == ["양식 표 작성"]
     assert wk.skills_for(tmp_path, "표지 채워 줘") == [] and "양식 표 작성" not in wk.lines(tmp_path, "총괄표 채워 줘")   # 규칙 줄에는 스킬이 섞이지 않는다
     card = wk.skill_card(tmp_path, "양식 표")
-    assert "1. hwp_tables 로 표 찾기" in card and "표 수 그대로" in card and "서식 표를 두고 새 표를 붙였다 → 처방: rebuild 로 다시 짠다" in card
+    assert "1. hwp_tables 로 표 찾기" in card and "표 수 그대로" in card and "서식 표를 두고 새 표를 붙였다 해결 방법: rebuild 로 다시 짠다" in card
     assert "있는 스킬" in wk.skill_card(tmp_path, "없는 이름")
+
+
+def test_set_texts_rewrites_by_title(tmp_path):
+    from zzaimy.app import work_knowledge as wk
+    nid = wk.add(tmp_path, kind="스킬", title="도식 작성", text="옛 설명 — 괄호", desc="옛 설명 — 괄호", status="확정", steps=["옛 단계"])
+    assert wk.set_texts(tmp_path, {"도식 작성": {"desc": "새 설명.", "steps": ["새 단계."]}, "없는 제목": {"text": "x"}}) == 1
+    n = next(x for x in wk.load(tmp_path)["nodes"] if x["id"] == nid)
+    assert n["desc"] == "새 설명." and n["text"] == "새 설명." and n["steps"] == ["새 단계."] and len(wk.load(tmp_path)["nodes"]) == 1

@@ -82,15 +82,15 @@
       </div>
       <span class="wk-sum">적용 <b>{{ counts['확정'] }}</b> · 후보 <b>{{ counts['후보'] }}</b>{% if counts['보류'] %} · 보류 <b>{{ counts['보류'] }}</b>{% endif %}</span>
       <span class="wk-tools">
+        <button type="button" class="tool" id="wkTools">도구 표시</button>
         <button type="button" class="tool" id="wkFit">화면 맞춤</button>
         <a class="tool" href="/dev/final-reviews">마무리 검수 기록</a>
       </span>
     </div>
     <div class="wk-legend">
       {% for k, c in kind_color.items() %}<span><i style="background:{{ c }}"></i>{{ {"방법": "원칙", "실수": "오류 사례"}.get(k, k) }}</span>{% endfor %}
-      <span><i class="sq" style="background:#CFE3DA"></i>도구</span>
-      <span><i class="dash"></i>후보</span>
-      <span style="color:#C0392B">→ 해결 방법</span><span style="color:#B4531F">⇢ 주의</span>
+            <span><i class="dash"></i>후보</span>
+      <span><i style="background:#C0392B;width:16px;height:2px;border-radius:0"></i>해결 방법</span><span><i style="background:repeating-linear-gradient(90deg,#D08A5A 0 4px,transparent 4px 7px);width:16px;height:2px;border-radius:0"></i>주의</span>
     </div>
     <div id="wkCy" aria-label="작업 방법 그래프"></div>
   </section>
@@ -121,8 +121,8 @@
 
   var els = [], tools = {};
   G.nodes.forEach(function (n) {
-    els.push({ data: { id: n.id, short: clip(n.title, 22), color: KC[n.kind] || "#8892A6", kind: n.kind, status: n.status,
-                       size: 26 + Math.min(4, (n.seen || 1) - 1) * 4 } });
+    els.push({ data: { id: n.id, short: clip(n.title, 18), color: KC[n.kind] || "#8892A6", kind: n.kind, status: n.status,
+                       size: 18 + Math.min(4, (n.seen || 1) - 1) * 3 } });
     (n.tools || []).forEach(function (t) {
       if (!tools[t]) { tools[t] = 1; els.push({ data: { id: "t:" + t, short: t, kind: "tool" } }); }
       els.push({ data: { id: n.id + ">" + t, source: n.id, target: "t:" + t, rel: "tool" } });
@@ -130,27 +130,46 @@
   });
   G.edges.forEach(function (e, i) { if (by[e.src] && by[e.dst]) els.push({ data: { id: "e" + i, source: e.src, target: e.dst, rel: e.rel === "주의" ? "warn" : "treat", label: e.rel || "처방" } }); });
 
+  // 보기 좋게(12-12 사용자) — 도구 노드는 기본으로 숨기고, 선 위 글자는 빼고(색·점선으로 구분), 이름은 확대해야 보이며, 고르면 이웃만 또렷하게
   var cy = cytoscape({
-    container: document.getElementById("wkCy"), elements: els, minZoom: 0.2, maxZoom: 2.5,
+    container: document.getElementById("wkCy"), elements: els, minZoom: 0.25, maxZoom: 2.5, wheelSensitivity: 0.25,
     style: [
       { selector: "node", style: { "background-color": "data(color)", label: "data(short)", width: "data(size)", height: "data(size)",
-        "font-size": 11, color: "#1B2436", "text-valign": "bottom", "text-margin-y": 5, "text-wrap": "wrap", "text-max-width": 130,
-        "text-background-color": "#fff", "text-background-opacity": 0.85, "text-background-padding": 1, "border-width": 2, "border-color": "#fff" } },
+        "font-size": 10, color: "#33405A", "text-valign": "bottom", "text-margin-y": 4, "text-wrap": "wrap", "text-max-width": 96,
+        "min-zoomed-font-size": 9, "text-background-color": "#fff", "text-background-opacity": 0.9, "text-background-padding": 1,
+        "border-width": 2, "border-color": "#fff" } },
       { selector: "node[status = '후보']", style: { "background-opacity": 0.25, "border-style": "dashed", "border-color": "data(color)", "border-width": 2.5 } },
       { selector: "node[status = '보류']", style: { "background-color": "#CBD5E1", opacity: 0.6 } },
       { selector: "node[kind = 'tool']", style: { shape: "round-rectangle", "background-color": "#E6F1EC", "border-color": "#A7CDBB", "border-width": 1,
-        color: "#1E6B4F", "font-size": 10, "font-family": "ui-monospace, monospace", "text-valign": "center", "text-margin-y": 0, width: 18, height: 18 } },
-      { selector: "edge", style: { width: 1, "line-color": "#D5DCE6", "curve-style": "bezier", opacity: 0.8 } },
-      { selector: "edge[rel = 'treat']", style: { width: 2.5, "line-color": "#C0392B", "target-arrow-color": "#C0392B", "target-arrow-shape": "triangle",
-        label: "data(label)", "font-size": 9.5, color: "#C0392B", "text-background-color": "#fff", "text-background-opacity": 1, "text-rotation": "autorotate" } },
-      { selector: "node[kind = '스킬']", style: { shape: "round-hexagon", "font-weight": 700, "font-size": 12, width: 40, height: 40 } },
-      { selector: "edge[rel = 'warn']", style: { width: 2, "line-color": "#B4531F", "line-style": "dashed", "target-arrow-color": "#B4531F", "target-arrow-shape": "triangle",
-        label: "data(label)", "font-size": 9.5, color: "#B4531F", "text-background-color": "#fff", "text-background-opacity": 1, "text-rotation": "autorotate" } },
+        color: "#1E6B4F", "font-size": 9, "font-family": "ui-monospace, monospace", "text-valign": "center", "text-margin-y": 0, width: 14, height: 14 } },
+      { selector: "node[kind = '스킬']", style: { shape: "round-hexagon", "font-weight": 700, "font-size": 12, color: "#2A1A4A", "min-zoomed-font-size": 6,
+        width: 34, height: 34, "text-max-width": 120 } },
+      { selector: "edge", style: { width: 1, "line-color": "#DDE3EB", "curve-style": "bezier", opacity: 0.7 } },
+      { selector: "edge[rel = 'treat']", style: { width: 2, "line-color": "#C0392B", "target-arrow-color": "#C0392B", "target-arrow-shape": "triangle", "arrow-scale": 0.8, opacity: 0.85 } },
+      { selector: "edge[rel = 'warn']", style: { width: 1.6, "line-color": "#D08A5A", "line-style": "dashed", "target-arrow-color": "#D08A5A", "target-arrow-shape": "triangle", "arrow-scale": 0.7, opacity: 0.8 } },
       { selector: "node:selected", style: { "border-color": "#F2A63B", "border-width": 4 } },
-      { selector: ".faded", style: { opacity: 0.12 } }
-    ],
-    layout: { name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 90, padding: 30 }
+      { selector: ".hl", style: { "font-size": 11, "z-index": 20, opacity: 1 } },
+      { selector: ".dim", style: { opacity: 0.15 } },
+      { selector: ".faded", style: { opacity: 0.1 } },
+      { selector: ".hidetool", style: { display: "none" } }
+    ]
   });
+  var showTools = false;
+  function toolsVisibility() { cy.elements("node[kind = 'tool'], edge[rel = 'tool']").toggleClass("hidetool", !showTools); }
+  function runLayout() {
+    cy.layout({ name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, quality: "proof", randomize: true, packComponents: true,
+                nodeRepulsion: function () { return 26000; }, idealEdgeLength: function (e) { return e.data("rel") === "tool" ? 70 : 130; },
+                nodeSeparation: 110, gravity: 0.2, padding: 40, eles: cy.elements(":visible") }).run();
+    cy.fit(cy.elements(":visible"), 40);
+  }
+  toolsVisibility(); runLayout();
+  function focus(id) {
+    cy.elements().removeClass("dim hl");
+    if (!id) return;
+    var c = cy.getElementById(id), nb = c.closedNeighborhood();
+    cy.elements().not(nb).addClass("dim"); nb.addClass("hl");
+  }
+  cy.on("tap", function (e) { if (e.target === cy) { focus(""); } });
 
   function visible(n) {
     if (filt.st && n.status !== filt.st) return false;
@@ -185,7 +204,7 @@
   }
   function pick(id, center) {
     var n = by[id]; if (!n) return; picked = id;
-    cy.$(":selected").unselect(); var c = cy.getElementById(id); c.select(); if (center) cy.animate({ center: { eles: c }, duration: 250 });
+    cy.$(":selected").unselect(); var c = cy.getElementById(id); c.select(); focus(id); if (center) cy.animate({ center: { eles: c }, duration: 250 });
     var p = document.getElementById("wkPanel"); p.textContent = "";
     var h = el("div", "wk-p-head"), pills = el("div", "wk-pills");
     var k = el("span", "wk-pill", KN[n.kind] || n.kind); k.style.background = KC[n.kind]; pills.appendChild(k);
@@ -220,7 +239,11 @@
     drawList();
   }
   cy.on("tap", "node", function (e) { var id = e.target.id(); if (by[id]) pick(id, false); });
-  document.getElementById("wkFit").addEventListener("click", function () { cy.fit(undefined, 30); });
+  document.getElementById("wkFit").addEventListener("click", function () { focus(""); cy.fit(cy.elements(":visible"), 40); });
+  document.getElementById("wkTools").addEventListener("click", function (e) {
+    showTools = !showTools; e.currentTarget.classList.toggle("main", showTools); e.currentTarget.textContent = showTools ? "도구 숨기기" : "도구 표시";
+    toolsVisibility(); runLayout();
+  });
   document.getElementById("wkQ").addEventListener("input", function (e) { filt.q = e.target.value.trim().toLowerCase(); drawList(); });
   document.querySelectorAll("#wkFilter button").forEach(function (b) {
     b.addEventListener("click", function () {
