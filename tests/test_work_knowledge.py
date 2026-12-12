@@ -70,3 +70,12 @@ def test_graph_screen_shows_work_method_tab_only_to_dev(tmp_path):
     _login(d, "dv", "pass-12345678")
     assert "/dev/work-knowledge" not in c.get("/graph/explore").text
     assert "/dev/work-knowledge" in d.get("/graph/explore").text
+
+
+def test_key_hit_does_not_match_word_inside_key():
+    from zzaimy.app import work_knowledge as wk
+    ws = wk._words("사진은 맞는 자리에 넣어 줘")
+    assert not wk._key_hit("맞는지", "사진은 맞는 자리에 넣어 줘", ws)
+    assert wk._key_hit("맞는지", "표가 맞는지 확인", wk._words("표가 맞는지 확인"))
+    assert wk._key_hit("봐 줘", "처음부터 끝까지 봐 줘", wk._words("처음부터 끝까지 봐 줘"))
+    assert wk._key_hit("총괄표", "총괄표를 채워", wk._words("총괄표를 채워"))

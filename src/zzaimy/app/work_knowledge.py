@@ -151,7 +151,11 @@ def _key_hit(key: str, text: str, ws: set[str]) -> bool:
             return False
     if len(key) < 2:
         return any(w.startswith(key) for w in ws)
-    return any(key in w or (len(w) >= 2 and w in key) for w in ws)
+    if not re.fullmatch(r"[가-힣A-Za-z]+", key):
+        return key in (text or "")                      # 「봐 줘」 처럼 빈칸 든 적용 낱말은 글에서 그대로
+    # 글 낱말이 적용 낱말을 품을 때만 — 거꾸로(글 낱말이 적용 낱말 안에)는 맞추지 않는다: 그림 넣기 요청의 「맞는 자리」 가
+    # 점검 요청 낱말 「맞는지」 에 걸려 「문서를 바꾸지 않는다」 가 붙었다(12-12 v4 회차 12 요청 2, 그림 0개)
+    return any(key in w for w in ws)
 
 
 def lookup(base: Path, text: str = "", tools=(), k: int = 6, kinds=KINDS) -> list[dict]:
