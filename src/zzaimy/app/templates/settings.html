@@ -210,17 +210,17 @@
       {% endfor %}
       {% for k, v in claude.scopes.items() if k != 'off' %}
       <label class="ms-choice"><input type="radio" name="pick" value="claude:{{ k }}"{% if cur == 'claude:' ~ k %} checked{% endif %}{% if not claude.has_token %} disabled{% endif %}>
-        <span><b>{{ v }}</b>{% if k == 'sub' %}<span class="ms-note">절 작성 단계만 내 Claude, 나머지는 기본 서버</span>{% elif not claude.has_token %}<span class="ms-note">아래에서 연결 키를 발급한 뒤 고를 수 있습니다</span>{% endif %}</span></label>
+        <span><b>{{ v }}</b>{% if k == 'sub' %}<span class="ms-note">절 쓰기는 내 Claude, 나머지는 기본 서버</span>{% elif not claude.has_token %}<span class="ms-note">내 PC 연결 뒤 선택 가능</span>{% endif %}</span></label>
       {% endfor %}
     </fieldset>
     <div class="ms-model-row"><label>Claude 모델 <select name="model"{% if not claude.has_token %} disabled{% endif %}>{% for k, v in claude.models.items() %}<option value="{{ k }}"{% if k == claude.model %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
       <button type="submit" class="secondary">저장</button></div>
-    {% if claude.scope != 'off' %}<p class="ms-note" style="margin:8px 0 0;">내 Claude를 고르면 해당 단계의 문서 내용이 내 Claude 계정(외부)으로 전송됩니다. 연결 프로그램이 꺼져 있으면 기본 서버가 처리합니다.</p>{% endif %}
+    {% if claude.scope != 'off' %}<p class="ms-note" style="margin:8px 0 0;">고른 단계의 문서 내용은 내 Claude 계정으로 갑니다. 연결 프로그램이 꺼져 있으면 기본 서버가 처리합니다.</p>{% endif %}
   </form>
   <dl class="ms-rows" style="margin-top:14px;">
     <div class="ms-row"><dt>내 Claude</dt>
       <dd>{% if claude.alive %}<span class="ms-state" style="margin-left:0">연결됨</span>{% elif claude.has_token %}<span class="ms-state off" style="margin-left:0">연결 프로그램 꺼짐</span>{% else %}<span class="ms-state wait" style="margin-left:0">연결 전</span>{% endif %}
-        <span class="ms-note">내 PC의 Claude Code에 로그인한 뒤 연결 프로그램을 실행하면 내 요청만 처리합니다</span></dd>
+        <span class="ms-note">내 PC의 Claude Code 로그인으로 내 요청만 처리</span></dd>
       <div class="ms-act">
         <form action="/settings/claude/token" method="post"{% if claude.has_token %} data-confirm="키를 재발급하면 지금 키는 더 이상 쓸 수 없습니다. 재발급할까요?"{% endif %}>
           <button type="submit" class="secondary">{% if claude.has_token %}키 재발급{% else %}연결 키 발급{% endif %}</button></form>
@@ -230,19 +230,17 @@
     {% if claude_token %}
     <div class="ms-row"><dt>연결 키</dt>
       <dd><code style="word-break:break-all;">{{ claude_token }}</code>
-        <span class="ms-note">이 화면에서 한 번만 보입니다. 연결 프로그램 실행 시 입력합니다</span></dd>
+        <span class="ms-note">이 화면에서 한 번만 보입니다</span></dd>
       <div class="ms-act"></div></div>
     {% endif %}
-    {% if claude.has_token %}
     <div class="ms-row"><dt>내 PC에서</dt>
-      <dd><code style="word-break:break-all;">claude</code> 로 로그인한 뒤 <code style="word-break:break-all;">python3 aura_claude_bridge.py --server {{ request.base_url }} --token 연결키</code>
-        <span class="ms-note">연결 프로그램 <a href="/static/aura_claude_bridge.py" download>내려받기</a></span></dd>
+      <dd><code style="word-break:break-all;">python3 aura_claude_bridge.py --server {{ request.base_url }} --login</code>
+        <span class="ms-note">처음 한 번 브라우저에서 승인, 다음부터는 --login 없이 · Claude Code 로그인 필요 · <a href="/static/aura_claude_bridge.py" download>연결 프로그램 내려받기</a></span></dd>
       <div class="ms-act"></div></div>
-    {% endif %}
     {% if second_look %}
     <div class="ms-row"><dt>마무리 검수</dt>
-      <dd>{% if second_look.on %}<span class="ms-state" style="margin-left:0">켜짐</span> 담당 {{ second_look.reviewer }}{% else %}<span class="ms-state off" style="margin-left:0">꺼짐</span>{% endif %}
-        <span class="ms-note">모든 문서 작업을 마치기 전에 이 연결로 검수하고 고칩니다. <a href="/dev/final-reviews">기록</a></span></dd>
+      <dd>{% if second_look.on %}<span class="ms-state" style="margin-left:0">켜짐</span> {{ second_look.reviewer }} 계정 연결 사용{% else %}<span class="ms-state off" style="margin-left:0">꺼짐</span>{% endif %}
+        <span class="ms-note">문서 작업이 끝날 때 한 번 더 살펴 고칠 점을 반영 · <a href="/dev/final-reviews">검수 기록</a> · <a href="/dev/work-knowledge">작업 방법 지식</a></span></dd>
       <div class="ms-act"><form action="/settings/claude/review" method="post"><input type="hidden" name="on" value="{{ '' if second_look.on else '1' }}">
         <button type="submit" class="secondary"{% if not second_look.on and not claude.has_token %} disabled{% endif %}>{{ '끄기' if second_look.on else '켜기' }}</button></form></div></div>
     {% endif %}

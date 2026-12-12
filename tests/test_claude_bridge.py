@@ -169,3 +169,24 @@ def test_student_cannot_choose_model(monkeypatch):
     with cb.acting_as("stu"):
         assert user_llm.override_conn("") is None
     cb.install(db)
+
+
+def test_bridge_login_by_browser_approval(tmp_path, monkeypatch):
+    """연결 프로그램 로그인 — 짝 번호를 받고 로그인한 계정이 승인하면 키가 한 번만 프로그램으로 간다(12-12)."""
+    from tests.test_webhwp import _login, _setup
+    from fastapi.testclient import TestClient
+    app = _setup(tmp_path, monkeypatch)
+    anon = TestClient(app)
+    p = anon.post("/api/claude-bridge/pair/start").json()
+    assert len(p["code"]) == 8 and p["path"].endswith(p["code"])
+    assert anon.get(f"/api/claude-bridge/pair/poll?pair={p['pair']}").status_code == 204
+    assert anon.get(p["path"], follow_redirects=False).status_code in (302, 303, 401)   # 로그인 없이는 승인 화면 없음
+    kim = TestClient(app)
+    assert _login(kim, "kim", "pass-12345678")
+    assert p["code"] in kim.get(p["path"]).text
+    assert kim.post("/claude/connect", data={"code": "WRONGCOD"}, follow_redirects=False).status_code == 303
+    assert "연결했습니다" in kim.post("/claude/connect", data={"code": p["code"]}).text
+    got = anon.get(f"/api/claude-bridge/pair/poll?pair={p['pair']}").json()
+    assert got["user"] == "kim" and cb.user_of_token(app.state.db, got["token"], ["kim"]) == "kim"
+    assert anon.get(f"/api/claude-bridge/pair/poll?pair={p['pair']}").status_code == 404          # 한 번만
+    assert "--login" in kim.get("/settings").text

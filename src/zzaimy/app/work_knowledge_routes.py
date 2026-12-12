@@ -43,15 +43,16 @@ def work_knowledge_page(request: Request):
             f"<td><b>{escape(n.get('title', ''))}</b><div>{escape(n.get('text', ''))}</div>"
             + (f"<div class='t'>처방: {escape(' / '.join(treats[n['id']]))}</div>" if n["id"] in treats else "")
             + f"</td><td>{escape(', '.join(n.get('keys') or []))}<br><span class='t'>{escape(', '.join(n.get('tools') or []))}</span></td>"
-            f"<td>{int(n.get('seen', 1))}</td><td>{escape(src)}</td><td>{btns}</td></tr>")
+            f"<td>{int(n.get('seen', 1))}</td><td>{escape(src.replace('seed', '처음 넣은 것'))}</td><td>{btns}</td></tr>")
     cnt = {s: sum(1 for n in g["nodes"] if n.get("status") == s) for s in wk.STATUSES}
     html = ("<!doctype html><meta charset='utf-8'><title>작업 방법 지식</title>"
             "<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;margin:24px;font-size:13px}table{border-collapse:collapse;width:100%}"
             "td,th{border:1px solid #ddd;padding:6px;vertical-align:top}th{background:#f3f5f9}.t{color:#667;font-size:12px;margin-top:4px}"
             "button{font-size:12px;margin:1px}</style>"
-            f"<h2>작업 방법 지식</h2><p>확정 {cnt['확정']} · 후보 {cnt['후보']} · 보류 {cnt['보류']} — 확정만 에이전트가 꺼내 쓴다. "
-            f"마무리 검수에서 온 후보는 서로 다른 사용자 2명·대화 {wk.PROMOTE_SEEN}개 넘게에서 나오면 자동 확정(「자동」 표시), 아니면 여기서 확정한다. <a href='/dev/final-reviews'>마무리 검수 기록</a></p>"
-            "<table><tr><th>상태</th><th>갈래</th><th>내용</th><th>적용 낱말·도구</th><th>확인</th><th>출처</th><th>바꾸기</th></tr>"
+            f"<h2>작업 방법 지식</h2><p>확정 {cnt['확정']} · 후보 {cnt['후보']} · 보류 {cnt['보류']}</p>"
+            f"<p class='t'>에이전트는 확정만 씁니다. 마무리 검수에서 온 후보는 사용자 2명·대화 {wk.PROMOTE_SEEN}개 이상에서 거듭 나오면 자동 확정(「자동」 표시), 그 전에는 여기서 확정합니다. "
+            "<a href='/dev/final-reviews'>마무리 검수 기록</a></p>"
+            "<table><tr><th>상태</th><th>갈래</th><th>내용</th><th>적용 낱말·도구</th><th>확인 횟수</th><th>출처</th><th>상태 바꾸기</th></tr>"
             + "".join(rows) + "</table>")
     return Response(html, media_type="text/html")
 

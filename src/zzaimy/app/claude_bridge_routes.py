@@ -32,6 +32,86 @@ def claude_token(request: Request):
     return RedirectResponse("/settings?s=ai#myClaude", status_code=303)
 
 
+# ── 연결 프로그램 로그인(12-12 사용자 「로그인 할 수 있도록」) — 키를 화면에서 옮겨 적지 않게: 프로그램이 짝 번호를 받고,
+#    사용자가 브라우저에서(로그인한 계정으로) 승인하면 그 계정 키가 프로그램으로 바로 간다. 짝 번호는 10분, 키는 한 번만 내준다.
+_PAIR_TTL = 600.0
+_PAIR_MAX = 50
+
+
+def _pairs(request: Request) -> dict:
+    import time as _t
+    st = request.app.state
+    d = getattr(st, "claude_pairs", None)
+    if d is None:
+        d = st.claude_pairs = {}
+    now = _t.time()
+    for k in [k for k, v in d.items() if now - v["at"] > _PAIR_TTL]:
+        d.pop(k, None)
+    return d
+
+
+@router.post("/api/claude-bridge/pair/start")
+def pair_start(request: Request):
+    import secrets as _s, time as _t
+    d = _pairs(request)
+    if len(d) >= _PAIR_MAX:
+        return JSONResponse({"detail": "잠시 뒤 다시"}, status_code=429)
+    pid = _s.token_urlsafe(24)
+    code = "".join(_s.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+    d[pid] = {"code": code, "at": _t.time(), "token": None, "user": ""}
+    return {"pair": pid, "code": code, "path": f"/claude/connect?code={code}", "ttl": int(_PAIR_TTL)}
+
+
+@router.get("/api/claude-bridge/pair/poll")
+def pair_poll(request: Request, pair: str = ""):
+    d = _pairs(request)
+    v = d.get(pair)
+    if not v:
+        return JSONResponse({"detail": "없거나 지난 짝 번호"}, status_code=404)
+    if not v["token"]:
+        return Response(status_code=204)
+    d.pop(pair, None)                                       # 키는 한 번만
+    return {"token": v["token"], "user": v["user"]}
+
+
+def _pair_by_code(request: Request, code: str):
+    code = (code or "").strip().upper()
+    return next(((k, v) for k, v in _pairs(request).items() if v["code"] == code and not v["token"]), (None, None))
+
+
+@router.get("/claude/connect")
+def pair_page(request: Request, code: str = ""):
+    from html import escape
+    me = _me(request)
+    if not me or getattr(request.state, "role", "") == "student":
+        return RedirectResponse("/settings", status_code=303)
+    pid, v = _pair_by_code(request, code)
+    css = ("<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;background:#f3f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}"
+           ".c{background:#fff;border-radius:14px;padding:28px 32px;box-shadow:0 4px 20px #0001;max-width:420px}.k{font:700 22px monospace;letter-spacing:3px;margin:10px 0}"
+           "button{background:#1f3a6b;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:14px;cursor:pointer}</style>")
+    if not v:
+        body = "<h3>연결 번호를 찾지 못했습니다</h3><p>10분이 지났거나 이미 승인한 번호입니다. 연결 프로그램을 다시 띄워 주세요.</p>"
+    else:
+        body = (f"<h3>이 PC 의 Claude 구독 연결</h3><p>연결 프로그램 창에 보이는 번호와 같은지 확인하세요.</p><div class='k'>{escape(v['code'])}</div>"
+                f"<p>승인하면 계정 <b>{escape(me)}</b> 의 연결 키가 새로 만들어져 그 PC 로 갑니다(옛 키는 무효).</p>"
+                f"<form method='post' action='/claude/connect'><input type='hidden' name='code' value='{escape(v['code'])}'><button>승인</button></form>")
+    return Response(f"<!doctype html><meta charset='utf-8'><title>Claude 연결</title>{css}<div class='c'>{body}</div>", media_type="text/html")
+
+
+@router.post("/claude/connect")
+def pair_approve(request: Request, code: str = Form("")):
+    me = _me(request)
+    if not me or getattr(request.state, "role", "") == "student":
+        return RedirectResponse("/settings", status_code=303)
+    pid, v = _pair_by_code(request, code)
+    if not v:
+        return RedirectResponse(f"/claude/connect?code={code[:12]}", status_code=303)
+    v["token"] = cb.new_token(request.app.state.db, me)
+    v["user"] = me
+    return Response("<!doctype html><meta charset='utf-8'><title>Claude 연결</title><p style='font-family:sans-serif;margin:40px'>연결했습니다. 이 창은 닫아도 됩니다. "
+                    "<a href='/settings?s=ai#myClaude'>설정으로</a></p>", media_type="text/html")
+
+
 @router.post("/settings/claude/scope")
 def claude_scope(request: Request, scope: str = Form("off"), model: str = Form(""), pick: str = Form("")):
     """「AI 모델」 고르기 — pick: 「default」(기본 서버) · 「conn:연결 id」(관리자가 허용한 다른 서버) · 「claude:범위」(내 Claude).
@@ -188,6 +268,6 @@ def claude_reviews_page(request: Request):
     html = ("<!doctype html><meta charset='utf-8'><title>마무리 검수 기록</title>"
             "<style>body{font-family:Pretendard,'Malgun Gothic',sans-serif;margin:24px;font-size:13px}table{border-collapse:collapse;width:100%}"
             "td,th{border:1px solid #ddd;padding:6px;vertical-align:top}th{background:#f3f5f9}ul{margin:0;padding-left:16px}</style>"
-            f"<h2>마무리 검수 기록</h2><p>담당: {escape(str(st.get('reviewer') or '없음'))} · {'켜짐' if st.get('on') else '꺼짐'} · 최근 {len(rows)}건 · <a href='/dev/work-knowledge'>작업 방법 지식</a></p>"
-            "<table><tr><th>때</th><th>계정</th><th>요청</th><th>결과</th><th>짚은 점</th><th>걸린 시간</th></tr>" + "".join(items) + "</table>")
+            f"<h2>마무리 검수 기록</h2><p>{'켜짐' if st.get('on') else '꺼짐'} · 연결 계정 {escape(str(st.get('reviewer') or '없음'))} · 최근 {len(rows)}건 · <a href='/dev/work-knowledge'>작업 방법 지식</a> · <a href='/settings?s=ai#myClaude'>설정</a></p>"
+            "<table><tr><th>때</th><th>계정</th><th>요청</th><th>결과</th><th>고칠 점</th><th>걸린 시간</th></tr>" + "".join(items) + "</table>")
     return Response(html, media_type="text/html")

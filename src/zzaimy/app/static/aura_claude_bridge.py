@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """AURA 내 Claude 구독 연결 프로그램 — 내 PC 에서 띄워 두면 내 AURA 요청을 이 PC 의 Claude Code(구독 로그인)로 처리한다.
 
-    python3 aura_claude_bridge.py --server https://aura.ync.ac.kr --token aura-cb-...
+    python3 aura_claude_bridge.py --server https://aura.ync.ac.kr --login     # 처음 한 번 — 브라우저에서 승인
+    python3 aura_claude_bridge.py --server https://aura.ync.ac.kr             # 그 뒤로는 저장한 키로
 
 - Claude Code(`claude`)가 설치되어 있고 로그인되어 있어야 한다(`claude` 를 한 번 실행해 로그인).
 - 이 프로그램이 AURA 에 먼저 접속해 내 일감만 가져온다 — AURA 서버가 이 PC 로 접속하지 않는다.
 - 끄면(Ctrl+C) AURA 는 교내 모델로 처리한다. 표준 라이브러리만 쓴다(설치할 것 없음).
-- 키는 --token 대신 환경 변수 AURA_CLAUDE_TOKEN 으로 줄 수 있다(셸 기록에 남지 않게).
+- 키는 --login(브라우저 승인 → ~/.aura/claude_token 에 저장, 나만 읽기) 또는 --token·환경 변수 AURA_CLAUDE_TOKEN 으로 준다.
 """
 from __future__ import annotations
 
@@ -82,15 +83,71 @@ def _run_claude(job: dict, model: str) -> dict:
                 pass
 
 
+TOKEN_FILE = os.path.join(os.path.expanduser("~"), ".aura", "claude_token")
+
+
+def _saved_token() -> str:
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _login(server: str, cafile: str) -> str:
+    """짝 번호를 받아 브라우저 승인 화면을 열고, 승인되면 키를 받아 저장한다(화면에서 키를 옮겨 적지 않는다)."""
+    req = urllib.request.Request(server.rstrip("/") + "/api/claude-bridge/pair/start", method="POST", data=b"{}",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20, context=_ctx(cafile)) as r:
+        p = json.loads(r.read())
+    url = server.rstrip("/") + p["path"]
+    print(f"브라우저에서 AURA 에 로그인한 채로 이 주소를 열어 승인하세요(10분 안):\n  {url}\n연결 번호: {p['code']}", flush=True)
+    try:
+        import webbrowser
+        webbrowser.open(url)
+    except Exception:
+        pass
+    t0 = time.time()
+    while time.time() - t0 < int(p.get("ttl") or 600):
+        time.sleep(2)
+        q = urllib.request.Request(server.rstrip("/") + "/api/claude-bridge/pair/poll?pair=" + p["pair"])
+        try:
+            with urllib.request.urlopen(q, timeout=20, context=_ctx(cafile)) as r:
+                if r.status == 204:
+                    continue
+                tok = json.loads(r.read()).get("token") or ""
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                break
+            continue
+        except (urllib.error.URLError, TimeoutError, OSError):
+            continue
+        if tok:
+            os.makedirs(os.path.dirname(TOKEN_FILE), exist_ok=True)
+            fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(tok)
+            print("연결했습니다 — 키를 저장했습니다.", flush=True)
+            return tok
+    print("승인되지 않았습니다(10분 지남). 다시 --login 하세요.", file=sys.stderr)
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="AURA 내 Claude 구독 연결")
     ap.add_argument("--server", required=True, help="AURA 주소(예: https://aura.ync.ac.kr)")
     ap.add_argument("--token", default=os.environ.get("AURA_CLAUDE_TOKEN", ""), help="설정 화면에서 발급한 연결 키")
     ap.add_argument("--model", default="", help="Claude Code 모델(비우면 Claude Code 기본)")
     ap.add_argument("--cafile", default="", help="교내 서버의 자체 서명 인증서 파일(브라우저에서 내려받은 .crt/.pem)")
+    ap.add_argument("--login", action="store_true", help="브라우저 승인으로 연결 키를 받아 저장한다")
     a = ap.parse_args()
+    if a.login:
+        a.token = _login(a.server, a.cafile)
+        if not a.token:
+            return 1
+    a.token = a.token or _saved_token()
     if not a.token:
-        print("연결 키가 없습니다 — --token 또는 AURA_CLAUDE_TOKEN", file=sys.stderr)
+        print("연결 키가 없습니다 — --login 으로 연결하세요", file=sys.stderr)
         return 2
     if not shutil.which("claude"):
         print("claude 명령을 찾지 못했습니다 — Claude Code 를 설치하고 로그인하세요", file=sys.stderr)
@@ -110,7 +167,7 @@ def main() -> int:
             print(f"{time.strftime('%H:%M:%S')} {job.get('label') or '요청'} · {'완료' if res.get('ok') else '실패'} · {time.time() - t0:.0f}초", flush=True)
         except urllib.error.HTTPError as e:
             if e.code == 401:
-                print("연결 키가 맞지 않습니다. 설정 화면에서 키를 재발급하세요", file=sys.stderr)
+                print("연결 키가 맞지 않습니다. --login 으로 다시 연결하세요", file=sys.stderr)
                 return 1
             time.sleep(backoff)
             backoff = min(backoff * 2, 60)
