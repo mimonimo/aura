@@ -583,6 +583,11 @@ def main() -> int:
     merged = kg_store.merge_duplicate_programs(db)       # 이름이 같은 사업 노드는 하나로(11-18)
     if merged:
         print(f"이름이 같은 사업 노드 합침 {len(merged)}개: {merged[:8]}", flush=True)
+    try:                                                 # 같은 뜻 묶기 — 단위과제·성과지표를 개념 노드로(graph/concepts, 12-12)
+        from zzaimy.graph import concepts
+        print("같은 뜻 묶기", concepts.link(db), flush=True)
+    except Exception as e:
+        print("같은 뜻 묶기 실패", e, flush=True)
     kg_store.mark_built(db)
     # 같은 노드·관계가 목록에 여러 번 들어가도 DB 에는 하나(덮어쓰기) — 목록 길이가 아니라 고유 수를 찍는다
     n_nodes, n_edges = len({n[0] for n in nodes}), len({(e[0], e[1], e[2]) for e in edges})

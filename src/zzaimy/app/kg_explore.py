@@ -18,7 +18,7 @@ from zzaimy.graph import kg_store
 router = APIRouter()
 
 TYPE_KO = {"program_group": "사업 묶음", "program": "사업", "org": "기관", "year": "연차", "doc": "문서", "section": "목차 항목",
-           "unit": "단위과제", "indicator": "성과지표"}
+           "unit": "단위과제", "indicator": "성과지표", "concept": "개념"}
 # 관계 이름은 나가는 쪽(out)·들어오는 쪽(in)에서 읽는 말이 다르다
 KIND_KO = {
     "contains": ("포함", "소속"), "instance_of": ("같은 단위과제", "이 단위과제의 목차 항목"),
@@ -27,10 +27,12 @@ KIND_KO = {
     "measures": ("지표 값", "값을 낸 문서"), "related": ("연관 사업", "연관 사업"),
     "integrated_into": ("편입됨", "편입받음"), "succeeded_by": ("후속 사업", "전신 사업"),
     "supervised_by": ("주관 부처", "주관하는 사업"), "managed_by": ("전담기관", "관리하는 사업"),
+    "same_as": ("같은 뜻", "같은 뜻으로 묶인 항목"), "similar_to": ("비슷한 말", "비슷한 말"),
 }
-SEARCH_TYPES = ("program_group", "program", "org", "year", "unit", "indicator", "doc")
+SEARCH_TYPES = ("program_group", "program", "org", "year", "concept", "unit", "indicator", "doc")
 # 온톨로지 보기의 종류 설명 — 무엇을 나타내고 어디서 오는가(scripts/157)
 TYPE_DEF = {
+    "concept": "문서·사업마다 다르게 적힌 단위과제·성과지표 가운데 같은 뜻인 것을 묶은 개념. 이름 표기 차이·글자 유사도로 그래프를 지을 때마다 다시 묶는다(graph/concepts)",
     "program_group": "사업 체계의 큰 갈래(일반재정지원·RISE/앵커·특수목적·타 부처). 외부 확인 장부(kg_external.json)에서 온다",
     "org": "사업을 주관하는 부처·지자체와 관리하는 전담기관. 외부 확인 장부의 값과 출처에서 온다",
     "program": "재정지원 사업 하나. 장부의 정식 이름·약칭·기간·출처와 문서 분류에서 모은 별칭을 가진다",

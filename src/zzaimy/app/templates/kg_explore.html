@@ -233,9 +233,9 @@
   if (window.cytoscapeFcose) cytoscape.use(window.cytoscapeFcose);
   var TYPE_KO = {{ type_ko|tojson }};
   var KIND_KO = {{ kind_ko|tojson }};
-  var COLOR = { program_group: "#6B3FA0", program: "#B4531F", org: "#4A5568", year: "#C08A2E", doc: "#497BFB",
+  var COLOR = { concept: "#D6336C", program_group: "#6B3FA0", program: "#B4531F", org: "#4A5568", year: "#C08A2E", doc: "#497BFB",
                 section: "#8DA4C8", unit: "#0EA5A0", indicator: "#1E6B4F" };
-  var EDGE_COLOR = { contains: "#B8C4D6", instance_of: "#0EA5A0", continues: "#C08A2E", plans_reports: "#497BFB",
+  var EDGE_COLOR = { same_as: "#D6336C", similar_to: "#E59AB5", contains: "#B8C4D6", instance_of: "#0EA5A0", continues: "#C08A2E", plans_reports: "#497BFB",
                      evaluates: "#7C5CBF", has_indicator: "#1E6B4F", measures: "#5E8C6A", related: "#B4531F",
                      integrated_into: "#C0392B", succeeded_by: "#6B3FA0", supervised_by: "#4A5568", managed_by: "#718096" };
   var INFO_KO = { when: "연차", kind_label: "문서 종류", year: "연도", round: "차년도", n_docs: "문서", unit: "단위", level: "수준",
