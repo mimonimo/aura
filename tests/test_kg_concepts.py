@@ -40,3 +40,15 @@ def test_meaningful_brackets_kept_and_digit_variants_not_similar():
     con = {e[0]: e[1] for e in edges if e[2] == "same_as"}
     assert con.get("u1") != con["u2"] and con["u2"] == con["u2b"] and con["u3"] == con["u4"]
     assert not [e for e in edges if e[2] == "similar_to"]
+
+
+def test_question_expands_to_other_spellings(monkeypatch):
+    import time
+    from zzaimy.graph import retrieve
+    cs = {"c1": {"key": "신입생충원율", "names": ["신입생 충원율", "신입생충원율(%)"]}, "c2": {"key": "신입생충원율지수", "names": ["신입생 충원율 지수"]},
+          "c3": {"key": "취업률", "names": ["취업률"]}}
+    monkeypatch.setitem(retrieve._CONCEPT_CACHE, "rows", (cs, {"c1": {"c2"}, "c2": {"c1"}}))
+    monkeypatch.setitem(retrieve._CONCEPT_CACHE, "at", time.time())
+    got = retrieve.concept_words(None, "2025년 신입생 충원율 실적 알려 줘")
+    assert {"신입생충원율", "신입생", "충원율", "지수"} <= got
+    assert not retrieve.concept_words(None, "취업률 알려 줘")                 # 네 글자 안 되는 열쇠는 넓히지 않는다

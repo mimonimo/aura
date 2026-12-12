@@ -110,6 +110,10 @@ def retrieve(db, question: str, k: int = 5, chunk_text=None) -> Trace:
                     + ", ".join(nodes[d]["label"][:30] for d in docs[:4]) + (" …" if len(docs) > 4 else ""))
     year_of = {d: y_ for y_ in years for d in children.get(y_, [])}
     qw = _words(question)
+    syn = concept_words(db, question) - qw            # 같은 뜻·비슷한 말로 묶인 다른 표기(graph/concepts, 12-12)
+    if syn:
+        tr.steps.append("[2단계: 같은 뜻 넓히기] " + ", ".join(sorted(syn)[:8]))
+        qw = qw | syn
     hits: list[Hit] = []
     for d in docs:
         if chunk_text and not any(":sec:" in c for c in children.get(d, [])):
@@ -155,6 +159,36 @@ def retrieve(db, question: str, k: int = 5, chunk_text=None) -> Trace:
 
 
 _PROG_CACHE: dict = {"at": 0.0, "rows": None}
+_CONCEPT_CACHE: dict = {"at": 0.0, "rows": None}
+
+
+def concept_words(db, question: str) -> set[str]:
+    """질문에 이름이 든 개념(같은 뜻 묶음)의 다른 표기·비슷한 말 낱말 — 「신입생 충원율」 로 물어도 「신입생충원율(%)」 절을 찾게.
+    개념 이름(띄어쓰기·기호를 뺀 열쇠)이 네 글자 이상 질문에 그대로 들어 있을 때만."""
+    import json as _json
+    import time as _time
+    if _CONCEPT_CACHE["rows"] is None or _time.time() - _CONCEPT_CACHE["at"] > 300:
+        try:
+            with db._conn() as conn:
+                cs = {r[0]: _json.loads(r[1] or "{}") for r in conn.execute("SELECT id, props FROM kg_nodes WHERE type = 'concept'").fetchall()}
+                sim = [(r[0], r[1]) for r in conn.execute("SELECT src, dst FROM kg_edges WHERE kind = 'similar_to'").fetchall()]
+        except Exception:
+            cs, sim = {}, []
+        near: dict[str, set[str]] = {}
+        for a, b in sim:
+            near.setdefault(a, set()).add(b)
+            near.setdefault(b, set()).add(a)
+        _CONCEPT_CACHE.update(at=_time.time(), rows=(cs, near))
+    cs, near = _CONCEPT_CACHE["rows"]
+    flat = re.sub(r"[\s·ㆍ,./()\[\]「」'\"-]", "", question or "").lower()
+    out: set[str] = set()
+    for cid, pr in cs.items():
+        key = str(pr.get("key") or "").split("#")[0]
+        if len(key) >= 4 and key in flat:
+            for c in {cid} | near.get(cid, set()):
+                for name in (cs.get(c) or {}).get("names") or []:
+                    out |= _words(name)
+    return out
 
 
 def _programs(db) -> list[dict]:
