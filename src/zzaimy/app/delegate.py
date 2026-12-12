@@ -338,8 +338,9 @@ def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: s
             marks = hw.numbering_text() if hasattr(hw, "numbering_text") else ""
     except Exception:
         marks = ""
-    place, kids = field_place(hw, section)
+    place, kids, others = field_place(hw, section)
     return {"section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(), "place": place, "kids": kids,
+            "others": others,
             "institution": inst, "marks": marks, "rules": project_rules_block(db, hw),
             "goal": goal or "(작업 메모 없음 — 담당자 인용에서 판단)",
             "confirmed": memo.get("확정된 것", "") or "(없음)",
@@ -368,7 +369,7 @@ def diagram_asks(ev: str) -> list[str]:
                 out.append(t)
     return out[:4]
 
-def field_place(hw, section: str) -> tuple[str, list[str]]:
+def field_place(hw, section: str) -> tuple[str, list[str], list[str]]:
     """(이 칸의 자리 「… › 2.3.2 프로그램별 추진계획 › 1) 유연학사제도 혁신 › 이 칸」, 바로 아래 칸 이름들).
     같은 이름 칸(「(2) 1단계 세부 추진계획#8·#14」)이 프로그램마다 있어 서브가 다른 프로그램 내용을 쓰고, 위 칸(「1) 프로그램명」)에 아래 칸
     본문을 통째로 써 같은 문장·표가 되풀이되던 것(12-12 v4 회차 12 마무리 검수 6건 중 4·5건)."""
@@ -381,7 +382,12 @@ def field_place(hw, section: str) -> tuple[str, list[str]]:
     place = " › ".join([*here[-3:], re.sub(r"#\d+$", "", name)]) if here else ""
     kids = [re.sub(r"#\d+$", "", n[2:]) for n, pth in paths.items()
             if n.startswith("절:") and n != section and pth and _sq(pth[-1]) == _sq(name)]
-    return place, kids[:12]
+    others = []
+    if len(here) >= 2 and re.match(r"\s*\d{1,2}\)\s*\S", here[-1]):
+        # 같은 과제의 다른 프로그램 이름 — 과제 자료 하나에 프로그램 ①②가 함께 있어 다른 프로그램 내용을 옮겨 썼다(12-13 회차 12 요청 29)
+        others = sorted({str(p[-1]) for n, p in paths.items() if p and len(p) == len(here) and [str(x) for x in p[:-1]] == here[:-1]
+                         and str(p[-1]) != here[-1] and re.match(r"\s*\d{1,2}\)\s*\S", str(p[-1]))})
+    return place, kids[:12], others[:6]
 
 
 def render_brief(b: dict, limit: int) -> str:
@@ -389,6 +395,8 @@ def render_brief(b: dict, limit: int) -> str:
             + (f"[이 칸의 자리 — 이 자리(과제·프로그램)의 내용만 쓴다. 같은 이름 칸이 다른 프로그램에도 있다] {b['place']}\n" if b.get("place") else "")
             + (f"[이 칸 아래에 따로 있는 칸 — 그 내용(5개년·1단계 세부·연차 표·기대효과 등)은 그 칸이 쓴다. 이 칸에는 개요만 짧게(3~6줄) 쓰고 "
                f"아래 칸과 같은 문장·표를 쓰지 않는다] {' / '.join(b['kids'])}\n" if b.get("kids") else "")
+            + (f"[같은 과제의 다른 프로그램 — 근거에 함께 있어도 그 프로그램의 목표·수치·일정·예산은 쓰지 않는다] {' / '.join(b['others'])}\n"
+               if b.get("others") else "")
             + (scope_line(b["part"]) + "\n" if b.get("part") else "")
             + (f"{b['rules']}\n" if b.get("rules") else "")
             + (f"[작업 방법 참고 — 지난 작업에서 확인된 방법(참고 자료, 맡긴 요지·양식이 앞선다)]\n{b['methods']}\n" if b.get("methods") else "")
@@ -1148,9 +1156,57 @@ class Delegator:
     def run(self, a: dict) -> str:
         items = a.get("sections") if isinstance(a.get("sections"), list) else None
         items = [x if isinstance(x, dict) else {"section": str(x)} for x in items] if items is not None else [a]
+        mis = self._program_mismatch(items)
+        if mis:
+            return mis
         tail = self._scope_gate(a, items)
         out = self.run_many(items)
         return out + tail if tail and isinstance(out, str) else out
+
+    def _program_mismatch(self, items: list[dict]) -> str:
+        """같은 이름 칸(「(2) 1단계 세부 추진계획#18」)을 맡기면서 요지에는 다른 프로그램 이름만 있으면 맡기기 전에 알린다 — 칸 번호(#18·#19·#21)를
+        헷갈려 프로그램① 칸에 프로그램② 요지를 짝지었다(12-13 v4 회차 12 요청 29, 마무리 검수 과제 요청마다 되풀이). 같은 호출을 다시 부르면 맡긴다."""
+        try:
+            paths = self.hw._paths() if hasattr(self.hw, "_paths") else {}
+        except Exception:
+            return ""
+        if not paths:
+            return ""
+        prog = lambda t: bool(re.match(r"\s*\d{1,2}\)\s*\S", str(t or "")))
+        words = lambda t: {w for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", str(t or ""))}
+        notes = []
+        for it in items:
+            sec = str(it.get("section") or "").strip()
+            sec = sec if sec.startswith("절:") else "절:" + sec
+            chain = [str(x) for x in (paths.get(sec) or [])]
+            if len(chain) < 2 or not prog(chain[-1]):
+                continue
+            sibs = {str(p[-1]) for n, p in paths.items() if p and prog(p[-1]) and str(p[-1]) != chain[-1]}   # 문서 안 다른 프로그램 전부(다른 과제 칸 #번호와도 헷갈렸다)
+            if not sibs:
+                continue
+            freq: dict[str, int] = {}
+            for t in sibs | {chain[-1]}:
+                for w in words(t):
+                    freq[w] = freq.get(w, 0) + 1
+            common = {w for w, c in freq.items() if c > max(2, len(sibs) // 3)}       # 여러 프로그램 이름에 두루 나오는 낱말(운영·구축 등)은 빼고
+            gw = words(it.get("gist"))
+            own = len((words(chain[-1]) - common) & gw)
+            ranked = sorted(sibs, key=lambda t: -len((words(t) - common) & gw))
+            other = ranked[0]
+            hit_, size_ = len((words(other) - common) & gw), max(1, len(words(other) - common))
+            second = len((words(ranked[1]) - common) & gw) if len(ranked) > 1 else 0
+            # 다른 프로그램 이름의 뚜렷한 낱말이 셋 넘게·그 이름의 40% 넘게 요지에 있고 다음 후보보다 확실히 많을 때만(지난 회차 다시 대기: 맞은 요지 2건이 낱말 두 개 겹쳐 걸렸다)
+            if own == 0 and hit_ >= 3 and hit_ >= 0.4 * size_ and hit_ - second >= 2:
+                notes.append(f"「{sec[2:]}」 은 「{chain[-1][:40]}」 아래 칸인데 요지는 「{other[:40]}」 내용이다")
+        if not notes:
+            return ""
+        key = tuple(sorted(notes))
+        seen = self.__dict__.setdefault("_mismatch_warned", set())
+        if key in seen:
+            return ""
+        seen.add(key)
+        return ("맡기지 않았다 — " + " / ".join(notes[:4]) + ". 칸 이름의 #번호는 프로그램마다 다르다 — hwp_fields {under: 과제 절} 로 칸마다 위 프로그램을 보고 "
+                "칸과 요지를 맞춰 다시 맡긴다(맞게 짝지은 것이면 같은 호출을 한 번 더 부른다).")
 
     def _scope_gate(self, a: dict, items: list[dict]) -> str:
         """맡기기 전에 요청 범위·번호 확인(HwpTools.scope_gate) — 요청이 짚지 않은 절·장이 갈리는 번호면 한 번 알린다(doc_agent.Hold).

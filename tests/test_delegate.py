@@ -604,9 +604,9 @@ def test_brief_names_place_and_child_fields():
             return {"절:1) 유연학사제도 혁신": base, "절:(1) 5개년 추진계획#8": base + ["1) 유연학사제도 혁신"],
                     "절:(2) 1단계 세부 추진계획#8": base + ["1) 유연학사제도 혁신"], "절:2) 역량인증 제도": base,
                     "절:(2) 1단계 세부 추진계획#14": base + ["2) 역량인증 제도"]}
-    place, kids = delegate.field_place(HW(), "절:(2) 1단계 세부 추진계획#14")
-    assert place.endswith("2) 역량인증 제도 › (2) 1단계 세부 추진계획") and kids == []
-    place, kids = delegate.field_place(HW(), "절:1) 유연학사제도 혁신")
+    place, kids, others = delegate.field_place(HW(), "절:(2) 1단계 세부 추진계획#14")
+    assert place.endswith("2) 역량인증 제도 › (2) 1단계 세부 추진계획") and kids == [] and others == ["1) 유연학사제도 혁신"]
+    place, kids, _ = delegate.field_place(HW(), "절:1) 유연학사제도 혁신")
     assert kids == ["(1) 5개년 추진계획", "(2) 1단계 세부 추진계획"]
     txt = delegate.render_brief({"section": "절:1) 유연학사제도 혁신", "place": place, "kids": kids, "gist": "", "form": "", "length": "",
                                  "goal": "", "confirmed": "", "outline": "", "prev": "", "quotes": ""}, 20000)
@@ -620,3 +620,22 @@ def test_write_strips_evidence_number_tags(tmp_path, monkeypatch):
     assert hw.write({"field": secs[0], "text": "1) 충원율은 100%를 유지함 [근거 3]\n2) 취업률은 높음 [근거 9][근거 3]\n3) 협약 5건 [근거 2, 5]"}).startswith("「")
     body = hw.current_body(secs[0])
     assert "근거 3" not in body and "[근거" not in body and "충원율은 100%를 유지함" in body
+
+
+def test_delegate_warns_when_gist_belongs_to_other_program():
+    """프로그램① 칸에 프로그램② 요지를 짝지으면 맡기기 전에 한 번 알린다(12-13 회차 12 요청 29)."""
+    class HW:
+        def _paths(self):
+            base = ["Ⅱ. 사업추진 계획", "3. 진로 취업", "3.2. 채용직결 매칭", "3.2.2 프로그램별 추진계획"]
+            return {"절:1) 산학협력 거버넌스 기반 채용수요 DB 구축 및 운영": base,
+                    "절:2) 채용직결 매칭 및 유지취업 관리": base,
+                    "절:(2) 1단계 세부 추진계획#18": base + ["1) 산학협력 거버넌스 기반 채용수요 DB 구축 및 운영"],
+                    "절:(2) 1단계 세부 추진계획#21": base + ["2) 채용직결 매칭 및 유지취업 관리"]}
+    dl = delegate.Delegator.__new__(delegate.Delegator)
+    dl.hw = HW()
+    bad = [{"section": "(2) 1단계 세부 추진계획#18", "gist": "프로그램2 채용직결 매칭데이·유지취업 관리 1단계 목표"}]
+    out = dl._program_mismatch(bad)
+    assert "맡기지 않았다" in out and "유지취업" in out
+    assert dl._program_mismatch(bad) == ""                                    # 같은 호출을 다시 부르면 맡긴다
+    good = [{"section": "(2) 1단계 세부 추진계획#18", "gist": "프로그램1 산학협력 거버넌스 기반 DB 구축 1단계"}]
+    assert dl._program_mismatch(good) == ""
