@@ -390,3 +390,16 @@ def test_second_look_once_at_first_finish_and_hidden_from_answer():
     # 아무것도 안 바꾼 요청·마무리 검수가 빈 글이면 끼어들지 않는다
     ep = doc_agent.run(_client([_step("finish", message="답입니다")]), "질문", lambda: "상태", tools, second_look=look)
     assert ep.finished and len(seen) == 1
+
+
+def test_finish_notes_once_and_second_look_first():
+    """작업본 쪽 알림(새로 섞인 한자)은 쓴 요청 끝맺음 점검에 한 번, 마무리 검수는 맨 앞에(12-12 회차 12 요청 17)."""
+    tools = [doc_agent.Tool("hwp_write", "쓰기", lambda a: "썼다", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    n = []
+    notes = lambda: n.append(1) or ["이번에 쓴 글에 한자 「规定」 이(가) 섞였다"]
+    ep = doc_agent.run(_client([_step("hwp_write", field="1", text="规定"), _step("finish", message="썼습니다"),
+                                _step("hwp_write", field="1", text="규정"), _step("finish", message="고쳤습니다")]),
+                       "1 써 줘", lambda: "상태", tools, second_look=lambda m, l: "- [표23] 겹친 표", finish_notes=notes)
+    obs = ep.steps[1]["observation"]
+    assert "规定" in obs and obs.index("마무리 검수") < obs.index("规定") and ep.finished and len(n) == 1

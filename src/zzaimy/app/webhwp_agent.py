@@ -1091,6 +1091,19 @@ CHECK_NOTE = ("점검 요청이다 — 담당자는 고치라고 하지 않았�
 
 
 
+
+def _han_words(data: bytes) -> set[str]:
+    """작업본 본문 글의 한자 낱말(이어진 한자 덩이)."""
+    import io as _io
+    import zipfile as _zf
+    out: set[str] = set()
+    z = _zf.ZipFile(_io.BytesIO(data))
+    for n in z.namelist():
+        if re.match(r"Contents/section\d+\.xml$", n):
+            for t in re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", z.read(n).decode("utf-8", "ignore")):
+                out.update(re.findall(r"[\u4e00-\u9fff]{2,}", t))
+    return out
+
 class HwpTools:
     def __init__(self, db, base: Path, session_id: int, owner: str, dept: str, project: dict | None, project_docs):
         self.db, self.base, self.sid, self.owner = db, Path(base), int(session_id), owner
@@ -3341,6 +3354,23 @@ class HwpTools:
         except Exception:
             self.start_text = None
             self.start_bytes = None
+
+    def finish_notes(self) -> list[str]:
+        """끝맺음 점검에 더할 알림 — 이번 요청에서 작업본에 새로 생긴 한자 낱말(로컬 모델이 「규정」 을 「规定」 으로 쓴 것, 12-12 v4 회차 12 요청 17).
+        찾아 바꿀 글을 그대로 보여 준다(번체 「規定」 으로 찾다 못 찾았다)."""
+        st = getattr(self, "start_bytes", None)
+        try:
+            now = self._doc_bytes()
+            if not st or not now or st[0] != self.fid():
+                return []
+            new = sorted(_han_words(now) - _han_words(st[1]))
+        except Exception:
+            return []
+        if not new:
+            return []
+        calls = " / ".join(f'hwp_replace {{"find": "{w}", "replace": "<한글 낱말>", "scope": "all"}}' for w in new[:6])
+        return [f"이번에 쓴 글에 한자 {', '.join('「' + w + '」' for w in new[:8])} 이(가) 섞였다 — 한국어 문서다. 한글 낱말로 바꾼다(찾을 글은 이 글자 그대로): "
+                + calls + ". 원래 한자로 적는 말이면 그대로 둔다."]
 
     def _mask_after_repeat(self, field: str, text: str, why: str, first: bool = False) -> tuple[str, list[str]]:
         """같은 자리에서 같은 수치가 관문에 다시 막히면(글은 조금 바꿨어도) 막힌 수치만 「확인 필요」 로 바꾼 글 — (새 글, 바꾼 수치).

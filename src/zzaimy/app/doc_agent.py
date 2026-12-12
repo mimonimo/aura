@@ -656,7 +656,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         system: str | None = None, on_act: Callable[[str, dict, str], None] | None = None,
         scope: Callable[[], str] | None = None, review: Callable[[], str] | None = None,
         on_draft: Callable[[str], None] | None = None, step_ceiling: int | None = None,
-        second_look: Callable[[str, list[str]], str] | None = None) -> Episode:
+        second_look: Callable[[str, list[str]], str] | None = None,
+        finish_notes: Callable[[], list[str]] | None = None) -> Episode:
     """에이전트 루프. state() 는 매 걸음 새로 읽는 상태 글(연결 문서·절 목록은 쓰기 뒤 달라진다).
 
     매 걸음 모델에 보내는 글: 시스템 + 지난 걸음(고른 JSON·결과) + 이번 상태·「지금까지 한 걸음」 기록·요청.
@@ -785,7 +786,13 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             except Exception:
                 sl_ = ""
             if sl_:
-                probs.append(SECOND_LOOK + sl_)
+                probs.insert(0, SECOND_LOOK + sl_)            # 맨 앞에 — 다른 점검에 밀려 고치지 않고 마쳤다(12-12 v4 회차 12 요청 17)
+        if finish_notes is not None and changed and mkey and looked.get("notes", 0) < 1:
+            looked["notes"] = 1                               # 작업본 쪽 알림(새로 섞인 한자 등) — 요청마다 한 번
+            try:
+                probs.extend(str(x) for x in (finish_notes() or []) if x)
+            except Exception:
+                pass
         review_note = ""
         if review is not None and changed and not reviewed and (_rv := (rv_ if mkey else _review_text(review, review_last))):
             # 쓴 요청을 마치기 전 한 번 — 작업본을 다시 읽고 27B 가 판단해 고친다(doc_review). 다른 점검과 함께 한 번에 보인다
@@ -1316,7 +1323,7 @@ _HANDOFF = re.compile(r"(?:직접|손으로|수동으로)\s*(?:\S+\s*){0,2}?(?:�
 
 
 SECOND_LOOK = ("마무리 검수에서 짚은 점이다(끝맺음·답에 이 점검을 언급하지 않는다 — 담당자에게는 고친 결과만 알린다). "
-               "맞는 것은 지금 고치고, 맞지 않다고 판단한 것은 그대로 두고 마친다:\n")
+               "다른 알림보다 먼저 본다 — 맞는 것은 지금 고치고, 맞지 않다고 판단한 것은 그대로 두고 마친다:\n")
 
 
 def _hands_off(message: str) -> bool:

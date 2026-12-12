@@ -520,3 +520,20 @@ def test_mask_numbers_never_glues_tbd_to_a_word():
     assert mask_numbers("위원 18명, 총 19명", ev) == ("위원 확인 필요, 총 19명", ["18"])
     out, bad = mask_numbers("총 19명 가운데 과제18건", ev)
     assert "과제확인 필요" not in out
+
+
+def test_han_words_new_in_request():
+    import io, zipfile
+    from zzaimy.app import webhwp_agent as wa
+    def doc(t):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("Contents/section0.xml", f"<hs:sec><hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hs:sec>")
+        return b.getvalue()
+    assert wa._han_words(doc("1) 规定 및 전담조직 (印)")) == {"规定"}
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    hw.start_bytes = (5, doc("서식 大學"))
+    hw.fid = lambda: 5
+    hw._doc_bytes = lambda: doc("서식 大學 1) 规定 및 정비")
+    out = hw.finish_notes()
+    assert out and "「规定」" in out[0] and "大學" not in out[0] and '"find": "规定"' in out[0]
