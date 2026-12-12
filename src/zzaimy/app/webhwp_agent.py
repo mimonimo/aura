@@ -2930,7 +2930,7 @@ class HwpTools:
             new_len, old_len = len(re.sub(r"\s+", "", text)), len(re.sub(r"\s+", "", old_))
             warned_ = self.__dict__.setdefault("_shrink_warned", set())
             key_ = (field, new_len)
-            shrink_ok = bool(re.search(r"줄여|줄이|짧게|요약|간단히|간추|빼 줘|빼고|덜어|압축", self.request or ""))
+            shrink_ok = bool(re.search(r"줄여|줄이|짧게|요약|간단히|간추|빼 줘|빼고|덜어|압축", getattr(self, "request", "") or ""))
             if old_len >= 400 and new_len < old_len * 0.5 and key_ not in warned_ and not shrink_ok:
                 warned_.add(key_)
                 return (f"쓰지 않았다 — 「{field.removeprefix('절:')}」 에는 지금 글 {old_len}자가 있는데 {new_len}자로 덮어쓴다(hwp_write 는 칸 전체를 바꾼다). "

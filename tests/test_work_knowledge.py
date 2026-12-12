@@ -42,7 +42,7 @@ def test_page_is_dev_only(tmp_path):
     import json as _json, re as _re
     data = _json.loads(_re.search(r'id="wkData">(.*?)</script>', page.text, _re.S).group(1))
     assert page.status_code == 200 and "작업 방법" in page.text and "cytoscape" in page.text
-    assert any("번호만 준 요청" in n["title"] for n in data["nodes"]) and data["edges"]        # 앱 시작 때 넣은 확정 지식·처방
+    assert any("번호가 같은 다른 장" in n["title"] for n in data["nodes"]) and data["edges"]        # 앱 시작 때 넣은 확정 지식·처방
     nid = wk.load(app.state.data_dir)["nodes"][0]["id"]
     c.post(f"/dev/work-knowledge/{nid}", data={"status": "보류"}, follow_redirects=False)
     assert wk.load(app.state.data_dir)["nodes"][0]["status"] == "확정"            # 일반 계정은 바꾸지 못한다
@@ -89,10 +89,10 @@ def test_skill_retrieval_and_card_follow_graph(tmp_path):
     from zzaimy.app import work_knowledge as wk
     fix = wk.add(tmp_path, kind="절차", title="rebuild 로 다시 짠다", text="묶음 수가 다르면 rebuild", status="확정")
     mis = wk.add(tmp_path, kind="실수", title="새 표를 붙임", text="서식 표를 두고 새 표를 붙였다", status="확정", treat=[fix])
-    wk.add(tmp_path, kind="스킬", title="묶음 양식 표 채우기", text="총괄표를 채울 때", desc="총괄표를 채울 때", keys=["총괄표"],
+    wk.add(tmp_path, kind="스킬", title="양식 표 작성", text="총괄표를 채울 때", desc="총괄표를 채울 때", keys=["총괄표"],
            status="확정", steps=["hwp_tables 로 표 찾기", "rebuild"], checks=["표 수 그대로"], examples=["요청 15"], warn=[mis])
-    assert [n["title"] for n in wk.skills_for(tmp_path, "Ⅱ장 총괄표 채워 줘")] == ["묶음 양식 표 채우기"]
-    assert wk.skills_for(tmp_path, "표지 채워 줘") == [] and "묶음 양식" not in wk.lines(tmp_path, "총괄표 채워 줘")   # 규칙 줄에는 스킬이 섞이지 않는다
-    card = wk.skill_card(tmp_path, "묶음 양식 표")
+    assert [n["title"] for n in wk.skills_for(tmp_path, "Ⅱ장 총괄표 채워 줘")] == ["양식 표 작성"]
+    assert wk.skills_for(tmp_path, "표지 채워 줘") == [] and "양식 표 작성" not in wk.lines(tmp_path, "총괄표 채워 줘")   # 규칙 줄에는 스킬이 섞이지 않는다
+    card = wk.skill_card(tmp_path, "양식 표")
     assert "1. hwp_tables 로 표 찾기" in card and "표 수 그대로" in card and "서식 표를 두고 새 표를 붙였다 → 처방: rebuild 로 다시 짠다" in card
     assert "있는 스킬" in wk.skill_card(tmp_path, "없는 이름")

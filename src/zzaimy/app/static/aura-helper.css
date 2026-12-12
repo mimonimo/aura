@@ -16,6 +16,8 @@
   font-size: 18px; text-decoration: none; box-shadow: 0 6px 18px rgba(15,23,42,.12); transition: transform .2s var(--ease), opacity .2s ease; }
 .ag-manual:hover { transform: translateY(-2px); }
 body.nav-open .ag-manual, body.ag-open .ag-manual, body.embedded .ag-manual { display: none; }
+/* 오른쪽 상세 패널이 화면 끝까지 닿는 그래프 화면에서는 패널 글을 가린다 — 매뉴얼은 계정 메뉴에도 있다(12-12 사용자) */
+body:has(.gx) .ag-manual, body:has(.wk) .ag-manual { display: none; }
 .ag-fab[hidden], body.nav-open .ag-fab { display: none; }
 body.ag-open .ag-fab { opacity: 0; pointer-events: none; transform: scale(.8); }
 

@@ -17,11 +17,11 @@ from zzaimy.graph import kg_store
 
 router = APIRouter()
 
-TYPE_KO = {"program_group": "사업 묶음", "program": "사업", "org": "기관", "year": "연차", "doc": "문서", "section": "절",
+TYPE_KO = {"program_group": "사업 묶음", "program": "사업", "org": "기관", "year": "연차", "doc": "문서", "section": "목차 항목",
            "unit": "단위과제", "indicator": "성과지표"}
 # 관계 이름은 나가는 쪽(out)·들어오는 쪽(in)에서 읽는 말이 다르다
 KIND_KO = {
-    "contains": ("포함", "소속"), "instance_of": ("같은 단위과제", "이 단위과제의 절"),
+    "contains": ("포함", "소속"), "instance_of": ("같은 단위과제", "이 단위과제의 목차 항목"),
     "continues": ("다음 연차로 이어짐", "앞 연차에서 이어짐"), "plans_reports": ("계획 → 실적", "실적 ← 계획"),
     "evaluates": ("평가함", "평가받음"), "has_indicator": ("성과지표", "이 지표를 둔 사업"),
     "measures": ("지표 값", "값을 낸 문서"), "related": ("연관 사업", "연관 사업"),
@@ -36,14 +36,14 @@ TYPE_DEF = {
     "program": "재정지원 사업 하나. 장부의 정식 이름·약칭·기간·출처와 문서 분류에서 모은 별칭을 가진다",
     "year": "사업의 연차(N차년도·연도). 문서 제목·본문의 연차 표기와 장부 기간으로 정한다",
     "doc": "문서함의 사업 문서 한 건. 갈래(계획서·실적보고서·평가 결과 등)와 연도·연차를 속성으로 가진다",
-    "section": "문서의 절(목차 항목). 본문 조각과 이어져 검색 근거가 된다",
+    "section": "문서의 목차 항목(장·절 제목). 본문 조각과 이어져 검색 근거가 된다",
     "unit": "여러 문서에 같은 이름으로 나오는 단위과제·프로그램(식별자 일치로 묶음)",
     "indicator": "성과지표. 문서 표에서 기준·목표·실적·달성률 값을 그대로 꺼내 문서·연도별로 둔다",
 }
 # 노드 속성 이름 — 화면에 보일 말
 PROP_KO = {"names": "이름들", "acronyms": "약칭", "ledger": "장부(기간·출처)", "round": "차년도", "year": "연도", "kind": "갈래",
            "kind_label": "갈래 이름", "share": "분류 확신도", "status": "검토 상태", "evidence": "분류 근거", "level": "목차 수준",
-           "seq": "순서", "chunks": "본문 조각", "key": "식별 키", "n_docs": "문서 수", "n_sections": "절 수", "unit": "단위",
+           "seq": "순서", "chunks": "본문 조각", "key": "식별 키", "n_docs": "문서 수", "n_sections": "목차 항목 수", "unit": "단위",
            "tags": "꼬리표", "obs": "관측 값(문서·연도별)", "sources": "출처", "display": "표시 이름"}
 # 외부 확인 장부(사업 체계·부처·전담기관)에서 온 관계 — 근거 문구가 문서에서 오지 않아 누구에게나 보인다
 _PUBLIC_EVIDENCE = {"integrated_into", "succeeded_by", "supervised_by", "managed_by"}
