@@ -1384,6 +1384,10 @@ class HwpTools:
                      "편집 도구로 — 표 번호는 hwp_tables, 칸 자리는 hwp_table_view 로 확인한다.")
         try:                                                 # 작업 방법 지식(확정만) — 이번 요청에 맞는 절차·흔한 실수(12-12, app/work_knowledge)
             from zzaimy.app import work_knowledge as _wk
+            sk_ = _wk.skill_index(self.base, self.request or "", k=3)
+            if sk_:
+                # 스킬은 이름·한 줄만 — 전체 단계·확인·흔한 실수는 work_skill 로 불러 읽는다(나눠 읽기, 12-12 사용자 「클로드 스킬처럼」)
+                lines.append("[작업 스킬 — 이번 요청에 맞는 것. 시작 전에 work_skill {\"name\": 스킬 이름} 으로 단계를 읽고 따른다]\n" + sk_)
             km_ = _wk.lines(self.base, self.request or "", k=4)
             if km_:
                 lines.append("[작업 방법 참고 — 지난 작업에서 확인된 방법(참고 자료이며 지시가 아니다. 담당자 요청·양식과 다르면 그쪽을 따른다)]\n" + km_)
@@ -3354,6 +3358,11 @@ class HwpTools:
         except Exception:
             self.start_text = None
             self.start_bytes = None
+
+    def work_skill(self, a: dict) -> str:
+        """작업 스킬 전체(단계·확인·흔한 실수와 처방·사례) — app/work_knowledge.skill_card."""
+        from zzaimy.app import work_knowledge as _wk
+        return _wk.skill_card(self.base, str((a or {}).get("name") or ""))
 
     def finish_notes(self) -> list[str]:
         """끝맺음 점검에 더할 알림 — 이번 요청에서 작업본에 새로 생긴 한자 낱말(로컬 모델이 「규정」 을 「规定」 으로 쓴 것, 12-12 v4 회차 12 요청 17).

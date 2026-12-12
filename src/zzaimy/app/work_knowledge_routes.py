@@ -19,7 +19,7 @@ def _base(request: Request) -> Path:
     return Path(getattr(request.app.state, "data_dir", "."))
 
 
-KIND_COLOR = {"방법": "#2F6FD6", "절차": "#1E8A5E", "실수": "#C0392B"}
+KIND_COLOR = {"스킬": "#6B3FA0", "방법": "#2F6FD6", "절차": "#1E8A5E", "실수": "#C0392B"}
 
 
 @router.get("/dev/work-knowledge")
@@ -29,8 +29,8 @@ def work_knowledge_page(request: Request):
         return Response(status_code=404)
     g = wk.load(_base(request))
     order = {"확정": 0, "후보": 1, "보류": 2}
-    nodes = sorted(g["nodes"], key=lambda x: (order.get(x.get("status"), 9), -int(x.get("seen", 1))))
-    graph = {"nodes": [{k: n.get(k) for k in ("id", "kind", "title", "text", "keys", "tools", "status", "seen", "auto")}
+    nodes = sorted(g["nodes"], key=lambda x: (x.get("kind") != "스킬", order.get(x.get("status"), 9), -int(x.get("seen", 1))))
+    graph = {"nodes": [{k: n.get(k) for k in ("id", "kind", "title", "text", "keys", "tools", "status", "seen", "auto", "desc", "steps", "checks", "examples")}
                        | {"sources": [{"from": s.get("from"), "at": s.get("at")} for s in n.get("sources", [])]} for n in nodes],
              "edges": [{"src": e["src"], "dst": e["dst"], "rel": e.get("rel")} for e in g["edges"]]}
     cnt = {s: sum(1 for n in g["nodes"] if n.get("status") == s) for s in wk.STATUSES}

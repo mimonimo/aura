@@ -54,6 +54,7 @@
   .wk-src small { color: var(--faint); margin-left: 6px; }
   .wk-rel { all: unset; cursor: pointer; display: block; padding: 5px 8px; margin: 3px 0; border-radius: 7px; background: #F6F8FB; font-size: 12.5px; }
   .wk-rel:hover { background: #EEF3FA; color: var(--navy); }
+  .wk-steps { margin: 0; padding-left: 20px; } .wk-steps li { margin: 4px 0; line-height: 1.55; font-size: 12.5px; word-break: keep-all; }
   .wk-acts { display: flex; gap: 6px; margin-top: 16px; } .wk-acts form { margin: 0; }
   .wk-empty { color: var(--faint); padding: 30px 18px; line-height: 1.6; }
 </style>
@@ -88,7 +89,7 @@
       {% for k, c in kind_color.items() %}<span><i style="background:{{ c }}"></i>{{ k }}</span>{% endfor %}
       <span><i class="sq" style="background:#CFE3DA"></i>도구</span>
       <span><i class="dash"></i>후보(에이전트가 아직 안 씀)</span>
-      <span>→ 처방</span>
+      <span style="color:#C0392B">→ 처방</span><span style="color:#B4531F">⇢ 주의</span>
     </div>
     <div id="wkCy" aria-label="작업 방법 그래프"></div>
   </section>
@@ -124,7 +125,7 @@
       els.push({ data: { id: n.id + ">" + t, source: n.id, target: "t:" + t, rel: "tool" } });
     });
   });
-  G.edges.forEach(function (e, i) { if (by[e.src] && by[e.dst]) els.push({ data: { id: "e" + i, source: e.src, target: e.dst, rel: "treat", label: "처방" } }); });
+  G.edges.forEach(function (e, i) { if (by[e.src] && by[e.dst]) els.push({ data: { id: "e" + i, source: e.src, target: e.dst, rel: e.rel === "주의" ? "warn" : "treat", label: e.rel || "처방" } }); });
 
   var cy = cytoscape({
     container: document.getElementById("wkCy"), elements: els, minZoom: 0.2, maxZoom: 2.5,
@@ -139,6 +140,9 @@
       { selector: "edge", style: { width: 1, "line-color": "#D5DCE6", "curve-style": "bezier", opacity: 0.8 } },
       { selector: "edge[rel = 'treat']", style: { width: 2.5, "line-color": "#C0392B", "target-arrow-color": "#C0392B", "target-arrow-shape": "triangle",
         label: "data(label)", "font-size": 9.5, color: "#C0392B", "text-background-color": "#fff", "text-background-opacity": 1, "text-rotation": "autorotate" } },
+      { selector: "node[kind = '스킬']", style: { shape: "round-hexagon", "font-weight": 700, "font-size": 12, width: 40, height: 40 } },
+      { selector: "edge[rel = 'warn']", style: { width: 2, "line-color": "#B4531F", "line-style": "dashed", "target-arrow-color": "#B4531F", "target-arrow-shape": "triangle",
+        label: "data(label)", "font-size": 9.5, color: "#B4531F", "text-background-color": "#fff", "text-background-opacity": 1, "text-rotation": "autorotate" } },
       { selector: "node:selected", style: { "border-color": "#F2A63B", "border-width": 4 } },
       { selector: ".faded", style: { opacity: 0.12 } }
     ],
@@ -185,15 +189,20 @@
     pills.appendChild(el("span", "wk-pill st", n.status + (n.auto ? " · 자동" : "")));
     pills.appendChild(el("span", "wk-pill st", "확인 " + (n.seen || 1) + "번"));
     h.appendChild(pills); h.appendChild(el("h3", "", n.title)); p.appendChild(h);
-    var b = el("div", "wk-p-body"); b.appendChild(el("p", "txt", n.text));
+    var b = el("div", "wk-p-body"); b.appendChild(el("p", "txt", n.desc || n.text));
+    function listBlock(title, arr, ordered) { if (!(arr || []).length) return; b.appendChild(el("h4", "", title)); var l = el(ordered ? "ol" : "ul", "wk-steps");
+      arr.forEach(function (x) { l.appendChild(el("li", "", x)); }); b.appendChild(l); }
+    listBlock("단계", n.steps, true); listBlock("마치기 전 확인", n.checks); listBlock("사례", n.examples);
     if ((n.keys || []).length) { b.appendChild(el("h4", "", "이런 요청에 꺼내 씀")); var t = el("div", "wk-tags");
       n.keys.forEach(function (x) { t.appendChild(el("span", "", x.indexOf("re:") === 0 ? "번호 꼴 요청" : x)); }); b.appendChild(t); }
     else { b.appendChild(el("h4", "", "이런 요청에 꺼내 씀")); b.appendChild(el("div", "wk-tags")).appendChild(el("span", "", "모든 요청(일반 원칙)")); }
     if ((n.tools || []).length) { b.appendChild(el("h4", "", "관련 도구")); var tt = el("div", "wk-tags");
       n.tools.forEach(function (x) { tt.appendChild(el("span", "tl", x)); }); b.appendChild(tt); }
-    var treats = G.edges.filter(function (e) { return e.src === id && by[e.dst]; }).map(function (e) { return e.dst; });
-    var treatedBy = G.edges.filter(function (e) { return e.dst === id && by[e.src]; }).map(function (e) { return e.src; });
-    [rel("처방", treats), rel("이 처방이 고치는 실수", treatedBy)].forEach(function (x) { if (x) b.appendChild(x); });
+    var warns = G.edges.filter(function (e) { return e.src === id && e.rel === "주의" && by[e.dst]; }).map(function (e) { return e.dst; });
+    var usedBy = G.edges.filter(function (e) { return e.dst === id && e.rel === "주의" && by[e.src]; }).map(function (e) { return e.src; });
+    var treats = G.edges.filter(function (e) { return e.src === id && e.rel !== "주의" && by[e.dst]; }).map(function (e) { return e.dst; });
+    var treatedBy = G.edges.filter(function (e) { return e.dst === id && e.rel !== "주의" && by[e.src]; }).map(function (e) { return e.src; });
+    [rel("자주 틀리는 것", warns), rel("처방", treats), rel("이 처방이 고치는 실수", treatedBy), rel("이 실수를 조심하는 스킬", usedBy)].forEach(function (x) { if (x) b.appendChild(x); });
     b.appendChild(el("h4", "", "출처")); var ul = el("ul", "wk-src");
     (n.sources || []).forEach(function (s) { var li = el("li", "", srcName(s.from)); if (s.at) li.appendChild(el("small", "", s.at)); ul.appendChild(li); });
     b.appendChild(ul);

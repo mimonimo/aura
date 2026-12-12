@@ -4659,6 +4659,7 @@ def create_app(
                                "절은 통째로 다시 쓰인다 — 앞에 쓴 글 뒤에 덧붙이려면 append: true. 서식에 없는 소제목(작성 예시의 「1.1.」)은 위 절에 append 로 소제목 줄을 달아 쓴다. "
                                "args {field: 절 또는 칸 필드 이름, text: 본문, under?: 위 제목, append?: true}", hw.write, writes=True),
                 doc_agent.Tool("hwp_tables", "작업본의 표 목록(번호·크기·첫 행) — 서식을 고칠 표를 짚을 때. args {}", hw.tables),
+                doc_agent.Tool("work_skill", "작업 스킬 읽기 — 상태의 [작업 스킬] 에 나온 스킬의 단계(도구·인자)·마치기 전 확인·흔한 실수와 처방·사례. args {name: 스킬 이름}", hw.work_skill),
                 doc_agent.Tool("hwp_style", "표 서식 고치기(담당자가 표 모양을 바꿔 달라고 할 때 — 「머리줄 파란색」「금액 오른쪽」「글자 9pt」). 준 값만 바뀌고 "
                                "주지 않은 값은 그 표 갈래(일정표·예산표·현황표·요약표·역할표·비교표·목록)의 학교 실문서 모양을 따른다. "
                                "args {tables: [hwp_tables 번호, 비우면 전부], head_fill: 색(#RRGGBB·회색·연회색·연파랑·파랑·노랑·연두·주황·분홍·보라·없음), "

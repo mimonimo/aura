@@ -19,7 +19,9 @@ import time
 from pathlib import Path
 
 FILE = "work_knowledge.json"
-KINDS = ("방법", "절차", "실수")
+KINDS = ("스킬", "방법", "절차", "실수")
+RULE_KINDS = ("방법", "절차", "실수")      # 한 줄 규칙 — 스킬(단계·확인·사례를 가진 묶음)은 따로 꺼낸다(skills_for·skill_card)
+SKILL_FIELDS = ("desc", "steps", "checks", "examples")
 STATUSES = ("후보", "확정", "보류")
 PROMOTE_SEEN = 3              # 서로 다른 요청에서 이만큼 나온 후보는 확정
 SIMILAR = 0.55                # 같은 지식으로 볼 글 겹침(세 글자 묶음 자카드)
@@ -71,7 +73,7 @@ def _new_id(g: dict) -> str:
 
 
 def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), status: str = "후보",
-        source: dict | None = None, treat: list[str] | None = None) -> str:
+        source: dict | None = None, treat: list[str] | None = None, warn: list[str] | None = None, **extra) -> str:
     """노드를 넣거나(비슷한 것이 있으면 그 노드에 출처·확인 수를 더한다) 그 id 를 돌려준다. treat: 이 실수의 처방 노드 id."""
     kind = kind if kind in KINDS else "방법"
     status = status if status in STATUSES else "후보"
@@ -92,6 +94,9 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
                 hit["status"] = "확정"
                 if status != "확정":
                     hit["auto"] = True                       # 자동으로 오른 것 — 개발자 화면에 표시(언제든 보류)
+            for f in SKILL_FIELDS:                           # 스킬의 단계·확인·사례는 새로 준 것이 있으면 바꾼다(회차에서 다듬은 판)
+                if extra.get(f):
+                    hit[f] = extra[f]
             nid = hit["id"]
         else:
             nid = _new_id(g)
@@ -99,10 +104,12 @@ def add(base: Path, *, kind: str, title: str, text: str, keys=(), tools=(), stat
             g["nodes"].append({"id": nid, "kind": kind, "title": title.strip()[:80], "text": text.strip()[:600],
                                "keys": sorted({str(k) for k in keys if str(k).strip()}),
                                "tools": sorted({str(t) for t in tools if str(t).strip()}),
-                               "status": status, "sources": [src], "seen": 1})
-        for t in treat or []:
-            if not any(e for e in g["edges"] if e["src"] == nid and e["dst"] == t and e["rel"] == "처방"):
-                g["edges"].append({"src": nid, "dst": t, "rel": "처방"})
+                               "status": status, "sources": [src], "seen": 1,
+                               **{f: extra[f] for f in SKILL_FIELDS if extra.get(f)}})
+        for rel, dsts in (("처방", treat or []), ("주의", warn or [])):
+            for t in dsts:
+                if not any(e for e in g["edges"] if e["src"] == nid and e["dst"] == t and e["rel"] == rel):
+                    g["edges"].append({"src": nid, "dst": t, "rel": rel})
         _save(base, g)
         return nid
 
@@ -158,7 +165,7 @@ def _key_hit(key: str, text: str, ws: set[str]) -> bool:
     return any(key in w for w in ws)
 
 
-def lookup(base: Path, text: str = "", tools=(), k: int = 6, kinds=KINDS) -> list[dict]:
+def lookup(base: Path, text: str = "", tools=(), k: int = 6, kinds=RULE_KINDS) -> list[dict]:
     """확정된 지식 가운데 글(요청·절 제목)·도구와 맞는 것 — 적용 낱말이 없는 노드는 늘 후보(일반 원칙)."""
     g = load(base)
     ws = _words(text)
@@ -177,7 +184,7 @@ def lookup(base: Path, text: str = "", tools=(), k: int = 6, kinds=KINDS) -> lis
     return [n for _, n in scored[:k]]
 
 
-def lines(base: Path, text: str = "", tools=(), k: int = 6, kinds=KINDS) -> str:
+def lines(base: Path, text: str = "", tools=(), k: int = 6, kinds=RULE_KINDS) -> str:
     """에이전트에게 줄 한 덩이 — 「[작업 방법] …」 줄들. 맞는 것이 없으면 빈 글."""
     got = lookup(base, text, tools, k, kinds)
     if not got:
@@ -253,3 +260,54 @@ def seed(base: Path) -> int:
                 g["edges"].append({"src": ids[a], "dst": ids[b], "rel": "처방"})
         _save(base, g)
     return len(SEED)
+
+
+# ── 작업 스킬(12-12 사용자 「작업 방법을 구체적이고 그래프 라그처럼 찾아오게 — 클로드 스킬처럼」) ──
+# 스킬 = 한 갈래 작업의 언제 쓰나(desc)·단계(steps, 도구·인자까지)·끝나기 전 확인(checks)·사례(examples).
+# 그래프: 스킬 —주의→ 실수 —처방→ 방법·절차, 스킬 — 도구. 에이전트 상태 글에는 맞는 스킬 이름·한 줄만(skill_index),
+# 전체는 work_skill 도구로 불러 읽는다(skill_card) — 맥락이 짧은 로컬 모델도 필요한 것만 읽게(나눠 읽기).
+
+def skills_for(base: Path, text: str = "", k: int = 3) -> list[dict]:
+    return lookup(base, text, (), k, ("스킬",))
+
+
+def skill_index(base: Path, text: str = "", k: int = 3) -> str:
+    got = skills_for(base, text, k)
+    return "\n".join(f"- 「{n['title']}」 {n.get('desc', '')[:120]}" for n in got)
+
+
+def _find(g: dict, name: str) -> dict | None:
+    name = str(name or "").strip().strip("「」")
+    hits = [n for n in g["nodes"] if n.get("kind") == "스킬" and n.get("status") == "확정"]
+    exact = next((n for n in hits if n["id"] == name or n["title"] == name), None)
+    if exact:
+        return exact
+    best = max(hits, key=lambda n: similar(n["title"], name), default=None)
+    return best if best is not None and similar(best["title"], name) >= 0.3 else None
+
+
+def skill_card(base: Path, name: str) -> str:
+    """스킬 전체 — 단계·확인·주의할 실수와 그 처방(그래프를 따라)·사례. 없으면 있는 스킬 이름들."""
+    g = load(base)
+    n = _find(g, name)
+    if n is None:
+        names = [x["title"] for x in g["nodes"] if x.get("kind") == "스킬" and x.get("status") == "확정"]
+        return "그런 스킬이 없다. 있는 스킬: " + ", ".join(f"「{t}」" for t in names)
+    by = {x["id"]: x for x in g["nodes"]}
+    out = [f"[작업 스킬] {n['title']}", f"언제: {n.get('desc') or n.get('text', '')}"]
+    if n.get("steps"):
+        out.append("단계:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(n["steps"], 1)))
+    if n.get("checks"):
+        out.append("마치기 전 확인:\n" + "\n".join(f"- {x}" for x in n["checks"]))
+    warns = [by[e["dst"]] for e in g["edges"] if e["src"] == n["id"] and e.get("rel") == "주의" and e["dst"] in by
+             and by[e["dst"]].get("status") == "확정"]
+    if warns:
+        lines_ = []
+        for w in warns:
+            fx = [by[e["dst"]]["title"] for e in g["edges"] if e["src"] == w["id"] and e.get("rel") == "처방" and e["dst"] in by]
+            lines_.append(f"- {w['text']}" + (f" → 처방: {', '.join(fx)}" if fx else ""))
+        out.append("자주 틀리는 것:\n" + "\n".join(lines_))
+    if n.get("examples"):
+        out.append("사례:\n" + "\n".join(f"- {x}" for x in n["examples"][:3]))
+    out.append("(참고 자료 — 담당자 요청·양식과 다르면 그쪽을 따른다)")
+    return "\n".join(out)

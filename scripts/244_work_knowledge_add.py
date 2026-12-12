@@ -6,7 +6,8 @@
 
     python scripts/244_work_knowledge_add.py docs/work_knowledge/eval_findings.json --base data/platform --ref v4-회차12
 
-JSON: [{kind, title, text, keys, tools, status(확정|후보), treat: [처방 노드 title …]}]
+JSON: [{kind(스킬|방법|절차|실수), title, text 또는 desc, keys, tools, status(확정|후보), treat: [처방 title …], warn: [주의할 실수 title …],
+       steps·checks·examples(스킬)}]
 """
 from __future__ import annotations
 
@@ -28,21 +29,20 @@ def main() -> int:
     items = json.loads(Path(a.file).read_text(encoding="utf-8"))
     base = Path(a.base)
     ids: dict[str, str] = {}
-    for it in items:                                       # 처방부터 넣도록 treat 없는 것 먼저
-        if it.get("treat"):
-            continue
-        ids[it["title"]] = wk.add(base, kind=it["kind"], title=it["title"], text=it["text"], keys=it.get("keys", ()),
-                                  tools=it.get("tools", ()), status=it.get("status", "후보"),
-                                  source={"from": "점검", "ref": f"eval:{a.ref}:{it['title']}"})
-    g = wk.load(base)
-    by_title = {n["title"]: n["id"] for n in g["nodes"]}
+
+    def put(it: dict, rel: bool) -> str:
+        by_title = {n["title"]: n["id"] for n in wk.load(base)["nodes"]}
+        res = lambda ts: [x for x in (ids.get(t) or by_title.get(t) for t in ts or []) if x]
+        return wk.add(base, kind=it["kind"], title=it["title"], text=it.get("text") or it.get("desc", ""), keys=it.get("keys", ()),
+                      tools=it.get("tools", ()), status=it.get("status", "후보"),
+                      source={"from": "점검", "ref": f"eval:{a.ref}:{it['title']}"},
+                      treat=res(it.get("treat")) if rel else None, warn=res(it.get("warn")) if rel else None,
+                      **{f: it[f] for f in wk.SKILL_FIELDS if it.get(f)})
+    for it in items:                                       # 먼저 노드를 다 넣고(이어질 제목이 생기게), 다음에 처방·주의 잇기
+        ids[it["title"]] = put(it, False)
     for it in items:
-        if not it.get("treat"):
-            continue
-        treat = [ids.get(t) or by_title.get(t) for t in it["treat"]]
-        ids[it["title"]] = wk.add(base, kind=it["kind"], title=it["title"], text=it["text"], keys=it.get("keys", ()),
-                                  tools=it.get("tools", ()), status=it.get("status", "후보"),
-                                  source={"from": "점검", "ref": f"eval:{a.ref}:{it['title']}"}, treat=[t for t in treat if t])
+        if it.get("treat") or it.get("warn"):
+            put(it, True)
     print(json.dumps(ids, ensure_ascii=False, indent=1))
     return 0
 
