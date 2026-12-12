@@ -357,6 +357,8 @@
   var isolated = 0, showIsolated = false;     // 개요에서 뺀 관계 없는 작은 사업 수, 보이기 토글
   var placedIds = {};                        // 이미 자리를 잡은 노드 — 더 펼칠 때 움직이지 않는다
   function relayout(fresh) {
+    // 개념(같은 뜻 묶음)에 붙은 단위과제·지표는 이름을 보인다 — 무엇이 같은 뜻인지가 이 그림의 내용이다(12-12)
+    cy.nodes("[type = 'concept']").neighborhood("node").addClass("lbl");
     // 처음 그릴 때는 무작위에서 시작해야 고르게 퍼진다. 더 펼칠 때는 이미 있던 노드는 제자리에 두고(고정) 새 노드만
     // 부드럽게 자리를 잡는다 — 펼칠 때마다 그림 전체가 흩어지지 않게. 화면 맞춤도 천천히
     if (!(cy.nodes().length > 1 && window.cytoscapeFcose)) { cy.layout({ name: "grid", fit: true, padding: 40 }).run(); return; }
