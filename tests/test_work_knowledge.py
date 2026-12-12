@@ -39,7 +39,10 @@ def test_page_is_dev_only(tmp_path):
     d = TestClient(app)
     _login(d, "dv", "pass-12345678")
     page = d.get("/dev/work-knowledge")
-    assert page.status_code == 200 and "작업 방법 지식" in page.text and "번호만 준 요청" in page.text   # 앱 시작 때 넣은 확정 지식
+    import json as _json, re as _re
+    data = _json.loads(_re.search(r'id="wkData">(.*?)</script>', page.text, _re.S).group(1))
+    assert page.status_code == 200 and "작업 방법" in page.text and "cytoscape" in page.text
+    assert any("번호만 준 요청" in n["title"] for n in data["nodes"]) and data["edges"]        # 앱 시작 때 넣은 확정 지식·처방
     nid = wk.load(app.state.data_dir)["nodes"][0]["id"]
     c.post(f"/dev/work-knowledge/{nid}", data={"status": "보류"}, follow_redirects=False)
     assert wk.load(app.state.data_dir)["nodes"][0]["status"] == "확정"            # 일반 계정은 바꾸지 못한다

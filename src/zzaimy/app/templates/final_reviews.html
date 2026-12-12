@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}마무리 검수 기록{% endblock %}
+{% block pagetitle %}마무리 검수 기록{% endblock %}
+{% block head %}
+<style>
+  .fr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .fr-top .st { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 700; background: #E6F4EC; color: #1E6B4F; }
+  .fr-top .st.off { background: #F1F4F8; color: var(--muted); }
+  .fr-top .sum { color: var(--muted); font-size: 13px; }
+  .fr-top .links { margin-left: auto; display: flex; gap: 6px; }
+  .fr-top .links a { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 9px; border: 1px solid #CBD5E1; background: #fff; font-size: 12.5px; font-weight: 600; color: var(--ink); text-decoration: none; }
+  .fr-item { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; }
+  .fr-h { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+  .fr-h .res { display: inline-flex; height: 22px; align-items: center; padding: 0 9px; border-radius: 11px; font-weight: 700; font-size: 11.5px; }
+  .fr-h .res.ok { background: #E6F4EC; color: #1E6B4F; } .fr-h .res.fix { background: #FDF0E6; color: #B4531F; } .fr-h .res.err { background: #F1F4F8; color: var(--muted); }
+  .fr-h .t { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .fr-q { margin: 6px 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); word-break: keep-all; }
+  .fr-item ol { margin: 0; padding-left: 20px; } .fr-item li { margin: 4px 0; line-height: 1.55; word-break: keep-all; }
+  .fr-m { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #F5F8FE; font-size: 12.5px; color: #294B73; }
+  .fr-m b { margin-right: 6px; }
+  .fr-empty { color: var(--faint); padding: 30px 0; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="fr-top">
+  <span class="st{{ '' if on else ' off' }}">{{ '켜짐' if on else '꺼짐' }}</span>
+  <span class="sum">연결 계정 {{ reviewer or '없음' }} · 최근 {{ rows|length }}건</span>
+  <span class="links"><a href="/dev/work-knowledge">작업 방법 지식</a><a href="/settings?s=ai#myClaude">설정</a></span>
+</div>
+{% for r in rows %}
+<div class="fr-item">
+  <div class="fr-h">
+    {% if r.ok %}<span class="res ok">문제 없음</span>{% elif r.error %}<span class="res err">{{ r.error }}</span>{% else %}<span class="res fix">고칠 점 {{ (r.issues or [])|length }}건</span>{% endif %}
+    <span>{{ r.at }}</span><span>{{ r.user or '' }}</span>
+    {% if r.sec %}<span class="t">{{ r.sec }}초</span>{% endif %}
+  </div>
+  <p class="fr-q">{{ r.request }}</p>
+  {% if r.issues %}<ol>{% for x in r.issues %}<li>{{ x }}</li>{% endfor %}</ol>{% endif %}
+  {% if r.methods %}<div class="fr-m">{% for m in r.methods %}<div><b>작업 방법</b>{{ m }}</div>{% endfor %}</div>{% endif %}
+</div>
+{% else %}
+<p class="fr-empty">아직 기록이 없습니다. 설정에서 마무리 검수를 켜고 연결 프로그램을 띄우면 문서 작업이 끝날 때마다 쌓입니다.</p>
+{% endfor %}
+{% endblock %}

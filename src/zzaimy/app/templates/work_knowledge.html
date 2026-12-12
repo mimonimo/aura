@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+{% block title %}작업 방법 지식{% endblock %}
+{% block pagetitle %}그래프 탐색{% endblock %}
+{# 12-12 사용자: 표로 늘어놓은 화면이 별로 — 지식그래프 화면과 같은 꼴(목록·그림·상세)로. 개발자 계정만 #}
+{% block head %}
+<style>
+  main { max-width: none; padding: 0; position: relative; overflow: hidden; }
+  .wk { position: absolute; inset: 0; display: flex; background: var(--bg); font-size: 13px; }
+  .wk [hidden] { display: none !important; }
+  .wk .tool { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+              background: #fff; color: var(--ink); border: 1px solid #CBD5E1; box-shadow: none; text-decoration: none; white-space: nowrap; }
+  .wk .tool:hover { background: var(--panel); border-color: #94A3B8; }
+  .wk .tool.main { background: #EDF3FA; color: #294B73; border-color: #C8D7E8; }
+  .wk-rail { width: clamp(250px, 23vw, 330px); flex: none; background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .wk-find { padding: 12px 12px 8px; } .wk-find input { width: 100%; height: 34px; }
+  .wk-filter { display: flex; gap: 4px; padding: 0 12px 10px; flex-wrap: wrap; }
+  .wk-filter button { height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; font-weight: 600; background: #F1F4F8; color: var(--muted); border: 0; box-shadow: none; }
+  .wk-filter button.on { background: #E3ECFB; color: var(--navy); }
+  .wk-filter small { margin-left: 4px; font-weight: 400; }
+  .wk-list { flex: 1; overflow-y: auto; border-top: 1px solid var(--line); padding: 4px 6px 12px; }
+  .wk-cap { padding: 10px 8px 4px; font-size: 11px; font-weight: 700; color: var(--faint); }
+  .wk-item { all: unset; box-sizing: border-box; display: flex; gap: 8px; align-items: flex-start; width: 100%; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+  .wk-item:hover { background: #F1F5FB; } .wk-item.on { background: #E3ECFB; }
+  .wk-item i { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; }
+  .wk-item span { flex: 1; min-width: 0; line-height: 1.35; word-break: keep-all; }
+  .wk-item em { flex: none; font-style: normal; font-size: 11px; color: var(--faint); margin-top: 1px; }
+  .wk-item.cand span { color: #53647B; } .wk-item.held span { color: var(--faint); text-decoration: line-through; }
+  .wk-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; }
+  .wk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  .wk-seg { display: flex; gap: 3px; background: #E9EEF5; border-radius: 10px; padding: 3px; }
+  .wk-seg a, .wk-seg span { display: inline-flex; align-items: center; height: 26px; border-radius: 8px; padding: 0 14px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-decoration: none; }
+  .wk-seg a:hover { background: rgba(255,255,255,.6); color: var(--navy); }
+  .wk-seg span.on { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(27,59,117,.15); }
+  .wk-sum { color: var(--muted); font-size: 12.5px; } .wk-sum b { color: var(--navy); }
+  .wk-tools { margin-left: auto; display: flex; gap: 6px; }
+  .wk-legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 7px 14px; font-size: 11.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .wk-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .wk-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .wk-legend i.sq { border-radius: 3px; } .wk-legend i.dash { background: #fff !important; border: 2px dashed #8892A6; }
+  #wkCy { flex: 1; min-height: 0; }
+  .wk-panel { width: clamp(280px, 26vw, 380px); flex: none; background: #fff; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .wk-p-head { padding: 16px 18px 12px; border-bottom: 1px solid var(--line); }
+  .wk-pills { display: flex; gap: 5px; margin-bottom: 8px; }
+  .wk-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 11.5px; font-weight: 700; color: #fff; }
+  .wk-pill.st { background: #EEF1F5; color: #53647B; }
+  .wk-p-head h3 { margin: 0; font-size: 15.5px; line-height: 1.4; word-break: keep-all; }
+  .wk-p-body { flex: 1; overflow-y: auto; padding: 14px 18px 20px; }
+  .wk-p-body p.txt { margin: 0 0 14px; line-height: 1.6; word-break: keep-all; }
+  .wk-p-body h4 { margin: 14px 0 6px; font-size: 11.5px; color: var(--faint); font-weight: 700; }
+  .wk-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .wk-tags span { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; background: #F1F4F8; font-size: 12px; color: #33405A; }
+  .wk-tags span.tl { background: #EEF5F2; color: #1E6B4F; font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .wk-src { margin: 0; padding: 0; list-style: none; } .wk-src li { padding: 4px 0; font-size: 12.5px; color: #33405A; border-bottom: 1px dashed var(--line); }
+  .wk-src small { color: var(--faint); margin-left: 6px; }
+  .wk-rel { all: unset; cursor: pointer; display: block; padding: 5px 8px; margin: 3px 0; border-radius: 7px; background: #F6F8FB; font-size: 12.5px; }
+  .wk-rel:hover { background: #EEF3FA; color: var(--navy); }
+  .wk-acts { display: flex; gap: 6px; margin-top: 16px; } .wk-acts form { margin: 0; }
+  .wk-empty { color: var(--faint); padding: 30px 18px; line-height: 1.6; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="wk" id="wk">
+  <script type="application/json" id="wkData">{{ graph|tojson }}</script>
+  <aside class="wk-rail" aria-label="작업 방법 목록">
+    <div class="wk-find"><input type="search" id="wkQ" placeholder="찾기 · 내용·낱말·도구" autocomplete="off" aria-label="작업 방법 찾기"></div>
+    <div class="wk-filter" id="wkFilter">
+      <button type="button" data-st="" class="on">전체<small>{{ graph.nodes|length }}</small></button>
+      {% for s in statuses %}<button type="button" data-st="{{ s }}">{{ s }}<small>{{ counts[s] }}</small></button>{% endfor %}
+    </div>
+    <div class="wk-list" id="wkList"></div>
+  </aside>
+
+  <section class="wk-stage">
+    <div class="wk-head">
+      <div class="wk-seg" role="tablist">
+        <a role="tab" href="/graph/explore">지식그래프</a>
+        <a role="tab" href="/graph/explore?tab=onto">온톨로지</a>
+        <span role="tab" class="on" aria-selected="true">작업 방법</span>
+      </div>
+      <span class="wk-sum">확정 <b>{{ counts['확정'] }}</b> · 후보 <b>{{ counts['후보'] }}</b> · 보류 <b>{{ counts['보류'] }}</b></span>
+      <span class="wk-tools">
+        <button type="button" class="tool" id="wkFit">화면 맞춤</button>
+        <a class="tool" href="/dev/final-reviews">마무리 검수 기록</a>
+      </span>
+    </div>
+    <div class="wk-legend">
+      {% for k, c in kind_color.items() %}<span><i style="background:{{ c }}"></i>{{ k }}</span>{% endfor %}
+      <span><i class="sq" style="background:#CFE3DA"></i>도구</span>
+      <span><i class="dash"></i>후보(에이전트가 아직 안 씀)</span>
+      <span>→ 처방</span>
+    </div>
+    <div id="wkCy" aria-label="작업 방법 그래프"></div>
+  </section>
+
+  <aside class="wk-panel" aria-label="고른 항목">
+    <div id="wkPanel"><p class="wk-empty">그래프나 목록에서 하나를 고르면 내용·적용 낱말·출처가 여기에 나옵니다.<br>에이전트는 확정만 꺼내 씁니다. 마무리 검수에서 온 후보는 사용자 2명·대화 {{ promote }}개 이상에서 거듭 나오면 자동 확정됩니다.</p></div>
+  </aside>
+</div>
+
+<script src="/static/cytoscape.min.js?v={{ asset_v }}"></script>
+<script src="/static/layout-base.js?v={{ asset_v }}"></script>
+<script src="/static/cose-base.js?v={{ asset_v }}"></script>
+<script src="/static/cytoscape-fcose.js?v={{ asset_v }}"></script>
+<script>
+(function () {
+  "use strict";
+  if (window.cytoscapeFcose) cytoscape.use(window.cytoscapeFcose);
+  var G = JSON.parse(document.getElementById("wkData").textContent);
+  var KC = {{ kind_color|tojson }};
+  var STATUSES = {{ statuses|tojson }};
+  var by = {}; G.nodes.forEach(function (n) { by[n.id] = n; });
+  var filt = { st: "", q: "" }, picked = "";
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function clip(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+  function srcName(s) { return { seed: "처음 넣은 것", review: "마무리 검수", "점검": "회차 점검", dev: "개발" }[s] || s || ""; }
+
+  var els = [], tools = {};
+  G.nodes.forEach(function (n) {
+    els.push({ data: { id: n.id, short: clip(n.title, 22), color: KC[n.kind] || "#8892A6", kind: n.kind, status: n.status,
+                       size: 26 + Math.min(4, (n.seen || 1) - 1) * 4 } });
+    (n.tools || []).forEach(function (t) {
+      if (!tools[t]) { tools[t] = 1; els.push({ data: { id: "t:" + t, short: t, kind: "tool" } }); }
+      els.push({ data: { id: n.id + ">" + t, source: n.id, target: "t:" + t, rel: "tool" } });
+    });
+  });
+  G.edges.forEach(function (e, i) { if (by[e.src] && by[e.dst]) els.push({ data: { id: "e" + i, source: e.src, target: e.dst, rel: "treat", label: "처방" } }); });
+
+  var cy = cytoscape({
+    container: document.getElementById("wkCy"), elements: els, minZoom: 0.2, maxZoom: 2.5,
+    style: [
+      { selector: "node", style: { "background-color": "data(color)", label: "data(short)", width: "data(size)", height: "data(size)",
+        "font-size": 11, color: "#1B2436", "text-valign": "bottom", "text-margin-y": 5, "text-wrap": "wrap", "text-max-width": 130,
+        "text-background-color": "#fff", "text-background-opacity": 0.85, "text-background-padding": 1, "border-width": 2, "border-color": "#fff" } },
+      { selector: "node[status = '후보']", style: { "background-opacity": 0.25, "border-style": "dashed", "border-color": "data(color)", "border-width": 2.5 } },
+      { selector: "node[status = '보류']", style: { "background-color": "#CBD5E1", opacity: 0.6 } },
+      { selector: "node[kind = 'tool']", style: { shape: "round-rectangle", "background-color": "#E6F1EC", "border-color": "#A7CDBB", "border-width": 1,
+        color: "#1E6B4F", "font-size": 10, "font-family": "ui-monospace, monospace", "text-valign": "center", "text-margin-y": 0, width: 18, height: 18 } },
+      { selector: "edge", style: { width: 1, "line-color": "#D5DCE6", "curve-style": "bezier", opacity: 0.8 } },
+      { selector: "edge[rel = 'treat']", style: { width: 2.5, "line-color": "#C0392B", "target-arrow-color": "#C0392B", "target-arrow-shape": "triangle",
+        label: "data(label)", "font-size": 9.5, color: "#C0392B", "text-background-color": "#fff", "text-background-opacity": 1, "text-rotation": "autorotate" } },
+      { selector: "node:selected", style: { "border-color": "#F2A63B", "border-width": 4 } },
+      { selector: ".faded", style: { opacity: 0.12 } }
+    ],
+    layout: { name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 90, padding: 30 }
+  });
+
+  function visible(n) {
+    if (filt.st && n.status !== filt.st) return false;
+    if (!filt.q) return true;
+    var hay = [n.title, n.text, (n.keys || []).join(" "), (n.tools || []).join(" ")].join(" ").toLowerCase();
+    return hay.indexOf(filt.q) >= 0;
+  }
+  function drawList() {
+    var box = document.getElementById("wkList"); box.textContent = "";
+    var groups = {}; G.nodes.forEach(function (n) { if (visible(n)) (groups[n.kind] = groups[n.kind] || []).push(n); });
+    Object.keys(KC).forEach(function (k) {
+      if (!groups[k]) return;
+      box.appendChild(el("div", "wk-cap", k + " " + groups[k].length));
+      groups[k].forEach(function (n) {
+        var b = el("button", "wk-item" + (n.status === "후보" ? " cand" : n.status === "보류" ? " held" : "") + (n.id === picked ? " on" : ""));
+        b.type = "button"; var i = el("i"); i.style.background = KC[n.kind]; b.appendChild(i);
+        b.appendChild(el("span", "", n.title)); if (n.status !== "확정") b.appendChild(el("em", "", n.status));
+        b.addEventListener("click", function () { pick(n.id, true); }); box.appendChild(b);
+      });
+    });
+    if (!box.children.length) box.appendChild(el("p", "wk-empty", "맞는 항목이 없습니다."));
+    cy.nodes().forEach(function (c) {
+      var n = by[c.id()]; var show = n ? visible(n) : c.connectedEdges().connectedNodes().some(function (x) { return by[x.id()] && visible(by[x.id()]); });
+      c.toggleClass("faded", !show);
+    });
+  }
+  function rel(title, ids) {
+    if (!ids.length) return null;
+    var w = el("div"); w.appendChild(el("h4", "", title));
+    ids.forEach(function (id) { var r = el("button", "wk-rel", by[id].title); r.type = "button"; r.addEventListener("click", function () { pick(id, true); }); w.appendChild(r); });
+    return w;
+  }
+  function pick(id, center) {
+    var n = by[id]; if (!n) return; picked = id;
+    cy.$(":selected").unselect(); var c = cy.getElementById(id); c.select(); if (center) cy.animate({ center: { eles: c }, duration: 250 });
+    var p = document.getElementById("wkPanel"); p.textContent = "";
+    var h = el("div", "wk-p-head"), pills = el("div", "wk-pills");
+    var k = el("span", "wk-pill", n.kind); k.style.background = KC[n.kind]; pills.appendChild(k);
+    pills.appendChild(el("span", "wk-pill st", n.status + (n.auto ? " · 자동" : "")));
+    pills.appendChild(el("span", "wk-pill st", "확인 " + (n.seen || 1) + "번"));
+    h.appendChild(pills); h.appendChild(el("h3", "", n.title)); p.appendChild(h);
+    var b = el("div", "wk-p-body"); b.appendChild(el("p", "txt", n.text));
+    if ((n.keys || []).length) { b.appendChild(el("h4", "", "이런 요청에 꺼내 씀")); var t = el("div", "wk-tags");
+      n.keys.forEach(function (x) { t.appendChild(el("span", "", x.indexOf("re:") === 0 ? "번호 꼴 요청" : x)); }); b.appendChild(t); }
+    else { b.appendChild(el("h4", "", "이런 요청에 꺼내 씀")); b.appendChild(el("div", "wk-tags")).appendChild(el("span", "", "모든 요청(일반 원칙)")); }
+    if ((n.tools || []).length) { b.appendChild(el("h4", "", "관련 도구")); var tt = el("div", "wk-tags");
+      n.tools.forEach(function (x) { tt.appendChild(el("span", "tl", x)); }); b.appendChild(tt); }
+    var treats = G.edges.filter(function (e) { return e.src === id && by[e.dst]; }).map(function (e) { return e.dst; });
+    var treatedBy = G.edges.filter(function (e) { return e.dst === id && by[e.src]; }).map(function (e) { return e.src; });
+    [rel("처방", treats), rel("이 처방이 고치는 실수", treatedBy)].forEach(function (x) { if (x) b.appendChild(x); });
+    b.appendChild(el("h4", "", "출처")); var ul = el("ul", "wk-src");
+    (n.sources || []).forEach(function (s) { var li = el("li", "", srcName(s.from)); if (s.at) li.appendChild(el("small", "", s.at)); ul.appendChild(li); });
+    b.appendChild(ul);
+    var acts = el("div", "wk-acts");
+    STATUSES.forEach(function (s) {
+      if (s === n.status) return;
+      var f = el("form"); f.method = "post"; f.action = "/dev/work-knowledge/" + encodeURIComponent(id);
+      var hi = el("input"); hi.type = "hidden"; hi.name = "status"; hi.value = s; f.appendChild(hi);
+      var bt = el("button", "tool" + (s === "확정" ? " main" : ""), s === "확정" ? "확정하기" : s === "보류" ? "보류하기" : "후보로"); bt.type = "submit"; f.appendChild(bt);
+      acts.appendChild(f);
+    });
+    b.appendChild(acts); p.appendChild(b);
+    drawList();
+  }
+  cy.on("tap", "node", function (e) { var id = e.target.id(); if (by[id]) pick(id, false); });
+  document.getElementById("wkFit").addEventListener("click", function () { cy.fit(undefined, 30); });
+  document.getElementById("wkQ").addEventListener("input", function (e) { filt.q = e.target.value.trim().toLowerCase(); drawList(); });
+  document.querySelectorAll("#wkFilter button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#wkFilter button").forEach(function (x) { x.classList.toggle("on", x === b); });
+      filt.st = b.dataset.st; drawList();
+    });
+  });
+  drawList();
+  var want = new URLSearchParams(location.search).get("id"); if (want) pick(want, true);
+})();
+</script>
+{% endblock %}
