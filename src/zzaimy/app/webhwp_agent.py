@@ -416,6 +416,9 @@ def mask_numbers(text: str, evidence: list[str]) -> tuple[str, list[str]]:
     return out, list(dict.fromkeys(bad))[:12]
 
 
+_PROBE = re.compile(r"\b(?:PLACEHOLDER\w*|TODO|DUMMY\w*|LOREM\w*|TEST_\w+|[A-Z]{3,}_[A-Z0-9]+(?:_[A-Z0-9]+)*)\b")
+
+
 def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     """절 본문 품질 관문 — 메인 직접 쓰기와 서브(절 맡기기)가 같은 것을 지난다. 통과면 None, 아니면 거절 까닭.
     - 양식 예시 글자(○○·OO·000·□□)가 남은 줄
@@ -428,6 +431,11 @@ def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     crit = critique_lines(text)
     if crit:
         return ("점검·검토 메모(고칠 점)가 본문에 섞였다 — 문서에 들어갈 본문만 쓴다: " + " / ".join(crit[:3]))
+    probe = _PROBE.findall(text or "")
+    if probe and not any(pr in "\n".join(str(e) for e in (evidence or [])) for pr in probe):
+        # 칸이 써지는지 보려고 「PLACEHOLDER_CHECK」 같은 시험 글을 문서에 썼다(12-13 v4 회차 12 요청 30) — 문서에는 본문만
+        return ("시험용 글(" + ", ".join(dict.fromkeys(probe[:3])) + ")은 문서에 쓰지 않는다 — 칸 상태는 hwp_fields·hwp_review 로 보고, "
+                "쓸 때는 실제 본문만 쓴다.")
     ph = _ph_lines(text)
     if ph:
         return ("양식 예시 글자(○○·000 등)가 남았다 — 모르는 값은 그 줄을 빼고 「확인 필요」 로 돌린다: " + " / ".join(ph[:4]))

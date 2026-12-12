@@ -537,3 +537,12 @@ def test_han_words_new_in_request():
     hw._doc_bytes = lambda: doc("서식 大學 1) 规定 및 정비")
     out = hw.finish_notes()
     assert out and "「规定」" in out[0] and "大學" not in out[0] and '"find": "规定"' in out[0]
+
+
+def test_check_body_refuses_probe_strings():
+    """칸이 써지는지 보려는 시험 글(「PLACEHOLDER_CHECK」)은 문서에 쓰지 않는다(12-13 회차 12 요청 30)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert "시험용 글" in (wa.check_body("PLACEHOLDER_CHECK", None, 20000) or "")
+    assert "시험용 글" in (wa.check_body("1) 개요\nTEST_WRITE 확인", None, 20000) or "")
+    assert "시험용" not in (wa.check_body("1) NCSI 13년 연속 1위, AI_X 추진단 운영함", None, 20000) or "")   # 보통 영문 약어는 그대로
+    assert wa.check_body("1) 본교는 MD 과정을 운영함", None, 20000) is None
