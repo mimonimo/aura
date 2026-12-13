@@ -3502,7 +3502,10 @@ def create_app(
                 f_ = _webhwp.get(db, hw.fid())
                 raw_l = Path(f_["path"]).read_bytes() if f_ else b""
                 lines_ = _wa.lead_lines(raw_l) if raw_l else []
-                boxes_ = _eo_l.form_leftovers(raw_l) if raw_l else []
+                # 표는 이번 요청에서 바뀐 표만 — 자율성과지표 요청 끝에 Ⅰ장 정원 감축 표의 「0명」 을 채우러 갔다(12-13 v4 회차 12 요청 34)
+                sb_l = getattr(hw, "start_bytes", None)
+                only_ = _eo_l.changed_tables(sb_l[1], raw_l) if raw_l and sb_l and sb_l[0] == hw.fid() and sb_l[1] else None
+                boxes_ = _eo_l.form_leftovers(raw_l, only=only_) if raw_l else []
             except Exception:
                 return []
             return ([x for x in lines_ if _PLACEHOLDER.search(x)][:8] + boxes_)[:12]

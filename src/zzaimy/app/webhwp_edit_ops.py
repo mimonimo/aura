@@ -2077,12 +2077,24 @@ def table_leftovers(tb: "_Table") -> list[str]:
     return out
 
 
-def form_leftovers(data: bytes, limit: int = 8) -> list[str]:
-    """작업본 모든 표의 table_leftovers — 끝내기 전 되짚기 재료(「표N: …」)."""
+def changed_tables(before: bytes, after: bytes) -> set[int]:
+    """이번에 글이 바뀐 표 번호 — 시작 때 작업본의 어느 표와도 글이 같지 않은 표(표가 늘어 번호가 밀려도 글로 견준다)."""
+    try:
+        db_, da_ = _Doc(before), _Doc(after)
+        seen = {_text(_table_xml(db_, t)) for t in list_tables(db_)}
+        return {t["no"] for t in list_tables(da_) if _text(_table_xml(da_, t)) not in seen}
+    except Exception:
+        return set()
+
+
+def form_leftovers(data: bytes, limit: int = 8, only: set[int] | None = None) -> list[str]:
+    """작업본 표의 table_leftovers — 끝내기 전 되짚기 재료(「표N: …」). only: 이 번호의 표만(이번 요청에서 바뀐 표)."""
     try:
         doc = _Doc(data)
         out = []
         for t in list_tables(doc):
+            if only is not None and t["no"] not in only:
+                continue
             try:
                 tb = _Table(_table_xml(doc, t))
             except Exception:

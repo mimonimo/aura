@@ -335,3 +335,15 @@ def test_unit_column_refuses_long_name():
         eo.table_edit(doc, {"table": 1, "op": "set_cells", "start": [2, 2], "values": [["코어·파트너기업 성과율"]]})
     out, _ = eo.table_edit(doc, {"table": 1, "op": "set_cells", "start": [2, 1], "values": [["코어·파트너기업 성과율", "%", "15.0"]]})
     assert "코어·파트너기업 성과율" in _texts(out)
+
+
+def test_form_leftovers_only_changed_tables():
+    """끝내기 전 자리표시 되짚기는 이번 요청에서 바뀐 표만(12-13 회차 12 요청 34: 다른 장 표의 「0명」 을 채우러 감)."""
+    before = _hwpx(_p("1. 정원", 2) + _table([["구분", "인원"], ["감축", "0 명"]], 100)
+                   + _p("2. 지표", 2) + _table([["지표", "값"], ["가", ""]], 100))
+    after = _hwpx(_p("1. 정원", 2) + _table([["구분", "인원"], ["감축", "0 명"]], 100)
+                  + _p("2. 지표", 2) + _table([["지표", "값"], ["가", "0 명"]], 100))
+    ch = eo.changed_tables(before, after)
+    assert ch == {2}
+    got = eo.form_leftovers(after, only=ch)
+    assert got and all(x.startswith("표2") for x in got)
