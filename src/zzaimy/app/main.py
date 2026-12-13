@@ -4531,7 +4531,7 @@ def create_app(
                                               "자료의 사실(일정·활동·인원·결과·소감 등)을 빠짐없이 풀어 써서 본문을 늘린다 — 자료에 없는 장면·생각을 지어내지 않는다. "
                                               "자료를 다 써도 모자라면 그대로 두고 끝맺음에 자료가 모자라 짧다고 알린다(이 안내는 한 번만 나온다).")
                 step_ = doc_agent._STEP.get() or (0, 0)
-                scoped_ = len(empty_) > 15 and not re.search(r"전체|전부|모두|다\s*(?:써|채워|작성)|처음부터|빈\s*절", q)   # 특성화 v3 3번: 「표지 채워 줘」 에 「빈 절 132개를 다 맡겨라」
+                scoped_ = (len(empty_) > 15 or re.search(r"\d+\.\d|[ⅠⅡⅢⅣⅤⅥ]\s*장|^\s*\d+\.\s", q)) and not re.search(r"전체|전부|모두|다\s*(?:써|채워|작성)|처음부터|빈\s*절", q)   # 특성화 v3 3번: 「표지 채워 줘」 에 「빈 절 132개를 다 맡겨라」
                 if secs_ and empty_ and not scoped_ and not empty_checked["done"] and step_[1] - step_[0] >= 2 and any(getattr(t_, "name", "") == "delegate_section" for t_ in tools):
                     # 빈 절을 다 남긴 채 「계속 써 줘」를 기다리며 끝내려 한다 — 채워 달라는 요청인데 양식만 만들고 멈추던 일(11-10 대화 182·185, 절 25개 가운데 0개).
                     # 이어 쓸지는 에이전트가 정한다(양식만 청했거나 담당자 답을 기다려야 하면 그대로 끝낸다). 요청마다 한 번

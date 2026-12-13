@@ -1289,7 +1289,7 @@ def _section_ref(v: str, after: str) -> bool:
     """수가 절 번호로 쓰였는가 — 「3.1.2」 꼴이고 바로 뒤가 단위가 아니라 범위(~)·글자(절 이름)·표 칸 경계."""
     if not _SECNUM.fullmatch(v):
         return False
-    rest = after.lstrip(".")
+    rest = re.sub(r"^(?:\.\d+)*\.?", "", after)       # 「2.3.1.」 을 「2.3」+「.1.」 로 읽어 절 번호가 아니라고 봤다(12-13 v4 회차 12 요청 36)
     if _UNIT_AFTER.match(rest):
         return False
     return bool(re.match(r"\s*(?:~|∼|-\s*\d|[「\"'(]?[가-힣A-Za-zⅠ-Ⅻ]|\||$)", rest))
@@ -1311,7 +1311,9 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
         for vm in re.finditer(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}\.\d+)(?![\d,])", seg):
             v = vm.group(0)
             if _section_ref(v, seg[vm.end():]):
-                continue                                    # 「1.1 전담조직」·「2.1~2.6」 같은 절 번호는 채운 값이 아니다(12-09 v4 요청 29~31)
+                continue
+            if re.match(r"\s*자\b|\s*자[)\s,]", seg[vm.end():] + " "):
+                continue                                    # 「2,593자」 글자 수는 채운 값이 아니다(12-13 요청 36)                                    # 「1.1 전담조직」·「2.1~2.6」 같은 절 번호는 채운 값이 아니다(12-09 v4 요청 29~31)
             k_ = re.sub(r"[,\s]", "", v)
             if k_ not in have and k_ + "000" not in have and k_ + "0000" not in have:   # 천원·만원으로 고쳐 적은 것은 같은 값
                 out.append(seg.strip()[:40])

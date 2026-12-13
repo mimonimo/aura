@@ -212,7 +212,7 @@ def test_read_found_by_project_title_and_scoped_empty_nudge():
     pick = src[src.index("        def pick_found(want: str)"):]
     pick = pick[:pick.index("\n        def ", 10)]
     assert "past_docs(forms=True)" in pick and "found_docs.setdefault(ex_[0][0]" in pick
-    assert "scoped_ = len(empty_) > 15" in src and "not scoped_ and not empty_checked" in src
+    assert "scoped_ = (len(empty_) > 15 or" in src and "not scoped_ and not empty_checked" in src
 
 
 def test_workbook_mentions_guard_new_doc():

@@ -410,3 +410,11 @@ def test_finish_report_is_plain():
     from zzaimy.app.main import _plain_report
     out = _plain_report("## 결과\n**2.2.2. 지표** ✅ 일치\n- 표5 ❌ 다름\n| a | b |")
     assert out == "결과\n2.2.2. 지표 일치\n- 표5 다름\n| a | b |"
+
+
+def test_unbacked_figures_skips_section_numbers_and_char_counts():
+    """「2.3.1. …를 작성했습니다」·「(2,593자)」 는 채운 값이 아니다(12-13 회차 12 요청 36 — 끝맺음을 세 번 돌려보냄)."""
+    rv = "x\n지금 문서 전체:\n성과관리 체계 본문 15.0"
+    msg = "2.3.1. 사업 성과관리 체계를 작성했습니다.\n- 2.3.1. 사업 성과관리 체계(2,593자)\n추가 작성(2.3.2 등)이 필요하시면 말씀해 주세요."
+    assert doc_agent.unbacked_figures(msg, rv) == []
+    assert doc_agent.unbacked_figures("합계 51,600천원을 채웠습니다.", rv)
