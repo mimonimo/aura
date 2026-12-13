@@ -104,3 +104,15 @@ def test_set_texts_rewrites_by_title(tmp_path):
     assert wk.set_texts(tmp_path, {"도식 작성": {"desc": "새 설명.", "steps": ["새 단계."]}, "없는 제목": {"text": "x"}}) == 1
     n = next(x for x in wk.load(tmp_path)["nodes"] if x["id"] == nid)
     assert n["desc"] == "새 설명." and n["text"] == "새 설명." and n["steps"] == ["새 단계."] and len(wk.load(tmp_path)["nodes"]) == 1
+
+
+def test_sub_skill_card_and_index_bring_parent(tmp_path):
+    """세부 스킬(parent) — 상위 카드에 세부 목록, 세부가 맞으면 상위도 함께 보인다(12-13 사용자: 더 상세하고 체계 있게)."""
+    wk.add(tmp_path, kind="스킬", title="결과보고서 작성", text="한 해 실적을 모아 결과보고서를 쓴다.", keys=["결과보고서"],
+           status="확정", steps=["자료를 나눈다."], stage=3)
+    wk.add(tmp_path, kind="스킬", title="예산 집행 집계", text="집행 엑셀로 비목별 집행액과 집행률을 채운다.", keys=["집행률"],
+           status="확정", steps=["합계 행을 뺀다."], stage=4, parent="결과보고서 작성")
+    card = wk.skill_card(tmp_path, "결과보고서 작성")
+    assert "세부 스킬" in card and "「예산 집행 집계」" in card
+    idx = wk.skill_index(tmp_path, "집행률 채워 줘")
+    assert "「예산 집행 집계」" in idx and "「결과보고서 작성」" in idx and "의 세부" in idx

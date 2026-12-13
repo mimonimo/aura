@@ -21,7 +21,7 @@ from pathlib import Path
 FILE = "work_knowledge.json"
 KINDS = ("스킬", "방법", "절차", "실수")
 RULE_KINDS = ("방법", "절차", "실수")      # 한 줄 규칙 — 스킬(단계·확인·사례를 가진 묶음)은 따로 꺼낸다(skills_for·skill_card)
-SKILL_FIELDS = ("desc", "steps", "checks", "examples", "stage")
+SKILL_FIELDS = ("desc", "steps", "checks", "examples", "stage", "parent")
 STATUSES = ("후보", "확정", "보류")
 PROMOTE_SEEN = 3              # 서로 다른 요청에서 이만큼 나온 후보는 확정
 SIMILAR = 0.55                # 같은 지식으로 볼 글 겹침(세 글자 묶음 자카드)
@@ -332,7 +332,14 @@ def skill_index(base: Path, text: str = "", k: int = 3) -> str:
     got = skills_for(base, text, k)
     if not got:
         return ""
-    lines = [f"- 「{n['title']}」 {n.get('desc', '')[:120]}" for n in got]
+    # 세부 스킬이 맞으면 그 상위 스킬도 함께 — 문서 전체 흐름은 상위에, 칸 하나의 방법은 세부에 있다
+    titles = {n["title"] for n in got}
+    allsk = {n["title"]: n for n in load(base)["nodes"] if n.get("kind") == "스킬" and n.get("status") == "확정"}
+    for n in list(got):
+        p = allsk.get(n.get("parent") or "")
+        if p and p["title"] not in titles:
+            got.append(p); titles.add(p["title"])
+    lines = [f"- 「{n['title']}」 {n.get('desc', '')[:120]}" + (f" (「{n['parent']}」의 세부)" if n.get("parent") in titles else "") for n in got]
     top = got[0]
     if top.get("steps"):
         steps = "\n".join(f"  {i}. {x}" for i, x in enumerate(top["steps"], 1))
@@ -373,5 +380,10 @@ def skill_card(base: Path, name: str) -> str:
         out.append("주의 사항:\n" + "\n".join(lines_))
     if n.get("examples"):
         out.append("사례:\n" + "\n".join(f"- {x}" for x in n["examples"][:3]))
+    subs = [x for x in g["nodes"] if x.get("kind") == "스킬" and x.get("parent") == n["title"] and x.get("status") == "확정"]
+    if subs:
+        out.append("세부 스킬(해당 칸을 쓸 때 work_skill 로 읽는다):\n" + "\n".join(f"- 「{x['title']}」 {x.get('desc', '')[:100]}" for x in subs))
+    if n.get("parent"):
+        out.append(f"상위 스킬: 「{n['parent']}」")
     out.append("담당자 요청이나 양식과 다르면 그쪽을 따른다.")
     return "\n".join(out)

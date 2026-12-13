@@ -56,6 +56,7 @@
   .wk-rel:hover { background: #EEF3FA; color: var(--navy); }
   .wk-steps { margin: 0; padding-left: 20px; } .wk-steps li { margin: 4px 0; line-height: 1.55; font-size: 12.5px; word-break: keep-all; }
   .wk-acthint { align-self: center; font-size: 12px; color: var(--faint); }
+  .wk-item.sub { padding-left: 26px; font-size: 12.5px; color: #4A3F66; }
   .wk-p-head { position: relative; } .wk-pills { padding-right: 80px; }
   .wk-switch { position: absolute; right: 16px; top: 16px; display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
   .wk-sw { all: unset; cursor: pointer; width: 34px; height: 18px; border-radius: 9px; background: #CBD5E1; position: relative; transition: background .15s; }
@@ -141,6 +142,12 @@
   for (var sk = 1; sk < 5; sk++) {
     if (stageCount[sk] && stageCount[sk + 1]) els.push({ data: { id: "flow" + sk, source: "stage:" + sk, target: "stage:" + (sk + 1), rel: "stage" } });
   }
+  // 세부 스킬 — 상위 스킬 아래에 매단다(12-13 사용자: 더 상세하게, 체계 있게)
+  var byTitle = {}; G.nodes.forEach(function (n) { if (n.kind === "스킬") byTitle[n.title] = n; });
+  G.nodes.forEach(function (n) {
+    var p = n.kind === "스킬" && n.parent && byTitle[n.parent];
+    if (p) els.push({ data: { id: "sub:" + n.id, source: p.id, target: n.id, rel: "sub" } });
+  });
   G.edges.forEach(function (e, i) { if (by[e.src] && by[e.dst]) els.push({ data: { id: "e" + i, source: e.src, target: e.dst, rel: e.rel === "주의" ? "warn" : "treat", label: e.rel || "처방" } }); });
 
   // 보기 좋게(12-12 사용자) — 도구 노드는 기본으로 숨기고, 선 위 글자는 빼고(색·점선으로 구분), 이름은 확대해야 보이며, 고르면 이웃만 또렷하게
@@ -162,6 +169,8 @@
       { selector: "edge[rel = 'warn']", style: { width: 1.6, "line-color": "#D08A5A", "line-style": "dashed", "target-arrow-color": "#D08A5A", "target-arrow-shape": "triangle", "arrow-scale": 0.7, opacity: 0.8 } },
       { selector: "node[kind = 'stage']", style: { shape: "round-rectangle", "background-color": "#EEF1F7", "border-color": "#B9C4D6", "border-width": 1,
         width: 150, height: 34, label: "data(short)", "text-valign": "center", "text-margin-y": 0, "font-size": 13, "font-weight": 700, color: "#33405A" } },
+      { selector: "edge[rel = 'sub']", style: { width: 2, "line-color": "#B7A6D9", "curve-style": "taxi", "taxi-direction": "downward", "taxi-turn": 20, opacity: 0.9 } },
+      { selector: "node.subskill", style: { width: 24, height: 24, "font-size": 10, "font-weight": 600 } },
       { selector: "edge[rel = 'stage']", style: { width: 3, "line-color": "#B9C4D6", "target-arrow-color": "#B9C4D6", "target-arrow-shape": "triangle", "curve-style": "straight" } },
       { selector: "node:selected", style: { "border-color": "#F2A63B", "border-width": 4 } },
       { selector: ".hl", style: { "font-size": 11, "z-index": 20, opacity: 1 } },
@@ -177,14 +186,23 @@
     // 도구 노드까지 넣고 자리를 잡은 뒤 도구만 숨긴다 — 도구를 빼고 잡으면 스킬끼리 이어 주던 선이 사라져 한쪽에 뭉쳤다
     cy.elements().removeClass("hidetool");
     cy.nodes("[status = '후보']").toggleClass("hidecand", filt.st !== "후보");
-    var fixed = [], colW = 420, rowH = 190, seen = {};
+    // 단계 열마다 상위 스킬을 위에서 아래로, 그 세부 스킬은 바로 아래 오른쪽에 들여 둔다
+    var fixed = [], colW = 440, y = {};
     cy.nodes("[kind = 'stage']").forEach(function (n) { fixed.push({ nodeId: n.id(), position: { x: Number(n.id().split(":")[1]) * colW, y: 0 } }); });
-    cy.nodes("[kind = '스킬']").forEach(function (n) {
-      var st = (by[n.id()] || {}).stage;
-      if (!STAGES[st] || n.hasClass("hidecand")) return;
-      seen[st] = (seen[st] || 0) + 1;
-      fixed.push({ nodeId: n.id(), position: { x: st * colW, y: seen[st] * rowH } });
-    });
+    var kids = {};
+    G.nodes.forEach(function (n) { if (n.kind === "스킬" && n.parent && byTitle[n.parent]) (kids[byTitle[n.parent].id] = kids[byTitle[n.parent].id] || []).push(n); });
+    G.nodes.filter(function (n) { return n.kind === "스킬" && !(n.parent && byTitle[n.parent]) && STAGES[n.stage]; })
+      .sort(function (a, b) { return a.stage - b.stage; })
+      .forEach(function (n) {
+        var c = cy.getElementById(n.id); if (c.hasClass("hidecand")) return;
+        var st = n.stage; y[st] = (y[st] || 0) + 130;
+        fixed.push({ nodeId: n.id, position: { x: st * colW, y: y[st] } });
+        (kids[n.id] || []).forEach(function (k) {
+          var kc = cy.getElementById(k.id); if (kc.hasClass("hidecand")) return;
+          kc.addClass("subskill"); y[st] += 80;
+          fixed.push({ nodeId: k.id, position: { x: st * colW + 150, y: y[st] } });
+        });
+      });
     cy.layout({ name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, quality: "proof", randomize: true, packComponents: false,
                 fixedNodeConstraint: fixed.length ? fixed : undefined,
                 nodeRepulsion: function () { return 30000; }, idealEdgeLength: function (e) { return e.data("rel") === "tool" ? 90 : 120; },
@@ -212,9 +230,15 @@
     KORDER.forEach(function (k) {
       if (!groups[k]) return;
       box.appendChild(el("div", "wk-cap", (KN[k] || k) + " " + groups[k].length));
-      if (k === "스킬") groups[k].sort(function (a, b) { return (a.stage || 9) - (b.stage || 9); });
+      if (k === "스킬") {
+        var top = groups[k].filter(function (n) { return !(n.parent && byTitle[n.parent]); }).sort(function (a, b) { return (a.stage || 9) - (b.stage || 9); });
+        var ordered = [];
+        top.forEach(function (n) { ordered.push(n); groups[k].forEach(function (c) { if (c.parent === n.title) ordered.push(c); }); });
+        groups[k].forEach(function (n) { if (ordered.indexOf(n) < 0) ordered.push(n); });
+        groups[k] = ordered;
+      }
       groups[k].forEach(function (n) {
-        var b = el("button", "wk-item" + (n.status === "후보" ? " cand" : n.status === "보류" ? " held" : "") + (n.id === picked ? " on" : ""));
+        var b = el("button", "wk-item" + (n.kind === "스킬" && n.parent && byTitle[n.parent] ? " sub" : "") + (n.status === "후보" ? " cand" : n.status === "보류" ? " held" : "") + (n.id === picked ? " on" : ""));
         b.type = "button"; var i = el("i"); i.style.background = KC[n.kind]; b.appendChild(i);
         b.appendChild(el("span", "", n.title)); if (n.status !== "확정") b.appendChild(el("em", "", n.status));
         b.addEventListener("click", function () { pick(n.id, true); }); box.appendChild(b);
@@ -256,7 +280,9 @@
     var usedBy = G.edges.filter(function (e) { return e.dst === id && e.rel === "주의" && by[e.src]; }).map(function (e) { return e.src; });
     var treats = G.edges.filter(function (e) { return e.src === id && e.rel !== "주의" && by[e.dst]; }).map(function (e) { return e.dst; });
     var treatedBy = G.edges.filter(function (e) { return e.dst === id && e.rel !== "주의" && by[e.src]; }).map(function (e) { return e.src; });
-    [rel("주의 사항", warns), rel("해결 방법", treats), rel("해결하는 문제", treatedBy), rel("관련 스킬", usedBy)].forEach(function (x) { if (x) b.appendChild(x); });
+    var subsOf = n.kind === "스킬" ? G.nodes.filter(function (x) { return x.kind === "스킬" && x.parent === n.title; }).map(function (x) { return x.id; }) : [];
+    var parentOf = n.kind === "스킬" && n.parent && byTitle[n.parent] ? [byTitle[n.parent].id] : [];
+    [rel("상위 스킬", parentOf), rel("세부 스킬", subsOf), rel("주의 사항", warns), rel("해결 방법", treats), rel("해결하는 문제", treatedBy), rel("관련 스킬", usedBy)].forEach(function (x) { if (x) b.appendChild(x); });
     b.appendChild(el("h4", "", "출처")); var ul = el("ul", "wk-src");
     (n.sources || []).forEach(function (s) { var li = el("li", "", srcName(s.from)); if (s.at) li.appendChild(el("small", "", s.at)); ul.appendChild(li); });
     b.appendChild(ul);
