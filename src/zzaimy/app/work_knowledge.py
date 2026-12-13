@@ -21,7 +21,7 @@ from pathlib import Path
 FILE = "work_knowledge.json"
 KINDS = ("스킬", "방법", "절차", "실수")
 RULE_KINDS = ("방법", "절차", "실수")      # 한 줄 규칙 — 스킬(단계·확인·사례를 가진 묶음)은 따로 꺼낸다(skills_for·skill_card)
-SKILL_FIELDS = ("desc", "steps", "checks", "examples")
+SKILL_FIELDS = ("desc", "steps", "checks", "examples", "stage")
 STATUSES = ("후보", "확정", "보류")
 PROMOTE_SEEN = 3              # 서로 다른 요청에서 이만큼 나온 후보는 확정
 SIMILAR = 0.55                # 같은 지식으로 볼 글 겹침(세 글자 묶음 자카드)
@@ -328,8 +328,16 @@ def skills_for(base: Path, text: str = "", k: int = 3) -> list[dict]:
 
 
 def skill_index(base: Path, text: str = "", k: int = 3) -> str:
+    """맞는 스킬 이름·한 줄, 가장 맞는 하나는 절차까지 — 이름만 보이면 불러 읽지 않고 지나치는 일이 잦았다(12-13 v4 회차 12 요청 25·28·30)."""
     got = skills_for(base, text, k)
-    return "\n".join(f"- 「{n['title']}」 {n.get('desc', '')[:120]}" for n in got)
+    if not got:
+        return ""
+    lines = [f"- 「{n['title']}」 {n.get('desc', '')[:120]}" for n in got]
+    top = got[0]
+    if top.get("steps"):
+        steps = "\n".join(f"  {i}. {x}" for i, x in enumerate(top["steps"], 1))
+        lines.insert(1, f"  「{top['title']}」 절차:\n{steps[:1400]}")
+    return "\n".join(lines)
 
 
 def _find(g: dict, name: str) -> dict | None:

@@ -30,7 +30,7 @@ def work_knowledge_page(request: Request):
     g = wk.load(_base(request))
     order = {"확정": 0, "후보": 1, "보류": 2}
     nodes = sorted(g["nodes"], key=lambda x: (x.get("kind") != "스킬", order.get(x.get("status"), 9), -int(x.get("seen", 1))))
-    graph = {"nodes": [{k: n.get(k) for k in ("id", "kind", "title", "text", "keys", "tools", "status", "seen", "auto", "desc", "steps", "checks", "examples")}
+    graph = {"nodes": [{k: n.get(k) for k in ("id", "kind", "title", "text", "keys", "tools", "status", "seen", "auto", "desc", "steps", "checks", "examples", "stage")}
                        | {"sources": [{"from": s.get("from"), "at": s.get("at")} for s in n.get("sources", [])]} for n in nodes],
              "edges": [{"src": e["src"], "dst": e["dst"], "rel": e.get("rel")} for e in g["edges"]]}
     cnt = {s: sum(1 for n in g["nodes"] if n.get("status") == s) for s in wk.STATUSES}

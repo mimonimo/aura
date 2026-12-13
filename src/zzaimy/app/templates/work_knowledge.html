@@ -56,6 +56,11 @@
   .wk-rel:hover { background: #EEF3FA; color: var(--navy); }
   .wk-steps { margin: 0; padding-left: 20px; } .wk-steps li { margin: 4px 0; line-height: 1.55; font-size: 12.5px; word-break: keep-all; }
   .wk-acthint { align-self: center; font-size: 12px; color: var(--faint); }
+  .wk-p-head { position: relative; } .wk-pills { padding-right: 80px; }
+  .wk-switch { position: absolute; right: 16px; top: 16px; display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
+  .wk-sw { all: unset; cursor: pointer; width: 34px; height: 18px; border-radius: 9px; background: #CBD5E1; position: relative; transition: background .15s; }
+  .wk-sw i { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .wk-sw.on { background: #2F6FD6; } .wk-sw.on i { left: 18px; }
   .wk-acts { display: flex; gap: 6px; margin-top: 16px; } .wk-acts form { margin: 0; }
   .wk-empty { color: var(--faint); padding: 30px 18px; line-height: 1.6; }
 </style>
@@ -128,6 +133,14 @@
       els.push({ data: { id: n.id + ">" + t, source: n.id, target: "t:" + t, rel: "tool" } });
     });
   });
+  // 작업 단계 — 스킬을 문서 작업 차례(준비 → 현황·근거 → 계획 작성 → 성과·재정 → 검토·마무리)로 왼쪽에서 오른쪽에 둔다(12-13 사용자: 순서·체계)
+  var STAGES = { 1: "1 준비", 2: "2 현황·근거", 3: "3 계획 작성", 4: "4 성과·재정", 5: "5 검토·마무리" };
+  var stageCount = {};
+  G.nodes.forEach(function (n) { if (n.kind === "스킬" && STAGES[n.stage]) stageCount[n.stage] = (stageCount[n.stage] || 0) + 1; });
+  Object.keys(stageCount).forEach(function (k) { els.push({ data: { id: "stage:" + k, short: STAGES[k], kind: "stage" } }); });
+  for (var sk = 1; sk < 5; sk++) {
+    if (stageCount[sk] && stageCount[sk + 1]) els.push({ data: { id: "flow" + sk, source: "stage:" + sk, target: "stage:" + (sk + 1), rel: "stage" } });
+  }
   G.edges.forEach(function (e, i) { if (by[e.src] && by[e.dst]) els.push({ data: { id: "e" + i, source: e.src, target: e.dst, rel: e.rel === "주의" ? "warn" : "treat", label: e.rel || "처방" } }); });
 
   // 보기 좋게(12-12 사용자) — 도구 노드는 기본으로 숨기고, 선 위 글자는 빼고(색·점선으로 구분), 이름은 확대해야 보이며, 고르면 이웃만 또렷하게
@@ -147,6 +160,9 @@
       { selector: "edge", style: { width: 1, "line-color": "#DDE3EB", "curve-style": "bezier", opacity: 0.7 } },
       { selector: "edge[rel = 'treat']", style: { width: 2, "line-color": "#C0392B", "target-arrow-color": "#C0392B", "target-arrow-shape": "triangle", "arrow-scale": 0.8, opacity: 0.85 } },
       { selector: "edge[rel = 'warn']", style: { width: 1.6, "line-color": "#D08A5A", "line-style": "dashed", "target-arrow-color": "#D08A5A", "target-arrow-shape": "triangle", "arrow-scale": 0.7, opacity: 0.8 } },
+      { selector: "node[kind = 'stage']", style: { shape: "round-rectangle", "background-color": "#EEF1F7", "border-color": "#B9C4D6", "border-width": 1,
+        width: 150, height: 34, label: "data(short)", "text-valign": "center", "text-margin-y": 0, "font-size": 13, "font-weight": 700, color: "#33405A" } },
+      { selector: "edge[rel = 'stage']", style: { width: 3, "line-color": "#B9C4D6", "target-arrow-color": "#B9C4D6", "target-arrow-shape": "triangle", "curve-style": "straight" } },
       { selector: "node:selected", style: { "border-color": "#F2A63B", "border-width": 4 } },
       { selector: ".hl", style: { "font-size": 11, "z-index": 20, opacity: 1 } },
       { selector: ".dim", style: { opacity: 0.15 } },
@@ -161,7 +177,16 @@
     // 도구 노드까지 넣고 자리를 잡은 뒤 도구만 숨긴다 — 도구를 빼고 잡으면 스킬끼리 이어 주던 선이 사라져 한쪽에 뭉쳤다
     cy.elements().removeClass("hidetool");
     cy.nodes("[status = '후보']").toggleClass("hidecand", filt.st !== "후보");
-    cy.layout({ name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, quality: "proof", randomize: true, packComponents: true,
+    var fixed = [], colW = 420, rowH = 190, seen = {};
+    cy.nodes("[kind = 'stage']").forEach(function (n) { fixed.push({ nodeId: n.id(), position: { x: Number(n.id().split(":")[1]) * colW, y: 0 } }); });
+    cy.nodes("[kind = '스킬']").forEach(function (n) {
+      var st = (by[n.id()] || {}).stage;
+      if (!STAGES[st] || n.hasClass("hidecand")) return;
+      seen[st] = (seen[st] || 0) + 1;
+      fixed.push({ nodeId: n.id(), position: { x: st * colW, y: seen[st] * rowH } });
+    });
+    cy.layout({ name: window.cytoscapeFcose ? "fcose" : "cose", animate: false, quality: "proof", randomize: true, packComponents: false,
+                fixedNodeConstraint: fixed.length ? fixed : undefined,
                 nodeRepulsion: function () { return 30000; }, idealEdgeLength: function (e) { return e.data("rel") === "tool" ? 90 : 120; },
                 nodeSeparation: 120, gravity: 0.35, gravityRange: 2.4, padding: 30 }).run();
     toolsVisibility();
@@ -187,6 +212,7 @@
     KORDER.forEach(function (k) {
       if (!groups[k]) return;
       box.appendChild(el("div", "wk-cap", (KN[k] || k) + " " + groups[k].length));
+      if (k === "스킬") groups[k].sort(function (a, b) { return (a.stage || 9) - (b.stage || 9); });
       groups[k].forEach(function (n) {
         var b = el("button", "wk-item" + (n.status === "후보" ? " cand" : n.status === "보류" ? " held" : "") + (n.id === picked ? " on" : ""));
         b.type = "button"; var i = el("i"); i.style.background = KC[n.kind]; b.appendChild(i);
@@ -234,13 +260,16 @@
     b.appendChild(el("h4", "", "출처")); var ul = el("ul", "wk-src");
     (n.sources || []).forEach(function (s) { var li = el("li", "", srcName(s.from)); if (s.at) li.appendChild(el("small", "", s.at)); ul.appendChild(li); });
     b.appendChild(ul);
-    var acts = el("div", "wk-acts");
-    // 단추 하나 — 확정은 에이전트가 꺼내 쓰고, 잘못된 것만 끈다. 후보는 확정해 쓰게 한다(12-12 사용자: 후보로·보류 단추가 왜 있나)
+    // 적용 여부는 머리의 작은 스위치로(12-13 사용자: 「적용 중지」 단추가 투박함)
     var to = n.status === "확정" ? "보류" : "확정";
-    var f = el("form"); f.method = "post"; f.action = "/dev/work-knowledge/" + encodeURIComponent(id);
+    var f = el("form", "wk-switch"); f.method = "post"; f.action = "/dev/work-knowledge/" + encodeURIComponent(id);
     var hi = el("input"); hi.type = "hidden"; hi.name = "status"; hi.value = to; f.appendChild(hi);
-    var bt = el("button", "tool" + (to === "확정" ? " main" : ""), n.status === "확정" ? "적용 중지" : "적용");
-    bt.type = "submit"; f.appendChild(bt); acts.appendChild(f);
+    var sw = el("button", "wk-sw" + (n.status === "확정" ? " on" : "")); sw.type = "submit";
+    sw.title = n.status === "확정" ? "에이전트가 쓰지 않게 끕니다" : "에이전트가 쓰게 켭니다";
+    sw.setAttribute("aria-label", "적용"); sw.appendChild(el("i"));
+    f.appendChild(el("span", "", "적용")); f.appendChild(sw);
+    h.insertBefore(f, h.firstChild);
+    var acts = el("div", "wk-acts");
     b.appendChild(acts); p.appendChild(b);
     drawList();
   }
