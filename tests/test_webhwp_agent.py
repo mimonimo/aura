@@ -565,3 +565,13 @@ def test_check_body_refuses_caption_without_table():
     from zzaimy.app import webhwp_agent as wa
     assert "표 제목" in wa.check_body("가) 투자 근거\n<표 105> 영역별 예산 규모\n- 교육혁신 40%", [], 100000)
     assert wa.check_body("<표 105> 영역별 예산\n| 영역 | 비율 |\n|---|---|\n| 교육 | 40% |", ["40%", "표 105"], 100000) is None
+
+
+def test_name_spacing_and_total_mismatch_notes():
+    """끝맺음 알림 — 띄어쓰기만 다른 같은 위원회 이름, 총수와 내역 합이 다른 문장(12-13 회차 12 요청 39 검수)."""
+    from zzaimy.app import webhwp_agent as wa
+    allp = ["특성화자체평가위원회가 점검한다.", "특성화자체평가위원회 운영", "특성화 자체평가위원회에 보고한다."]
+    assert wa.name_spacing_variants(allp, allp[2:]) == [("특성화자체평가위원회", "특성화 자체평가위원회")]
+    assert wa.name_spacing_variants(allp, ["다른 글"]) == []
+    assert wa.total_mismatches(["위원회는 총 7명(위원장 1명, 교내 6명, 간사 1명)으로 구성"])
+    assert wa.total_mismatches(["위원회는 총 9명(위원장 총장, 교내 6명, 교외 2명)으로 구성"]) == []

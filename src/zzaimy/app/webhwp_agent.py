@@ -1146,6 +1146,62 @@ def _pipe_lines(text: str) -> list[str]:
     return [x.strip() for x in lines if x.count("|") >= 2 and not x.strip().startswith("```")]
 
 
+def _doc_paras(data: bytes) -> list[str]:
+    """작업본 본문 문단 글(표 칸 문단 포함) — 끝맺음 점검 재료."""
+    import io as _io
+    import zipfile as _zf
+    out: list[str] = []
+    z = _zf.ZipFile(_io.BytesIO(data))
+    for n in sorted(z.namelist()):
+        if re.match(r"Contents/section\d+\.xml$", n):
+            for p_ in re.findall(r"<hp:p\b.*?</hp:p>", z.read(n).decode("utf-8", "ignore"), flags=re.S):
+                t = "".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", p_)).strip()
+                if t:
+                    out.append(t)
+    return out
+
+
+_ORG_NAME = re.compile(r"(?:[가-힣A-Za-z0-9]+\s)?[가-힣A-Za-z0-9]*(?:위원회|사업단|추진단|협의회|센터|지원단|본부)")
+
+
+def name_spacing_variants(all_paras: list[str], new_paras: list[str]) -> list[tuple[str, str]]:
+    """띄어쓰기만 다른 같은 기관·위원회 이름 — 이번에 새로 쓴 글에 든 이름만(「특성화 자체평가위원회」·「특성화자체평가위원회」, 12-13 회차 12 요청 39 검수)."""
+    forms: dict[str, dict[str, int]] = {}
+    for t in all_paras:
+        for m in _ORG_NAME.finditer(t):
+            f = m.group(0)
+            forms.setdefault(f.replace(" ", ""), {}).setdefault(f, 0)
+            forms[f.replace(" ", "")][f] += 1
+    newtxt = "\n".join(new_paras)
+    out = []
+    for k, fs in forms.items():
+        if len(fs) >= 2 and len(k) >= 5 and any(f in newtxt for f in fs):
+            top = sorted(fs, key=lambda f: -fs[f])
+            out.append((top[0], top[1]))
+    return out[:4]
+
+
+_TOTAL = re.compile(r"총\s*(\d{1,4})\s*(명|개|건|개사|곳)")
+
+
+def total_mismatches(new_paras: list[str]) -> list[str]:
+    """「총 7명(위원장 1명, 교내 6명, 간사 1명)」 처럼 총수 뒤 같은 문단의 내역 합이 총수와 다른 문장(12-13 회차 12 요청 39 검수)."""
+    out = []
+    for t in new_paras:
+        for m in _TOTAL.finditer(t):
+            n, u = int(m.group(1)), m.group(2)
+            tail = t[m.end():m.end() + 160]
+            seg = re.match(r"\s*[(（:]([^)）\n]{3,150})", tail)
+            if not seg:
+                continue
+            items = [x.strip() for x in re.split(r"[,·，]", seg.group(1)) if x.strip()]
+            parts = [int(x) for x in re.findall(rf"(\d{{1,4}})\s*{u}", seg.group(1))]
+            bare = sum(1 for x in items if not re.search(r"\d", x))      # 「위원장 총장」 처럼 수 없이 한 사람
+            if len(parts) >= 2 and sum(parts) != n and sum(parts) + bare != n:
+                out.append(t[max(0, m.start() - 10):m.end() + len(seg.group(0))][:90])
+    return out[:3]
+
+
 def _han_words(data: bytes) -> set[str]:
     """작업본 본문 글의 한자 낱말(이어진 한자 덩이)."""
     import io as _io
@@ -3449,10 +3505,22 @@ class HwpTools:
             new = sorted(_han_words(now) - _han_words(st[1]))
         except Exception:
             return []
+        notes = []
+        try:
+            before_p, now_p = _doc_paras(st[1]), _doc_paras(now)
+            seen_ = set(before_p)
+            fresh = [x for x in now_p if x not in seen_]
+            for a_, b_ in name_spacing_variants(now_p, fresh):
+                notes.append(f"같은 이름이 띄어쓰기만 다르게 섞였다: 「{a_}」·「{b_}」 — 문서에 더 많이 쓰인 「{a_}」 하나로 맞춘다"
+                             f"(hwp_replace {{\"find\": \"{b_}\", \"replace\": \"{a_}\", \"scope\": \"all\"}}). 서로 다른 조직이면 그대로 둔다.")
+            for t_ in total_mismatches(fresh):
+                notes.append(f"총수와 괄호 안 내역의 합이 다르다: 「{t_}」 — 근거 자료로 총수나 내역을 맞추고, 근거가 없으면 내역을 빼거나 「확인 필요」 로 둔다.")
+        except Exception:
+            pass
         if not new:
-            return []
+            return notes
         calls = " / ".join(f'hwp_replace {{"find": "{w}", "replace": "<한글 낱말>", "scope": "all"}}' for w in new[:6])
-        return [f"이번에 쓴 글에 한자 {', '.join('「' + w + '」' for w in new[:8])} 이(가) 섞였다 — 한국어 문서다. 한글 낱말로 바꾼다(찾을 글은 이 글자 그대로): "
+        return notes + [f"이번에 쓴 글에 한자 {', '.join('「' + w + '」' for w in new[:8])} 이(가) 섞였다 — 한국어 문서다. 한글 낱말로 바꾼다(찾을 글은 이 글자 그대로): "
                 + calls + ". 원래 한자로 적는 말이면 그대로 둔다."]
 
     def _mask_after_repeat(self, field: str, text: str, why: str, first: bool = False) -> tuple[str, list[str]]:
