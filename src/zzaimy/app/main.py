@@ -218,6 +218,18 @@ def _review_scope(a: dict, request: str) -> str:
     return f"{sec}절" if sec.isdigit() else (sec if re.match(r"\d{1,2}\.", sec) else f"「{sec}」")
 
 
+
+_EMOJI = re.compile("[\u2705\u274C\u274E\u2714\u2716\u26A0\u2B50\u2728\u203C\u2049\U0001F300-\U0001FAFF]\uFE0F?")
+
+
+def _plain_report(msg: str) -> str:
+    """끝맺음 글의 마크다운 강조·이모지·제목 기호를 걷는다. 목록 기호·줄바꿈·표는 그대로."""
+    t = re.sub(r"\*\*(.+?)\*\*", r"\1", msg, flags=re.S)
+    t = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", t)
+    t = _EMOJI.sub("", t)
+    t = re.sub(r"(?m)(?<=[^\s|]) {2,}(?=[^\s|])", " ", t)
+    return re.sub(r"[ \t]+\n", "\n", t).strip()
+
 def _repeated_asks(msg: str, prev_answers: list, q: str) -> list:
     """끝맺음 글에서 앞 답이 이미 「확인 필요」 로 알린 칸(「학번 칸」)을 다시 묻는 문장 — 이번 요청 글에 그 칸 이름이 있으면 뺀다."""
     told = " ".join(a for a in prev_answers if "확인 필요" in a)
@@ -4332,6 +4344,9 @@ def create_app(
         nag_checked: list = []
 
         def t_finish(a: dict) -> str:
+            if a.get("message"):
+                # 담당자 보고는 평문 — 굵은 글씨·이모지·제목 기호를 걷는다(12-13 마무리 검수가 요청마다 「AI 말투」 로 짚음)
+                a["message"] = _plain_report(str(a["message"]))
             if not nag_checked and str(a.get("message") or "").strip():
                 # 앞 답에서 이미 알린 「확인 필요」 칸을 이번 요청과 관계없이 다시 묻는다 — 매 답 끝에 「학번 알려 주세요」(12-06 65~67차 A·G). 한 번 돌려보낸다
                 nag_checked.append(1)
