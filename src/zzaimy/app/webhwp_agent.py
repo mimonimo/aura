@@ -436,6 +436,20 @@ def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
         # 칸이 써지는지 보려고 「PLACEHOLDER_CHECK」 같은 시험 글을 문서에 썼다(12-13 v4 회차 12 요청 30) — 문서에는 본문만
         return ("시험용 글(" + ", ".join(dict.fromkeys(probe[:3])) + ")은 문서에 쓰지 않는다 — 칸 상태는 hwp_fields·hwp_review 로 보고, "
                 "쓸 때는 실제 본문만 쓴다.")
+    ev_ = "\n".join(str(e) for e in (evidence or []))
+    body_ = re.sub(r"```.*?(?:```|$)", "", text or "", flags=re.S)        # 도식·그림 블록의 「|」·영어 열쇠말은 본문이 아니다
+    lat = foreign_latin(body_, ev_)
+    if lat:
+        # 「월간Units」·「타 사업 책임자와 jointly」 — 로컬 모델이 낱말을 영어로 흘렸다(12-13 v4 회차 12 요청 37)
+        return ("한국어 문서에 영어 낱말 " + ", ".join(f"「{w}」" for w in lat[:4]) + " 이(가) 섞였다 — 한글 낱말로 바꿔 쓴다. "
+                "자료에 그대로 있는 이름(기관·제품·약어)이면 자료 표기대로 쓴다.")
+    meta_ = _EVAL_TALK.search(body_)
+    if meta_ and not _EVAL_TALK.search(ev_):
+        return (f"평가자에게 하는 말(「{meta_.group(0)}」)은 계획서 본문에 쓰지 않는다 — 본교가 무엇을 어떻게 하는지만 쓴다.")
+    pipes = _pipe_lines(body_)
+    if pipes:
+        return ("세로줄(|)로 이은 줄 " + " / ".join(f"「{x[:40]}」" for x in pipes[:2]) + " 은 표로 들어가지 않고 평문이 된다 — "
+                "표면 머리줄 다음에 |---|---| 줄을 넣은 마크다운 표로, 아니면 - 목록으로 쓴다.")
     ph = _ph_lines(text)
     if ph:
         return ("양식 예시 글자(○○·000 등)가 남았다 — 모르는 값은 그 줄을 빼고 「확인 필요」 로 돌린다: " + " / ".join(ph[:4]))
@@ -1100,6 +1114,31 @@ CHECK_NOTE = ("점검 요청이다 — 담당자는 고치라고 하지 않았�
               "요청이 고치기까지 뜻한다고 판단하면 같은 호출을 그대로 다시 낸다.")
 
 
+
+
+_LATIN_OK = re.compile(r"^(?:https?|www|html|json|hwpx?|pdf|xlsx?|docx?|pptx?)$", re.I)
+_EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)(?:에|을|를)\s*(?:부합|충족|맞추|맞도록)|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)")
+
+
+def foreign_latin(text: str, evidence: str = "") -> list[str]:
+    """한국어 글에 섞인 영어 낱말 — 한글에 바로 붙은 영어(「월간Units」)나 소문자 영어 낱말(「jointly」). 근거 글에 있는 것·약어(대문자)는 뺀다."""
+    t = re.sub(r"https?://\S+|\S+@\S+", " ", str(text or ""))
+    ev = str(evidence or "").lower()
+    out = []
+    for m in re.finditer(r"(?<=[가-힣])[A-Za-z][a-z]{3,}|(?<![A-Za-z0-9_\-])[a-z]{4,}(?![A-Za-z0-9_\-])", t):
+        w = m.group(0)
+        if _LATIN_OK.match(w) or w.lower() in ev:
+            continue
+        out.append(w)
+    return list(dict.fromkeys(out))
+
+
+def _pipe_lines(text: str) -> list[str]:
+    """마크다운 표가 아닌데 세로줄 둘 넘게로 이은 줄 — 표 구분 줄(|---|)이 없는 글에서만."""
+    lines = str(text or "").split("\n")
+    if any(re.match(r"\s*\|?\s*:?-{3,}", x) for x in lines):
+        return []
+    return [x.strip() for x in lines if x.count("|") >= 2 and not x.strip().startswith("```")]
 
 
 def _han_words(data: bytes) -> set[str]:

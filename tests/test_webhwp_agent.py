@@ -546,3 +546,15 @@ def test_check_body_refuses_probe_strings():
     assert "시험용 글" in (wa.check_body("1) 개요\nTEST_WRITE 확인", None, 20000) or "")
     assert "시험용" not in (wa.check_body("1) NCSI 13년 연속 1위, AI_X 추진단 운영함", None, 20000) or "")   # 보통 영문 약어는 그대로
     assert wa.check_body("1) 본교는 MD 과정을 운영함", None, 20000) is None
+
+
+def test_check_body_refuses_english_eval_talk_and_pipe_lines():
+    """12-13 회차 12 요청 37 검수: 「월간Units」·「jointly」, 「배점 10점 평가 항목에 부합」, 세로줄로 이은 평문 로드맵."""
+    from zzaimy.app import webhwp_agent as wa
+    assert "영어 낱말" in wa.check_body("나) 월간Units 발행으로 공유", [], 100000)
+    assert "영어 낱말" in wa.check_body("다) 타 사업 책임자와 jointly 운영", [], 100000)
+    assert "평가자에게" in wa.check_body("가) 배점 10점 평가 항목에 부합하도록 설계함", [], 100000)
+    assert "세로줄" in wa.check_body("사) 로드맵\n1단계 구축 | 2026~2027 | 기반", [], 100000)
+    assert wa.check_body("| 구분 | 내용 |\n|---|---|\n| 가 | 나 |", [], 100000) is None
+    assert wa.check_body("```도식\n열: 영역 | 과제 | 프로그램\n```\nCQI 기반 PDCA, E-mail 문의", [], 100000) is None
+    assert wa.check_body("월간 jointly 소식", ["자료: jointly 프로그램"], 100000) is None
