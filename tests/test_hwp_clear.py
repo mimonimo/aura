@@ -325,3 +325,13 @@ def test_tidy_widens_column_wrapped_vertically_even_with_merged_header():
     before = prog_width(d)
     out, n = ww.split_tables(d)
     assert n and prog_width(out) > before * 1.5
+
+
+def test_unit_column_refuses_long_name():
+    """「단위」 열에 지표 이름 — 합친 라벨 칸 때문에 열을 밀어 짚은 것(12-13 회차 12 요청 33 표159)."""
+    import pytest
+    doc = _hwpx(_p("2.2 자율성과지표", 2) + _table([["지표명", "단위", "기준값"], ["", "", ""]], 100))
+    with pytest.raises(eo.EditError, match="단위」 열인데"):
+        eo.table_edit(doc, {"table": 1, "op": "set_cells", "start": [2, 2], "values": [["코어·파트너기업 성과율"]]})
+    out, _ = eo.table_edit(doc, {"table": 1, "op": "set_cells", "start": [2, 1], "values": [["코어·파트너기업 성과율", "%", "15.0"]]})
+    assert "코어·파트너기업 성과율" in _texts(out)

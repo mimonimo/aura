@@ -1836,6 +1836,11 @@ def _check_unit_columns(tb: "_Table", r0: int, c0: int, values: list) -> None:
                 continue
             hc = tb.covering(0, c)
             h = plain(hc) if hc is not None else ""
+            if re.sub(r"\s", "", h) == "단위" and len(re.sub(r"\s", "", str(v))) > 8:
+                # 「단위」 열에 지표 이름 같은 긴 글 — 합친 라벨 칸 때문에 열 번호를 하나 밀어 짚었다(12-13 v4 회차 12 요청 33 표159)
+                raise EditError(f"넣지 않았다 — {r0 + 1}행 {c + 1}열은 「단위」 열인데 「{str(v)[:30]}」 는 단위가 아니다. "
+                                "왼쪽 라벨 칸이 여러 열을 합친 칸이면 열 번호가 밀린다 — hwp_table_view {table, cell: [행, 열]} 로 "
+                                "그 행의 칸과 머리를 보고 열을 다시 짚는다.")
             hk, vk = _unit_kind(h, True), _unit_kind(str(v), False)
             if hk and vk and hk != vk:
                 bad.append((h, str(v)))
