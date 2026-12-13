@@ -558,3 +558,10 @@ def test_check_body_refuses_english_eval_talk_and_pipe_lines():
     assert wa.check_body("| 구분 | 내용 |\n|---|---|\n| 가 | 나 |", [], 100000) is None
     assert wa.check_body("```도식\n열: 영역 | 과제 | 프로그램\n```\nCQI 기반 PDCA, E-mail 문의", [], 100000) is None
     assert wa.check_body("월간 jointly 소식", ["자료: jointly 프로그램"], 100000) is None
+
+
+def test_check_body_refuses_caption_without_table():
+    """「<표 105> …」 제목만 있고 표가 없는 본문(12-13 회차 12 요청 31·38 검수)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert "표 제목" in wa.check_body("가) 투자 근거\n<표 105> 영역별 예산 규모\n- 교육혁신 40%", [], 100000)
+    assert wa.check_body("<표 105> 영역별 예산\n| 영역 | 비율 |\n|---|---|\n| 교육 | 40% |", ["40%", "표 105"], 100000) is None

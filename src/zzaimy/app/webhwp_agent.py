@@ -446,6 +446,11 @@ def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
     meta_ = _EVAL_TALK.search(body_)
     if meta_ and not _EVAL_TALK.search(ev_):
         return (f"평가자에게 하는 말(「{meta_.group(0)}」)은 계획서 본문에 쓰지 않는다 — 본교가 무엇을 어떻게 하는지만 쓴다.")
+    cap_ = re.search(r"(?m)^\s*[<〈＜]\s*표\s*[\dA-Za-z\-]*\s*[>〉＞][^\n]*", body_)
+    if cap_ and not re.search(r"(?m)^\s*\|?\s*:?-{3,}", body_):
+        # 표 제목만 쓰고 표가 없다(12-13 회차 12 요청 31·38 검수 「<표 105> 제목만 있고 본문이 없다」)
+        return (f"표 제목 「{cap_.group(0).strip()[:40]}」 만 있고 표가 없다 — 표를 마크다운 표로 함께 쓰거나, 양식에 표 자리가 있으면 "
+                "그 표 칸에 채우고 이 제목 줄은 뺀다.")
     pipes = _pipe_lines(body_)
     if pipes:
         return ("세로줄(|)로 이은 줄 " + " / ".join(f"「{x[:40]}」" for x in pipes[:2]) + " 은 표로 들어가지 않고 평문이 된다 — "
@@ -2991,6 +2996,8 @@ class HwpTools:
         text = re.sub(r"\s*[(（]\s*(?:출처|근거)\s*[:：]\s*(?:모은\s*)?(?:묶음\s*결과|실적\s*장부|실적\s*집계|집계\s*결과)\s*[)）]", "", text)
         # 서브가 근거 번호로 단 꼬리표(「[근거 3]」「[근거 9][근거 3]」「[근거 2, 5]」)는 문서 글이 아니다 — 회차 12 작업본에 39곳 남았다(12-12 쪽 그림 점검)
         text = re.sub(r"[ \t]*\[근거\s*\d+(?:\s*[,·~\-–]\s*\d+)*\]", "", text)
+        # 「- (1)」「• 가)」 — 붙임표·점과 번호가 겹친 줄은 번호만 남긴다(12-13 회차 12 요청 38 검수)
+        text = re.sub(r"(?m)^([ \t]*)[-•·▪]\s+(?=(?:\(\d{1,2}\)|\d{1,2}\)|[가-하]\)|\([가-하]\)|[①-⑳])\s)", r"\1", text)
         text = ww.drop_heading_echo(ww.drop_double_markers(text), field)            # 절 머리와 같은 첫 줄은 빼고 넣는다(번호만 다른 「1. 제목」 도)
         if field.startswith("절:"):
             text = self._unify_numbering(fid, text, field)   # 한 문서 안 항목 부호를 하나로(첫 절이 정한 꼴, 11-10)
