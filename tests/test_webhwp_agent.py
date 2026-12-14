@@ -617,3 +617,12 @@ def test_pipe_lines_checks_each_block():
     got = _pipe_lines(t)
     assert "- 멘토링 | ██ | ██" in got and not any("구분" in x for x in got)
     assert _pipe_lines("| a | b |\n|---|---|\n| 1 | 2 |") == []
+
+
+def test_fence_diagram_with_bulleted_kind_lines():
+    """「- 단계: …」 「- - 항목」 처럼 머리표를 붙인 도식 글도 울타리로(12-14 962 흐름도가 글로 남음)."""
+    from zzaimy.app.webhwp_agent import tidy_lines
+    t = ("교육과정 흐름도: AI 융합 커리큘럼\n- 단계: 3단계 교육 흐름\n- 1단계 | 공통기초 | 이수 확인\n- 2단계 | 응용 | 배지\n"
+         "- 열: 비교과 축\n- - 생성형 AI 교육 | 실습 중심\n- - 특강 | 현장 경험")
+    out = tidy_lines(t)
+    assert "```도식" in out and "\n단계: 3단계 교육 흐름" in out and "- - " not in out

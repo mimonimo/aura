@@ -55,7 +55,7 @@ _DASH_TIGHT = re.compile(r"(?m)^(\s*)-(?=[가-힣A-Za-z\"'「『(])")
 _MD_HEAD = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]+")
 _MARK_TIGHT = re.compile(r"(?m)^(\s*)((?:\d{1,2}|[가-하])\)|\((?:\d{1,2}|[가-하])\))(?=[가-힣A-Za-z「『\"'(])")
 _ANGLE_HEAD = re.compile(r"(?m)^[ \t]*<\s*(\d{1,2}(?:\.\d{1,2})*\.?\s+[^<>\n]{2,60}?)\s*>[ \t]*$")
-_DIAG_KW = re.compile(r"^\s*(열|순환|단계|위계|흐름|막대|선)\s*[:：]\s*\S")
+_DIAG_KW = re.compile(r"^\s*(?:[-·•]\s*)?(열|순환|단계|위계|흐름|막대|선)\s*[:：]\s*\S")   # 「- 단계: …」 처럼 머리표를 붙여 쓴 갈래 줄도(12-14 962 흐름도가 글로 남음)
 _DIAG_ITEM = re.compile(r"^\s*[-·•]\s+\S")
 
 
@@ -78,17 +78,19 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
         j, kws, piped = i, 0, 0
         while j < len(lines) and (_DIAG_KW.match(lines[j]) or _DIAG_ITEM.match(lines[j]) or not lines[j].strip()):
             kws += bool(_DIAG_KW.match(lines[j]))
-            piped += bool(_DIAG_ITEM.match(lines[j]) and "|" in lines[j])
+            piped += bool(_DIAG_ITEM.match(lines[j]) and not _DIAG_KW.match(lines[j]) and "|" in lines[j])
             j += 1
         while j > i and not lines[j - 1].strip():
             j -= 1
-        items = sum(1 for x in lines[i:j] if _DIAG_ITEM.match(x))
+        items = sum(1 for x in lines[i:j] if _DIAG_ITEM.match(x) and not _DIAG_KW.match(x))
         if items >= 2 and (kws >= 2 or piped >= 2):
             title = []
             if out and re.match(r"^(?!(?:\d{1,2}|[가-하])[.)]|[-·•|<>])\S.{1,40}[:：]\s*\S.{0,60}$", out[-1].strip()) and not out[-1].rstrip().endswith(("다.", "함", "임", "음")):
                 head_, rest_ = re.split(r"[:：]", out.pop().strip(), maxsplit=1)
                 title = [f"제목: {head_.strip()} | {rest_.strip()}"]    # 「로드맵: 3단계 × 3대 축」 → 제목 띠(머리 | 요지)
-            out += ["```도식", *title, *lines[i:j], "```"]
+            body_ = [re.sub(r"^(\s*)[-·•]\s*(?=(?:열|순환|단계|위계|흐름|막대|선)\s*[:：])", r"\1", x) for x in lines[i:j]]
+            body_ = [re.sub(r"^(\s*)-\s+-\s+", r"\1  - ", x) for x in body_]          # 「- - 항목」 → 한 단 아래 항목
+            out += ["```도식", *title, *body_, "```"]
             i = j
             continue
         out.append(ln)
