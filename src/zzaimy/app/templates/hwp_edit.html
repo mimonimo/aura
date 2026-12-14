@@ -558,7 +558,9 @@
       if (!reloadPending) return;
       var nowT = Date.now();
       if (hwp.isComposing() || nowT - hwp.lastInputAt() < 1500 || saving || reloading) { setTimeout(wait, 500); return; }
-      if (nowT - reloadLastAt < RELOAD_QUIET && nowT - reloadFirstAt < RELOAD_MAX) { setTimeout(wait, 300); return; }
+      // AURA 가 잇달아 저장하는 동안(문구 바꾸기·표 칸 고치기가 몇 초 간격)은 더 묶는다 — 1.5초마다 다시 열려 화면이 계속 깜빡였다(12-14 녹화)
+      var auq = eng && eng.aura ? eng.aura() : {}, aq = !!reloadPending && (reloadPending.by === 'AURA' || !!(auq.by && auq.by === reloadPending.by)), quiet = aq ? 3500 : RELOAD_QUIET, most = aq ? 15000 : RELOAD_MAX;
+      if (nowT - reloadLastAt < quiet && nowT - reloadFirstAt < most) { setTimeout(wait, 300); return; }
       var flushed = eng ? eng.flush() : Promise.resolve();
       flushed.then(rescueOutside).then(function () {
         if (!reloadPending) return;                    // 살리기 저장이 새 판 알림을 다시 냈다 — 그 알림이 다시 연다

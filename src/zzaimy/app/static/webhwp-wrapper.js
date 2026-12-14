@@ -505,7 +505,11 @@
         var dpr = window.devicePixelRatio || 1, out = document.createElement('canvas');
         out.width = Math.round(o.width * dpr); out.height = Math.round(o.height * dpr);
         var g = out.getContext('2d'), n = 0;
-        g.fillStyle = getComputedStyle(fr).backgroundColor || '#fff';
+        // 바탕을 먼저 칠한다 — 칠하지 않아 캔버스 사이(쪽 사이 회색·여백)가 비어, 아래에서 다시 그려지는 다른 쪽 표 줄·스크롤 막대가 비쳐 깜빡였다(12-14 녹화)
+        var bg = getComputedStyle(d.body || fr).backgroundColor;
+        g.fillStyle = (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') ? (getComputedStyle(fr).backgroundColor || '#f3f4f6') : bg;
+        if (g.fillStyle === 'rgba(0, 0, 0, 0)') g.fillStyle = '#f3f4f6';
+        g.fillRect(0, 0, out.width, out.height);
         Array.prototype.forEach.call(d.querySelectorAll('canvas'), function (c) {
           var r = c.getBoundingClientRect();
           if (!c.width || r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > o.height || r.left > o.width) return;

@@ -1045,7 +1045,7 @@ def test_reload_keeps_previous_view_instead_of_blank():
     assert "thawNow()" in body                                 # 실패해도 덮개를 걷는다
     # 12-07: 받은 판이 지금 보는 판이면 열지 않고, 알림은 묶어서 한 번, 덮개는 마지막 되돌리기가 끝난 뒤 걷는다
     assert "got.sha === baseSha" in body and body.index("got.sha === baseSha") < body.index("hwp.freeze")
-    assert "RELOAD_QUIET" in h and "nowT - reloadLastAt < RELOAD_QUIET" in body and "|| reloading)" in body
+    assert "RELOAD_QUIET" in h and "nowT - reloadLastAt < quiet" in body and "aq ? 3500 : RELOAD_QUIET" in body and "|| reloading)" in body
     assert "setTimeout(thawNow, 700)" not in body and ".then(function () { setTimeout(thawNow, 250); })" in body
 
 
