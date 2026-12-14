@@ -10,10 +10,10 @@
   --faint: #979EAB;
   --line: #E7E9EE;
   --panel: #F5F6F8;         /* 종이 안의 옅은 바탕(입력 칸·고른 줄) */
-  --navy: #22408A;          /* 강조 하나 — 학교 남색을 조금 맑게 */
-  --navy-deep: #182F68;
-  --wash: #EEF2FB;          /* 강조의 옅은 바탕 */
-  --blue: #3B66D4;
+  --navy: #33466B;          /* 강조 하나 — 채도를 낮춘 차분한 남색(12-15 사용자 「쨍한 파란 단추」) */
+  --navy-deep: #263652;
+  --wash: #F0F2F6;          /* 강조의 옅은 바탕 */
+  --blue: #6B82AD;
   --r-ctl: 10px;            /* 단추·입력 */
   --r-box: 14px;            /* 카드·메뉴 */
   --r-sheet: 18px;          /* 종이·팝업 */
@@ -55,12 +55,12 @@ html body .page-title { font-size: 16px; font-weight: 700; }
 /* ── 대화 첫 화면: 가운데 큰 물음과 떠 있는 입력 상자 ── */
 html body #chatScroll .chat-empty-state { border: 0; background: transparent; }
 html body #chatScroll .chat-empty-state .card-in { padding: 0 0 22px; text-align: center; }
-html body #chatScroll .chat-empty-state h2 { justify-content: center; margin: 0 0 10px; font-size: 30px; font-weight: 700; color: var(--ink); }
-html body #chatScroll .chat-empty-state p.muted { font-size: 15px; color: var(--muted); }
-html body #chatForm .dock-row { border: 1px solid #E1E4EA; border-radius: 22px; background: var(--sheet);
-  box-shadow: 0 1px 2px rgba(17, 24, 39, .04), 0 10px 30px -10px rgba(17, 24, 39, .14); }
-html body #chatForm .dock-row:focus-within { border-color: #C7D1E6; box-shadow: 0 0 0 4px rgba(59, 102, 212, .08), 0 10px 30px -10px rgba(17, 24, 39, .16); }
-html body #chatForm .dock-row textarea { font-size: 15.5px; }
+html body #chatScroll .chat-empty-state h2 { justify-content: center; margin: 0 0 10px; font-size: 24px; font-weight: 600; color: var(--ink); }
+html body #chatScroll .chat-empty-state p.muted { font-size: 13.5px; color: var(--faint); }
+html body #chatForm .dock-row { border: 1px solid #E1E4EA; border-radius: 18px; background: var(--sheet);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, .04), 0 4px 14px -6px rgba(17, 24, 39, .08); }
+html body #chatForm .dock-row:focus-within { border-color: #C7D1E6; box-shadow: 0 0 0 3px rgba(59, 102, 212, .07), 0 4px 14px -6px rgba(17, 24, 39, .1); }
+html body #chatForm .dock-row textarea { font-size: 14.5px; }
 html body #chatForm .chat-mode-seg { background: var(--panel); border-radius: 10px; }
 html body #chatForm .chat-mode-seg button[aria-pressed=true] { color: var(--navy); border-radius: 8px; }
 html body #chatForm .chat-chip, html body #chatForm .dock-btn { color: #4B5363; }
@@ -132,7 +132,7 @@ html body [data-settings-close] { width: 32px; height: 32px; border-radius: 9px;
 html body [data-settings-close]:focus:not(:focus-visible) { outline: none; }
 
 /* ── 빈 대화 첫 화면 인사 한 줄 ── */
-html body .home-hello { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--navy); }
+html body .home-hello { margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
 
 /* ── 굵기 한 단계 낮추기(12-15 사용자 「너무 볼드」) — 본문·메뉴·목록은 보통(400), 고른 것·단추는 500, 제목만 600 ── */
 html body .sidebar .side-nav > a, html body .sidebar .side-nav .side-search, html body .sidebar .side-name,
@@ -146,4 +146,11 @@ html body .project-name { font-weight: 600; }
 html body [role="tab"], html body .tabs button, html body .tabs a { font-weight: 500; }
 html body .set-item, html body .set-item[aria-current="true"] { font-weight: 400; }
 html body .set-item[aria-current="true"] { font-weight: 500; }
-html body #chatScroll .chat-empty-state h2 { font-weight: 700; }
+html body #chatScroll .chat-empty-state h2 { font-weight: 600; font-size: 24px; }
+
+/* ── 채운 단추는 먹색 하나(쨍한 파랑 없음), 미니멀 ── */
+html body button.primary, html body .btn.primary, html body .hb-btn.primary, html body button[type=submit].primary,
+html body #sendBtn { background: #262B35; border-color: #262B35; color: #fff; box-shadow: none; }
+html body button.primary:hover, html body .btn.primary:hover, html body .hb-btn.primary:hover, html body #sendBtn:hover { background: #12151B; border-color: #12151B; }
+html body #sendBtn:disabled, html body #sendBtn[aria-disabled="true"] { background: #D5D8DE; border-color: #D5D8DE; opacity: 1; }
+html body :is(input, select, textarea):focus { border-color: #9AA5B8; box-shadow: 0 0 0 3px rgba(51, 70, 107, .08); }

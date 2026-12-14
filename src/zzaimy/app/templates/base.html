@@ -862,7 +862,6 @@ document.addEventListener('submit', function(event) {
         {# 12-10 사용자 참고 화면(claude.ai 사용자 메뉴): 맨 위는 계정 한 줄(흐린 글), 설정은 팝업 창, 도움말, 관리 묶음, 로그아웃 #}
         <div class="um-acct"><span class="um-id">{{ profile_name or request.state.user or "" }}</span>{% if profile_name and profile_name != request.state.user %} · {{ request.state.user }}{% endif %}{% if sub %} · {{ sub | join(" · ") }}{% endif %}</div>
         <a class="um-item" role="menuitem" href="/settings" data-aura="menu-settings" data-settings-open="/settings?s=account"{% if request.url.path.startswith('/settings') %} aria-current="page"{% endif %}><iconify-icon icon="solar:settings-linear" aria-hidden="true"></iconify-icon><span>설정</span><kbd class="um-key">⇧⌘,</kbd></a>
-        {% if request.state.role != 'student' %}<a class="um-item" role="menuitem" href="/help/manual" target="_blank" rel="noopener" data-aura="menu-manual"><iconify-icon icon="solar:question-circle-linear" aria-hidden="true"></iconify-icon><span>사용 매뉴얼</span><iconify-icon class="um-ext" icon="solar:arrow-right-up-linear" aria-hidden="true"></iconify-icon></a>{% endif %}
         {% if request.state.real_role is defined and request.state.real_role == 'dev' %}
         <div class="um-sep" role="separator"></div>
         {% if not request.state.view_as %}{# 개발자만 — 다른 계정 범위로 시험(작은 창). 보는 중에는 위 띠의 「다른 계정으로」 #}
@@ -1018,6 +1017,7 @@ document.addEventListener('submit', function(event) {
         {% if loop.index0 > 0 and not it.href.startswith('/settings') and loop.previtem.href.startswith('/settings') %}<div class="set-gap" role="separator"></div>{% endif %}
         <button type="button" class="set-item" data-settings-go="{{ it.href }}" data-name="{{ it.name }}"><iconify-icon icon="{{ it.icon }}" aria-hidden="true"></iconify-icon><span>{{ it.name }}</span></button>
         {% endfor %}
+        {% if request.state.role != 'student' %}<div class="set-foot"><a href="/help/manual" target="_blank" rel="noopener" data-aura="menu-manual"><span>사용 매뉴얼</span><iconify-icon icon="solar:arrow-right-up-linear" aria-hidden="true"></iconify-icon></a></div>{% endif %}
       </nav>
       <div class="set-main"><div class="set-wait" data-settings-wait>불러오는 중</div><iframe title="설정 내용" data-settings-frame></iframe></div>
     </div>

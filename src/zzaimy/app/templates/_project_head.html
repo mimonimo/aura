@@ -24,8 +24,8 @@
     <h1 class="project-name">{{ project.name }}{% if project.archived %} <span class="pill" style="font-size:12px; vertical-align:middle;">지난 사업</span>
       {% elif not can_edit and my_access in share_levels %} <span class="pill project-share-chip" style="font-size:12px; vertical-align:middle;" title="{{ owner_label }} 님이 공유 · {{ share_level_hints.get(my_access, '') }}">{{ share_levels[my_access] }}</span>{% endif %}</h1>
     <div class="project-meta">
-      {{ sector_name }} 업무 · 첨부 {{ doc_counts.attached }}건 ·
-      참고 {{ doc_counts.reference }}건 · 기준 문서 {{ doc_counts.rules }}건
+      {# 문서 수(첨부·참고·기준)는 오른쪽 「프로젝트 문서」 칸 머리에 같은 숫자가 있어 뺐다(12-15 사용자 「중복 손보기」) #}
+      {{ sector_name }} 업무
       {% if project.due_date %} · <b style="color:#C05621;">마감 {{ project.due_date }}</b>{% endif %}
       · {% if can_edit and not project.archived %}<span class="project-lead-wrap"><button type="button" class="project-lead-chip" id="projectLead" aria-haspopup="true" aria-expanded="false" aria-controls="projectLeadPop" title="사업 책임자 바꾸기">책임 {{ lead_label }}</button>
         <form class="project-pop project-lead-pop" id="projectLeadPop" action="/project/{{ project.id }}/lead" method="post" hidden aria-label="사업 책임자">

@@ -6934,7 +6934,7 @@ def create_app(
 
     @app.get("/help/manual")
     def help_manual(request: Request, download: int = 0):
-        """사용 매뉴얼 PDF(docs/guides/AURA-사용-매뉴얼.pdf) — 브라우저에서 바로 연다(사용자 메뉴 「사용 매뉴얼」)."""
+        """사용 매뉴얼 PDF(docs/guides/AURA-사용-매뉴얼.pdf) — 브라우저에서 바로 연다(설정 창 왼쪽 아래 「사용 매뉴얼」, 12-15)."""
         from fastapi.responses import FileResponse
         p = Path(__file__).resolve().parents[3] / "docs" / "guides" / "AURA-사용-매뉴얼.pdf"
         if not p.is_file():

@@ -20,7 +20,7 @@
 /* 새 대화 입력 상자 — 여러 줄(약 5줄)에서 시작해 글이 길면 늘다가 상한에서 스크롤, 아래 줄에 첨부·보내기 */
 #projectWorkspace .project-ask { display:flex; flex-direction:column; gap:6px; width:100%; box-sizing:border-box; padding:12px 12px 8px; border:1px solid #dedfe3; border-radius:18px; background:#fff; box-shadow:0 2px 12px #15243c0a; }
 #projectWorkspace .project-ask:focus-within { border-color:#8092a9; }
-#projectWorkspace .project-ask textarea { display:block; width:100%; min-height:132px; max-height:320px; margin:0; padding:4px 6px; border:0 !important; background:transparent; box-shadow:none; outline:none; resize:none; font:inherit; font-size:14.5px; line-height:1.6; overflow-y:auto; }
+#projectWorkspace .project-ask textarea { display:block; width:100%; min-height:56px; max-height:320px; margin:0; padding:4px 6px; border:0 !important; background:transparent; box-shadow:none; outline:none; resize:none; font:inherit; font-size:14.5px; line-height:1.6; overflow-y:auto; }
 #projectWorkspace .project-ask-files { display:flex; flex-wrap:wrap; gap:6px; padding:0 4px; }
 #projectWorkspace .project-ask-files[hidden] { display:none; }
 #projectWorkspace .project-ask-files span { display:inline-flex; align-items:center; gap:4px; max-width:100%; padding:3px 9px; border-radius:12px; background:#eef3fa; color:#274d7a; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

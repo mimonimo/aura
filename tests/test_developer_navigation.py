@@ -51,7 +51,7 @@ def test_user_menu_holds_admin_entries_and_sidebar_scrolls_once(tmp_path):
         page = dev.get(url).text
         menu = _user_menu(page)
         labels = [x.split('<span>', 1)[1].split('</span>', 1)[0] for x in menu.split('class="um-item')[1:]]
-        assert labels == ['설정', '사용 매뉴얼', '테스트 보기', '개발 현황', '로그아웃'], (url, labels)   # 문답 검수는 설정 창(12-10)
+        assert labels == ['설정', '테스트 보기', '개발 현황', '로그아웃'], (url, labels)   # 문답 검수는 설정 창(12-10)
         assert 'data-aura="menu-review"' not in menu
         for mark in ('menu-settings', 'menu-view-as', 'menu-dev'):
             assert f'data-aura="{mark}"' in menu
@@ -70,10 +70,10 @@ def test_user_menu_holds_admin_entries_and_sidebar_scrolls_once(tmp_path):
     staff = TestClient(app)
     assert _login(staff, 'zzaimy', 'boot-pass-1')
     labels = [x.split('<span>', 1)[1].split('</span>', 1)[0] for x in _user_menu(staff.get('/chat').text).split('class="um-item')[1:]]
-    assert labels == ['설정', '사용 매뉴얼', '로그아웃']
+    assert labels == ['설정', '로그아웃']
     app.state.accounts['zzaimy']['perms'] = ['sft_review']        # 검수 권한을 받은 교직원
     labels = [x.split('<span>', 1)[1].split('</span>', 1)[0] for x in _user_menu(staff.get('/chat').text).split('class="um-item')[1:]]
-    assert labels == ['설정', '사용 매뉴얼', '로그아웃']             # 문답 검수는 설정 창 항목(12-10)
+    assert labels == ['설정', '로그아웃']             # 문답 검수는 설정 창 항목(12-10)
 
 
 def test_settings_dialog_items_follow_account(tmp_path):
