@@ -154,3 +154,14 @@ html body #sendBtn { background: #262B35; border-color: #262B35; color: #fff; bo
 html body button.primary:hover, html body .btn.primary:hover, html body .hb-btn.primary:hover, html body #sendBtn:hover { background: #12151B; border-color: #12151B; }
 html body #sendBtn:disabled, html body #sendBtn[aria-disabled="true"] { background: #D5D8DE; border-color: #D5D8DE; opacity: 1; }
 html body :is(input, select, textarea):focus { border-color: #9AA5B8; box-shadow: 0 0 0 3px rgba(51, 70, 107, .08); }
+
+/* ── 첨부 메뉴(내 PC·문서함) ── */
+html body #chatForm .dock-attach { position: relative; display: inline-flex; }
+html body #chatForm .attach-menu { width: 168px; bottom: calc(100% + 8px); left: 0; }
+html body #chatForm .attach-menu[hidden] { display: none; }
+html body #chatForm .attach-menu button { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 8px;
+  background: transparent; box-shadow: none; color: var(--ink); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; }
+html body #chatForm .attach-menu button:hover, html body #chatForm .attach-menu button:focus-visible { background: var(--panel); outline: none; }
+html body #chatForm .attach-menu iconify-icon { font-size: 16px; color: var(--muted); }
+/* 도우미 단추도 먹색 — 쨍한 남색 원 대신 */
+html body .ag-fab { background: #262B35; box-shadow: 0 6px 18px rgba(17, 24, 39, .18); width: 46px; height: 46px; font-size: 20px; }

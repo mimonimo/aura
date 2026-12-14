@@ -283,7 +283,7 @@ def test_student_chat_page_shows_academic_examples(world):
     app = world["app"] if isinstance(world, dict) and "app" in world else world[0]
     page = _client(app, "stu").get("/chat").text
     assert "학사 관련해 무엇이든" in page and 'data-example="휴학은' in page
-    assert 'id="attachButton"' in page and 'id="attachButton" title="파일 또는 사진 첨부" aria-label="파일 또는 사진 첨부" hidden' in page
+    assert 'id="attachButton"' in page and '<span class="dock-attach" hidden>' in page
 
 
 def test_dev_view_as_narrows_to_chosen_account(world):

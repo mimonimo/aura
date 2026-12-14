@@ -53,7 +53,7 @@ def test_toggle_replaces_admin_selector_for_everyone(staff):
         page = login(*who).get("/chat").text
         assert 'name="retrieval"' not in page and "검색: 온톨로지" not in page and "[실험" not in page
         seg = page.split('class="chat-mode-seg"', 1)[1].split("</div>", 1)[0]
-        assert ">일반</button>" in seg and ">RAG</button>" in seg
+        assert ">일반</button>" in seg and ">문서 근거</button>" in seg
         assert 'id="answerMode" data-mode="rag"' in page             # 처음은 RAG
     stu = login("stu", "stu-pass").get("/chat").text
     assert 'id="answerMode" data-mode="rag" hidden' in stu and 'id="ragPick"' not in stu   # 학생은 학사 RAG 하나 — 토글 없음
@@ -156,7 +156,7 @@ def test_rag_mode_uses_account_scope_and_narrows_only(staff):
     assert _wait(lambda: len(r.seen) == 2)
     assert r.seen[1]["scope"]["grant_depts"] == ["공통"] and r.seen[1]["scope"]["dept"] == "공통"
     sid = int(res.headers["location"].rsplit("/", 1)[1])
-    assert ">RAG · 공통</span>" in kim.get(f"/chat/{sid}").text
+    assert ">문서 근거 · 공통</span>" in kim.get(f"/chat/{sid}").text
     # 범위 밖 것만 보내면 저장은 기본(전부)으로 — 범위 밖이 저장되지 않는다
     got = kim.post("/api/chat/answer-mode", data={"rags_pick": "1", "rags": ["산학협력단"]}).json()
     assert got["label"] == "" and set(got["picked"]) == {answer_pref.OWN, "공통", "기획처"}

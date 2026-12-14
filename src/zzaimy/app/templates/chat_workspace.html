@@ -192,7 +192,7 @@
   {% set value_form_open = (not waiting) and messages and messages[-1].role == 'assistant' and (suggestions or []) | selectattr('text', 'equalto', '필요한 값 입력') | list | length > 0 %}
   {% for m in messages %}
     <div class="turn {{ m.role }}" data-message-id="{{ m.id }}">
-      <div class="chat-speaker">{{ '나' if m.role == 'user' else 'AURA' }}{% if m.role == 'user' and m.mode and not is_student %}<span class="chat-message-mode"><span class="sr-only">, </span>{{ {'document': 'RAG', 'model': '일반', 'web': '인터넷 검색'}.get(m.mode, '') }}{% if m.mode == 'document' and (rag_tags or {}).get(m.id) %} · {{ rag_tags[m.id] }}{% endif %}{% if (effort_tags or {}).get(m.id) %} · {{ effort_tags[m.id] }}{% endif %}</span>{% endif %}</div>
+      <div class="chat-speaker">{{ '나' if m.role == 'user' else 'AURA' }}{% if m.role == 'user' and m.mode and not is_student %}<span class="chat-message-mode"><span class="sr-only">, </span>{{ {'document': '문서 근거', 'model': '일반', 'web': '인터넷 검색'}.get(m.mode, '') }}{% if m.mode == 'document' and (rag_tags or {}).get(m.id) %} · {{ rag_tags[m.id] }}{% endif %}{% if (effort_tags or {}).get(m.id) %} · {{ effort_tags[m.id] }}{% endif %}</span>{% endif %}</div>
       {% if m.role == "assistant" and ("생성에 실패했습니다" in m.content) and ("Error" in m.content) %}
       <div class="msg assistant">AI 모델 서버가 연결되지 않아 답변을 만들지 못했습니다.</div>
       {% else %}
@@ -284,19 +284,24 @@
               aria-label="질문 또는 수정 요청" autofocus autocomplete="off"></textarea>
     {# 도구줄 — 왼쪽은 첨부와 답변 설정(방식·범위·깊이) 한 묶음, 오른쪽은 보내기. 단추는 모두 32px 고스트 칩 #}
     <div class="dock-tools">
-      <button type="button" class="dock-btn" id="attachButton" title="파일 또는 사진 첨부" aria-label="파일 또는 사진 첨부"{% if is_student %} hidden{% endif %}><iconify-icon icon="solar:paperclip-linear"></iconify-icon></button>
+      <span class="dock-attach"{% if is_student %} hidden{% endif %}>
+      <button type="button" class="dock-btn" id="attachButton" title="첨부" aria-label="첨부" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu"><iconify-icon icon="solar:paperclip-linear"></iconify-icon></button>
+      <span class="chat-pop attach-menu" id="attachMenu" role="menu" hidden>
+        <button type="button" role="menuitem" data-attach="pc"><iconify-icon icon="solar:laptop-minimalistic-linear" aria-hidden="true"></iconify-icon>내 PC에서</button>
+        <button type="button" role="menuitem" data-attach="box"><iconify-icon icon="solar:folder-with-files-linear" aria-hidden="true"></iconify-icon>문서함에서</button>
+      </span></span>
       <div class="chat-answer-mode" id="answerMode" data-mode="{{ am.mode }}"{% if is_student %} hidden{% endif %} role="group" aria-label="답변 설정">
         <div class="chat-mode-seg" role="group" aria-label="답변 방식">
           <button type="button" data-mode="model" data-aura="answer-general" aria-pressed="{{ 'true' if am.mode == 'model' else 'false' }}" title="모델이 바로 답합니다. 교내 문서나 인터넷 확인이 필요하면 그쪽으로 넘어갑니다">일반</button>
-          <button type="button" data-mode="rag" data-aura="answer-rag" aria-pressed="{{ 'true' if am.mode == 'rag' else 'false' }}" title="내 계정의 RAG 문서를 근거로 답합니다. 근거가 없는 질문은 모델 지식이나 인터넷으로 넘어갑니다">RAG</button>
+          <button type="button" data-mode="rag" data-aura="answer-rag" aria-pressed="{{ 'true' if am.mode == 'rag' else 'false' }}" title="교내 문서를 찾아 근거와 함께 답합니다. 근거가 없는 질문은 모델 지식이나 인터넷으로 넘어갑니다">문서 근거</button>
         </div>
         {% if am.choices | length > 1 %}
         <div class="chat-rag-pick" id="ragPick"{% if am.mode != 'rag' %} hidden{% endif %}>
           <input type="hidden" name="rags_pick" value="1">
-          <button type="button" class="chat-chip chat-rag-btn" id="ragPickBtn" data-aura="answer-rag-pick" aria-haspopup="true" aria-expanded="false" aria-controls="ragPickMenu" title="쓸 RAG 고르기"><iconify-icon icon="solar:database-linear" aria-hidden="true"></iconify-icon><span class="chat-chip-key">RAG 범위</span><span class="chat-chip-val" id="ragPickLabel">{{ am.chip or '전체' }}</span><iconify-icon class="chat-chip-caret" icon="solar:alt-arrow-down-linear" aria-hidden="true"></iconify-icon></button>
+          <button type="button" class="chat-chip chat-rag-btn" id="ragPickBtn" data-aura="answer-rag-pick" aria-haspopup="true" aria-expanded="false" aria-controls="ragPickMenu" title="쓸 RAG 고르기"><iconify-icon icon="solar:database-linear" aria-hidden="true"></iconify-icon><span class="chat-chip-key">찾을 범위</span><span class="chat-chip-val" id="ragPickLabel">{{ am.chip or '전체' }}</span><iconify-icon class="chat-chip-caret" icon="solar:alt-arrow-down-linear" aria-hidden="true"></iconify-icon></button>
           {# 고르기 창 — 범위·깊이 같은 꼴(제목 + 한 줄 설명, 고른 것은 오른쪽 체크). 누른 단추 옆에, 아래가 넉넉하면 아래로 뜬다(placePop) #}
-          <div class="chat-pop chat-rag-menu" id="ragPickMenu" role="group" aria-label="RAG 범위" hidden>
-            <div class="chat-pop-head chat-pop-head-row">RAG 범위<span class="chat-pop-bulk"><button type="button" data-rag-all>전체 선택</button><button type="button" data-rag-none>선택 해제</button></span></div>
+          <div class="chat-pop chat-rag-menu" id="ragPickMenu" role="group" aria-label="찾을 범위" hidden>
+            <div class="chat-pop-head chat-pop-head-row">찾을 범위<span class="chat-pop-bulk"><button type="button" data-rag-all>전체 선택</button><button type="button" data-rag-none>선택 해제</button></span></div>
             {% for c in am.choices %}<label class="chat-pop-item"><input type="checkbox" name="rags" data-short="{{ (am.names or {}).get(c, c) }}" value="{{ c }}"{% if not am.picked or c in am.picked %} checked{% endif %}><span class="chat-pop-text"><b>{{ (am.names or {}).get(c, c) }}</b>{% if c == '공통' %}<span>모든 부서 공용</span>{% elif loop.first and c != '공통' %}<span>첨부·작업본·프로젝트 문서만</span>{% endif %}</span><span class="chat-pop-check" aria-hidden="true"></span></label>{% endfor %}
           </div>
         </div>
@@ -638,6 +643,7 @@
       if (input) input.focus();
     });
   }
+  if (fileInput) window.auraChatAddFiles = function (files) { if (keptFiles.length) addFiles(files); else { keptFiles = Array.prototype.slice.call(files); renderChips(); } };
 
   /* ---- 적용 기준: 검색·묶음·패널 안에서 선택 ---- */
   var DOCS = [

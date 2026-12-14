@@ -937,8 +937,38 @@
     sendChat({question, web: webOf ? webOf.value : null});
   });
   input.addEventListener('input', () => { paint(); resize(); });
-  // 첨부 단추는 파일 선택 하나만 — 답변 방식(일반·RAG)은 입력창 아래 도구줄 토글에서 정한다
-  document.getElementById('attachButton').addEventListener('click', () => file.click());
+  // 첨부 — 내 PC 파일, 또는 문서함(부서 폴더)에서 골라 내려받지 않고 바로 붙인다(12-15 사용자 「문서 첨부부터 불편한 것」)
+  const attachBtn = document.getElementById('attachButton'), attachMenu = document.getElementById('attachMenu');
+  const closeAttach = () => { if (attachMenu) attachMenu.hidden = true; attachBtn.setAttribute('aria-expanded', 'false'); };
+  attachBtn.addEventListener('click', (e) => {
+    if (!attachMenu || !window.AuraFinder) { file.click(); return; }
+    e.stopPropagation();
+    const open = attachMenu.hidden;
+    attachMenu.hidden = !open; attachBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) attachMenu.querySelector('button')?.focus();
+  });
+  document.addEventListener('click', (e) => { if (attachMenu && !attachMenu.hidden && !attachMenu.contains(e.target)) closeAttach(); });
+  attachMenu?.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeAttach(); attachBtn.focus(); } });
+  attachMenu?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-attach]'); if (!b) return;
+    closeAttach();
+    if (b.dataset.attach === 'pc') { file.click(); return; }
+    const items = await window.AuraFinder.open({title: '문서함에서 첨부', accept: 'docs', multiple: true, openLabel: '첨부', recent: true, start: 'recent'});
+    if (!items || !items.length) return;
+    const got = [], skipped = [];
+    notify('첨부할 문서를 가져오는 중');
+    for (const it of items) {
+      if (it.source !== 'dept' || !it.id) { skipped.push(it.name || '문서'); continue; }
+      try {
+        const r = await fetch('/hwp/' + encodeURIComponent(it.id) + '/raw', {credentials: 'same-origin'});
+        if (!r.ok) { skipped.push(it.name || '문서'); continue; }
+        got.push(new File([await r.blob()], it.name || ('문서-' + it.id), {type: 'application/octet-stream'}));
+      } catch (_) { skipped.push(it.name || '문서'); }
+    }
+    if (got.length && window.auraChatAddFiles) window.auraChatAddFiles(got);
+    notify(skipped.length ? ('붙이지 못한 문서: ' + skipped.join(', ') + (items.some(x => x.source === 'drive') ? ' (드라이브 문서는 내려받아 첨부)' : '')) : '');
+    input.focus();
+  });
   function editQuestion(button) {
     if (waiting || sending) { notify('답변 작성이 끝난 뒤 수정해 주세요.'); return; }
     if (editor) { editor.querySelector('textarea').focus(); return; }

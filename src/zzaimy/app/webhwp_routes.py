@@ -1307,6 +1307,21 @@ def hwp_file(request: Request, fid: int):
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(p.name)}", "Cache-Control": "no-store"})
 
 
+@router.get("/hwp/{fid}/raw")
+def hwp_raw(request: Request, fid: int):
+    """대화 첨부용 — 열 수 있는 문서의 지금 파일을 그대로 받는다. /file 과 달리 공동 편집 칸 정리(파일 고쳐 쓰기)를 하지 않는다(12-15 「문서함에서 첨부」)."""
+    _need_staff(request)
+    f = _file(request, fid)
+    from zzaimy.app import webhwp_coedit
+    webhwp_coedit.fresh(request.app.state.db, _base(request), fid)       # 공동 편집 중인 글까지 — 받는 판이 최신
+    f = webhwp.get(request.app.state.db, fid) or f
+    p = Path(f["path"])
+    if not p.exists():
+        raise HTTPException(404, "파일이 없습니다")
+    return Response(p.read_bytes(), media_type="application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(p.name)}", "Cache-Control": "no-store"})
+
+
 @router.get("/api/hwp/{fid}/versions")
 def hwp_versions(request: Request, fid: int):
     """남은 앞 판 목록(새 것부터) — 저장할 때 .판/ 에 남긴 것. 문서를 열 수 있는 사람만."""
