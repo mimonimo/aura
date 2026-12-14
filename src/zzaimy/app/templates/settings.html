@@ -11,6 +11,14 @@
 .my-settings .ms-name { font-size:18px; font-weight:700; color:var(--ink); }
 .my-settings .ms-sub { font-size:12.5px; color:var(--muted); margin-top:2px; }
 .my-settings .card { margin-bottom:16px; scroll-margin-top:60px; }
+.ms-title { margin:4px 0 20px; }
+.ms-title h1 { margin:0; font-size:20px; font-weight:750; letter-spacing:-0.025em; color:var(--ink); }
+.ms-title p { margin:4px 0 0; font-size:13px; color:var(--muted); }
+body.embedded .my-settings { padding:12px 8px; }
+body.embedded .my-settings .card { border:0; border-radius:0; background:none; margin:0 0 8px; padding-bottom:20px; border-bottom:1px solid var(--line); }
+body.embedded .my-settings .card:last-of-type { border-bottom:0; }
+body.embedded .my-settings .card-in { padding:4px 0 0; }
+body.embedded .my-settings .card h2 { font-size:15px; margin-bottom:12px; }
 .my-settings .card-in { padding:20px 24px; }
 .my-settings h2 { margin:0 0 6px; }
 .ms-rows { margin:0; }
@@ -61,6 +69,8 @@
 {% if err %}<p class="notice" role="alert"><iconify-icon icon="solar:danger-circle-linear"></iconify-icon><span>{{ err }}</span></p>{% endif %}
 {% if ok %}<p class="notice" role="status"><iconify-icon icon="solar:check-circle-linear"></iconify-icon><span>{{ ok }}</span></p>{% endif %}
 
+{% set sec = request.query_params.get('s', '') %}
+{% if sec in ('', 'account') %}
 <div class="ms-head">
   <span class="ms-avatar" aria-hidden="true">{{ (my_name or uid or "담")[:1] }}</span>
   <div>
@@ -68,6 +78,10 @@
     <div class="ms-sub">{{ uid }}{% if uid %} · {% endif %}{{ role_labels.get(acct_role, role_labels.staff) }}{% if acct_dept %} · {{ acct_dept }}{% endif %}</div>
   </div>
 </div>
+{% else %}
+<header class="ms-title"><h1>{{ {'ai': 'AI 모델', 'links': '연결'}.get(sec, '설정') }}</h1>
+  <p>{{ {'ai': '문서 작성·검토에 쓸 모델', 'links': '바깥 도구와 내 계정 잇기'}.get(sec, '') }}</p></header>
+{% endif %}
 
 {# 12-10 설정 창 항목별로 나눠 보인다(claude.ai 설정 참고): 계정(프로필·보안) · AI 모델 · 연결(구글·MCP). 주소만으로 열면 전부 #}
 {% set sec = request.query_params.get('s', '') %}
@@ -199,17 +213,18 @@
 {# AI 모델 — 지금 쓰는 모델 한 줄 + 고르기(기본 서버·허용된 서버·내 Claude). 고르면 바로 저장. 내 Claude 연결 방법은 고를 때만 펼친다(12-14 사용자 「이건 뭐니」) #}
 {% set cur = 'claude' if claude.scope != 'off' else (('conn:' ~ llm_choice) if llm_choice else 'default') %}
 <section class="card reveal" id="myClaude"><div class="card-in">
-  <h2>AI 모델</h2>
+  {% if sec != 'ai' %}<h2>AI 모델</h2>{% endif %}
   <form action="/settings/claude/scope" method="post" class="ai-pick" id="aiPick">
     <fieldset class="ai-seg"><legend class="sr-only">문서 작업에 쓸 모델</legend>
       <label><input type="radio" name="pick" value="default"{% if cur == 'default' %} checked{% endif %}>
-        <span><b>기본 서버</b><small>{{ current_model or claude.default_model or "관리자가 연결한 서버" }}</small></span></label>
+        <span><i class="ai-dot" aria-hidden="true"></i><b>기본 서버</b><small>{{ current_model or claude.default_model or "관리자가 연결한 서버" }}</small></span></label>
       {% for c in llm_choices if not c.default %}
       <label><input type="radio" name="pick" value="conn:{{ c.id }}"{% if cur == 'conn:' ~ c.id %} checked{% endif %}>
-        <span><b>{{ c.name }}</b><small>{{ c.model or "허용된 서버" }}{% if c.external %} · 학교 밖 서버{% endif %}</small></span></label>
+        <span><i class="ai-dot" aria-hidden="true"></i><b>{{ c.name }}</b><small>{{ c.model or "허용된 서버" }}{% if c.external %} · 학교 밖 서버{% endif %}</small></span></label>
       {% endfor %}
       <label><input type="radio" name="pick" value="claude:all"{% if cur == 'claude' %} checked{% endif %}>
-        <span><b>내 Claude</b><small>{% if claude.alive %}연결됨{% elif claude.has_token %}연결 프로그램 꺼짐{% else %}내 PC에서 연결 필요{% endif %}</small></span></label>
+        <span><i class="ai-dot" aria-hidden="true"></i><b>내 Claude</b><small>{% if claude.alive %}<em class="ai-live on"></em>연결됨{% elif claude.has_token %}<em class="ai-live"></em>연결 프로그램 꺼짐{% else %}내 PC에서 연결 필요{% endif %}</small></span></label>
+
     </fieldset>
   </form>
   <div class="ai-claude" id="aiClaude"{% if cur != 'claude' %} hidden{% endif %}>
@@ -220,15 +235,16 @@
         <form action="/settings/claude/token" method="post"{% if claude.has_token %} data-confirm="키를 다시 발급하면 지금 키는 쓸 수 없습니다. 다시 발급할까요?"{% endif %}>
           <button type="submit" class="secondary">{% if claude.has_token %}키 다시 발급{% else %}연결 키 발급{% endif %}</button></form>
         {% if claude.has_token %}<form action="/settings/claude/revoke" method="post" data-confirm="내 Claude 연결을 끊을까요? 이후 요청은 기본 서버가 처리합니다.">
-          <button type="submit" class="btn-ghost">연결 끊기</button></form>{% endif %}
+          <button type="submit" class="secondary">연결 끊기</button></form>{% endif %}
       </span>
     </div>
     {% if claude_token %}<p class="ai-key"><code>{{ claude_token }}</code><small>이 화면에서 한 번만 보입니다</small></p>{% endif %}
     {% if not claude.alive %}
     <ol class="ai-steps">
-      <li><a href="/static/aura_claude_bridge.py" download>연결 프로그램 내려받기</a> (Claude Code 로그인 필요)</li>
-      <li>내 PC 터미널에서 <code>python3 aura_claude_bridge.py --server {{ request.base_url }} --login</code></li>
-      <li>브라우저에서 한 번 승인하면 끝. 다음부터는 <code>--login</code> 없이 실행</li>
+      <li><b>연결 프로그램 받기</b><span><a href="/static/aura_claude_bridge.py" download>aura_claude_bridge.py 내려받기</a> · 내 PC에 Claude Code 로그인 필요</span></li>
+      <li><b>터미널에서 실행</b>
+        <span class="ai-cmd"><code>python3 aura_claude_bridge.py --server {{ request.base_url }} --login</code><button type="button" class="ai-copy" data-copy>복사</button></span></li>
+      <li><b>브라우저에서 승인</b><span>한 번 승인하면 끝, 다음부터는 <code>--login</code> 없이 실행</span></li>
     </ol>
     {% endif %}
     <p class="ai-note">문서 내용이 내 Claude 계정으로 갑니다. 연결 프로그램이 꺼져 있으면 기본 서버가 대신 처리합니다.</p>
@@ -242,29 +258,52 @@
     if (e.target.name === "pick" && box) box.hidden = e.target.value.indexOf("claude:") !== 0;
     f.submit();
   });
+  document.querySelectorAll("[data-copy]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var c = b.parentNode.querySelector("code");
+      if (navigator.clipboard && c) navigator.clipboard.writeText(c.textContent).then(function () { b.textContent = "복사됨"; setTimeout(function () { b.textContent = "복사"; }, 1500); });
+    });
+  });
   document.querySelectorAll("[data-ai-autosave]").forEach(function (s) {
     s.addEventListener("change", function () { f.submit(); });
   });
 })();
 </script>
 <style>
-.ai-seg { border:0; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px; }
+.ai-seg { border:0; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; }
 .ai-seg label { position:relative; display:block; cursor:pointer; }
 .ai-seg input { position:absolute; opacity:0; inset:0; margin:0; cursor:pointer; }
-.ai-seg label > span { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border-radius:12px; background:var(--panel); border:1px solid transparent;
-  transition:background .2s var(--ease), border-color .2s var(--ease); }
-.ai-seg label:hover > span { background:#EEF2F7; }
-.ai-seg input:checked + span { background:#fff; border-color:var(--navy); box-shadow:0 1px 0 rgba(27,59,117,.06); }
-.ai-seg input:focus-visible + span { outline:2px solid #94A3B8; outline-offset:2px; }
-.ai-seg b { font-size:14px; font-weight:650; color:var(--ink); }
-.ai-seg small { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ai-claude { margin-top:14px; padding-top:14px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:10px; font-size:13.5px; }
+.ai-seg label > span { display:grid; grid-template-columns:18px 1fr; column-gap:10px; row-gap:2px; align-items:center; padding:14px 16px;
+  border-radius:14px; background:#fff; border:1px solid #E1E4EA; transition:border-color .15s, background .15s, box-shadow .15s; }
+.ai-seg label:hover > span { border-color:#C9CFD9; }
+.ai-seg input:checked + span { background:var(--wash, #EEF2FB); border-color:var(--navy); box-shadow:0 0 0 1px var(--navy) inset; }
+.ai-seg input:focus-visible + span { outline:2px solid var(--blue, #3B66D4); outline-offset:2px; }
+.ai-dot { grid-row:1 / span 2; width:18px; height:18px; border-radius:50%; border:1.5px solid #C3C9D3; background:#fff; box-sizing:border-box; }
+.ai-seg input:checked + span .ai-dot { border:5px solid var(--navy); }
+.ai-seg b { font-size:14.5px; font-weight:650; color:var(--ink); }
+.ai-seg small { display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ai-live { display:inline-block; width:7px; height:7px; border-radius:50%; background:#C3C9D3; flex:none; }
+.ai-live.on { background:#2F9E62; box-shadow:0 0 0 3px rgba(47,158,98,.15); }
+.ai-claude { margin-top:18px; padding-top:18px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:16px; font-size:13.5px; }
 .ai-line { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
-.ai-line select { margin-left:8px; }
-.ai-acts { display:flex; gap:6px; }
-.ai-steps { margin:0; padding-left:20px; color:var(--ink); line-height:1.8; }
-.ai-steps code, .ai-key code { font-size:12.5px; background:var(--panel); padding:2px 6px; border-radius:6px; word-break:break-all; }
+.ai-line label { display:flex; align-items:center; gap:10px; font-weight:600; color:var(--ink); }
+.ai-line select { min-width:12rem; }
+.ai-acts { display:flex; gap:8px; }
+.ai-acts form { margin:0; }
+.ai-acts button { height:36px; min-height:36px; padding:0 14px; font-size:13px; }
+.ai-steps { list-style:none; counter-reset:st; margin:0; padding:16px 18px; display:flex; flex-direction:column; gap:14px; background:var(--panel); border-radius:14px; }
+.ai-steps li { counter-increment:st; position:relative; padding-left:34px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.ai-steps li::before { content:counter(st); position:absolute; left:0; top:-1px; width:22px; height:22px; border-radius:50%; background:#fff;
+  box-shadow:0 0 0 1px #DCE0E7; font-size:12px; font-weight:700; color:var(--navy); display:flex; align-items:center; justify-content:center; }
+.ai-steps b { font-size:13.5px; font-weight:650; color:var(--ink); }
+.ai-steps span { color:var(--muted); font-size:12.5px; }
+.ai-steps code { font-size:12px; background:#fff; padding:1px 6px; border-radius:6px; }
+.ai-cmd { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 12px; background:#1B2130; border-radius:10px; min-width:0; }
+.ai-cmd code { flex:1; min-width:0; background:none !important; color:#E6EAF2; padding:0 !important; font-size:12px; overflow-x:auto; white-space:nowrap; }
+.ai-cmd .ai-copy { flex:none; height:28px; min-height:28px; padding:0 10px; font-size:12px; border-radius:7px; background:rgba(255,255,255,.1); border:0; color:#fff; box-shadow:none; }
+.ai-cmd .ai-copy:hover { background:rgba(255,255,255,.18); }
 .ai-key { margin:0; display:flex; flex-direction:column; gap:4px; }
+.ai-key code { font-size:12.5px; background:var(--panel); padding:4px 8px; border-radius:6px; word-break:break-all; }
 .ai-key small, .ai-note { font-size:12px; color:var(--muted); margin:0; }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 </style>
