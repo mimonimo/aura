@@ -101,6 +101,9 @@ def test_doc_list_only_program_sheets_with_cache(world):
     good_box = page.split("data-pa-gooddocs")[1].split("</div>")[0]
     assert "현황 2025" in good_box and "개설과목 관리" not in good_box and "data-pa-otherdocs" in page
     book_full(other, 2024, R25[:1])                                       # 파일이 바뀌면(지문) 다시 판정
+    g2, _ = program_admin.sheet_docs(db, tmp_path)                        # 화면용 목록은 2분 기억 — 바로는 그대로
+    assert [d["id"] for d in g2] == [good]
+    program_admin._SHEET_MEMO.clear()                                     # 기억이 지나면 다시 판정
     g, o = program_admin.sheet_docs(db, tmp_path)
     assert {d["id"] for d in g} == {good, bad}
 

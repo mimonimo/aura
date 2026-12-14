@@ -115,10 +115,23 @@ def _save_store(store: dict, data_dir=None) -> str:
     return stamp
 
 
+_RV: dict = {}
+
+
 def row_version(store: dict, key: str) -> str:
-    """한 줄의 판 — 그 줄의 저장값(rows·added)의 지문. 편집 창은 읽은 때의 판을 함께 보내고, 저장 때 지금 판과 다르면 409."""
-    part = {"row": (store.get("rows") or {}).get(key), "added": (store.get("added") or {}).get(key)}
-    return hashlib.sha256(json.dumps(part, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    """한 줄의 판 — 그 줄의 저장값(rows·added)의 지문. 편집 창은 읽은 때의 판을 함께 보내고, 저장 때 지금 판과 다르면 409.
+    같은 저장값(읽어 둔 store 객체)이면 한 번만 잰다 — 화면을 열 때마다 줄마다 다시 재느라 0.2초(12-15 표본 측정)."""
+    row, added = (store.get("rows") or {}).get(key), (store.get("added") or {}).get(key)
+    ck = (key, id(row), id(added))
+    hit = _RV.get(ck)
+    if hit is not None and hit[0] is row and hit[1] is added:
+        return hit[2]
+    part = {"row": row, "added": added}
+    v = hashlib.sha256(json.dumps(part, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    if len(_RV) > 20000:
+        _RV.clear()
+    _RV[ck] = (row, added, v)
+    return v
 
 
 STALE = "다른 사람이 먼저 고쳤습니다. 새로 불러온 뒤 다시 저장해 주세요"
@@ -464,7 +477,30 @@ TABS = ("all", "current", "past")
 PROBE_CACHE = "program_sheet_probe.json"
 
 
+_SHEET_MEMO: dict = {}
+_SHEET_TTL = 120.0
+
+
 def sheet_docs(db, data_dir=None, limit: int = 80) -> tuple[list[dict], list[dict]]:
+    """가져오기 창 목록 — 문서 표를 훑고 파일마다 크기를 보는 일이라 화면을 열 때마다 하지 않고 2분 기억(12-15 표본 측정: 화면 시간의 30%)."""
+    import time as _t
+    try:                                                   # 새로 올린 문서는 바로 보이게 — 가장 큰 문서 번호도 열쇠에
+        with db._conn() as conn:
+            top = conn.execute("SELECT max(id) FROM documents").fetchone()[0]
+    except Exception:
+        top = None
+    ck = (id(db), str(data_dir), limit, top)
+    hit = _SHEET_MEMO.get(ck)
+    if hit and _t.monotonic() - hit[0] < _SHEET_TTL:
+        return hit[1]
+    got = _sheet_docs(db, data_dir, limit)
+    if len(_SHEET_MEMO) > 64:
+        _SHEET_MEMO.clear()
+    _SHEET_MEMO[ck] = (_t.monotonic(), got)
+    return got
+
+
+def _sheet_docs(db, data_dir=None, limit: int = 80) -> tuple[list[dict], list[dict]]:
     """가져오기 창의 문서함 목록 — (사업 현황 엑셀, 다른 엑셀). 「사업명」 머리줄이 있는가는 문서마다 판정해 두고
     파일 지문(크기·수정 시각)이 바뀔 때만 다시 본다(cache/program_sheet_probe.json)."""
     if db is None:
