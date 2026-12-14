@@ -132,12 +132,10 @@ html body [data-settings-close] { width: 32px; height: 32px; border-radius: 9px;
 html body [data-settings-close]:focus:not(:focus-visible) { outline: none; }
 
 /* ── 작업 홈(빈 대화 첫 화면): 인사 → 입력 상자 → 이어서 하기 카드, 한 덩어리로 가운데 ── */
-html body .chat-main.is-home { display: flex; flex-direction: column; }   /* 대화 화면은 격자(머리·대화·입력 줄 번호) — 홈 카드를 입력 상자 아래에 두려고 홈에서만 세로 흐름 */
-html body .chat-main.is-home #chatScroll { flex: 0 0 auto; margin-top: auto; overflow: visible; }
-html body .chat-main.is-home #chatForm { width: 100%; margin-inline: auto; }
-html body .chat-main.is-home #chatScroll .chat-empty-state { margin-block: 0; }
-html body .chat-main.is-home .chat-home:not([hidden]) ~ .chat-latest { display: none; }
-html body .chat-main.is-home::after { content: ""; flex: 1 1 0; max-height: 18vh; }
+/* 빈 대화는 격자(platform-spaces: 머리·빈칸·인사·입력·아래 빈칸) — 카드는 아래 빈칸(5번째 줄) 맨 위에 */
+html body #chatWorkspace.is-home > .chat-home { grid-row: 5; align-self: start; margin-bottom: 40px; }
+html body #chatWorkspace.is-home:has(#chatHome:not([hidden])) #chatForm { margin-bottom: 0; }
+html body #chatWorkspace.is-home:has(#chatHome:not([hidden])) { grid-template-rows: auto 1fr auto auto 1.3fr; }
 html body .home-hello { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--navy); }
 html body .chat-home { width: 100%; max-width: 780px; margin: 34px auto 0; padding: 0 4px; }
 html body .home-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
@@ -159,4 +157,4 @@ html body .home-where { overflow: hidden; text-overflow: ellipsis; white-space: 
 html body .home-where + .home-when::before { content: "·"; margin-right: 6px; }
 html body .home-when { flex: none; }
 @media (max-width: 900px) { html body .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 520px) { html body .home-grid { grid-template-columns: 1fr; } html body .chat-main.is-home::after { display: none; } }
+@media (max-width: 520px) { html body .home-grid { grid-template-columns: 1fr; } }
