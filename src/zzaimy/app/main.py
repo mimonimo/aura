@@ -1717,6 +1717,9 @@ def create_app(
         threading.Thread(target=run, name="warm-pages", daemon=True).start()
     inbox_dir.mkdir(parents=True, exist_ok=True)
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+    # 운영에서는 화면 틀을 요청마다 파일 시각으로 다시 확인하지 않는다(배포는 재시작) — 쪽마다 수십 번 stat(12-15 표본 측정)
+    # 화면 틀을 고치며 바로 보려면 ZZAIMY_TEMPLATE_RELOAD=1
+    templates.env.auto_reload = os.environ.get("ZZAIMY_TEMPLATE_RELOAD", "") == "1"
     app.state.templates = templates
     templates.env.globals["status_labels"] = STATUS_LABELS
     templates.env.globals["steps_of"] = _steps_of                   # 끝난 답의 작업 내역(단계·걸린 초)
@@ -2245,7 +2248,7 @@ def create_app(
         v = _req_viewer(request) if request is not None else None
         return [
             d | {"n_chunks": counts.get(d["id"], 0)}
-            for d in db.list_documents("regulation")
+            for d in db.list_documents("regulation", light=True)
             if d["status"] == "reviewed" and (v is None or _visible(d, **v))
         ]
 

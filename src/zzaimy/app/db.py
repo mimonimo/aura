@@ -258,6 +258,13 @@ def _like_prefix(prefix: str) -> str:
 # 설정을 쓰거나 지운 뒤 부르는 갈고리 (db, key, value 또는 None) — 요청 안에서 한 번에 읽어 둔 값(webhwp.meta)을 쓰기와 맞춘다
 SETTING_HOOKS: list = []
 
+# 목록·알림용 열 — 본문(masked_text)·검토 초안(ai_review)을 뺀다. 모든 화면 머리(알림)가 이 둘까지 읽느라 0.1초씩 더 걸렸다(12-15 표본 측정)
+_LIGHT_DOC_COLS = ("id", "filename", "stored_path", "status", "series", "error", "created_at", "doc_type", "owner", "coverage",
+                   "decision", "content_sha256", "sector", "dept", "access_level", "family", "version_of", "kind",
+                   "related_criteria_id", "receipt_no", "project_id", "parse_note", "identity", "audience")
+_LIGHT_SELECT = ", ".join(_LIGHT_DOC_COLS)
+
+
 class Database:
     # 스키마 추가분 — 기존 DB에 없으면 붙인다 (개발 단계 간이 마이그레이션)
     _MIGRATIONS = [
@@ -539,10 +546,7 @@ class Database:
         light: bool = False,
     ) -> list[dict]:
         # light: 목록용 — 본문(masked_text)·초안 열을 뺀다. 수만 건 목록에서 본문까지 읽으면 수 초씩 걸린다
-        cols = ("d.*" if not light else
-                "d.id, d.filename, d.stored_path, d.status, d.series, d.error, d.created_at, d.doc_type, d.owner, d.coverage,"
-                " d.decision, d.content_sha256, d.sector, d.dept, d.access_level, d.family, d.version_of, d.kind,"
-                " d.related_criteria_id, d.receipt_no, d.project_id, d.parse_note, d.identity, d.audience")
+        cols = "d.*" if not light else ", ".join("d." + c for c in _LIGHT_DOC_COLS)
         sql = (
             f"SELECT {cols}, p.name AS project_name FROM documents d"
             " LEFT JOIN projects p ON p.id = d.project_id"
@@ -570,7 +574,7 @@ class Database:
     def pending_documents(self, limit: int = 8, owner: str | None = None) -> list[dict]:
         """판정 대기 — 검토는 끝났는데 담당자 판정이 없는 문서."""
         sql = (
-            "SELECT * FROM documents WHERE status = 'reviewed' AND decision = 'pending'"
+            f"SELECT {_LIGHT_SELECT} FROM documents WHERE status = 'reviewed' AND decision = 'pending'"
             " AND doc_type NOT IN ('regulation', 'ocr')"
         )
         params: list = []
@@ -595,7 +599,7 @@ class Database:
 
     def failed_documents(self, limit: int = 5, owner: str | None = None) -> list[dict]:
         # 같은 내용을 다시 올린 반입은 실패가 아니라 기존 문서와 연결된 것이라 「읽지 못한 문서」 알림에 넣지 않는다(read_failure.twin_of)
-        sql = "SELECT * FROM documents WHERE status = 'failed' AND COALESCE(error, '') NOT LIKE '%같은 내용%'"
+        sql = f"SELECT {_LIGHT_SELECT} FROM documents WHERE status = 'failed' AND COALESCE(error, '') NOT LIKE '%같은 내용%'"
         params: list = []
         if owner:
             sql += " AND owner = ?"
@@ -609,7 +613,7 @@ class Database:
         """최근 접수된 검토 완료 문서. 읽지 않은 알림 개수가 아니다."""
         with self._conn() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT * FROM documents WHERE owner = ? AND status = 'reviewed' "
+                f"SELECT {_LIGHT_SELECT} FROM documents WHERE owner = ? AND status = 'reviewed' "
                 "AND doc_type NOT IN ('regulation', 'ocr') ORDER BY id DESC LIMIT ?",
                 (owner, limit),
             ).fetchall()]
