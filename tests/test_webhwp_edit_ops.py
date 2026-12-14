@@ -1059,3 +1059,24 @@ def test_guide_box_body_refused():
     assert guide_box_body({"items": [{"find": "【작성방법】 사업의 배경을 쓴다.", "replace": body}]})
     assert guide_box_body({"find": "【작성방법】 사업의 배경", "replace": "【작성방법】 사업의 배경과 목표"}) is None
     assert guide_box_body({"find": "추진 체계", "replace": body}) is None
+
+
+def test_editor_insert_into_empty_section_uses_write_path():
+    """빈 절에 화면으로 글 넣기는 hwp_write 와 같은 길로(12-14 간트 도식 글이 평문으로 들어감). 절이 아니면 그대로."""
+    from zzaimy.app import webhwp_edit_ops as eo, webhwp_coedit as ce
+    calls = []
+
+    class HW:
+        db = None
+        def write(self, a):
+            calls.append(a); return "「3. 추진 일정」 을 썼다"
+    et = eo.EditTools(HW())
+    orig_r, orig_s = eo._resolve_step_fields, ce.state
+    try:
+        eo._resolve_step_fields = lambda db, fid, steps: [["field", "절:3. 추진 일정" if "추진" in steps[0][1] else steps[0][1]]]
+        ce.state = lambda db, fid, names: {n: {"text": ""} for n in names}
+        assert et._body_write(1, "3. 추진 일정", "열: 3월 | 4월\n- 멘토링 | ██ | ██").startswith("「3. 추진 일정」")
+        assert calls and calls[0]["field"] == "절:3. 추진 일정"
+        assert et._body_write(1, "칸:사업명", "AI") == ""
+    finally:
+        eo._resolve_step_fields, ce.state = orig_r, orig_s

@@ -6816,6 +6816,26 @@ class EditTools:
             return False
         return False
 
+    def _body_write(self, fid: int, field: str, text: str) -> str:
+        """빈 절에 화면으로 글 넣기 → 절 쓰기(hwp_write)와 같은 길. 화면 넣기는 글을 그대로 흘려 넣어 표·도식·정리·관문을 모두 건너뛰었다
+        (12-14 시연: 간트 차트 도식 글 「- 멘토링 | ██ | ██」 가 평문으로, 3절 본문만 다른 문단 모양으로). 절이 아니거나 비어 있지 않으면 빈 글."""
+        if not field or not text.strip():
+            return ""
+        try:
+            fixed = _resolve_step_fields(self.hw.db, fid, [["field", field]])[0][1]
+        except Exception:
+            fixed = field
+        if not str(fixed).startswith("절:") or not hasattr(self.hw, "write"):
+            return ""
+        try:
+            from zzaimy.app import webhwp_coedit as ce_
+            cur = (ce_.state(self.hw.db, fid, [str(fixed)]).get(str(fixed)) or {}).get("text", "")
+        except Exception:
+            return ""
+        if str(cur or "").strip():
+            return ""
+        return str(self.hw.write({"field": fixed, "text": text}) or "")
+
     def live(self, fid: int, a: dict) -> str:
         db = self.hw.db
         p_ = a.get("params") if isinstance(a.get("params"), dict) else {}
@@ -6832,6 +6852,8 @@ class EditTools:
             if fixed != p_["field"]:
                 p_ = dict(p_, field=fixed)
                 a = dict(a, params=p_)
+        if a.get("action") == "insert_text" and (via_ := self._body_write(fid, str(p_.get("field") or ""), str(p_.get("text") or ""))):
+            return via_
         if a.get("action") == "insert_text" and p_.get("field") and p_.get("text"):
             from zzaimy.app import webhwp_coedit as ce_
             cur = (ce_.state(db, fid, [str(p_["field"])]).get(str(p_["field"])) or {}).get("text", "")
@@ -6887,6 +6909,8 @@ class EditTools:
     def native(self, fid: int, action: str, params: dict, at=None, picture=None, asset=None) -> str:
         steps, field = _nat.steps_for(action, params, at, picture)
         label = _nat.NATIVE[action]["label"]
+        if action == "InsertText" and field and isinstance(params, dict) and (via_ := self._body_write(fid, field, str(params.get("Text") or ""))):
+            return via_
         if action == "InsertText" and field and isinstance(at, dict) and at.get("select") and isinstance(params, dict) \
                 and self._stream(fid, field, str(params.get("Text") or "")):
             return f"「{field}」 칸에 글을 넣었다(열린 화면에 흘려 씀)."
