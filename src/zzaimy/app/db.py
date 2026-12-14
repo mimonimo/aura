@@ -658,6 +658,17 @@ class Database:
         with self._conn() as conn:
             conn.execute("UPDATE chat_sessions SET title = ? WHERE id = ?", ((title or "").strip()[:60] or "대화", session_id))
 
+    def get_chat_sessions(self, ids) -> dict[int, dict]:
+        """대화 여럿을 한 번에 — {id: 줄}. 목록 화면이 줄마다 get_chat_session 을 부르지 않게(12-14 문서함)."""
+        ids = sorted({int(i) for i in ids or []})
+        out: dict[int, dict] = {}
+        with self._conn() as conn:
+            for k in range(0, len(ids), 500):
+                part = ids[k:k + 500]
+                for row in conn.execute("SELECT * FROM chat_sessions WHERE id IN (" + ",".join("?" * len(part)) + ")", tuple(part)).fetchall():
+                    out[int(dict(row)["id"])] = dict(row)
+        return out
+
     def get_chat_session(self, session_id: int) -> dict | None:
         with self._conn() as conn:
             row = conn.execute(

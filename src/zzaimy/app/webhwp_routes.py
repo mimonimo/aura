@@ -244,6 +244,12 @@ def _session_once(request: Request, sid: int):
     memo = getattr(request.state, "_sess_memo", None)
     if memo is None:
         memo = {}
+        try:                                          # 이은 대화는 한 번에 읽어 둔다
+            ids = {int(x) for v in _chat_links(request).values() for x in v}
+            memo.update(request.app.state.db.get_chat_sessions(ids))
+            memo.update({i: None for i in ids if i not in memo})
+        except Exception:
+            pass
         request.state._sess_memo = memo
     if sid not in memo:
         memo[sid] = request.app.state.db.get_chat_session(sid)
