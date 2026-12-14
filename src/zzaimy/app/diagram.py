@@ -50,6 +50,7 @@ _KINDS = {
     "line": ("선", "선그래프", "꺾은선", "꺾은선그래프", "line"),
     "footer": ("아래", "주석", "하단", "꼬리", "바닥", "요약", "footer", "note"),
     "color": ("색", "색상", "색깔", "color", "colour"),
+    "template": ("틀", "도식틀", "template", "layout"),            # 그림 틀(app/diagram_svg) — 「틀: 추진전략」
     "size": ("글자", "글씨", "글자크기", "크기", "font", "size"),
 }
 _KW = {w: k for k, ws in _KINDS.items() for w in ws}
@@ -106,7 +107,7 @@ def parse(text: str) -> dict | None:
         if m:
             kind = _KW[m.group(1).lower()]
             rest = _clean(m.group(3) if m.re is _KW_RE else "")
-            seen_kw = seen_kw or kind not in ("color", "size", "footer")
+            seen_kw = seen_kw or kind not in ("color", "size", "footer", "template")
             if kind == "title":
                 p = _parts(rest)
                 word = m.group(1)
@@ -117,6 +118,9 @@ def parse(text: str) -> dict | None:
                 continue
             if kind == "color":
                 spec["color"] += [w for w in re.split(r"[\s,·/]+", rest) if w]
+                continue
+            if kind == "template":
+                spec["template"] = rest
                 continue
             if kind == "size":
                 mm = re.search(r"(\d{2,3})\s*%", rest)
@@ -885,6 +889,18 @@ def render(text_or_spec, width: int = W) -> bytes:
     spec = parse(text_or_spec) if isinstance(text_or_spec, str) else text_or_spec
     if not spec:
         raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름·막대·선) 줄이 없다")
+    if spec.get("template"):                          # 틀 도식 — SVG 로 그리고 PNG 로(원문 글과 SVG 를 함께 담는다). 못 그리면 아래 기본 그림
+        from zzaimy.app import diagram_svg as _ds
+        svg = _ds.to_svg(spec, width)
+        png = _ds.to_png(svg) if svg else None
+        if png:
+            im = Image.open(io.BytesIO(png)).convert("RGB")
+            out = io.BytesIO()
+            info = PngInfo()
+            info.add_itxt(SPEC_KEY, src or _unparse(spec), zip=True)
+            info.add_itxt(_ds.SVG_KEY, svg, zip=True)
+            im.save(out, "PNG", pnginfo=info, optimize=True)
+            return out.getvalue()
     th = theme(spec.get("color") or [])
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     pen = _Pen(probe, float(spec.get("size") or 1.0), th)
@@ -946,7 +962,7 @@ def render(text_or_spec, width: int = W) -> bytes:
 def _unparse(spec: dict) -> str:
     """spec → 도식 글(spec 으로 그렸을 때 담을 원문)."""
     names = {"column": "열", "cycle": "순환", "roadmap": "단계", "tree": "위계", "flow": "흐름"}
-    out = []
+    out = [f"틀: {spec['template']}"] if spec.get("template") else []
     if spec.get("title"):
         out.append(f"제목: {spec['title'].get('head', '')}" + (f" | {spec['title']['text']}" if spec["title"].get("text") else ""))
     for s in spec.get("sections") or []:
@@ -1190,4 +1206,6 @@ GUIDE = ("도식 글 문법(줄마다 하나, 위에서 아래로): 「제목: �
          "「순환: 제목」 다음 「- P 계획 | 설명」 단계들(번호·화살표가 고리로 돈다, PDCA 면 글머리 글자) · 「단계: 제목」 다음 「- 1단계 | 2026 | 내용」(시기별 로드맵) · "
          "「위계: 제목」 다음 들여쓰기 「- 총장」「  - 사업단」「    - 운영팀」(조직도) · 「흐름:」 다음 「상자 → 상자」 · 묶음 위 요점은 「· 요점」, 상자 밑 요점은 들여 쓴 「  · 요점」 · "
          "「아래: 밑줄 글」 · 꾸밈 「색: 남색|파랑|초록|회색, 밝게|진하게」「글자: 작게|크게」. 묶음(열·순환·단계·위계·흐름)은 차례대로 나란히 놓인다(한 줄에 무게 넘치면 다음 줄). "
-         "사람이 칸·구조를 다 적지 않아도 바라는 내용·느낌에 맞는 갈래를 골라 짠다. 사실·수치는 자료에 있는 것만.")
+         "사람이 칸·구조를 다 적지 않아도 바라는 내용·느낌에 맞는 갈래를 골라 짠다. 사실·수치는 자료에 있는 것만. "
+         "틀 고르기(맨 위 「틀: 이름」): 추진전략(제목 띠+열 역할+순환 PDCA+열 성과관리) · 허브(가운데 기구+둘레 부서 열) · 단계(「- STEP 1 | 제목 | 할 일」) · "
+         "전후(열 둘, 현재→바뀐 모습) · 조직(위계, 위원회는 양옆).")
