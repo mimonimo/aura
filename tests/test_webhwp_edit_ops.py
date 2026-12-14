@@ -1039,3 +1039,14 @@ def test_merge_refuses_mixing_different_columns(tmp_path, monkeypatch):
     got = et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 2]]})
     assert "섞인다" in got and "overwrite: true" in got
     assert "합쳤다" in et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 1], [2, 2, 3, 2]]})
+
+
+def test_step_show_names_place_and_action():
+    """진행 표시 — 표 고치기는 무엇을 하는지(칸 채우기·행 늘리기), 구조 보기는 어느 절인지(12-14 사용자)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    class HW:
+        def fid(self): return None
+    et = eo.EditTools(HW())
+    assert et.show("hwp_table_edit", {"table": 3, "op": "set_cells"}) == "표 · 칸 채우는 중"
+    assert et.show("hwp_table_edit", {"table": 3, "op": "add_rows"}) == "표 · 행 늘리는 중"
+    assert et.show("hwp_map", {"under": "절:3. 추진 일정"}) == "「3. 추진 일정」 구조 살피는 중"

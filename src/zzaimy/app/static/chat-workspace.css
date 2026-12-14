@@ -135,8 +135,8 @@ body .chat-doc-editor header { padding:12px 16px; gap:8px; }
 .chat-progress ol[hidden] { display: none; }
 .chat-progress li { position: relative; padding: 5px 0; }
 .chat-progress li::before { content: ''; position: absolute; left: -24px; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: #c7d2e2; box-shadow: 0 0 0 3px var(--surface, #fff); }
-.chat-progress li:last-child { color: var(--navy); font-weight: 600; }
-.chat-progress li:last-child::before { background: var(--navy); box-shadow: 0 0 0 3px #e8eef8; }
+.chat-progress li.is-now { color: var(--navy); font-weight: 600; }
+.chat-progress li.is-now::before { background: var(--navy); box-shadow: 0 0 0 3px #e8eef8; }
 @keyframes chat-progress-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .chat-progress-dot { animation: none; } }
 /* 대화 칸 넓이·좌우 배치 — 넓은 화면에서 대화가 가운데 좁은 기둥에 몰리지 않게 칸을 넓힌다.

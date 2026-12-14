@@ -187,7 +187,7 @@
     // 작업 내역은 끝난 단계만(걸린 초와 함께) — 지금 단계와 경과 초는 머리 줄에 이미 있어 같은 글이 두 번 보이던 것(12-07)
     const at = Array.isArray(progress.at) && progress.at.length === progress.steps.length ? progress.at : null;
     const done = steps.slice(0, -1);
-    list.replaceChildren(...done.map((text, index) => {
+    const items = done.map((text, index) => {
       const item = document.createElement('li');
       item.textContent = text;
       if (at && Number.isFinite(at[index]) && Number.isFinite(at[index + 1]) && at[index + 1] - at[index] >= 0.1) {   // 「0.0초」 처럼 뜻 없는 시간은 빼고
@@ -197,7 +197,25 @@
         item.append(sec);
       }
       return item;
-    }));
+    });
+    // 지금 걸음도 목록 끝에 — 그 걸음의 초가 1초마다 오른다. 끝난 마지막 걸음이 진하게 보여 지금 하는 일로 읽히고
+    // 지금 걸음의 초는 어디에도 없던 것(12-14 사용자 「아래 초가 실시간으로 안 뜸」)
+    if (done.length) {
+      const now = document.createElement('li');
+      now.className = 'is-now';
+      now.textContent = steps[steps.length - 1];
+      const startNow = at && Number.isFinite(at[at.length - 1]) ? at[at.length - 1] : NaN;
+      if (Number.isFinite(startNow)) {
+        const sec = document.createElement('span');
+        sec.className = 'chat-step-sec';
+        sec.dataset.stepStart = String(startNow);
+        const now0 = Number.isFinite(progress.now) ? progress.now : Date.now() / 1000;
+        sec.textContent = ' · ' + AuraTime.elapsed(Math.max(0, now0 - startNow));
+        now.append(sec);
+      }
+      items.push(now);
+    }
+    list.replaceChildren(...items);
     const toggle = panel.querySelector('[data-progress-toggle]');
     if (toggle) {
       toggle.hidden = !done.length;
@@ -262,6 +280,9 @@
     const time = panel.querySelector('[data-progress-time]');
     const started = Number(panel.dataset.startedAt), skew = Number(panel.dataset.clockSkew || 0);
     if (time && Number.isFinite(started) && started > 0) time.textContent = AuraTime.elapsed(Date.now() / 1000 - skew - started);
+    const cur = panel.querySelector('li.is-now [data-step-start]');
+    const s0 = cur ? Number(cur.dataset.stepStart) : NaN;
+    if (cur && Number.isFinite(s0)) cur.textContent = ' · ' + AuraTime.elapsed(Math.max(0, Date.now() / 1000 - skew - s0));
   }, 1000);
   // 앞 답이 「필요한 값 입력」을 가리키면 그 카드로 데려간다(카드는 마지막 답 아래, 받지 못한 값이 있는 동안 늘 있다)
   scroller.addEventListener('click', event => {

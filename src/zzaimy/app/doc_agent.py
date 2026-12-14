@@ -1406,7 +1406,7 @@ def _step_label(name: str, args: dict, tool: "Tool | None" = None) -> str:
               "hwp_forms": lambda a: "쓸 양식 찾는 중",
               "hwp_start": lambda a: "한글 작업본 만드는 중",
               "hwp_switch": lambda a: f"{_named(a.get('doc'), '다른')} 작업본으로 옮기는 중",
-              "hwp_fields": lambda a: "채울 칸과 절 살피는 중",
+              "hwp_fields": lambda a: (f"「{_short(a.get('under'))}」 아래 칸 살피는 중" if a.get("under") else "채울 칸과 절 살피는 중"),
               "hwp_fill": lambda a: "빈칸 채우는 중",
               "hwp_write": lambda a: f"「{_short(a.get('field'))}」 쓰는 중",
               "hwp_tables": lambda a: "문서 속 표 살피는 중",

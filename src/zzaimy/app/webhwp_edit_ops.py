@@ -6689,6 +6689,27 @@ class EditTools:
         tail = (f" 그 절의 표는 {', '.join(f'표{n}' for n in mine)} 이다." if mine else " 그 절에는 표가 없으니 그 절 필드에 새 표를 넣는다.")
         return (f"요청은 {'·'.join(f'{n}.' for n in sorted(want))} 절인데 이 표는 「{sec.split(':', 1)[-1]}」 절에 있다." + tail)
 
+    def show(self, name: str, a: dict) -> str:
+        """진행 표시 — 어느 절의 표·그림에 무엇을 하는지(12-14 사용자 「어느 부분 하는지, 어떻게 되는지」). 모르면 기본 글."""
+        base = DOING.get(name, "")
+        try:
+            if name in ("hwp_table_edit", "hwp_table_view", "hwp_table_insert", "hwp_picture"):
+                fid = self.hw.fid() if hasattr(self.hw, "fid") else None
+                sec = self._target_section(fid, "hwp_table_edit" if name == "hwp_table_view" else name, a) if fid else None
+                where = f"「{_short_title(sec)}」 " if sec else ""
+                if name == "hwp_table_edit":
+                    return f"{where}표 · {_TABLE_OP_DOING.get(str(a.get('op') or ''), '고치는 중')}"
+                if name == "hwp_table_view":
+                    return f"{where}표 내용 보는 중"
+                if name == "hwp_table_insert":
+                    return f"{where}표 만드는 중"
+                return f"{where}그림 넣는 중"
+            if name in ("hwp_map",) and a.get("under"):
+                return f"「{_short_title(a.get('under'))}」 구조 살피는 중"
+        except Exception:
+            pass
+        return base
+
     def _target_section(self, fid: int, name: str, a: dict) -> str | None:
         """표 고치기·표 넣기·그림 넣기가 손대는 자리를 품은 절 필드 이름(모르면 None)."""
         from zzaimy.app import webhwp_write as ww
@@ -6938,7 +6959,18 @@ def doc_tools(hw, Tool) -> list:
         hw.edit_tools = et                       # hwp_write 가 표 칸 번호(「표2:4,1」)를 받으면 같은 실행부로 넘긴다(옛 번호 차례 상태를 함께 쓰게)
     except Exception:
         pass
-    return [Tool(t["name"], t["desc"], (lambda n: lambda a: et.run(n, a))(t["name"]), writes=t["writes"]) for t in TOOLS]
+    return [Tool(t["name"], t["desc"], (lambda n: lambda a: et.run(n, a))(t["name"]), writes=t["writes"],
+                 show=(lambda n: lambda a: et.show(n, a))(t["name"])) for t in TOOLS]
+
+
+_TABLE_OP_DOING = {"set_cells": "칸 채우는 중", "set_paragraph": "칸 글 고치는 중", "add_rows": "행 늘리는 중", "delete_rows": "행 지우는 중",
+                   "add_cols": "열 늘리는 중", "delete_cols": "열 지우는 중", "merge": "칸 합치는 중", "split": "칸 나누는 중",
+                   "widths": "열 너비 맞추는 중", "rebuild": "다시 짜는 중", "delete_table": "지우는 중", "head": "머리줄 고치는 중"}
+
+
+def _short_title(t: str, n: int = 22) -> str:
+    t = re.sub(r"#\d+$", "", str(t or "").split(":", 1)[-1]).strip()
+    return t if len(t) <= n else t[:n - 1] + "…"
 
 
 def table_texts(data: bytes) -> set:
