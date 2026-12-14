@@ -195,8 +195,12 @@
   .set-foot a { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 12.5px; color: var(--muted); text-decoration: none; border-radius: 9px; }
   .set-foot a:hover { background: var(--panel); }
   .set-main { flex: 1; min-width: 0; position: relative; background: var(--bg, #fff); }
-  .set-main iframe { width: 100%; height: 100%; border: 0; display: block; }
-  .set-main .set-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 13px; pointer-events: none; }
+  .set-main iframe { width: 100%; height: 100%; border: 0; display: block; transition: opacity .15s; }
+  .set-main iframe.is-loading { opacity: 0; }
+  .set-main .set-wait { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: var(--faint); font-size: 13px; pointer-events: none; }
+  .set-main .set-wait::before { content: ""; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--navy); animation: setSpin .8s linear infinite; }
+  .set-main .set-wait[hidden] { display: none; }
+  @keyframes setSpin { to { transform: rotate(360deg); } }
   @media (max-width: 760px) {
     .set-dialog { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; border-radius: 0; }
     .set-body { flex-direction: column; }
@@ -1039,10 +1043,12 @@ document.addEventListener('submit', function(event) {
       var ok = safe(href) || (items[0] && {hit: items[0], path: items[0].dataset.settingsGo});
       if (!ok) return;
       items.forEach(function (b) { b.setAttribute('aria-current', b === ok.hit ? 'true' : 'false'); });
+      // 새 화면이 다 뜰 때까지 옛 화면을 가린다 — 옛 「계정」 화면 위에 「불러오는 중」 글자만 떠 있었다(12-14 사용자 「이게 도대체 뭐니」)
+      frame.classList.add('is-loading');
       wait.hidden = false;
       frame.src = ok.path;
     }
-    frame.addEventListener('load', function () { wait.hidden = true; });
+    frame.addEventListener('load', function () { wait.hidden = true; frame.classList.remove('is-loading'); });
     window.auraOpenSettings = function (href) { if (!dlg.open) dlg.showModal(); go(href || '/settings?s=account'); };
     items.forEach(function (b) { b.addEventListener('click', function () { go(b.dataset.settingsGo); }); });
     dlg.querySelector('[data-settings-close]').addEventListener('click', function () { dlg.close(); });
