@@ -42,8 +42,25 @@ def version_key(filename: str) -> str:
     return family_key(s) or family_key(base)
 
 
+_GROUP_MEMO: dict = {}
+
+
 def group_ids(rows: list[tuple]) -> list[list[int]]:
-    """(id, doc_type, filename) 줄(최근 id 먼저)을 판본 묶음으로 — 묶음 안도 최근 먼저, 묶음 순서는 최신 판 기준."""
+    """(id, doc_type, filename) 줄(최근 id 먼저)을 판본 묶음으로 — 묶음 안도 최근 먼저, 묶음 순서는 최신 판 기준.
+    같은 줄 묶음(내용 그대로의 지문)이면 지난 결과를 쓴다 — 4만 줄을 요청마다 다시 묶느라 라이브러리 시간의 25%(12-15 표본 측정).
+    지문이 줄 내용 전체라 이름·갈래가 하나라도 바뀌면 새로 묶는다. 결과는 복사해 돌려준다(부르는 쪽이 고쳐도 기억은 그대로)."""
+    sig = (len(rows), hash(tuple(rows)))
+    hit = _GROUP_MEMO.get(sig)
+    if hit is not None and hit[0] == rows:
+        return [list(g) for g in hit[1]]
+    got = _group_ids(rows)
+    if len(_GROUP_MEMO) > 16:
+        _GROUP_MEMO.clear()
+    _GROUP_MEMO[sig] = (list(rows), got)
+    return [list(g) for g in got]
+
+
+def _group_ids(rows: list[tuple]) -> list[list[int]]:
     order: list[list[int]] = []
     where: dict[tuple, int] = {}
     for did, doc_type, filename in rows:
