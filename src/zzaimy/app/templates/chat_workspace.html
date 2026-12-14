@@ -150,7 +150,7 @@
 {% endblock %}
 {% block content %}
 
-<div class="chat-main{% if not messages and not is_student and not chat_project %} is-home{% endif %}" id="chatWorkspace" data-session="{{ session_id or '' }}" data-waiting="{{ 'true' if waiting else 'false' }}" data-last="{{ messages[-1].id if messages else 0 }}">
+<div class="chat-main" id="chatWorkspace" data-session="{{ session_id or '' }}" data-waiting="{{ 'true' if waiting else 'false' }}" data-last="{{ messages[-1].id if messages else 0 }}">
 {% set is_student = request.state.role == 'student' %}{# 학생은 학사 질문이 목적 — 사업 문서 작성 도구(첨부·문서 패널·답변 방식)는 두지 않는다 #}
 <header class="chat-workspace-head">
   <div class="chat-heading">
@@ -319,13 +319,6 @@
   <div class="dock-hint" id="dockHint" hidden>보낼 내용을 입력하세요.</div>
   <div class="chat-dock-footer"><span id="chatSendState" role="status" aria-live="polite">{{ '답을 쓰는 동안 보낸 요청은 차례로 처리합니다.' if waiting else '수치와 최종 판단은 근거 문서에서 확인하세요.' }}</span><span id="chatCtx" class="chat-ctx" hidden><span class="chat-ctx-bar"><span></span></span><span class="chat-ctx-text"></span></span></div>
 </form>
-{% if not messages and not is_student and not chat_project %}
-{# 작업 홈(12-15 사용자 고름) — 빈 대화 첫 화면 입력 상자 아래에 이어서 할 문서. 최근 기안기로 연 문서(/api/finder/recent, 지금 열 수 있는 것만) #}
-<section class="chat-home" id="chatHome" hidden aria-labelledby="chatHomeTitle">
-  <div class="home-head"><h3 id="chatHomeTitle">이어서 하기</h3><a href="/hwp">문서함 전체</a></div>
-  <div class="home-grid" data-home-grid></div>
-</section>
-{% endif %}
 <button type="button" id="chatLatest" class="chat-latest" aria-label="새 답변으로 내려가기" hidden><iconify-icon icon="solar:arrow-down-linear" aria-hidden="true"></iconify-icon><span>새 답변</span></button>
 </div>{# /chat-main #}
 
@@ -976,38 +969,4 @@
   });
 </script>
 {% endif %}
-<script>
-(function () {
-  var home = document.getElementById("chatHome"), grid = home && home.querySelector("[data-home-grid]");
-  var main = document.getElementById("chatWorkspace"), form = document.getElementById("chatForm");
-  if (!home || !grid) return;
-  function leave() { home.hidden = true; if (main) main.classList.remove("is-home"); }
-  if (form) form.addEventListener("submit", leave);
-  function ago(t) {
-    var d = new Date(String(t).replace(" ", "T")); if (isNaN(d)) return t;
-    var m = Math.round((Date.now() - d.getTime()) / 60000);
-    if (m < 1) return "방금"; if (m < 60) return m + "분 전"; if (m < 1440) return Math.round(m / 60) + "시간 전";
-    if (m < 10080) return Math.round(m / 1440) + "일 전"; return (d.getMonth() + 1) + "월 " + d.getDate() + "일";
-  }
-  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  fetch("/api/finder/recent", {credentials: "same-origin"}).then(function (r) { return r.ok ? r.json() : {files: []}; }).then(function (j) {
-    var files = (j.files || []).slice(0, 6);
-    if (!files.length || (main && !main.classList.contains("is-home"))) return;
-    files.forEach(function (f) {
-      var a = el("a", "home-card"); a.href = "/webhwpctrl/aura-edit?id=" + encodeURIComponent(f.id);
-      var ic = el("span", "home-ic"); ic.innerHTML = '<iconify-icon icon="solar:document-text-linear" aria-hidden="true"></iconify-icon>';
-      var name = String(f.name || "").replace(/\.(hwpx?|docx?)$/i, "");
-      var where = String(f.folder || "").replace(/^작업\/?/, "") || f.label || "";
-      a.appendChild(ic);
-      a.appendChild(el("span", "home-name", name));
-      var meta = el("span", "home-meta");
-      if (where) meta.appendChild(el("span", "home-where", where));
-      meta.appendChild(el("span", "home-when", ago(f.saved)));
-      a.appendChild(meta);
-      grid.appendChild(a);
-    });
-    home.hidden = false;
-  }).catch(function () {});
-})();
-</script>
 {% endblock %}
