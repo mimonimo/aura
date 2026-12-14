@@ -581,6 +581,15 @@ TOOL_DESC = ("맞는 양식이 없을 때 목적에 맞는 한글 양식을 새�
              "must: [꼭 들어갈 항목…](담당자가 말한 것), title: 문서 제목, cover: 표지 여부 true|false}")
 
 
+
+# 담당자가 기존 양식 말고 새로 설계하라고 한 요청 — 「먼저 기존 양식 찾기」 를 건너뛴다(12-14 시연: 「공통 양식 말고 … 새로 설계해서」 인데
+# 두 번 거절된 뒤에야 만들었다)
+_NEW_FORM_REQ = re.compile(r"(?:공통|기존|있는)\s*양식\s*(?:말고|대신|쓰지\s*말|없이)|양식을?\s*(?:새로|처음부터)\s*(?:설계|만들|짜)|새\s*양식(?:을|으로)?\s*(?:설계|만들|짜)")
+
+
+def asks_new_form(request: str) -> bool:
+    return bool(_NEW_FORM_REQ.search(request or ""))
+
 class FormCreator:
     """hwp_form_create 도구 — 설계(27B, 깨끗한 문맥) → 관문 → 빌드 → 작업본."""
 
@@ -734,7 +743,7 @@ class FormCreator:
         from zzaimy.app import storage, webhwp
         from zzaimy.app import webhwp_agent as wa
         a = a if isinstance(a, dict) else {}
-        if not self.db.get_setting(SEEN_KEY.format(sid=self.sid), ""):
+        if not self.db.get_setting(SEEN_KEY.format(sid=self.sid), "") and not asks_new_form(self.request):
             return ("아직 이 대화에서 기존 양식을 찾아보지 않았다 — 먼저 hwp_forms 로 프로젝트 서식·공통 양식·공고 서식을 찾고, "
                     "맞는 것이 있으면 hwp_start 로 쓴다. 맞는 것이 없을 때만 다시 hwp_form_create.")
         clean, probs, tries = self.design(a)

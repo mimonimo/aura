@@ -314,3 +314,11 @@ def test_body_table_replaces_empty_form_table_only():
     out, _ = ww.write_section(data, "절:3. 추진 일정", ww.parse_body(body), {})
     assert table_names(out) == [] and eo.check_bytes(out) == []
     assert any(n.endswith(":과정") for n in _fields(out)["표"]), "다른 절의 양식 표는 그대로"
+
+
+def test_asks_new_form_skips_form_search():
+    """「공통 양식 말고 새로 설계」 는 기존 양식 찾기를 건너뛴다(12-14 시연에서 두 번 거절)."""
+    from zzaimy.app.webhwp_form_create import asks_new_form
+    assert asks_new_form("사업계획서 양식을 새로 설계해서 한글 문서로 만들어 줘. 공통 양식 말고")
+    assert asks_new_form("새 양식으로 만들어 줘")
+    assert not asks_new_form("사업계획서 써 줘")
