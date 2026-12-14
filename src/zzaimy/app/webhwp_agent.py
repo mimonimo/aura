@@ -2559,6 +2559,10 @@ class HwpTools:
             return ""
         req = self.request or ""
         note = ""
+        if self.new_this_request():
+            # 이번 요청에서 새로 만든 작업본 — 문서 전체가 이 요청의 일이다. 요청에 적은 절 이름으로 범위를 좁히면 요약 표 칸·설계가 더한 절을
+            # 열 번 넘게 막아 표를 사람에게 미뤘다(12-14 시연 다시 대기)
+            return ""
         try:
             if check_only(req) and self._changes_text(tool, a):
                 note = CHECK_NOTE
@@ -3540,6 +3544,14 @@ class HwpTools:
         except Exception:
             pass
         return ev
+
+    def new_this_request(self) -> bool:
+        """지금 작업본이 이번 요청을 시작할 때 없던 것(이번 요청이 만든 것)인가 — 시작 기록이 없으면 False."""
+        if not hasattr(self, "start_bytes"):
+            return False
+        st = self.start_bytes
+        fid = self.fid()
+        return bool(fid) and (st is None or st[0] != fid)
 
     def remember_start(self) -> None:
         """요청 시작 때 작업본 글을 적어 둔다(수치 관문 근거) — 작업본이 없으면 비운다."""

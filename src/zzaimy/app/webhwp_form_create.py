@@ -587,6 +587,21 @@ TOOL_DESC = ("맞는 양식이 없을 때 목적에 맞는 한글 양식을 새�
 _NEW_FORM_REQ = re.compile(r"(?:공통|기존|있는)\s*양식\s*(?:말고|대신|쓰지\s*말|없이)|양식을?\s*(?:새로|처음부터)\s*(?:설계|만들|짜)|새\s*양식(?:을|으로)?\s*(?:설계|만들|짜)")
 
 
+_N_SECTIONS = re.compile(r"(\d{1,2})\s*개(?:의)?\s*(?:절|장|항목\s*절)")
+
+
+def count_problems(design: dict, request: str) -> list[str]:
+    """담당자가 「5개 절」 처럼 절 수를 정했으면 큰 절(level 1) 수가 같아야 한다 — 12-14 시연: 5개 절로 정했는데 「추진 체계 및 역할 분담」 을 더 넣어 6개."""
+    m = _N_SECTIONS.search(request or "")
+    if not m or not isinstance(design, dict):
+        return []
+    want = int(m.group(1))
+    tops = [s_ for s_ in (design.get("sections") or []) if isinstance(s_, dict) and int(s_.get("level") or 1) == 1]
+    if tops and len(tops) != want:
+        return [f"담당자가 큰 절을 {want}개로 정했는데 설계는 {len(tops)}개다 — 담당자가 말한 절만 큰 절로 두고, 더 넣고 싶은 내용(추진 체계 등)은 그 절 아래 가. 단계로 넣는다"]
+    return []
+
+
 def asks_new_form(request: str) -> bool:
     return bool(_NEW_FORM_REQ.search(request or ""))
 
@@ -695,6 +710,7 @@ class FormCreator:
                 probs = ["답이 JSON 하나가 아니다"]
             else:
                 clean, probs = validate(d)
+                probs = probs or count_problems(clean, self.request)
                 if not probs:
                     tries.append({"try": k + 1, "sec": round(time.monotonic() - t0, 1), "problems": [],
                                   "refs": [r["name"] for r in self.refs], "kind": self.kind})
@@ -729,6 +745,7 @@ class FormCreator:
         notes = d.get("review") if isinstance(d.get("review"), list) else []
         rec["notes"] = [str(x)[:120] for x in notes][:8]
         new, probs = validate(d)
+        probs = probs or count_problems(new, self.request)      # 검토가 담당자가 정한 절 수를 바꾸면 처음 설계를 쓴다
         rec["problems"] = probs[:6]
         rec["used"] = not probs
         rec["sections"] = [len(clean["sections"]), len(new["sections"])]

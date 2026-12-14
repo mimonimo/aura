@@ -322,3 +322,13 @@ def test_asks_new_form_skips_form_search():
     assert asks_new_form("사업계획서 양식을 새로 설계해서 한글 문서로 만들어 줘. 공통 양식 말고")
     assert asks_new_form("새 양식으로 만들어 줘")
     assert not asks_new_form("사업계획서 써 줘")
+
+
+def test_count_problems_keeps_requested_section_count():
+    """「5개 절」 이면 큰 절은 다섯 — 설계·검토가 절을 더 넣으면 고치게(12-14 시연)."""
+    from zzaimy.app.webhwp_form_create import count_problems
+    six = {"sections": [{"title": t, "level": 1} for t in "가나다라마바"] + [{"title": "세부", "level": 2}]}
+    five = {"sections": [{"title": t, "level": 1} for t in "가나다라마"] + [{"title": "세부", "level": 2}]}
+    req = "사업 개요·추진 내용·추진 일정·예산·기대 효과 5개 절과 문서 머리 요약 표"
+    assert count_problems(six, req) and not count_problems(five, req)
+    assert not count_problems(six, "사업계획서 양식 만들어 줘")

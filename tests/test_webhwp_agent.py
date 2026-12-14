@@ -594,3 +594,17 @@ def test_example_values_request():
     assert example_values("시연용 가상 사업 계획서")
     assert not example_values("양식의 예시 표처럼 채워 줘")
     assert not example_values("작년 사업비로 채워 줘")
+
+
+def test_new_this_request_detects_document_made_now():
+    """이번 요청에서 만든 작업본이면 범위 관문을 걸지 않는다(12-14 시연: 새 양식의 요약 표·절을 범위 밖이라 막음)."""
+    from zzaimy.app.webhwp_agent import HwpTools
+    hw = HwpTools.__new__(HwpTools)
+    hw.fid = lambda: 17
+    assert not hw.new_this_request()                       # 시작 기록이 없으면 모른다
+    hw.start_bytes = None
+    assert hw.new_this_request()                           # 시작 때 작업본이 없었다
+    hw.start_bytes = (17, b"")
+    assert not hw.new_this_request()
+    hw.start_bytes = (9, b"")
+    assert hw.new_this_request()                           # 이번 요청에서 다른(새) 작업본으로 옮겼다
