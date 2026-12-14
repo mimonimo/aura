@@ -1,107 +1,126 @@
-/* AURA 화면 테마(12-14 사용자 「전체 UI 가 올드함, 깔끔하고 체계적으로」).
+/* AURA 화면 테마(12-14 사용자 「전체 UI 가 올드함, 깔끔하고 체계적으로」·「디자인·UI/UX 개선하라고」).
    책상 위의 종이: 사이드바는 책상(옅은 회색 바탕, 테두리 없음), 일하는 칸은 한 장의 흰 종이(둥근 모서리로 떠 있음).
-   색은 짙은 남색 하나만 강조로, 나머지는 회색 단계. 테두리는 꼭 필요한 곳만, 상자 겹치기(이중 테두리)는 없앤다.
-   다른 css 뒤에 읽혀 같은 선택자를 덮는다 — 화면마다 고친 값을 여기서 한꺼번에 바꾸지 않게 공통 꼴만 둔다. */
+   색은 학교 남색 하나만 강조로, 나머지는 회색 단계. 테두리는 꼭 필요한 곳만, 상자 겹치기(이중 테두리)는 없앤다.
+   base.html 에서 맨 마지막에 읽힌다(platform-spaces.css 뒤) — 앞에 두었더니 공통 꼴이 다시 덮어 바뀐 게 안 보였다(12-14). */
 :root {
-  --desk: #F3F4F6;          /* 책상 — 사이드바·바깥 바탕 */
+  --desk: #F1F2F4;          /* 책상 — 사이드바·바깥 바탕 */
   --sheet: #FFFFFF;         /* 종이 — 일하는 칸 */
-  --ink: #1A1F2B;
-  --muted: #5F6776;
-  --faint: #9AA1AD;
-  --line: #E6E8EC;
-  --panel: #F6F7F9;         /* 종이 안의 옅은 바탕(입력 칸·고른 줄) */
-  --navy: #26457F;          /* 강조 하나 — 학교 남색을 조금 맑게 */
-  --navy-deep: #1C3666;
-  --wash: #EDF1F8;          /* 강조의 옅은 바탕 */
-  --blue: #3E6BD6;
-  --r-ctl: 9px;             /* 단추·입력 */
-  --r-box: 12px;            /* 카드·메뉴 */
-  --r-sheet: 16px;          /* 종이·팝업 */
-  --shadow-float: 0 1px 2px rgba(20, 28, 45, .04), 0 12px 32px -8px rgba(20, 28, 45, .14);
+  --ink: #171B26;
+  --muted: #5C6474;
+  --faint: #979EAB;
+  --line: #E7E9EE;
+  --panel: #F5F6F8;         /* 종이 안의 옅은 바탕(입력 칸·고른 줄) */
+  --navy: #22408A;          /* 강조 하나 — 학교 남색을 조금 맑게 */
+  --navy-deep: #182F68;
+  --wash: #EEF2FB;          /* 강조의 옅은 바탕 */
+  --blue: #3B66D4;
+  --r-ctl: 10px;            /* 단추·입력 */
+  --r-box: 14px;            /* 카드·메뉴 */
+  --r-sheet: 18px;          /* 종이·팝업 */
+  --shadow-float: 0 1px 2px rgba(17, 24, 39, .04), 0 18px 48px -12px rgba(17, 24, 39, .18);
+  --shadow-soft: 0 1px 2px rgba(17, 24, 39, .04), 0 6px 20px -6px rgba(17, 24, 39, .08);
 }
 
-body { background: var(--desk); color: var(--ink); -webkit-font-smoothing: antialiased; font-feature-settings: "ss06"; }
+html, body { background: var(--desk); }
+body { color: var(--ink); -webkit-font-smoothing: antialiased; letter-spacing: -0.006em; }
 
 /* ── 사이드바: 책상 위 ── */
-.sidebar { background: var(--desk); border-right: 0; }
-.side-nav a, .side-nav .side-search { font-weight: 550; color: #2B3240; border-radius: 10px; }
-.side-nav a:hover, .side-item:hover, .side-more:hover { background: rgba(26, 31, 43, .05); }
-.side-nav a.active, .side-item.active { background: var(--sheet); color: var(--ink); font-weight: 650;
-  box-shadow: 0 1px 2px rgba(20, 28, 45, .06), 0 0 0 1px rgba(20, 28, 45, .04); }
-.side-nav a.active iconify-icon, .side-item.active iconify-icon { color: var(--navy); }
-.side-nav a iconify-icon { color: #8A919D; }
-.side-label { letter-spacing: 0; font-size: 12px; font-weight: 600; color: var(--faint); }
-.side-bottom { border-top: 0; }
-.sidebar:has(.side-scroll.is-scrolled) .side-top { border-bottom-color: rgba(26, 31, 43, .06); }
+html body .sidebar { background: var(--desk); border-right: 0; }
+html body .sidebar-header { padding-bottom: 14px; }
+html body .sidebar-service-name { display: none; }                  /* 로고 아래 「AURA」 한 줄 — 로고와 겹치는 군더더기 */
+html body .sidebar .side-nav > a, html body .sidebar .side-nav .side-search {
+  min-height: 36px; padding: 0 10px; gap: 10px; border-radius: 10px; font-size: 14px; font-weight: 550; color: #2A303C; }
+html body .sidebar .side-nav > a iconify-icon, html body .sidebar .side-nav .side-search iconify-icon { color: #868D99; font-size: 18px; }
+html body .sidebar .side-nav > a:hover, html body .sidebar .side-item:hover, html body .sidebar .side-more:hover { background: rgba(23, 27, 38, .055); }
+html body .sidebar .side-nav > a.active, html body .sidebar .side-item.active {
+  background: var(--sheet); color: var(--ink); font-weight: 650;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, .07), 0 0 0 1px rgba(17, 24, 39, .04); }
+html body .sidebar .side-nav > a.active iconify-icon, html body .sidebar .side-item.active iconify-icon { color: var(--navy); }
+html body .sidebar .side-label { margin-top: 18px; padding: 0 10px; letter-spacing: 0; font-size: 12px; font-weight: 600; color: var(--faint); }
+html body .sidebar .side-item { border-radius: 10px; font-size: 13.5px; color: #2F3542; }
+html body .sidebar .side-item iconify-icon { color: #9AA0AB; }
+html body .sidebar .side-bottom { border-top: 0; }
+html body .sidebar .user-chip { border-radius: 10px; }
 
 /* ── 일하는 칸: 한 장의 종이 ── */
-@media (min-width: 761px) {
-  body:not(.embedded) .content-col { background: var(--sheet); margin-top: 8px; margin-right: 8px; margin-bottom: 8px;
-    min-height: calc(100vh - 16px); border-radius: var(--r-sheet); box-shadow: 0 0 0 1px rgba(20, 28, 45, .05), 0 1px 3px rgba(20, 28, 45, .04); }
-  body:not(.embedded) .topbar { border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+@media (min-width: 1081px) {
+  html body:not(.embedded) .content-col { background: var(--sheet); margin-top: 8px; margin-right: 8px; margin-bottom: 8px;
+    min-height: calc(100vh - 16px); border-radius: var(--r-sheet); overflow: clip;
+    box-shadow: 0 0 0 1px rgba(17, 24, 39, .05), 0 1px 3px rgba(17, 24, 39, .04); }
+  html body:not(.embedded) .topbar { border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
 }
-.topbar { background: var(--sheet); border-bottom: 1px solid var(--line); }
-.page-title { font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+html body .topbar { background: var(--sheet); border-bottom: 1px solid #F0F1F4; min-height: 56px; }
+html body .page-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+
+/* ── 대화 첫 화면: 가운데 큰 물음과 떠 있는 입력 상자 ── */
+html body #chatScroll .chat-empty-state { border: 0; background: transparent; }
+html body #chatScroll .chat-empty-state .card-in { padding: 0 0 22px; text-align: center; }
+html body #chatScroll .chat-empty-state h2 { justify-content: center; margin: 0 0 10px; font-size: 30px; font-weight: 750; letter-spacing: -0.035em; color: var(--ink); }
+html body #chatScroll .chat-empty-state p.muted { font-size: 15px; color: var(--muted); }
+html body #chatForm .dock-row { border: 1px solid #E1E4EA; border-radius: 22px; background: var(--sheet);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, .04), 0 10px 30px -10px rgba(17, 24, 39, .14); }
+html body #chatForm .dock-row:focus-within { border-color: #C7D1E6; box-shadow: 0 0 0 4px rgba(59, 102, 212, .08), 0 10px 30px -10px rgba(17, 24, 39, .16); }
+html body #chatForm .dock-row textarea { font-size: 15.5px; }
+html body #chatForm .chat-mode-seg { background: var(--panel); border-radius: 10px; }
+html body #chatForm .chat-mode-seg button[aria-pressed=true] { color: var(--navy); border-radius: 8px; }
+html body #chatForm .chat-chip, html body #chatForm .dock-btn { color: #4B5363; }
+html body #chatForm .chat-chip:hover, html body #chatForm .dock-btn:hover { background: var(--panel); }
+html body #sendBtn { background: var(--navy); color: #fff; }
+html body #sendBtn:hover { background: var(--navy-deep); }
+html body #chatForm .chat-dock-footer { justify-content: center; color: var(--faint); }
 
 /* ── 카드: 이중 테두리 대신 한 겹 ── */
-.card { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-box); padding: 0; box-shadow: none; }
-.card > .card-in, .card-body { background: transparent; box-shadow: none; border-radius: var(--r-box); padding: 22px 24px; }
-.card h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.015em; }
-.card h2 > iconify-icon { color: var(--navy); font-size: 19px; }
-.tile { border-radius: var(--r-box); box-shadow: none; }
-.tile:hover { box-shadow: none; border-color: #D5D9E0; }
+html body .card { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-box); box-shadow: none; }
+html body .card > .card-in, html body .card-body { background: transparent; box-shadow: none; border-radius: var(--r-box); }
+html body .card h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+html body .card h2 > iconify-icon { color: var(--navy); }
+html body .tile { border-radius: var(--r-box); box-shadow: none; }
+html body .tile:hover { box-shadow: var(--shadow-soft); border-color: #D9DDE4; }
 
 /* ── 단추: 기본은 흰 바탕, 주 단추만 남색 채움 ── */
-button, .btn { background: var(--sheet); color: var(--ink); border: 1px solid #DCDFE5; border-radius: var(--r-ctl);
-  font-weight: 600; box-shadow: 0 1px 1px rgba(20, 28, 45, .04); }
-button:hover, .btn:hover { background: var(--panel); border-color: #C9CED6; }
-button:active, .btn:active { background: #EEF0F3; border-color: #BFC5CE; }
-button:disabled, .btn[aria-disabled="true"] { opacity: .5; box-shadow: none; }
+button, .btn { border-radius: var(--r-ctl); font-weight: 600; }
 button.primary, .btn.primary, .hb-btn.primary, button[type=submit].primary { background: var(--navy); border-color: var(--navy); color: #fff; }
 button.primary:hover, .btn.primary:hover, .hb-btn.primary:hover { background: var(--navy-deep); border-color: var(--navy-deep); }
-button.secondary, .btn.secondary { background: var(--sheet); border-color: #DCDFE5; }
-.btn-ghost { border-color: transparent; background: transparent; box-shadow: none; }
-.btn-ghost:hover { background: var(--panel); border-color: transparent; }
 .icon-btn { background: transparent; border: 0; box-shadow: none; }
 .icon-btn:hover { background: var(--panel); }
-button:focus-visible, .btn:focus-visible, .btn-ghost:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
-/* ── 입력: 둥근 알약 대신 반듯한 칸 ── */
-input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], select, textarea {
-  border: 1px solid #DCDFE5; border-radius: var(--r-ctl); background: var(--sheet); }
-input[type=text]:focus, input[type=search]:focus, input[type=password]:focus, input[type=email]:focus, input[type=url]:focus,
-input[type=number]:focus, select:focus, textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(62, 107, 214, .14); outline: none; }
-.searchbox { border-radius: var(--r-ctl); background: var(--panel); border-color: transparent; }
+/* ── 입력: 반듯한 칸, 누르면 옅은 파란 테 ── */
+input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], select, textarea { border-radius: var(--r-ctl); }
+html body :is(input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], select):focus {
+  border-color: var(--blue); box-shadow: 0 0 0 3px rgba(59, 102, 212, .13); outline: none; }
 
 /* ── 표 ── */
-th { letter-spacing: 0; font-size: 12.5px; color: var(--muted); font-weight: 600; }
-th, td { border-bottom-color: #EEF0F3; }
-tr:hover td { background: #FAFBFC; }
+th { letter-spacing: 0; color: var(--muted); font-weight: 600; }
+th, td { border-bottom-color: #EFF0F3; }
 
 /* ── 알약(상태 표시) ── */
-.pill { border-radius: 999px; font-weight: 600; background: #F0F1F4; }
+.pill { border-radius: 999px; font-weight: 600; }
 .pill.type { background: var(--wash); color: var(--navy); }
 
 /* ── 팝업 ── */
-.modal-back { background: rgba(20, 26, 38, .32); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
-.modal-back > .card { border: 0; border-radius: var(--r-sheet); box-shadow: var(--shadow-float); }
-.modal-back > .card > .card-in { padding: 24px 26px; }
-.modal-head h2 { font-size: 17px; }
-.modal-foot { border-top: 0; padding-top: 8px; }
-dialog::backdrop { background: rgba(20, 26, 38, .32); backdrop-filter: blur(3px); }
+html body .modal-back { background: rgba(17, 22, 34, .34); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+html body .modal-back > .card { border: 0; border-radius: var(--r-sheet); box-shadow: var(--shadow-float); }
+html body .modal-back > .card > .card-in { padding: 26px 28px 22px; }
+html body .modal-head h2 { font-size: 18px; letter-spacing: -0.02em; }
+html body .modal-foot { border-top: 0; padding-top: 10px; }
+dialog::backdrop { background: rgba(17, 22, 34, .34); backdrop-filter: blur(4px); }
 
 /* ── 설정 창: 왼쪽 목록은 책상, 오른쪽은 종이 ── */
-.set-dialog { border-radius: 18px; box-shadow: var(--shadow-float); overflow: hidden; }
-.set-head { border-bottom: 0; padding: 18px 22px 8px; }
-.set-nav { background: var(--desk); border-right: 0; padding: 12px; }
-.set-find { background: var(--sheet); box-shadow: 0 0 0 1px rgba(20, 28, 45, .06); }
-.set-find input, .set-find input:focus { border: 0; box-shadow: none; background: transparent; padding: 0; border-radius: 0; }
-.set-item { font-weight: 550; color: #2B3240; }
-.set-item:hover { background: rgba(26, 31, 43, .05); }
-.set-item.on, .set-item[aria-current="page"], .set-item.active { background: var(--sheet); font-weight: 650;
-  box-shadow: 0 1px 2px rgba(20, 28, 45, .06), 0 0 0 1px rgba(20, 28, 45, .04); }
-.set-gap { background: rgba(26, 31, 43, .07); }
-.set-main { background: var(--sheet); }
-body.embedded { background: var(--sheet); }      /* 설정 창 안 화면은 흰 바탕 — 책상 회색이 비쳐 바깥 창과 따로 놀았다 */
+html body .set-dialog { border-radius: 20px; box-shadow: var(--shadow-float); overflow: hidden; background: var(--desk); }
+html body .set-head { border-bottom: 0; padding: 18px 22px 6px; background: var(--desk); }
+html body .set-head h2 { font-size: 16px; font-weight: 700; }
+html body .set-body { padding: 0 10px 10px 0; background: var(--desk); }
+html body .set-nav { background: var(--desk); border-right: 0; padding: 8px 12px; }
+html body .set-find { background: var(--sheet); box-shadow: 0 0 0 1px rgba(17, 24, 39, .06); border-radius: 10px; }
+html body .set-find input, html body .set-find input:focus { border: 0; box-shadow: none; background: transparent; padding: 0; border-radius: 0; }
+html body .set-item { font-weight: 550; color: #2A303C; border-radius: 10px; }
+html body .set-item:hover { background: rgba(23, 27, 38, .055); }
+html body .set-item[aria-current="true"] { background: var(--sheet); font-weight: 650;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, .07), 0 0 0 1px rgba(17, 24, 39, .04); }
+html body .set-item[aria-current="true"] iconify-icon { color: var(--navy); }
+html body .set-gap { background: rgba(23, 27, 38, .08); }
+html body .set-main { background: var(--sheet); border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px rgba(17, 24, 39, .05); }
+html body.embedded, html body.embedded .content-col { background: var(--sheet); }
+@media (max-width: 760px) { html body .set-body { padding: 0; } html body .set-main { border-radius: 0; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
