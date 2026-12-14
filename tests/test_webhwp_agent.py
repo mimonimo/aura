@@ -575,3 +575,22 @@ def test_name_spacing_and_total_mismatch_notes():
     assert wa.name_spacing_variants(allp, ["다른 글"]) == []
     assert wa.total_mismatches(["위원회는 총 7명(위원장 1명, 교내 6명, 간사 1명)으로 구성"])
     assert wa.total_mismatches(["위원회는 총 9명(위원장 총장, 교내 6명, 교외 2명)으로 구성"]) == []
+
+
+def test_tidy_escapes_marker_gap_and_subheads():
+    """「\\~」 탈출은 물결표로, 번호 뒤 탭·여러 칸은 한 칸, 소제목 번호 꼴은 문서 하나로(12-14 사용자)."""
+    from zzaimy.app.webhwp_agent import tidy_lines, subhead_form, unify_subheads
+    assert tidy_lines("1분기(2026.3\\~5)") == "1분기(2026.3~5)"
+    assert tidy_lines("1)\t본 사업은\n2)   취업률") == "1) 본 사업은\n2) 취업률"
+    assert subhead_form("2.1 추진과제별 실행 계획\n본문") == "N.M"
+    assert unify_subheads("4.1. 예산 편성 원칙\n5-1. 정량적 기대효과", "N.M") == "4.1 예산 편성 원칙\n5.1 정량적 기대효과"
+    assert unify_subheads("증가율은 2.5 이상으로 유지하여 매년 점검하고 그 결과를 보고서로 남긴다", "N-M.").startswith("증가율")
+
+
+def test_example_values_request():
+    """담당자가 수치를 예시·가상으로 정한 요청만 — 「예시 표처럼」 같은 말은 아니다."""
+    from zzaimy.app.webhwp_agent import example_values
+    assert example_values("총사업비 5억 원(예시), 대상은 120명(예시)")
+    assert example_values("시연용 가상 사업 계획서")
+    assert not example_values("양식의 예시 표처럼 채워 줘")
+    assert not example_values("작년 사업비로 채워 줘")

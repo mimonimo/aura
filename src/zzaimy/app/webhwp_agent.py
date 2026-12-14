@@ -96,6 +96,41 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
     return out
 
 
+# 담당자가 수치를 예시로 정해 준 요청 — 「5억 원(예시)」「예시 값으로」「가상 사업」. 근거 없는 수를 막는 관문 대신 예시 값을 쓰게 한다
+# (12-14 사용자: 시연용 가상 사업인데 예산 표가 모두 「확인 필요」 로 남았다)
+_EXAMPLE_REQ = re.compile(r"\d[^\n()]{0,12}[(（]\s*예시\s*[)）]|예시\s?(?:값|수치|금액|숫자)|예시로\s?(?:채|넣|정|잡|써|들)|가상(?:의)?\s?사업|가상으로|임의(?:로|의)\s?(?:값|수치)")
+
+
+def example_values(request: str) -> bool:
+    """요청이 수치를 예시·가상 값으로 허락했는가."""
+    return bool(_EXAMPLE_REQ.search(request or ""))
+
+
+EXAMPLE_NOTE = ("[예시 값 허용 — 담당자가 이 문서의 수치를 예시·가상으로 정했다] 근거에 없는 세부 수치(비목별 금액·연차 배분·횟수·목표값)도 "
+                "「확인 필요」 로 비우지 말고 그럴듯한 예시 값으로 채운다. 담당자가 준 값(총액·기간·인원)은 그대로 쓰고, 세부 값의 합은 그 총액과 맞춘다.")
+
+
+_MD_ESC = re.compile(r"\\([~*_#\-.+!()\[\]>`])")              # 마크다운 탈출 「\~」 — 한글 글꼴에서 「₩~」 로 보였다(12-14)
+_MARK_GAP = re.compile(r"(?m)^([ ]*(?:\d{1,2}\)|\(\d{1,2}\)|[가-하]\.|[가-하]\)|\([가-하]\)|[①-⑳]|[-•·▪]))(?:\t+|[ \t]{2,})(?=\S)")
+_SUBHEAD = re.compile(r"(?m)^([ ]*)(\d{1,2})([.\-])(\d{1,2})(\.?)[ \t]+(?=[가-힣])(?=[^\n]{1,40}$)")
+
+
+def subhead_form(text: str) -> str | None:
+    """글의 첫 소제목 번호 꼴 — 「2.1 」→ "N.M", 「2.1. 」→ "N.M.", 「2-1. 」→ "N-M."."""
+    m = _SUBHEAD.search(text or "")
+    if not m:
+        return None
+    return "N" + m.group(3) + "M" + (m.group(5) or "")
+
+
+def unify_subheads(text: str, form: str) -> str:
+    """소제목 번호를 문서가 정한 꼴로 — 절을 나눠 쓴 작성자마다 「2.1」「4.1.」「5-1.」 로 달랐다(12-14 사용자)."""
+    if not form:
+        return text
+    sep, tail = form[1], "." if form.endswith(".") else ""
+    return _SUBHEAD.sub(lambda m: f"{m.group(1)}{m.group(2)}{sep}{m.group(4)}{tail} ", text)
+
+
 def tidy_lines(text: str) -> str:
     """쓰기 전 글자 손질 — 뜻은 건드리지 않는 것만(12-10 v4 10회차에서 본 것).
     · 「확인 필요명」: 모르는 수를 「확인 필요」 로 바꾸며 단위가 붙어 남은 것 → 단위 떼고 조사 맞춤(1.1 절)
@@ -103,6 +138,8 @@ def tidy_lines(text: str) -> str:
     · 「### 2.3. …」 마크다운 제목 표시, 바로 겹친 같은 줄, 「<2.4. 사업수행 의지>」 꺾쇠 제목(2.3·2.4 절)
     · 울타리 없이 쓴 도식 글 → ```도식(2.3 절 로드맵)"""
     t = _UNIT_AFTER_TBD.sub(lambda m: "확인 필요" + _TBD_PARTICLE.get(m.group(1) or "", ""), text or "")
+    t = _MD_ESC.sub(r"\1", t)
+    t = _MARK_GAP.sub(r"\1 ", t)
     t = _DASH_TIGHT.sub(r"\1- ", t)
     t = _MARK_TIGHT.sub(r"\1\2 ", t)
     t = _MD_HEAD.sub("", t)
@@ -419,7 +456,7 @@ def mask_numbers(text: str, evidence: list[str]) -> tuple[str, list[str]]:
 _PROBE = re.compile(r"\b(?:PLACEHOLDER\w*|TODO|DUMMY\w*|LOREM\w*|TEST_\w+|[A-Z]{3,}_[A-Z0-9]+(?:_[A-Z0-9]+)*)\b")
 
 
-def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
+def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool = True) -> str | None:
     """절 본문 품질 관문 — 메인 직접 쓰기와 서브(절 맡기기)가 같은 것을 지난다. 통과면 None, 아니면 거절 까닭.
     - 양식 예시 글자(○○·OO·000·□□)가 남은 줄
     - 자료에 없는 한자·중국어 낱말(foreign_han)
@@ -463,7 +500,7 @@ def check_body(text: str, evidence: list[str] | None, limit: int) -> str | None:
         return han_note(han)
     if llm_budget.estimate_tokens(text) > int(limit * BODY_SHARE):
         return f"본문이 너무 길다(문맥 한도의 {int(BODY_SHARE * 100)}% 넘음) — 절을 나눠 쓰거나 줄인다."
-    if evidence is not None:
+    if evidence is not None and numbers:
         from zzaimy.verify.numbers import context_check_on
         _, bad = mask_unsupported(text, [e for e in evidence if e], context=context_check_on())
         if bad:
@@ -1547,6 +1584,28 @@ class HwpTools:
         from zzaimy.app import webhwp_write as ww
         pat = self.numbering()
         return " → ".join(ww._marker_text(lv, 1) for lv in pat) if pat else ""
+
+    def _unify_subheads(self, fid: int, text: str) -> str:
+        """소제목 번호 꼴(「2.1」「2.1.」「2-1.」)을 문서 하나에 하나로 — 처음 쓴 절의 꼴을 meta 에 두고 뒤 절을 맞춘다."""
+        try:
+            m = webhwp.meta(self.db, fid)
+            form = m.get("subhead")
+            if not form:
+                form = subhead_form(text)
+                if form:
+                    m["subhead"] = form
+                    self.db.set_setting(f"webhwp_meta:{fid}", json.dumps(m, ensure_ascii=False))
+            return unify_subheads(text, form) if form else text
+        except Exception:
+            return text
+
+    def subhead_text(self) -> str:
+        """지시서에 건넬 소제목 꼴 — 「2.1 」 처럼 예를 든 글. 정한 꼴이 없으면 빈 글."""
+        try:
+            form = webhwp.meta(self.db, self.fid() or 0).get("subhead") or ""
+        except Exception:
+            form = ""
+        return form.replace("N", "2").replace("M", "1") if form else ""
 
     def _unify_numbering(self, fid: int, text: str, field: str = "") -> str:
         from zzaimy.app import webhwp_write as ww
@@ -3057,6 +3116,7 @@ class HwpTools:
         text = ww.drop_heading_echo(ww.drop_double_markers(text), field)            # 절 머리와 같은 첫 줄은 빼고 넣는다(번호만 다른 「1. 제목」 도)
         if field.startswith("절:"):
             text = self._unify_numbering(fid, text, field)   # 한 문서 안 항목 부호를 하나로(첫 절이 정한 꼴, 11-10)
+            text = self._unify_subheads(fid, text)
             try:                                             # 문서에 이미 있는 사람·라벨 칸(기안자·결재권자 …)을 머리로 쓴 본문 표는 넣지 않는다
                 text = ww.drop_field_tables(text, [x["name"].split(":", 1)[-1] for x in self._fields() if x["kind"] in ("입력", "칸")])
             except Exception:
@@ -3547,7 +3607,7 @@ class HwpTools:
         """표 도구(표 만들기·표 고치기)로 넣는 값의 수치 관문 — 본문(check_body)과 같은 근거로 대조한다. 통과면 None.
         11-17: 예산 표를 표 도구로 넣을 때는 관문이 없어 「1억 2천만 원」 이 「12,000(천원)」 으로 10배 틀려 들어갔다."""
         from zzaimy.verify.numbers import context_check_on, mask_unsupported
-        if self.evidence is None:
+        if self.evidence is None or example_values(getattr(self, "request", "") or ""):
             return None
         if not re.search(r"\d", str(text or "")):
             return None                     # 숫자가 없는 글(「사업운영경비」)은 대조할 수치가 없다 — 근거를 다시 읽느라 칸마다 10~30초(12-10)
@@ -3581,7 +3641,7 @@ class HwpTools:
             ev = self._gate_evidence()
             if ev is None:
                 return GATE_UNREAD
-        why = check_body(text, ev, limit)
+        why = check_body(text, ev, limit, numbers=not example_values(getattr(self, "request", "") or ""))
         if why:
             return why
         if by == "메인" and self.delegating:

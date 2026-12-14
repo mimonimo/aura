@@ -329,13 +329,12 @@ def test_parse_sub_header_only_at_line_start():
     assert delegate.revise_problems({"길이": "그대로", "더할 항목": ["취업 통계"]}, "1) 가", "1) 나", ["취업 통계: 근거 없음"]) == []
 
 
-def test_parallel_delegation_commits_each_section_as_it_finishes(tmp_path, monkeypatch):
-    """절 여럿 동시 맡기기 — 다 쓴 절부터 바로 작업본에 넣는다(느린 절을 기다리지 않는다, 11-09). 보고는 맡긴 차례대로."""
-    import threading
+def test_parallel_delegation_commits_in_document_order(tmp_path, monkeypatch):
+    """절 여럿 동시 맡기기 — 쓰기는 함께 하되 작업본에는 문서 차례대로 넣는다(12-14 사용자 「뒷쪽 하고 앞쪽 하고」, 11-09 의 끝난 차례 넣기를 바꿈)."""
+    import time as _t
     app, db, hw, secs = _work(tmp_path, monkeypatch, sid=99)
     uniq = list(dict.fromkeys(secs))[:2]
     assert len(uniq) == 2
-    first_in = threading.Event()
 
     class Slow(FakeClient):
         def __init__(self, answers):
@@ -343,30 +342,24 @@ def test_parallel_delegation_commits_each_section_as_it_finishes(tmp_path, monke
             create = self.client.chat.completions.create
 
             def slow_create(model, messages, max_tokens, **kw):
-                first_in.wait(10)                          # 빠른 절이 작업본에 들어갈 때까지 붙잡는다 — 한꺼번에 넣으면 10초 뒤 풀린다
+                _t.sleep(0.4)                              # 앞 절이 늦게 끝나도 뒤 절이 먼저 들어가지 않는다
                 return create(model, messages, max_tokens, **kw)
             self.client.chat.completions.create = slow_create
 
     slow, fast = Slow(["[본문]\n1) 느린 절 내용임\n[확인 필요]\n- 없음"]), FakeClient(["[본문]\n1) 빠른 절 내용임\n[확인 필요]\n- 없음"])
     hw.client, hw.delegating = fast, True
     dlg = delegate.Delegator(fast, db, hw.sid, hw, "써 줘", pool=[(slow, 1), (fast, 1)], quality=False)
-    assert dlg.slots() == [slow, fast]
     seen = []
     commit = dlg._commit
 
     def spy(job):
-        seen.append((job["section"], first_in.is_set()))
-        r = commit(job)
-        first_in.set()
-        return r
+        seen.append(job["section"])
+        return commit(job)
     dlg._commit = spy
-    import time as _t
-    t0 = _t.monotonic()
     out = dlg.run({"sections": [{"section": n, "gist": "내용"} for n in uniq]})
-    assert _t.monotonic() - t0 < 8, "느린 절을 기다리지 않고 빠른 절을 먼저 넣어야 한다"
-    assert seen[0][0] == uniq[1] and seen[1][0] == uniq[0]      # 빠른 절(두 번째 자리)이 먼저 들어갔다
+    assert seen == uniq                                    # 문서 차례대로 들어갔다
     vals = {x["name"]: x["text"] for x in hw._fields()}
-    assert "빠른 절" in vals[uniq[1]] and "느린 절" in vals[uniq[0]]
+    assert "느린 절" in vals[uniq[0]] and "빠른 절" in vals[uniq[1]]
     assert out.index(uniq[0][2:]) < out.index(uniq[1][2:])     # 보고는 맡긴 차례대로
 
 
@@ -639,3 +632,18 @@ def test_delegate_warns_when_gist_belongs_to_other_program():
     assert dl._program_mismatch(bad) == ""                                    # 같은 호출을 다시 부르면 맡긴다
     good = [{"section": "(2) 1단계 세부 추진계획#18", "gist": "프로그램1 산학협력 거버넌스 기반 DB 구축 1단계"}]
     assert dl._program_mismatch(good) == ""
+
+
+def test_parallel_each_applies_in_job_order():
+    """나눠 쓴 절은 끝난 차례가 아니라 맡긴(문서) 차례로 넣는다(12-14 사용자 「뒷쪽 하고 앞쪽 하고」)."""
+    import time
+    from zzaimy.app import delegate as dg
+    d = dg.Delegator.__new__(dg.Delegator)
+    d.client = object()
+    got = []
+
+    def fn(j, c):
+        time.sleep(j["wait"])
+    jobs = [{"n": 1, "wait": 0.3, "rec": {}}, {"n": 2, "wait": 0.05, "rec": {}}, {"n": 3, "wait": 0.1, "rec": {}}]
+    d._parallel_each(fn, jobs, [object(), object(), object()], lambda j: got.append(j["n"]))
+    assert got == [1, 2, 3]

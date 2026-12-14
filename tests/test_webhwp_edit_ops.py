@@ -1050,3 +1050,12 @@ def test_step_show_names_place_and_action():
     assert et.show("hwp_table_edit", {"table": 3, "op": "set_cells"}) == "표 · 칸 채우는 중"
     assert et.show("hwp_table_edit", {"table": 3, "op": "add_rows"}) == "표 · 행 늘리는 중"
     assert et.show("hwp_map", {"under": "절:3. 추진 일정"}) == "「3. 추진 일정」 구조 살피는 중"
+
+
+def test_guide_box_body_refused():
+    """작성방법 안내 상자 글을 본문으로 바꾸면 본문이 상자 안에 들어간다 — 막고 hwp_write 로 안내(12-14 사용자)."""
+    from zzaimy.app.webhwp_edit_ops import guide_box_body
+    body = "본 사업은 AI 융합 분야 실무인재 양성을 위해 3개 학과 재학생을 대상으로 운영하며 현장맞춤 교육과정을 통해 인재를 기른다."
+    assert guide_box_body({"items": [{"find": "【작성방법】 사업의 배경을 쓴다.", "replace": body}]})
+    assert guide_box_body({"find": "【작성방법】 사업의 배경", "replace": "【작성방법】 사업의 배경과 목표"}) is None
+    assert guide_box_body({"find": "추진 체계", "replace": body}) is None

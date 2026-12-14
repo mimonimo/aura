@@ -339,7 +339,9 @@ def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: s
     except Exception:
         marks = ""
     place, kids, others = field_place(hw, section)
-    return {"section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(), "place": place, "kids": kids,
+    from zzaimy.app.webhwp_agent import example_values
+    sub_ = hw.subhead_text() if hasattr(hw, "subhead_text") else ""
+    return {"example": example_values(request), "subhead": sub_, "section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(), "place": place, "kids": kids,
             "others": others,
             "institution": inst, "marks": marks, "rules": project_rules_block(db, hw),
             "goal": goal or "(작업 메모 없음 — 담당자 인용에서 판단)",
@@ -391,6 +393,7 @@ def field_place(hw, section: str) -> tuple[str, list[str], list[str]]:
 
 
 def render_brief(b: dict, limit: int) -> str:
+    from zzaimy.app.webhwp_agent import EXAMPLE_NOTE
     text = (f"[맡은 절] {b['section'][2:] if b['section'].startswith('절:') else b['section']}\n"
             + (f"[이 칸의 자리 — 이 자리(과제·프로그램)의 내용만 쓴다. 같은 이름 칸이 다른 프로그램에도 있다] {b['place']}\n" if b.get("place") else "")
             + (f"[이 칸 아래에 따로 있는 칸 — 그 내용(5개년·1단계 세부·연차 표·기대효과 등)은 그 칸이 쓴다. 이 칸에는 개요만 짧게(3~6줄) 쓰고 "
@@ -403,6 +406,8 @@ def render_brief(b: dict, limit: int) -> str:
             + f"[요지] {b['gist'] or '(메인이 주지 않음 — 양식 안내를 따른다)'}\n"
             f"[형식] {b['form'] or '개조식 번호 문단(1) → 가) → (1)), 수치·일정은 표'}\n"
             + (f"[이 문서의 번호 기호 — 다른 절과 같게 이 차례로만] {b['marks']}\n" if b.get("marks") else "")
+            + (f"[소제목 번호 꼴 — 다른 절과 같게] 「{b['subhead']} 제목」 꼴(절 번호.차례)\n" if b.get("subhead") else "")
+            + (EXAMPLE_NOTE + "\n" if b.get("example") else "")
             + (f"[기관 정보 — 우리 기관의 값. 대학명·주소 같은 칸은 이 값을 쓰고 「확인 필요」로 두지 않는다]\n{b['institution']}\n" if b.get("institution") else "")
             + f"[분량] {b['length'] or '양식 안내를 따른다'}\n"
             f"[최종 결과물·지금 목표 — 작업 메모]\n{b['goal']}\n"
@@ -1139,29 +1144,49 @@ class Delegator:
         free: queue.Queue = queue.Queue()
         for c in clients:
             free.put(c)
+        # 넣기는 맡긴 차례(문서 차례)대로 — 끝난 것부터 넣으니 뒤 절·앞 절이 뒤섞여 나타났다(12-14 사용자 「뒷쪽 하고 앞쪽 하고」).
+        # 앞 절이 끝나 있으면 바로 넣고, 아니면 앞 절이 끝날 때까지 기다렸다 이어서 넣는다
         with ThreadPoolExecutor(max_workers=len(clients)) as ex:
             futs = []
+            nxt = [0]
+
+            def flush():
+                while nxt[0] < len(futs) and futs[nxt[0]].done():
+                    done(futs[nxt[0]].result())
+                    nxt[0] += 1
             for j in jobs:
                 if prepare:
                     prepare(j, clients[0])
                 futs.append(self._pool_run(ex, free, fn, j))
-                for fu in [f for f in futs if f.done() and not getattr(f, "_zz_done", False)]:
-                    fu._zz_done = True
-                    done(fu.result())
-            for fu in as_completed(futs):
-                if not getattr(fu, "_zz_done", False):
-                    fu._zz_done = True
-                    done(fu.result())
+                flush()
+            for _ in as_completed(futs):
+                flush()
+            flush()
 
     def run(self, a: dict) -> str:
         items = a.get("sections") if isinstance(a.get("sections"), list) else None
         items = [x if isinstance(x, dict) else {"section": str(x)} for x in items] if items is not None else [a]
+        items = self._doc_order(items)
         mis = self._program_mismatch(items)
         if mis:
             return mis
         tail = self._scope_gate(a, items)
         out = self.run_many(items)
         return out + tail if tail and isinstance(out, str) else out
+
+    def _doc_order(self, items: list[dict]) -> list[dict]:
+        """맡긴 절을 문서 차례로 — 모르는 이름은 뒤로(차례는 그대로)."""
+        try:
+            names = [x["name"] for x in self.hw._fields() if x["kind"] == "절"]
+        except Exception:
+            return items
+        pos = {n: i for i, n in enumerate(names)}
+
+        def key(it):
+            sec = str(it.get("section") or "").strip()
+            sec = sec if sec.startswith("절:") else "절:" + sec
+            return pos.get(sec, len(names))
+        return sorted(items, key=key)
 
     def _program_mismatch(self, items: list[dict]) -> str:
         """같은 이름 칸(「(2) 1단계 세부 추진계획#18」)을 맡기면서 요지에는 다른 프로그램 이름만 있으면 맡기기 전에 알린다 — 칸 번호(#18·#19·#21)를

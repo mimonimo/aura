@@ -1071,6 +1071,11 @@
   // 시작 제안은 기존 템플릿에서 입력을 채운다. 버튼 상태만 동기화한다.
   document.querySelectorAll('[data-fill]').forEach(button => button.addEventListener('click', paint));
   latest.addEventListener('click', bottom);
+  // 새 답변 알약은 입력 칸 위 12px — 입력 칸(글이 길면 높아진다) 위로 늘 같은 틈을 둔다
+  const dock_ = latest.parentElement?.querySelector('form');
+  const placeLatest = () => { if (dock_) latest.style.setProperty('--latest-bottom', (dock_.offsetHeight + 12) + 'px'); };
+  if (dock_ && window.ResizeObserver) new ResizeObserver(placeLatest).observe(dock_);
+  placeLatest();
   scroller.addEventListener('scroll', () => { if (nearBottom()) latest.hidden = true; });
   window.addEventListener('beforeunload', event => {
     const edited = editor && (editor.querySelector('textarea').value !== editor.querySelector('textarea').defaultValue ||

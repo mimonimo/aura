@@ -6396,6 +6396,8 @@ class EditTools:
             except EditError as e:
                 return str(e)
             return f"「{str(a.get('find') or '')[:30]}」 {k}곳(글 조각 안에서 센 수)."
+        if name == "hwp_replace" and (why_g := guide_box_body(a)):
+            return why_g
         ops["hwp_replace"] = replace_text
         if name == "hwp_undo":
             out = undo(db, base, fid)
@@ -6961,6 +6963,20 @@ def doc_tools(hw, Tool) -> list:
         pass
     return [Tool(t["name"], t["desc"], (lambda n: lambda a: et.run(n, a))(t["name"]), writes=t["writes"],
                  show=(lambda n: lambda a: et.show(n, a))(t["name"])) for t in TOOLS]
+
+
+def guide_box_body(a: dict) -> str | None:
+    """작성방법 안내 상자 글을 본문으로 바꿔 넣는 hwp_replace — 본문이 점선 안내 상자 안에 들어간다(12-14 사용자: 1절 본문이 상자 안).
+    안내를 고치는 것(바꿀 글도 【…】 안내)이나 짧은 손질은 그대로."""
+    its = a.get("items") if isinstance(a.get("items"), list) else [a]
+    for x in its:
+        if not isinstance(x, dict):
+            continue
+        f_, r_ = str(x.get("find") or ""), str(x.get("replace") or "")
+        if re.match(r"\s*【\s*(?:작성\s*방법|작성\s*요령|작성\s*안내)", f_) and len(r_.strip()) > 40 and not re.match(r"\s*【", r_):
+            return ("바꾸지 않았다 — 「【작성방법】…」 은 점선 안내 상자 안의 글이라 여기에 본문을 넣으면 본문이 상자 안에 들어간다. "
+                    "본문은 그 절에 hwp_write {field: \"절:…\", text} 로 쓴다(안내 상자는 마칠 때 정리된다).")
+    return None
 
 
 _TABLE_OP_DOING = {"set_cells": "칸 채우는 중", "set_paragraph": "칸 글 고치는 중", "add_rows": "행 늘리는 중", "delete_rows": "행 지우는 중",

@@ -34,7 +34,11 @@ main:has(#chatWorkspace) { flex:none; min-height:0; height:calc(100dvh - var(--w
 #chatScroll .chat-waiting { color:#65758A; border-left:2px solid #AAB8CA; padding-left:14px; }
 .chat-edit-note { display:flex; justify-content:space-between; gap:10px; align-items:center; padding:7px 10px; margin-bottom:6px; background:#F1F5FA; border-radius:7px; font-size:12px; color:#42566E; }
 .chat-edit-note button { white-space:nowrap; }
-#chatLatest { position:absolute; bottom:155px; left:50%; transform:translateX(-50%); border-radius:20px; font-size:12px; box-shadow:0 3px 14px #23354D10; }
+/* 새 답변 알림 — 입력 칸 바로 위에 떠 있는 작은 알약. 입력 칸 높이가 바뀌어도 겹치지 않게 bottom 은 JS 가 입력 칸 높이로 맞춘다(12-14) */
+#chatLatest { position:absolute; bottom:var(--latest-bottom, 170px); left:50%; transform:translateX(-50%); z-index:5; display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 14px 0 11px; border:1px solid var(--line, #dfe5ee); border-radius:17px; background:var(--surface, #fff); color:var(--navy, #23354d); font-size:13px; font-weight:600; cursor:pointer; box-shadow:0 4px 16px rgba(35,53,77,.14); transition:box-shadow .15s, transform .15s; }
+#chatLatest[hidden] { display:none; }
+#chatLatest:hover { box-shadow:0 6px 20px rgba(35,53,77,.2); transform:translateX(-50%) translateY(-1px); }
+#chatLatest iconify-icon { font-size:16px; }
 #chatAside { position:fixed; top:var(--workspace-topbar-height,65px); right:0; bottom:0; left:auto;
   width:min(400px,100vw); height:calc(100dvh - var(--workspace-topbar-height,65px));
   z-index:60; background:#fff; box-shadow:-12px 0 40px #23354D18; transition:transform .2s ease,visibility .2s; transform:none; }
