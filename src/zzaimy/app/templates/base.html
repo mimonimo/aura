@@ -677,6 +677,7 @@ document.addEventListener('submit', function(event) {
   window.addEventListener("scroll", function () { hide(); }, true);
 })();
 </script>
+<link rel="stylesheet" href="/static/aura-theme.css?v={{ asset_v }}">{# 공통 테마 — 공통 꼴 뒤, 화면별 꼴(head 블록) 앞(12-14) #}
 {% block head %}{% endblock %}
 <link rel="stylesheet" href="/static/platform-spaces.css?v={{ asset_v }}">
 </head>
