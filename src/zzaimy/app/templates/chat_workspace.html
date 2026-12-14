@@ -287,7 +287,7 @@
       <span class="dock-attach"{% if is_student %} hidden{% endif %}>
       <button type="button" class="dock-btn" id="attachButton" title="첨부" aria-label="첨부" aria-haspopup="menu" aria-expanded="false" aria-controls="attachMenu"><iconify-icon icon="solar:paperclip-linear"></iconify-icon></button>
       <span class="chat-pop attach-menu" id="attachMenu" role="menu" hidden>
-        <button type="button" role="menuitem" data-attach="pc"><iconify-icon icon="solar:laptop-minimalistic-linear" aria-hidden="true"></iconify-icon>내 PC에서</button>
+        <button type="button" role="menuitem" data-attach="pc"><iconify-icon icon="solar:monitor-linear" aria-hidden="true"></iconify-icon>내 PC에서</button>
         <button type="button" role="menuitem" data-attach="box"><iconify-icon icon="solar:folder-with-files-linear" aria-hidden="true"></iconify-icon>문서함에서</button>
       </span></span>
       <div class="chat-answer-mode" id="answerMode" data-mode="{{ am.mode }}"{% if is_student %} hidden{% endif %} role="group" aria-label="답변 설정">
@@ -643,7 +643,7 @@
       if (input) input.focus();
     });
   }
-  if (fileInput) window.auraChatAddFiles = function (files) { if (keptFiles.length) addFiles(files); else { keptFiles = Array.prototype.slice.call(files); renderChips(); } };
+  if (fileInput) window.auraChatAddFiles = function (files) { addFiles(files); };   // 문서함에서 고른 문서 — 입력 칸 파일 목록까지 함께(setFiles)
 
   /* ---- 적용 기준: 검색·묶음·패널 안에서 선택 ---- */
   var DOCS = [
