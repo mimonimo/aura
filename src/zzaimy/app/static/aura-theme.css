@@ -22,18 +22,18 @@
 }
 
 html, body { background: var(--desk); }
-body { color: var(--ink); -webkit-font-smoothing: antialiased; letter-spacing: -0.006em; }
+body { color: var(--ink); }
 
 /* ── 사이드바: 책상 위 ── */
 html body .sidebar { background: var(--desk); border-right: 0; }
 html body .sidebar-header { padding-bottom: 14px; }
 html body .sidebar-service-name { display: none; }                  /* 로고 아래 「AURA」 한 줄 — 로고와 겹치는 군더더기 */
 html body .sidebar .side-nav > a, html body .sidebar .side-nav .side-search {
-  min-height: 36px; padding: 0 10px; gap: 10px; border-radius: 10px; font-size: 14px; font-weight: 550; color: #2A303C; }
+  min-height: 36px; padding: 0 10px; gap: 10px; border-radius: 10px; font-size: 14px; font-weight: 500; color: #2A303C; }
 html body .sidebar .side-nav > a iconify-icon, html body .sidebar .side-nav .side-search iconify-icon { color: #868D99; font-size: 18px; }
 html body .sidebar .side-nav > a:hover, html body .sidebar .side-item:hover, html body .sidebar .side-more:hover { background: rgba(23, 27, 38, .055); }
 html body .sidebar .side-nav > a.active, html body .sidebar .side-item.active {
-  background: var(--sheet); color: var(--ink); font-weight: 650;
+  background: var(--sheet); color: var(--ink); font-weight: 600;
   box-shadow: 0 1px 2px rgba(17, 24, 39, .07), 0 0 0 1px rgba(17, 24, 39, .04); }
 html body .sidebar .side-nav > a.active iconify-icon, html body .sidebar .side-item.active iconify-icon { color: var(--navy); }
 html body .sidebar .side-label { margin-top: 18px; padding: 0 10px; letter-spacing: 0; font-size: 12px; font-weight: 600; color: var(--faint); }
@@ -50,12 +50,12 @@ html body .sidebar .user-chip { border-radius: 10px; }
   html body:not(.embedded) .topbar { border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
 }
 html body .topbar { background: var(--sheet); border-bottom: 1px solid #F0F1F4; min-height: 56px; }
-html body .page-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+html body .page-title { font-size: 16px; font-weight: 700; }
 
 /* ── 대화 첫 화면: 가운데 큰 물음과 떠 있는 입력 상자 ── */
 html body #chatScroll .chat-empty-state { border: 0; background: transparent; }
 html body #chatScroll .chat-empty-state .card-in { padding: 0 0 22px; text-align: center; }
-html body #chatScroll .chat-empty-state h2 { justify-content: center; margin: 0 0 10px; font-size: 30px; font-weight: 750; letter-spacing: -0.035em; color: var(--ink); }
+html body #chatScroll .chat-empty-state h2 { justify-content: center; margin: 0 0 10px; font-size: 30px; font-weight: 700; color: var(--ink); }
 html body #chatScroll .chat-empty-state p.muted { font-size: 15px; color: var(--muted); }
 html body #chatForm .dock-row { border: 1px solid #E1E4EA; border-radius: 22px; background: var(--sheet);
   box-shadow: 0 1px 2px rgba(17, 24, 39, .04), 0 10px 30px -10px rgba(17, 24, 39, .14); }
@@ -72,7 +72,7 @@ html body #chatForm .chat-dock-footer { justify-content: center; color: var(--fa
 /* ── 카드: 이중 테두리 대신 한 겹 ── */
 html body .card { background: var(--sheet); border: 1px solid var(--line); border-radius: var(--r-box); box-shadow: none; }
 html body .card > .card-in, html body .card-body { background: transparent; box-shadow: none; border-radius: var(--r-box); }
-html body .card h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+html body .card h2 { font-size: 16px; font-weight: 700; }
 html body .card h2 > iconify-icon { color: var(--navy); }
 html body .tile { border-radius: var(--r-box); box-shadow: none; }
 html body .tile:hover { box-shadow: var(--shadow-soft); border-color: #D9DDE4; }
@@ -101,7 +101,7 @@ th, td { border-bottom-color: #EFF0F3; }
 html body .modal-back { background: rgba(17, 22, 34, .34); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
 html body .modal-back > .card { border: 0; border-radius: var(--r-sheet); box-shadow: var(--shadow-float); }
 html body .modal-back > .card > .card-in { padding: 26px 28px 22px; }
-html body .modal-head h2 { font-size: 18px; letter-spacing: -0.02em; }
+html body .modal-head h2 { font-size: 18px; }
 html body .modal-foot { border-top: 0; padding-top: 10px; }
 dialog::backdrop { background: rgba(17, 22, 34, .34); backdrop-filter: blur(4px); }
 
@@ -113,9 +113,9 @@ html body .set-body { padding: 0 10px 10px 0; background: var(--desk); }
 html body .set-nav { background: var(--desk); border-right: 0; padding: 8px 12px; }
 html body .set-find { background: var(--sheet); box-shadow: 0 0 0 1px rgba(17, 24, 39, .06); border-radius: 10px; }
 html body .set-find input, html body .set-find input:focus { border: 0; box-shadow: none; background: transparent; padding: 0; border-radius: 0; }
-html body .set-item { font-weight: 550; color: #2A303C; border-radius: 10px; }
+html body .set-item { font-weight: 500; color: #2A303C; border-radius: 10px; }
 html body .set-item:hover { background: rgba(23, 27, 38, .055); }
-html body .set-item[aria-current="true"] { background: var(--sheet); font-weight: 650;
+html body .set-item[aria-current="true"] { background: var(--sheet); font-weight: 600;
   box-shadow: 0 1px 2px rgba(17, 24, 39, .07), 0 0 0 1px rgba(17, 24, 39, .04); }
 html body .set-item[aria-current="true"] iconify-icon { color: var(--navy); }
 html body .set-gap { background: rgba(23, 27, 38, .08); }
