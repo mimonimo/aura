@@ -124,3 +124,9 @@ html body.embedded, html body.embedded .content-col { background: var(--sheet); 
 @media (max-width: 760px) { html body .set-body { padding: 0; } html body .set-main { border-radius: 0; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* 대화 머리의 검색 범위 — 빈 대화에서 왼쪽 위에 홀로 떠 있던 한 줄을 옅은 알약으로 */
+html body .chat-heading .chat-scope { display: inline-flex; align-items: center; margin: 0; padding: 4px 10px; border-radius: 999px;
+  background: var(--panel); color: var(--muted); font-size: 12px; }
+html body [data-settings-close] { width: 32px; height: 32px; border-radius: 9px; color: var(--muted); font-size: 18px; }
+html body [data-settings-close]:focus:not(:focus-visible) { outline: none; }
