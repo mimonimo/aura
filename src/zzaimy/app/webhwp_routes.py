@@ -225,7 +225,7 @@ def work_projects(request: Request, f: dict | None) -> list[tuple[dict, list[dic
     for p in _folder_projects(request, f):
         out[int(p["id"])] = (p, [], True)
     for sid in _chat_links(request).get(int(f["id"]), []) + _source_chat(db, int(f["id"])):
-        sess = db.get_chat_session(int(sid))
+        sess = _session_once(request, int(sid))
         if not sess or not sess.get("project_id"):
             continue
         pid = int(sess["project_id"])
@@ -237,6 +237,17 @@ def work_projects(request: Request, f: dict | None) -> list[tuple[dict, list[dic
         if all(int(x["id"]) != int(sess["id"]) for x in out[pid][1]):
             out[pid][1].append(sess)
     return list(out.values())
+
+
+def _session_once(request: Request, sid: int):
+    """요청 하나 안에서 같은 대화를 다시 읽지 않는다 — 문서함 목록이 파일마다 대화를 DB 에서 읽어 0.4초 중 절반(12-14 표본 측정)."""
+    memo = getattr(request.state, "_sess_memo", None)
+    if memo is None:
+        memo = {}
+        request.state._sess_memo = memo
+    if sid not in memo:
+        memo[sid] = request.app.state.db.get_chat_session(sid)
+    return memo[sid]
 
 
 def _source_chat(db, fid: int) -> list[int]:
