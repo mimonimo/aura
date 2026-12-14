@@ -113,10 +113,20 @@ def _rel_parts(base: Path, path: str) -> tuple[str, ...] | None:
         for pre in roots:
             if p.startswith(pre):
                 return tuple(x for x in p[len(pre):].split("/") if x)
+    ck = (key, p)
+    if ck in _OUTSIDE:                                # 뿌리 밖 경로(지난 사업 문서·반입 원본 등)를 화면마다 다시 풀던 것 — 12-14 문서함 0.8초 중 60%
+        return _OUTSIDE[ck]
     try:
-        return Path(p).resolve().relative_to(Path(roots[1])).parts
+        got = Path(p).resolve().relative_to(Path(roots[1])).parts
     except (ValueError, OSError):
-        return None
+        got = None
+    if len(_OUTSIDE) > 50000:
+        _OUTSIDE.clear()
+    _OUTSIDE[ck] = got
+    return got
+
+
+_OUTSIDE: dict = {}
 
 
 def dept_of_path(base: Path, path: str) -> str:
