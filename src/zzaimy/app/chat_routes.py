@@ -531,7 +531,18 @@ def chat_read(request: Request, session_id: int):
     # 근거 칩은 문서마다 한 번 — 같은 규정의 조각 여럿이 같은 이름 칩 네 개로 늘어서던 것(11-23)
     _seen: set = set()
     evidence = [s for s in evidence if not ((k := (s.get("doc_id"), s.get("title"))) in _seen or _seen.add(k))]
+    # 이 대화의 작업 문서 — 오른쪽에 읽기 전용으로 띄운다(12-14 사용자: 대화만 뜨고 문서는 따로 열어야 했다). 읽는 사람이 열 수 있는 것만
+    read_docs = []
+    try:
+        from zzaimy.app import webhwp, webhwp_agent, webhwp_routes
+        for fid_ in webhwp_agent.files_of(db, session_id)[:6]:
+            f_ = webhwp.get(db, fid_)
+            if f_ and Path(f_["path"]).exists() and webhwp_routes._access(request, f_):
+                read_docs.append({"id": int(fid_), "name": f_["name"], "url": f"{webhwp_routes.EDIT_PAGE}?id={int(fid_)}&embed=1&view=1"})
+    except Exception:
+        read_docs = []
     return templates.TemplateResponse(request, "chat_read.html", ctx(request, {
+        "read_docs": read_docs,
         "chat_session": session, "chat_project": project, "messages": messages,
         "sources": [s for s in evidence if not s["hidden"]], "evidence": evidence, "attach_ok": attach_ok, "mine": mine,
         "shared_lost": mine and _shared_lost(request, session),

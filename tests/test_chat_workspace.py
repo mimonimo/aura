@@ -320,3 +320,13 @@ def test_document_panel_follows_agent_progress_and_docs_url_form():
     assert "searchParams.set('tab'" in docs_js and "'heading='+section.heading_id" in docs_js
     # 문서함·열람·편집기 폭은 하나의 비율로 — 보기마다 고정 비율로 바꾸지 않는다
     assert 'setRatio(70' not in docs_js and 'setRatio(50' not in docs_js.replace('setRatio(50))', '')
+
+
+def test_read_only_chat_shows_work_document_panel():
+    """읽기 전용 대화 — 오른쪽에 작업 문서를 읽기 전용(view=1)으로(12-14 사용자)."""
+    from pathlib import Path
+    tpl = Path("src/zzaimy/app/templates/chat_read.html").read_text()
+    route = Path("src/zzaimy/app/chat_routes.py").read_text()
+    assert 'id="readDocFrame"' in tpl and "&embed=1&view=1" in route
+    ed = Path("src/zzaimy/app/webhwp_routes.py").read_text()
+    assert 'ctx["readonly"], ctx["readonly_why"] = True, "읽기 전용"' in ed

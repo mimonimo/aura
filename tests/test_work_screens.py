@@ -213,7 +213,7 @@ def test_irreversible_forms_carry_confirmation(client):
     pid = db.create_project("grant", "확인 검사")
     db.add_project_note(pid, "원칙")
     page = client.get(f"/project/{pid}").text
-    for action in (f"/project/{pid}/archive", f"/projects/{pid}/delete", f"/project/{pid}/notes/1/delete"):
+    for action in (f"/project/{pid}/archive", f"/projects/{pid}/delete"):
         form = page.split(f'action="{action}"', 1)[1].split(">", 1)[0]
         assert "data-confirm=" in form, action
     js = (STATIC / "workspace-navigation.js").read_text(encoding="utf-8")

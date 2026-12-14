@@ -5,10 +5,8 @@ def test_project_context_and_unified_intake(client):
     client.post('/projects', data={'sector': 'grant', 'name': '화면 검수'})
     client.post('/project/1/notes', data={'content': '첫 줄\n두 번째 줄'})
     page = client.get('/project/1?bundle=2+3').text
-    assert 'class="pn-add" id="noteForm" hidden' in page and 'aria-label="원칙 추가"' in page   # 작성 원칙은 대화에서 저장, 손 입력은 「직접 추가」 를 누를 때만
-    assert 'id="noteOpen"' in page and '직접 추가' in page
-    assert '첫 줄\n두 번째 줄' in page
-    assert page.index('id="projectDocuments"') < page.index('id="projectContext"') < page.index('id="noteInput"')
+    assert 'id="noteOpen"' not in page and 'id="projectGuideHeading"' not in page     # 작성 원칙 칸은 뺐다(12-14) — 원칙은 대화에서 저장된다
+    assert page.index('id="projectDocuments"') < page.index('id="projectContext"')
     assert 'id="intakeFile" multiple' in page
     assert 'id="bundleForm"' not in page
     assert '묶음 접수' not in page
@@ -18,7 +16,6 @@ def test_project_context_and_unified_intake(client):
     assert '기준 문서 2건, 첨부 문서 3건' in page
     assert 'id="paneCriteria"' in page                  # 기준 문서는 프로젝트 문서의 기준 묶음이 맡는다
     assert 'id="intakeConfirm"' in page                 # 고른 파일은 줄마다 확인한 뒤 올린다
-    assert 'id="noteSave" disabled' in page             # 빈 원칙은 저장하지 않는다
     assert 'data-doc-group="attached"' in page and 'data-doc-group="reference"' in page and 'data-doc-group="rules"' in page
     assert 'class="project-overview-grid"' in page
     assert 'id="projectTabDocs"' not in page

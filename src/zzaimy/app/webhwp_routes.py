@@ -1230,7 +1230,7 @@ def hwp_new(request: Request, dept: str = "", folder: str = ""):
 
 
 @router.get(EDIT_PAGE, response_class=HTMLResponse)
-def hwp_edit_page(request: Request, id: int | None = None, dept: str = "", folder: str = "", embed: int = 0):
+def hwp_edit_page(request: Request, id: int | None = None, dept: str = "", folder: str = "", embed: int = 0, view: int = 0):
     """기안기 편집 화면(전체 화면, 사이드바 없이) — id 가 있으면 그 문서, 없으면 dept 부서(folder 폴더)의 새 문서."""
     _need_staff(request)
     st = request.app.state
@@ -1250,6 +1250,8 @@ def hwp_edit_page(request: Request, id: int | None = None, dept: str = "", folde
     ctx["back"] = "/project/%d" % int(via["id"]) if via else _where(ctx["dept"], ctx["folder"])
     ctx["back_label"] = "프로젝트" if via else "문서함"
     ctx["copy_at"] = _copy_at(request) if ctx["readonly"] else {"dept": "", "folder": ""}   # 「복사해 쓰기」 창이 처음 여는 곳
+    if view and id is not None and not ctx["readonly"]:      # 읽기 전용 대화 옆 문서 창 — 고칠 권한이 있어도 거기서는 보기만(12-14)
+        ctx["readonly"], ctx["readonly_why"] = True, "읽기 전용"
     ctx["embed"] = bool(embed)                              # 채팅 문서 창 안 — 「문서함」 돌아가기는 빼고 새 창 열기는 창 머리줄에
     return st.templates.TemplateResponse(request, "hwp_edit.html", {"request": request, **ctx, "status": webhwp.status()})
 

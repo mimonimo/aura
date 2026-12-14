@@ -4,6 +4,7 @@
 {% block content %}
 {# 공유받은 프로젝트의 남의 대화, 또는 공유가 풀린 프로젝트 안 내 대화 — 읽기 전용(입력줄·문서 패널·다시 쓰기 없음). 대화는 만든 사람만 이어 간다 #}
 <link rel="stylesheet" href="/static/chat-workspace.css?v={{ asset_v }}">
+<div class="chat-read-wrap{% if read_docs %} has-doc{% endif %}">
 <div class="chat-read">
   <header class="chat-workspace-head">
     <div class="chat-heading">
@@ -29,8 +30,27 @@
     {% elif s.doc_id %}<a class="chat-read-source" href="/doc/{{ s.doc_id }}#q={{ (s.heading or s.title) | urlencode }}" title="{{ s.title }}">{{ s.title }}</a>
     {% else %}<span class="chat-read-source">{{ s.title }}</span>{% endif %}{% endfor %}</div>{% endif %}
 </div>
+{% if read_docs %}<aside class="chat-read-doc" aria-label="작업 문서 (읽기 전용)">
+  <div class="chat-read-doc-head">
+    {% if read_docs|length > 1 %}<select id="readDocPick" aria-label="작업 문서 고르기">{% for d in read_docs %}<option value="{{ d.url }}">{{ d.name }}</option>{% endfor %}</select>
+    {% else %}<span class="chat-read-doc-name" title="{{ read_docs[0].name }}">{{ read_docs[0].name }}</span>{% endif %}
+    <span class="chat-read-doc-tag">읽기 전용</span>
+  </div>
+  <iframe id="readDocFrame" src="{{ read_docs[0].url }}" title="작업 문서 (읽기 전용)"></iframe>
+</aside>
+<script>document.getElementById('readDocPick')?.addEventListener('change', e => { document.getElementById('readDocFrame').src = e.target.value; });</script>{% endif %}
+</div>
 <style>
   .chat-read { max-width: 860px; margin: 0 auto; padding: 0 16px 40px; }
+  .chat-read-wrap.has-doc { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(420px, 1.15fr); gap: 20px; align-items: start; }
+  .chat-read-wrap.has-doc .chat-read { max-width: none; margin: 0; min-width: 0; }
+  .chat-read-doc { position: sticky; top: 12px; height: calc(100vh - 110px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface, #fff); }
+  .chat-read-doc-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .chat-read-doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .chat-read-doc-head select { flex: 1; min-width: 0; }
+  .chat-read-doc-tag { flex: none; padding: 2px 8px; border-radius: 999px; background: #eef2f7; color: var(--muted); font-size: 12px; }
+  .chat-read-doc iframe { flex: 1; width: 100%; border: 0; }
+  @media (max-width: 1100px) { .chat-read-wrap.has-doc { grid-template-columns: 1fr; } .chat-read-doc { position: static; height: 70vh; } }
   /* 대화 화면(chat_workspace)과 같은 말풍선 — 그쪽 기본 규칙은 그 화면 안 style 에 있어 여기서 같은 값을 둔다. 나머지(#chatScroll 규칙)는 chat-workspace.css */
   .chat-read-list { display: flex; flex-direction: column; gap: 24px; margin-top: 18px; }
   .chat-read .turn { display: flex; flex-direction: column; gap: 4px; }

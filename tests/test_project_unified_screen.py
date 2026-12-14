@@ -38,7 +38,7 @@ def test_one_screen_with_documents_principles_and_drop_zone(tmp_path, monkeypatc
     # 기준 문서는 프로젝트 문서의 기준 묶음, 작성 원칙·지난 사업은 같은 오른쪽 열 아래
     side = page.split('class="project-side"', 1)[1].split('id="projectChatList"', 1)[0]
     assert 'data-doc-group="rules"' in side and 'id="projectContext"' in side and 'id="paneRefs"' in side
-    assert 'aria-label="원칙 추가"' in side and "지난 사업 연결" in side
+    assert "원칙 추가" not in side and "지난 사업 연결" in side   # 작성 원칙 칸은 뺐다(12-14)
     # 끌어 놓기 자리와 「문서 추가」 메뉴 세 갈래, 공용 디렉터리 창
     assert '<section id="projectDocuments" aria-label="프로젝트 문서" data-drop-zone>' in page
     assert "여기에 놓으면 프로젝트 문서로 올립니다" in page
@@ -106,7 +106,7 @@ def test_row_action_links_a_document_as_criterion(tmp_path, monkeypatch):
     doc = db.add_document(filename="참고 지침.pdf", stored_path=str(tmp_path / "x.pdf"), doc_type="grant", project_id=pid, owner="kim")
     page = kim.get(f"/project/{pid}").text
     attached = page.split('data-doc-group="attached"', 1)[1].split("</section>", 1)[0]
-    assert 'action="/project/%d/criteria/link"' % pid in attached and "기준으로 쓰기" in attached
+    assert "기준으로 쓰기" not in attached                 # 줄마다 단추는 뺐다(12-14) — 기준 연결은 「문서 추가」 한 곳, 경로는 그대로
     assert kim.post(f"/project/{pid}/criteria/link", data={"criteria_doc_id": doc}, follow_redirects=False).status_code == 303
     rules = kim.get(f"/project/{pid}").text.split('id="paneCriteria"', 1)[1].split("</section>", 1)[0]
     assert f'href="/doc/{doc}"' in rules and "기준에서 빼기" in rules
@@ -202,3 +202,11 @@ def test_project_ask_box_is_multiline_and_double_send_makes_one_chat(tmp_path, m
     monkeypatch.setattr(chat_routes, "DUP_WINDOW", 0.0)
     d = kim.post("/chat/send", data=data, follow_redirects=False)
     assert d.headers["location"] != a.headers["location"]
+
+
+def test_work_doc_row_opens_chat_without_separate_button():
+    """작업 문서 줄 — 「대화」 단추 없이 제목이 그 대화(문서 패널과 함께)로 간다(12-14 사용자)."""
+    from pathlib import Path
+    src = Path("src/zzaimy/app/templates/project.html").read_text()
+    row = src.split('id="workDocs"', 1)[1].split("</div>\n    <p", 1)[0]
+    assert '>대화</a>' not in row and 'href="/chat/{{ w.chat_id }}"' in row

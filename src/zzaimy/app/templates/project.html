@@ -57,7 +57,7 @@
     <section class="project-doc-group" data-doc-group="{{ key }}" aria-label="{{ label }}"{% if key == 'rules' %} id="paneCriteria"{% endif %}>
       <h3>{{ label }} <span class="project-doc-count">{{ items|length }}</span></h3>
       {% if items %}
-      {# 행 목록 — 아이콘 칸(고정) · 제목(두 줄까지) 아래 출처·접수번호·날짜 · 기준으로 쓰기/빼기. 많으면 목록 칸 안에서 스크롤 #}
+      {# 행 목록 — 아이콘 칸(고정) · 제목(두 줄까지) 아래 출처·접수번호·날짜 · 기준에서 빼기(기준 문서 연결은 「문서 추가」 한 곳, 12-14). 많으면 목록 칸 안에서 스크롤 #}
       <div class="pw-list">
         {% for d in items %}
         {% set show_status = d.status != 'reviewed' %}{% set show_decision = key == 'attached' and d.doc_type in ('recruit', 'admission') %}
@@ -68,9 +68,6 @@
           {% if can_add and key == 'rules' and d.id in linked_criteria %}
           <form class="pw-act" action="/project/{{ project.id }}/criteria/unlink" method="post" data-confirm="기준에서 뺄까요? 원본 문서는 유지됩니다.">
             <input type="hidden" name="criteria_doc_id" value="{{ d.id }}"><button type="submit" class="pw-btn" aria-label="{{ doc_title(d) }} 기준에서 빼기">기준에서 빼기</button></form>
-          {% elif can_add and key != 'rules' %}
-          <form class="pw-act" action="/project/{{ project.id }}/criteria/link" method="post">
-            <input type="hidden" name="criteria_doc_id" value="{{ d.id }}"><button type="submit" class="pw-btn" aria-label="{{ doc_title(d) }} 기준으로 쓰기">기준으로 쓰기</button></form>
           {% endif %}
         </div>
         {% endfor %}
@@ -83,25 +80,8 @@
   </div>
 </div>
 </section>
-{# 작성 원칙 — 이 프로젝트의 검토·작성·대화에 늘 적용. 관련 지난 사업은 그 아래 작은 줄 #}
-<section id="projectContext" class="project-side-card" aria-labelledby="projectGuideHeading">
-  <div id="paneGuide">
-    <div class="pn-head"><h3 class="project-side-title" id="projectGuideHeading">작성 원칙 <span class="project-doc-count">{{ project_notes|length }}</span></h3>
-      {% if can_add %}<button type="button" class="pn-open" id="noteOpen" aria-expanded="false" aria-controls="noteForm">직접 추가</button>{% endif %}</div>
-    <ul id="noteList" class="pn-list">
-      {% for n in project_notes %}
-      <li class="pn-row"><span class="pn-text">{{ n.content }}</span>
-        {% if can_add %}<form action="/project/{{ project.id }}/notes/{{ n.id }}/delete" method="post" class="pn-del-form" data-confirm="이 작성 원칙을 지울까요?">
-          <button type="submit" class="pn-del" title="지우기" aria-label="지우기"><iconify-icon icon="solar:close-circle-linear" aria-hidden="true"></iconify-icon></button></form>{% endif %}</li>
-      {% else %}
-      <li class="pn-empty">대화에서 「앞으로는 …」처럼 말하면 여기에 저장</li>
-      {% endfor %}
-    </ul>
-    {% if can_add %}<form action="/project/{{ project.id }}/notes" method="post" class="pn-add" id="noteForm" hidden>
-      <input type="text" name="content" id="noteInput" maxlength="300" required autocomplete="off" aria-label="원칙 추가" placeholder="예: 근거 조항 함께 적기">
-      <button type="submit" class="secondary" id="noteSave" disabled>추가</button>
-    </form>{% endif %}
-  </div>
+{# 작성 원칙 칸은 뺐다(12-14 사용자 「없어도 될 것 같다」) — 원칙은 대화에서 「앞으로는 …」 로 저장되고 에이전트가 그대로 쓴다. 관련 지난 사업만 한 줄 #}
+<section id="projectContext" class="project-side-card" aria-label="관련 지난 사업">
   {# 관련 지난 사업 — 참조 관계만(보관 해제·소유권 변경 없음). 덜 쓰는 기능이라 한 줄 #}
   <div id="paneRefs" class="pr-line">
     <span class="pr-label">관련 지난 사업</span>
@@ -135,9 +115,9 @@
       {% set hwp = w.kind == 'hwp' %}
       <div class="pw-row" data-kind="{{ w.kind }}">
         <iconify-icon icon="solar:{{ 'document-text' if hwp else 'document-add' }}-linear" aria-hidden="true"></iconify-icon>
-        <span class="pw-main"><span class="pw-name"><a href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.name }} 열기 (새 창)">{{ w.name }}</a></span>
+        <span class="pw-main"><span class="pw-name">{% if w.chat_id %}<a href="/chat/{{ w.chat_id }}" title="이 문서를 쓴 대화와 문서를 함께 엽니다">{{ w.name }}</a>{% else %}<a href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.name }} 열기 (새 창)">{{ w.name }}</a>{% endif %}</span>
           <span class="pw-meta"><span>{{ '한글' if hwp else '구글' }}{% if w.where %} · {{ w.where }}{% endif %}{% if w.created_at %} · <time>{{ w.created_at[:10] }}</time>{% endif %}</span></span></span>
-        <span class="pw-open">{% if w.chat_id %}<a class="pw-btn" href="/chat/{{ w.chat_id }}" title="이 문서를 쓴 대화(문서 패널에서 이어 고침)">대화</a>{% endif %}{% if hwp %}<a class="pw-btn" href="{{ w.url }}" target="_blank" rel="noopener" aria-label="{{ w.name }} 한글 문서로 열기 (새 창)">한글 문서 <span aria-hidden="true">↗</span></a>{% if w.drive_url %}<a class="pw-btn" href="{{ w.drive_url }}" target="_blank" rel="noopener" title="드라이브에 올린 최종본" aria-label="{{ w.name }} 구글 드라이브로 열기 (새 창)">드라이브 <span aria-hidden="true">↗</span></a>{% endif %}{% else %}<a class="pw-btn" href="{{ w.url }}" target="_blank" rel="noopener" aria-label="{{ w.name }} 구글 문서로 열기 (새 창)">구글 문서 <span aria-hidden="true">↗</span></a>{% endif %}</span>
+        <span class="pw-open">{% if hwp %}<a class="pw-btn" href="{{ w.url }}" target="_blank" rel="noopener" aria-label="{{ w.name }} 한글 문서로 열기 (새 창)">한글 문서 <span aria-hidden="true">↗</span></a>{% if w.drive_url %}<a class="pw-btn" href="{{ w.drive_url }}" target="_blank" rel="noopener" title="드라이브에 올린 최종본" aria-label="{{ w.name }} 구글 드라이브로 열기 (새 창)">드라이브 <span aria-hidden="true">↗</span></a>{% endif %}{% else %}<a class="pw-btn" href="{{ w.url }}" target="_blank" rel="noopener" aria-label="{{ w.name }} 구글 문서로 열기 (새 창)">구글 문서 <span aria-hidden="true">↗</span></a>{% endif %}</span>
       </div>
       {% endfor %}
     </div>
@@ -641,22 +621,6 @@
       document.getElementById("workDocCount").textContent = n;
       st.hidden = n > 0; st.textContent = idle;
     });
-  }
-
-  // 작성 원칙 — 보통은 대화에서 저장된다. 「직접 추가」 를 누를 때만 입력칸, 빈 칸이면 추가를 끈다
-  var note = document.getElementById("noteInput"), noteSave = document.getElementById("noteSave");
-  var noteOpen = document.getElementById("noteOpen"), noteForm = document.getElementById("noteForm");
-  if (noteOpen && noteForm) {
-    noteOpen.addEventListener("click", function () {
-      var show = noteForm.hidden;
-      noteForm.hidden = !show;
-      noteOpen.setAttribute("aria-expanded", show ? "true" : "false");
-      if (show && note) note.focus();
-    });
-  }
-  if (note && noteSave) {
-    var syncNote = function () { noteSave.disabled = !note.value.trim(); };
-    note.addEventListener("input", syncNote); syncNote();
   }
 
   // 기준 문서 선택 창 — 이미 연결된 문서를 위로, 검색·종류·선택한 문서만
