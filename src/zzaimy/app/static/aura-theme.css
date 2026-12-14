@@ -132,7 +132,9 @@ html body [data-settings-close] { width: 32px; height: 32px; border-radius: 9px;
 html body [data-settings-close]:focus:not(:focus-visible) { outline: none; }
 
 /* ── 작업 홈(빈 대화 첫 화면): 인사 → 입력 상자 → 이어서 하기 카드, 한 덩어리로 가운데 ── */
+html body .chat-main.is-home { display: flex; flex-direction: column; }   /* 대화 화면은 격자(머리·대화·입력 줄 번호) — 홈 카드를 입력 상자 아래에 두려고 홈에서만 세로 흐름 */
 html body .chat-main.is-home #chatScroll { flex: 0 0 auto; margin-top: auto; overflow: visible; }
+html body .chat-main.is-home #chatForm { width: 100%; margin-inline: auto; }
 html body .chat-main.is-home #chatScroll .chat-empty-state { margin-block: 0; }
 html body .chat-main.is-home .chat-home:not([hidden]) ~ .chat-latest { display: none; }
 html body .chat-main.is-home::after { content: ""; flex: 1 1 0; max-height: 18vh; }
