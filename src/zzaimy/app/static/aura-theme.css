@@ -133,3 +133,17 @@ html body [data-settings-close]:focus:not(:focus-visible) { outline: none; }
 
 /* ── 빈 대화 첫 화면 인사 한 줄 ── */
 html body .home-hello { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--navy); }
+
+/* ── 굵기 한 단계 낮추기(12-15 사용자 「너무 볼드」) — 본문·메뉴·목록은 보통(400), 고른 것·단추는 500, 제목만 600 ── */
+html body .sidebar .side-nav > a, html body .sidebar .side-nav .side-search, html body .sidebar .side-name,
+html body .sidebar .side-session-title, html body .sidebar .side-item, html body .sidebar .side-more { font-weight: 400; }
+html body .sidebar .side-nav > a.active, html body .sidebar .side-item.active, html body .sidebar .side-item.active .side-name { font-weight: 500; }
+html body .sidebar .side-label, html body .sidebar .side-label span { font-weight: 500; }
+html body button, html body .btn, html body .hb-btn, html body .pill { font-weight: 500; }
+html body .page-title { font-weight: 600; }
+html body .card h2, html body h3, html body .modal-head h2 { font-weight: 600; }
+html body .project-name { font-weight: 600; }
+html body [role="tab"], html body .tabs button, html body .tabs a { font-weight: 500; }
+html body .set-item, html body .set-item[aria-current="true"] { font-weight: 400; }
+html body .set-item[aria-current="true"] { font-weight: 500; }
+html body #chatScroll .chat-empty-state h2 { font-weight: 700; }
