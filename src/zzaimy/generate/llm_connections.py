@@ -251,7 +251,9 @@ def role_conn(role: str) -> dict | None:
     용도를 지정하지 않았으면 문서 작업 기본 연결을 쓴다.
     """
     data = _load()
-    cid, model = _role_entry(data, role)
+    # 용도별 지정은 화면에서 지웠다(12-14 사용자 「단계별 모델은 나눌 필요가 있을까」) — 저장된 지정이 남아 있어도 기본 연결을 따른다.
+    # 일괄 작업만 환경변수(ZZAIMY_ROLE_CONN)로 다른 서버로 돌릴 수 있다. 다시 나누려면 ZZAIMY_LLM_ROLES=1
+    cid, model = _role_entry(data, role) if os.environ.get("ZZAIMY_LLM_ROLES", "") == "1" else ("", "")
     # 일괄 작업(반입 배치 등)만 다른 서버로 돌릴 때 — 화면의 용도 지정은 그대로 두고 그 프로세스에서만 바꾼다.
     # ZZAIMY_ROLE_CONN="review=<연결 id>,vision=<연결 id>"
     for pair in (os.environ.get("ZZAIMY_ROLE_CONN") or "").split(","):

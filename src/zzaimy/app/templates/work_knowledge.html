@@ -91,6 +91,8 @@
         <button type="button" class="tool" id="wkTools">도구 표시</button>
         <button type="button" class="tool" id="wkFit">화면 맞춤</button>
         <a class="tool" href="/dev/final-reviews">마무리 검수 기록</a>
+        {% if second_look %}<form action="/settings/claude/review" method="post" style="display:inline"><input type="hidden" name="on" value="{{ '' if second_look.on else '1' }}">
+          <button type="submit" class="tool" title="문서 작업이 끝날 때 한 번 더 살펴 고칠 점을 반영">마무리 검수 {{ '켜짐' if second_look.on else '꺼짐' }}</button></form>{% endif %}
       </span>
     </div>
     <div class="wk-legend">

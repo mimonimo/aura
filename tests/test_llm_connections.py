@@ -1,6 +1,15 @@
 """LLM 연결 설정 규칙."""
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _roles_on(monkeypatch):
+    """용도별 지정 시험 — 화면에서는 지웠지만(12-14) 설정으로 켜면 그대로 돈다."""
+    monkeypatch.setenv("ZZAIMY_LLM_ROLES", "1")
+
+
 def test_external_connection_is_never_assigned_to_a_role(tmp_path):
     """외부 서버는 어떤 용도에도 직접 지정되지 않는다 — 단건·일괄 저장 모두."""
     import pytest

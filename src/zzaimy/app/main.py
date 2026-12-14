@@ -6958,9 +6958,7 @@ def create_app(
                           "gimport": gst, "gimport_folder": _gimport.FOLDER_NAME,
                           "gimport_minutes": _gimport.interval_minutes(), "gimport_stalled": _gimport.stalled(gst),
                           "claude": None if is_student or not uid else _claude_bridge.status(db, uid),
-                          # 마무리 검수 담당(개발자만 보임 — app/claude_review)
-                          "second_look": ({"on": False, "reviewer": "", **__import__("zzaimy.app.claude_review", fromlist=["load"]).load(db)}
-                                          if getattr(request.state, "role", "") == "dev" else None),
+                          "current_model": "" if is_student or not uid else __import__("zzaimy.generate.model_info", fromlist=["role_name"]).role_name("answer", ""),
                           "claude_token": (getattr(request.app.state, "claude_token_once", {}) or {}).pop(uid, "") if uid else "",
                           "mcp": None if is_student or not uid else __import__("zzaimy.app.mcp_server", fromlist=["status"]).status(db, uid),
                           "llm_choices": [] if is_student or not uid else __import__("zzaimy.app.user_llm", fromlist=["choices"]).choices(),

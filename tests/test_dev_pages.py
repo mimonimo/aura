@@ -334,10 +334,8 @@ def test_connection_page_shows_what_is_in_use_without_popups(client, monkeypatch
     page = client.get("/dev/tools").text
     # 서버가 지금 내어 주는 모델을 고를 수 있다 — 어제 받은 모델이 안 보이던 문제
     assert "qwen3.8:27b" in page
-    # 연결(서버) 관리와 단계별 모델 선택은 나뉘어 있다
-    assert "LLM 연결" in page and "단계별 모델" in page
-    # 단계마다 지금 쓰는 서버·모델이 값으로 보이고, 물려받은 줄에는 '기본' 표시만 붙는다
-    assert 'class="pill use-tag">기본<' in page and "교내 DGX" in page
+    # 연결(서버) 관리만 — 단계별 모델 고르기는 지웠다(12-14, 모든 용도가 기본 연결)
+    assert "LLM 연결" in page and "단계별 모델" not in page and "교내 DGX" in page
     # 목록·열람용 팝업을 따로 두지 않는다 — 서버가 내어 주는 모델 전체는 설정(톱니) 안에 있다
     assert 'id="llmModels-' not in page and 'id="llmSet-' in page
     lc.configure(tmp_path / "none.json"); model_config.set_override("", ""); model_config.reset_status_cache()
@@ -357,8 +355,8 @@ def test_search_stages_show_where_they_run_not_a_picker(client, monkeypatch):
     assert "<토르03 주소>:8014" in got["embed"]["where"]
     assert not got["rerank"]["remote"] and "VM" in got["rerank"]["where"]
     page = client.get("/dev/tools").text
-    # 계획서 모델 4종이 지금 어디서 도는지 한 표에서 보인다
-    assert "계획 모델과 현재 서빙 연결" in page and "②ZZAIMY-Rerank" in page and "계획 KURE-v1" in page
+    # 계획 모델 표는 지웠다(12-14 사용자 「불필요」) — 개발 현황에서 본다
+    assert "계획 모델과 현재 서빙 연결" not in page
     # 쓰이지 않는 단계를 고르게 두지 않는다 — 학습 서버 지정 칸은 없다
     assert 'value="train"' not in page
     search_serving.clear_cache()
@@ -377,14 +375,7 @@ def test_stage_models_save_once_atomically(client, monkeypatch, tmp_path):
     monkeypatch.setattr(app_main, "_live_models_cached", lambda cid, ttl=0: {
         "ok": True, "models": [{"id": "qwen3.8:27b"}, {"id": "qwen3.6:35b"}], "error": ""})
 
-    page = client.get("/dev/tools").text
-    assert 'action="/dev/llm/roles"' in page and 'id="useSave"' in page
-    body = page.split('id="workspaceContent"', 1)[1]           # 본문만 — 사용자 메뉴의 테스트 보기 창(역할 고르기)은 어느 화면에나 있다(10-27)
-    assert body.count('name="role"') == len(lc.ROLES)      # 단계마다 한 줄, 저장 버튼은 하나
-    # 고르는 칸은 선택창이 아니라 칩이다 — 목록이 OS 팝업으로 떠 스크롤을 가로채지 않게
-    assert "data-role-pick" in page and 'class="chips' in page
-    assert "data-role-server" not in page and "data-role-model" not in page
-    assert 'data-server="' in page and 'data-model="qwen3.8:27b"' in page
+    # 화면의 단계별 고르기는 지웠다(12-14) — 저장 길(/dev/llm/roles)은 일괄 설정용으로 남는다
 
     # 한 번의 제출로 두 단계를 정한다 (브라우저와 같은 폼 인코딩 — 같은 이름이 반복된다)
     def submit(items):

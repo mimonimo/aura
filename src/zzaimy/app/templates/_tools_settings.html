@@ -1,4 +1,4 @@
-{# 도구·모델 연결(/dev/tools) 본문 — Label Studio 계정(TensorBoard 는 데이터·학습 화면), LLM 연결, 단계별 모델, 계획 모델 서빙 상태 #}
+{# 도구·모델 연결(/dev/tools) 본문 — Label Studio 계정(TensorBoard 는 데이터·학습 화면), LLM 연결 #}
 <style>
   /* 도구 카드: 같은 구조·같은 높이. 3열 → 좁으면 1열(한 장만 남는 줄이 생기지 않게) */
   .tool-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; margin-bottom:20px; }
@@ -218,116 +218,7 @@
   {% endif %}
 </div></div>
 
-{# 단계별 모델 — 지금 값이 먼저. 고치는 칸은 '변경'을 눌러야 열리고,
-   저장은 줄마다가 아니라 섹션 하단에 하나(원자적 저장: POST /dev/llm/roles) #}
-<div class="card reveal"><div class="card-in">
-  <h2><iconify-icon icon="solar:routing-2-linear"></iconify-icon>단계별 모델</h2>
-  {% if connections %}
-  {% set act = connections | selectattr('active') | list | first %}
-  <form action="/dev/llm/roles" method="post" id="useForm" data-protect-changes>
-    <div class="use-list">
-      {% for r in llm_roles %}
-      {% set own = (connections | selectattr('id', 'equalto', r.id) | list | first) if r.id else none %}
-      {% set srv = own or act %}
-      <div class="use-row" id="use-{{ r.role }}">
-        <input type="hidden" name="role" value="{{ r.role }}">
-        <div class="use-name">{{ r.label }}</div>
-        <div class="use-now">
-          {% if srv %}
-            <strong>{{ srv.name }}</strong>
-            <span class="use-model">{{ (r.model if own else none) or srv.model or "기본 모델" }}</span>
-            {% if not own %}<span class="pill use-tag" title="따로 고르지 않아 기본 서버를 따릅니다">기본 서버 따름</span>{% endif %}
-          {% else %}<span class="muted">지정된 서버가 없습니다</span>{% endif %}
-        </div>
-        <button type="button" class="btn-ghost use-edit" data-use-open aria-haspopup="dialog" aria-controls="useDialog-{{ r.role }}">변경</button>
-        <dialog class="use-dialog" id="useDialog-{{ r.role }}" aria-labelledby="useTitle-{{ r.role }}">
-        <div class="use-dialog-head"><h3 id="useTitle-{{ r.role }}">{{ r.label }}</h3><button type="button" class="icon-btn" data-use-cancel aria-label="닫기">×</button></div>
-        <div class="use-form">
-        {# 고르는 것은 '어느 서버의 어느 모델' 하나다. 선택창(select)을 쓰면 목록이 OS 팝업으로 떠서
-           스크롤을 가로채고, 서버·모델 두 칸이 서로 빈 상태를 만든다. 칩으로 펼쳐 두면 무엇이 있는지
-           바로 보이고 응답 없는 서버는 눌리지 않는다. 값은 hidden 에 "연결id|모델" 로 담는다 #}
-        <input type="hidden" name="pick" data-role-pick
-               value="{{ (r.id ~ '|' ~ (r.model or '')) if r.id else '' }}"
-               data-saved="{{ (r.id ~ '|' ~ (r.model or '')) if r.id else '' }}">
-        <div class="pick-group">
-          <span class="pick-label">서버</span>
-          <div class="chips">
-            <button type="button" class="chip{{ ' on' if not r.id else '' }}" data-server="">자동</button>
-            {% for c in connections %}
-            <button type="button" class="chip{{ ' on' if c.id == r.id else '' }}{{ ' off' if not c.live.ok else '' }}"
-                    data-server="{{ c.id }}" {{ 'disabled' if not c.live.ok else '' }}>
-              {{ c.name }}
-              <span class="chip-n">{% if c.live.ok %}모델 {{ c.live.models | length }}개{% else %}응답 없음{% endif %}</span>
-            </button>
-            {% endfor %}
-          </div>
-        </div>
-        <div class="pick-group" data-models-group {{ 'hidden' if not r.id else '' }}>
-          <span class="pick-label">모델</span>
-          <input type="search" class="chip-filter" placeholder="모델 검색" hidden
-                 aria-label="모델 검색">
-          <div class="chips chips-models">
-            {% for c in connections %}
-            <button type="button" class="chip{{ ' on' if c.id == r.id and not r.model else '' }}"
-                    data-server="{{ c.id }}" data-model="" hidden>자동</button>
-            {% if c.live.ok %}{% for m in c.live.models %}
-            <button type="button" class="chip{{ ' on' if c.id == r.id and m.id == r.model else '' }}"
-                    data-server="{{ c.id }}" data-model="{{ m.id }}" hidden>{{ m.id }}</button>
-            {% endfor %}{% endif %}
-            {% if r.id == c.id and r.model and (not c.live.ok or r.model not in (c.live.models | map(attribute='id') | list)) %}
-            <button type="button" class="chip on" data-server="{{ c.id }}" data-model="{{ r.model }}" hidden>
-              {{ r.model }}<span class="chip-n">목록에 없음</span></button>
-            {% endif %}
-            {% endfor %}
-          </div>
-        </div>
-        <p class="model-no-results" role="status" hidden>검색 결과가 없습니다.</p>
-      </div>
-      <div class="use-dialog-actions"><p class="use-dialog-note">적용 후 변경사항을 저장하세요.</p><button type="button" class="secondary" data-use-cancel>취소</button><button type="button" data-use-apply>적용</button></div>
-      </dialog>
-      </div>
-      {% endfor %}
-    </div>
-    <div class="use-bar" id="useBar" hidden>
-      <span class="muted use-hint" id="useHint"></span>
-      <button type="button" class="btn-ghost" id="useCancel">취소</button>
-      <button type="submit" class="secondary" id="useSave">변경사항 저장</button>
-    </div>
-  </form>
-  {% else %}
-  <p class="muted" style="font-size:12.5px; margin:0;">서버를 먼저 등록하세요.</p>
-  {% endif %}
-
-  {# 계획서 모델이 지금 어디서 도는지 — 개발 확인용이라 연결 작업 화면에서는 접어 둔다(학습 진행은 개발 현황 「모델 개발·학습 현황」) #}
-  <button type="button" class="addr-toggle" data-plan-toggle aria-expanded="false" aria-controls="planBox">계획 모델과 현재 서빙 연결</button>
-  <div id="planBox" hidden>
-  <p class="muted" style="font-size:12px; margin:8px 0 4px;">서버 응답 여부만 표시 · 연결됨이 학습·품질 검증 완료를 뜻하지는 않음</p>
-  <div class="plan-list">
-    {% for p in serving_plan %}
-    <div class="plan-row">
-      <span class="plan-name">{{ p.name }}</span>
-      <span class="muted plan-role">{{ p.role }}</span>
-      <span class="plan-base muted">계획 {{ p.base }}</span>
-      <span class="use-model">{{ p.model or "미지정" }}</span>
-      {% if p.train_state %}<span class="pill use-tag">{{ p.train_state }}</span>{% endif %}
-      {% set w = p.where or "" %}
-      {% if w.startswith("서빙 장비 ") %}<span class="muted srv-n">서빙 장비</span><code class="srv-url" data-addr hidden>{{ w[6:] }}</code>
-      {% else %}<span class="muted srv-n">{{ w or "—" }}</span>{% endif %}
-      {% if p.kind == 'planned' %}<span class="pill">학습·평가 준비</span>
-      {% elif p.ok and p.matches_plan %}<span class="pill reviewed">연결 확인</span>
-      {% elif p.ok %}<span class="pill type">다른 모델</span>
-      {% else %}<span class="pill processing">준비 안 됨</span>{% endif %}
-      {% if p.detail %}<span class="{{ 'muted' if (p.ok or p.kind == 'planned') and p.fallback_same is not false else 'srv-bad' }}">{{ p.detail }}</span>{% endif %}
-    </div>
-    {% endfor %}
-  </div>
-  {% set addr = namespace(any=false) %}{% for p in serving_plan if (p.where or '').startswith('서빙 장비 ') %}{% set addr.any = true %}{% endfor %}
-  {% if addr.any %}
-  <button type="button" class="addr-toggle" data-addr-toggle aria-expanded="false">연결 주소 보기</button>
-  {% endif %}
-  <p class="muted" style="font-size:11.5px; margin:10px 0 0;">학습은 {{ train_host }}, 서빙은 토르가 맡습니다. 임베딩 모델을 바꾸면 전체 재색인이 필요합니다.</p>
-  </div>
-</div></div>
+{# 단계별 모델·계획 모델 표는 지웠다(12-14 사용자 「단계별 모델은 나눌 필요가 있을까」「계획 모델 어쩌고도 불필요」) — 모든 용도가 기본 연결을 따른다 #}
 
 {# 연결별 설정 — 수정·확인·용도·삭제를 톱니 하나에 모은다 #}
 {% for c in connections %}
@@ -418,7 +309,7 @@ document.addEventListener("DOMContentLoaded", function () {
       btn.textContent = box.hidden ? "목록 보기" : "목록 접기";
     });
   });
-  // 단계별 모델 — 지금 값은 그대로 두고, 고르는 칩만 그 줄 아래에 연다.
+  // 용도별 고르기(지금은 화면에 없음) — 지금 값은 그대로 두고, 고르는 칩만 그 줄 아래에 연다.
   // 선택창(select)을 쓰지 않는 이유: 목록이 OS 팝업으로 떠서 페이지 스크롤을 가로채고,
   // 서버·모델 두 칸이 서로 빈 상태를 만든다. 저장은 섹션 하단 하나(원자적).
   var useForm = document.getElementById("useForm");

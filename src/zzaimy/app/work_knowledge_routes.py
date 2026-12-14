@@ -36,7 +36,8 @@ def work_knowledge_page(request: Request):
     cnt = {s: sum(1 for n in g["nodes"] if n.get("status") == s) for s in wk.STATUSES}
     st = request.app.state
     return st.templates.TemplateResponse(request, "work_knowledge.html", st.page_ctx(request, {
-        "graph": graph, "counts": cnt, "statuses": list(wk.STATUSES), "kind_color": KIND_COLOR, "promote": wk.PROMOTE_SEEN}))
+        "graph": graph, "counts": cnt, "statuses": list(wk.STATUSES), "kind_color": KIND_COLOR, "promote": wk.PROMOTE_SEEN,
+        "second_look": {"on": False, "reviewer": "", **__import__("zzaimy.app.claude_review", fromlist=["load"]).load(st.db)}}))
 
 
 @router.post("/dev/work-knowledge/{nid}")

@@ -5,6 +5,12 @@ import pytest
 from zzaimy.graph import kg_store, programs, sections
 
 
+@pytest.fixture(autouse=True)
+def _roles_on(monkeypatch):
+    """용도별 지정 시험 — 화면에서는 지웠지만(12-14) 설정으로 켜면 그대로 돈다."""
+    monkeypatch.setenv("ZZAIMY_LLM_ROLES", "1")
+
+
 def test_program_aliases_come_from_documents_and_classify_with_evidence():
     docs = [
         {"id": 1, "filename": "1.1차년도 LINC3.0 수정사업계획서.hwp", "head": "3단계 산학연협력 선도전문대학 육성사업(LINC 3.0) 1차년도 사업계획"},

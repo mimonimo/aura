@@ -249,7 +249,7 @@ def claude_review_toggle(request: Request, on: str = Form("")):
     me = _me(request)
     if me and getattr(request.state, "role", "") == "dev":
         cr.set_on(request.app.state.db, me, on in ("1", "on", "true"))
-    return RedirectResponse("/settings?tab=ai", status_code=303)
+    return RedirectResponse("/dev/work-knowledge", status_code=303)       # 켜고 끄는 곳은 작업 방법 지식 화면(12-14, 설정에서 옮김)
 
 
 @router.get("/dev/final-reviews")
