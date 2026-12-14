@@ -341,7 +341,7 @@ def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: s
     place, kids, others = field_place(hw, section)
     from zzaimy.app.webhwp_agent import example_values
     sub_ = hw.subhead_text() if hasattr(hw, "subhead_text") else ""
-    return {"example": example_values(request), "subhead": sub_, "section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(), "place": place, "kids": kids,
+    return {"example": example_values(request) or example_values("\n".join(quotes)), "subhead": sub_, "section": section, "gist": gist.strip(), "form": form.strip(), "length": length.strip(), "place": place, "kids": kids,
             "others": others,
             "institution": inst, "marks": marks, "rules": project_rules_block(db, hw),
             "goal": goal or "(작업 메모 없음 — 담당자 인용에서 판단)",

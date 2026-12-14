@@ -608,3 +608,12 @@ def test_new_this_request_detects_document_made_now():
     assert not hw.new_this_request()
     hw.start_bytes = (9, b"")
     assert hw.new_this_request()                           # 이번 요청에서 다른(새) 작업본으로 옮겼다
+
+
+def test_pipe_lines_checks_each_block():
+    """표가 든 본문이어도 표 밖의 세로줄 줄은 잡는다(12-14 「- 멘토링 | ██ | ██」)."""
+    from zzaimy.app.webhwp_agent import _pipe_lines
+    t = "| 구분 | 값 |\n|---|---|\n| 가 | 1 |\n\n열: 3월 | 4월 | 5월\n- 멘토링 | ██ | ██"
+    got = _pipe_lines(t)
+    assert "- 멘토링 | ██ | ██" in got and not any("구분" in x for x in got)
+    assert _pipe_lines("| a | b |\n|---|---|\n| 1 | 2 |") == []

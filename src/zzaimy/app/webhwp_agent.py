@@ -1178,11 +1178,21 @@ def foreign_latin(text: str, evidence: str = "") -> list[str]:
 
 
 def _pipe_lines(text: str) -> list[str]:
-    """마크다운 표가 아닌데 세로줄 둘 넘게로 이은 줄 — 표 구분 줄(|---|)이 없는 글에서만."""
-    lines = str(text or "").split("\n")
-    if any(re.match(r"\s*\|?\s*:?-{3,}", x) for x in lines):
-        return []
-    return [x.strip() for x in lines if x.count("|") >= 2 and not x.strip().startswith("```")]
+    """마크다운 표가 아닌데 세로줄 둘 넘게로 이은 줄 — 이어진 세로줄 줄 덩어리마다 보고, 표 구분 줄(|---|)이 든 덩어리는 표로 친다.
+    전에는 본문 어디에든 표가 하나 있으면 검사를 통째로 껐다 — 표가 든 절의 「- 1단계 | … | …」 「- 멘토링 | ██ | ██」 가 평문으로 들어갔다(12-14)."""
+    out, blk = [], []
+
+    def flush():
+        if blk and not any(re.match(r"\s*\|?\s*:?-{3,}", x) for x in blk):
+            out.extend(x.strip() for x in blk if not x.strip().startswith("```"))
+        blk.clear()
+    for x in str(text or "").split("\n"):
+        if x.count("|") >= 2 or (blk and re.match(r"\s*\|?\s*:?-{3,}", x)):
+            blk.append(x)
+        else:
+            flush()
+    flush()
+    return out
 
 
 def _doc_paras(data: bytes) -> list[str]:
@@ -3545,6 +3555,16 @@ class HwpTools:
             pass
         return ev
 
+    def example_ok(self) -> bool:
+        """이 대화에서 담당자가 수치를 예시로 정했는가 — 이번 요청 글이나 앞서 담당자가 쓴 글(「계속 써 줘」 는 예시라는 말이 없다, 12-14)."""
+        if example_values(getattr(self, "request", "") or ""):
+            return True
+        try:
+            users = [str(m.get("content") or "") for m in (self.db.list_chats(self.sid, limit=200) or []) if m.get("role") == "user"]
+        except Exception:
+            return False
+        return example_values("\n".join(users))
+
     def new_this_request(self) -> bool:
         """지금 작업본이 이번 요청을 시작할 때 없던 것(이번 요청이 만든 것)인가 — 시작 기록이 없으면 False."""
         if not hasattr(self, "start_bytes"):
@@ -3621,7 +3641,7 @@ class HwpTools:
         """표 도구(표 만들기·표 고치기)로 넣는 값의 수치 관문 — 본문(check_body)과 같은 근거로 대조한다. 통과면 None.
         11-17: 예산 표를 표 도구로 넣을 때는 관문이 없어 「1억 2천만 원」 이 「12,000(천원)」 으로 10배 틀려 들어갔다."""
         from zzaimy.verify.numbers import context_check_on, mask_unsupported
-        if self.evidence is None or example_values(getattr(self, "request", "") or ""):
+        if self.evidence is None or self.example_ok():
             return None
         if not re.search(r"\d", str(text or "")):
             return None                     # 숫자가 없는 글(「사업운영경비」)은 대조할 수치가 없다 — 근거를 다시 읽느라 칸마다 10~30초(12-10)
@@ -3655,7 +3675,7 @@ class HwpTools:
             ev = self._gate_evidence()
             if ev is None:
                 return GATE_UNREAD
-        why = check_body(text, ev, limit, numbers=not example_values(getattr(self, "request", "") or ""))
+        why = check_body(text, ev, limit, numbers=not self.example_ok())
         if why:
             return why
         if by == "메인" and self.delegating:

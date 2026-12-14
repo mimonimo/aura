@@ -208,7 +208,7 @@ def test_aura_makes_form_then_writes_sections_in_order(tmp_path, monkeypatch):
     sc = demo.scenario()
     answers = [json.dumps(DESIGN, ensure_ascii=False),
                json.dumps({"사업명": sc["사업명"], "칸:사업 기간": sc["사업 기간"], "총 사업비": sc["총사업비"], "없는 칸": "x"}, ensure_ascii=False),   # 27B 는 앞머리 없이·띄어 쓰기 달리 답하기도 한다(10-27 운영)
-               BODY.replace("120명", "300명"),          # 1절 첫 초안 — 설정에 없는 수치(300) → 관문이 막는다
+               BODY.replace("120명", "○○명"),           # 1절 첫 초안 — 양식 예시 글자(○○)가 남음 → 관문이 막는다(예시 사업이라 수치는 막지 않는다, 12-14)
                BODY, BODY, BODY]                        # 2절 초안(미리), 1절 고쳐 쓰기, 3절
     client = FakeClient(answers)
     monkeypatch.setattr(demo, "make_client", lambda: client)
@@ -231,7 +231,7 @@ def test_aura_makes_form_then_writes_sections_in_order(tmp_path, monkeypatch):
     assert steps[1].startswith("1. 추진 배경 쓰는 중 (1/3)") and any("고쳐 쓰는 중" in x for x in steps) and steps[-1].startswith("3. 추진 전략 쓰는 중")
     vals = ww.field_values(Path(webhwp.get(db, fid)["path"]).read_bytes())
     for n in secs[:3]:
-        assert "1) 필요성" in vals[n] and "300명" not in vals[n]
+        assert "1) 필요성" in vals[n] and "○○명" not in vals[n]
     assert not vals[secs[3]]
     last = [m for m in db.list_chats(int(webhwp.meta(db, fid)["demo_session"]), limit=50) if m["role"] == "assistant"][-1]["content"]
     assert last.startswith("3개 절을 썼습니다") and run["step"].startswith("3개 절을 썼습니다")
