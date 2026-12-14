@@ -49,3 +49,11 @@ def test_render_embeds_svg_source():
     png = dg.render(STRAT)
     assert png.startswith(b"\x89PNG") and b"aura-svg" in png
     assert "틀: 추진전략" in (dg.spec_of_png(png) or "")
+
+
+def test_too_tall_template_falls_back(monkeypatch):
+    """틀 그림도 높이 상한(MAX_H)을 지킨다 — 넘으면 None(기본 그림으로)."""
+    sp = dg.parse("틀: 전후\n열: AS-IS\n- 분절 운영\n- 수요 미흡\n열: TO-BE\n- 공동 운영")
+    assert ds.to_svg(sp)
+    monkeypatch.setattr(dg, "MAX_H", 100)
+    assert ds.to_svg(sp) is None

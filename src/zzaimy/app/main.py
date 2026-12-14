@@ -3267,6 +3267,14 @@ def create_app(
                     "delegate_section": "절 나눠 쓰기", "hwp_revise": "고쳐 쓰기",
                     "collect_facts": "실적 모으기", "aggregate_facts": "실적 집계"}
 
+    def _cb_used() -> dict:
+        """이번 요청에서 내 Claude 가 처리한 호출 수 — 없으면 빈 dict(교내 모델만 썼다)."""
+        try:
+            from zzaimy.app import claude_bridge as _cbm
+            return _cbm.take_used(_cbm.USER.get())
+        except Exception:
+            return {}
+
     def _tool_label(name: str) -> str:
         return _TOOL_LABELS.get(name, name or "생각")
 
@@ -4921,6 +4929,7 @@ def create_app(
             pass
         doc_agent.record(data_dir, {"session": session_id, "request": q[:1500], "finished": ep.finished, "writes": ep.writes, "stop": ep.stop, "run": run_id, "steps": ep.steps,
                                     "llm": _model_info.stamp(client),
+                                    **({"claude": _cu} if (_cu := _cb_used()) else {}),
                                     "answer_timing": answer_timing, "graph_read": os.environ.get("ZZAIMY_GRAPH_READ", "0") == "1"})
         if not ep.finished and resolved_now:
             left_ = [x["name"] for x in _asks.pending(db, session_id) if x["name"] not in resolved_now]

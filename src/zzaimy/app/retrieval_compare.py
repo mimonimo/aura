@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 
 router = APIRouter()
 
-MODES = (("fulltext", "풀텍스트 RAG"), ("graph", "온톨로지+RAG"), ("graph_read", "온톨로지+RAG·27B 질문 읽기"))
+MODES = (("fulltext", "풀텍스트 RAG"), ("graph", "온톨로지+RAG"), ("graph_read", "온톨로지+RAG·모델 질문 읽기"))
 
 
 def _clear_reader_cache() -> None:

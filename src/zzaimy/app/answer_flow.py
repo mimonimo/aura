@@ -74,7 +74,7 @@ def snapshot(db, eval_dir: Path) -> dict:
 
 # 세 방식 — ① 그래프 없이 전체에서 찾기 ② 그래프로 좁히되 질문 해석은 코드(이름·연도·갈래 낱말 맞추기) ③ 질문 해석을 27B 가(운영)
 COMPARE_MODES = (("fulltext", "① 풀텍스트 RAG(그래프 없이)"), ("graph", "② GraphRAG, 질문 해석은 코드(낱말 맞추기)"),
-                 ("graph_read", "③ GraphRAG, 질문 해석은 27B"))
+                 ("graph_read", "③ GraphRAG, 질문 해석은 작성 모델"))
 
 
 def adopted_mode() -> str:
@@ -197,7 +197,7 @@ def compare_rows(eval_dir: Path) -> dict:
         ("시간", "답이 나오기까지, 보통(중앙값)", ("answer", "wall_sec_median"), "sec"),
         ("시간", "답이 나오기까지, 느린 쪽(10건 중 9번째)", ("answer", "wall_sec_p90"), "sec"),
         ("시간", "  그중 근거 문서 찾기(규정·사업 문서)", ("answer", "search_sec_median"), "sec"),
-        ("시간", "  그중 27B 가 답을 쓰는 시간", ("answer", "generate_sec_median"), "sec"),
+        ("시간", "  그중 모델이 답을 쓰는 시간", ("answer", "generate_sec_median"), "sec"),
         ("답변", "답이 정답 문서를 근거로 썼나", ("answer", "evidence_has_gold_counts"), "cnt"),
         ("답변", "정답 문서의 숫자가 답에 들어간 비율(평균)", ("answer", "fact_recall_mean"), "ratio"),
         ("답변", "근거 문서에 없는 숫자가 답에 나온 비율(낮을수록 좋음)", ("answer", "unsupported_number_ratio"), "ratio"),
@@ -224,7 +224,7 @@ def compare_rows(eval_dir: Path) -> dict:
 
 
 # 품질·성능 첫 화면의 짧은 표 — 결과 파일의 같은 칸을 짧은 이름으로 고르기만 한다(수치는 새로 만들지 않는다)
-MODE_SHORT = {"fulltext": "풀텍스트", "graph": "GraphRAG(코드)", "graph_read": "GraphRAG(27B)"}
+MODE_SHORT = {"fulltext": "풀텍스트", "graph": "GraphRAG(코드)", "graph_read": "GraphRAG(모델)"}
 KEY_ROWS = (
     (("search", "section", "counts", "doc_hit"), "문서 한 부분 질문: 정답 문서가 상위 5건에"),
     (("search", "relation", "counts"), "관계 질문: 양쪽 문서가 모두 상위에"),

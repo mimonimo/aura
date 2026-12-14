@@ -27,7 +27,7 @@ _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FILES = ("summary.json", "samples.json", "docs.json")
 _ANALYSIS_MAX = 200_000      # analysis.md 를 읽는 최대 글자 수
 
-KIND_LABELS = {"open": "오픈 27B", "sft-lora": "SFT 어댑터", "sft-merged": "SFT 합친 판"}
+KIND_LABELS = {"open": "오픈 모델", "sft-lora": "SFT 어댑터", "sft-merged": "SFT 합친 판"}
 DIM_LABELS = {
     "instruction": "지시 충실", "instruction_following": "지시 충실",
     "context": "맥락 이해", "context_understanding": "맥락 이해",

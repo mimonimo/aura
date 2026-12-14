@@ -8,6 +8,7 @@
 
 ## 진행 중인 일 (끝나면 지운다)
 
+- 12-14 화면 문구의 옛 「27B」 를 지우고 연결된 모델 기준으로(model_info.role_name·short_name, 서빙 계획 칸은 실제 가중치 이름), 틀 도식 높이 상한, 내 Claude 처리 호출 수를 문서 작업 기록(claude)에 남김
 - 12-14 도식 틀(app/diagram_svg): 특성화 정답본에서 되풀이된 꼴 다섯(추진전략 PDCA 카드·허브·STEP 단계·전후·척추 조직도)을 SVG 틀로, 도식 글 맨 위 「틀: 이름」 으로 고르면 SVG→PNG(rsvg-convert, 없으면 기본 그림), PNG 에 SVG 원문(aura-svg)도 담아 나중에 바꿔 쓰기. 절 작성 지시·도식 안내에 틀 고르기 추가
 - 12-14 962 흐름도가 「- 단계: …」「- - 항목」 꼴이라 울타리가 안 씌워져 글로 남음 → _fence_diagrams 가 머리표 붙은 갈래 줄·두 겹 머리표를 받아 정리
 - 12-14 빈 절에 화면으로 글 넣기(hwp_live insert_text·hwp_action InsertText)는 hwp_write 와 같은 쓰기 길로(EditTools._body_write) — 흘려 넣기가 표·도식·정리·관문을 모두 건너뛰어 간트 도식 글이 평문·다른 문단 모양으로 들어갔다

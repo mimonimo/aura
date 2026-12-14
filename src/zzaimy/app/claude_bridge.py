@@ -15,6 +15,7 @@ import contextvars
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import threading
 import time
@@ -156,6 +157,16 @@ def may_choose(user: str) -> bool:
         return False
 
 
+_used: dict[str, dict[str, int]] = {}
+
+
+def take_used(user: str) -> dict:
+    """이 사람 요청에서 내 Claude 가 처리한 호출 수(갈래 이름별)를 꺼내고 비운다 — 기록에 「누가 썼나」를 남기려고(12-14 사용자
+    「시연 작업한 거는 클로드가 적어준 거임?」: 기록에는 교내 모델 이름만 있어 알 수 없었다)."""
+    with _lock:
+        return _used.pop(user or "", {}) or {}
+
+
 def route(kw: dict):
     """이 호출을 보낸 사람의 Claude 연결로 보낼 수 있으면 보내고 응답(OpenAI 응답 꼴)을, 아니면 None(교내 모델로)."""
     user = USER.get()
@@ -169,7 +180,13 @@ def route(kw: dict):
         label = ""
     if not _wants(load(db, user)["scope"], label):
         return None
-    return _send(user, kw, label, load(db, user).get("model", ""))
+    res = _send(user, kw, label, load(db, user).get("model", ""))
+    if res is not None:
+        with _lock:
+            u = _used.setdefault(user, {})
+            k = re.sub(r"\s*\d.*$", "", label or "") or "기타"
+            u[k] = u.get(k, 0) + 1
+    return res
 
 
 def _send(user: str, kw: dict, label: str, model: str, pickup: float | None = None, wait: float | None = None):

@@ -72,7 +72,7 @@ def test_renders_partial_run(world):
     app, base, _ = world
     _partial_run(base)
     page = _client(app, "zzdev").get("/dev/models/compare").text
-    assert "run-1" in page and "오픈 27B" in page and "SFT 어댑터" in page
+    assert "run-1" in page and "오픈 모델" in page and "SFT 어댑터" in page
     assert "절 작성" in page and "이김 6" in page and "0.41~0.83" in page
     assert "지시 충실" in page and "문체" in page and "첫 글자까지" in page
     assert "진행 중" in page                                   # 서류 갈래별 표가 아직 없다
@@ -136,8 +136,8 @@ def test_quality_card_shows_latest_run_from_files(world):
     page = _client(app, "zzdev").get("/dev/quality").text
     card = page.split('id="model-compare"')[1].split("</div></div>")[0]
     assert "2026-10-24 06:02" in card
-    assert '>오픈 27B</th>' in card and '>SFT 합친 판</th>' in card and 'title="SFT 병합본"' in card   # 칸 이름은 짧게(갈래 종류 이름), 원래 이름은 풍선 도움말
-    assert "SFT 합친 판 대 오픈 27B 점수 0.31 (95% 구간 0.26~0.35)" in card
+    assert '>오픈 모델</th>' in card and '>SFT 합친 판</th>' in card and 'title="SFT 병합본"' in card   # 칸 이름은 짧게(갈래 종류 이름), 원래 이름은 풍선 도움말
+    assert "SFT 합친 판 대 오픈 모델 점수 0.31 (95% 구간 0.26~0.35)" in card
     assert "0.52" not in card                                        # 대조군(같은 모델 두 번)은 요약에서 뺀다
     assert "100.0%" in card and "82.0%" in card                      # 문서 작성 묶음의 비율 지표
     assert "첫 글자까지" in card and "24.32" in card                     # 속도 묶음
@@ -169,7 +169,7 @@ def test_compare_page_belongs_to_quality(world):
 def test_short_names_are_generic():
     """칸 이름 — 결과 파일의 짧은 이름이 먼저, 없으면 하나뿐인 갈래 종류 이름, 그다음 괄호를 뗀 이름. 겹치면 원래 이름."""
     from zzaimy.app import model_compare as mc
-    arms = [{"key": "a", "label": "큰 모델 (NVFP4, 토르)", "kind_label": "오픈 27B"},
+    arms = [{"key": "a", "label": "큰 모델 (NVFP4, 토르)", "kind_label": "오픈 모델"},
             {"key": "b", "label": "학습본 v1 (LoRA)", "kind_label": "SFT 어댑터"},
             {"key": "c", "label": "학습본 v2 (LoRA)", "kind_label": "SFT 어댑터"},
             {"key": "d", "label": "기타 판", "kind_label": "", "short": "짧은 판"}]

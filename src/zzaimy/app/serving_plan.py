@@ -28,7 +28,7 @@ PLAN = [
     {"key": "review", "name": "반입 검토", "base": "Qwen3.8-27B (토르 03)",
      "role": "문서를 들일 때 요약·판정. 이전 Writer 모델이 토르 03 에서 맡음", "kind": "chat"},
     {"key": "vision", "name": "문서 이미지 판독", "base": "Qwen3.8-27B (토르 03, 멀티모달)",
-     "role": "스캔·그림에서 글자 읽기. 토르 03 의 27B 가 판독", "kind": "chat"},
+     "role": "스캔·그림에서 글자 읽기(토르 03)", "kind": "chat"},
 ]
 
 
@@ -69,6 +69,8 @@ def status(live_models=None) -> list[dict]:
                     row["weights"] = (_mi.describe_url(full_.get("base_url", ""), model or "", full_.get("api_key", ""), timeout=2.0) or {}).get("base", "")
                 except Exception:
                     row["weights"] = ""
+                if row["weights"]:                          # 계획 칸도 지금 연결된 모델로(옛 모델 이름이 남지 않게, 12-14)
+                    row["base"] = _mi.short_name(row["weights"]) + (f" ({conn['name']})" if conn.get("name") else "")
                 row.update(model=model or "서버 기본", where=conn["name"],
                            ok=bool(names) or bool(conn.get("check_ok")),
                            detail="" if not names or not model or model in names

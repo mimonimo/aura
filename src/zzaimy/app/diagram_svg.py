@@ -498,9 +498,13 @@ def to_svg(spec: dict, width: int = W) -> str | None:
     from zzaimy.app import diagram as dg
     th = dg.theme(spec.get("color") or [])
     try:
-        return _BUILD[kind](spec, th, width)
+        svg = _BUILD[kind](spec, th, width)
     except Exception:
         return None
+    m = re.search(r'height="(\d+)"', svg or "")
+    if not svg or not m or int(m.group(1)) > dg.MAX_H:      # 높이 상한(기본 그림과 같은 MAX_H) — 넘으면 기본 그림으로(보안 검토 12-14)
+        return None
+    return svg
 
 
 def to_png(svg: str) -> bytes | None:
@@ -512,4 +516,5 @@ def to_png(svg: str) -> bytes | None:
         r = subprocess.run([exe, "-f", "png", "-b", "white"], input=svg.encode("utf-8"), capture_output=True, timeout=30)
     except Exception:
         return None
-    return r.stdout if r.returncode == 0 and r.stdout.startswith(b"\x89PNG") else None
+    ok = r.returncode == 0 and r.stdout.startswith(b"\x89PNG") and len(r.stdout) <= 20_000_000
+    return r.stdout if ok else None

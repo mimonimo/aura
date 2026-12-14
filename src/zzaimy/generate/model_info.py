@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import urllib.request
@@ -172,3 +173,23 @@ def same(a, b) -> bool:
 def reset_cache() -> None:
     with _lock:
         _cache.clear()
+
+
+def short_name(name: str) -> str:
+    """「Qwen4-35B-A3B-FP8」 → 「Qwen4-35B-A3B」 — 화면에 쓸 짧은 이름(양자화 꼬리를 뗀다)."""
+    n = _tail(str(name or ""))
+    return re.sub(r"[-_](?:fp8|fp16|bf16|nvfp4|awq|gptq|int4|int8|q\d\w*)$", "", n, flags=re.I) or n
+
+
+def role_name(role: str = "answer", default: str = "작성 모델") -> str:
+    """그 용도에 지금 연결된 모델의 짧은 이름 — 화면 문구가 옛 모델 이름(「27B」)에 묶이지 않게(12-14 사용자 「연결된 걸로 동적으로」).
+    서버에서 못 읽으면 default. 5분 기억(describe_url)이라 화면마다 묻지 않는다."""
+    try:
+        from zzaimy.generate import llm_connections as lc
+        c = lc.role_conn(role)
+        if not c or lc._is_external(c):
+            return default
+        info = describe_url(str(c.get("base_url") or ""), str(c.get("model") or ""), str(c.get("api_key") or ""), timeout=2.0)
+        return short_name(info.get("base") or info.get("name") or "") or default
+    except Exception:
+        return default
