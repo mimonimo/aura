@@ -130,3 +130,31 @@ html body .chat-heading .chat-scope { display: inline-flex; align-items: center;
   background: var(--panel); color: var(--muted); font-size: 12px; }
 html body [data-settings-close] { width: 32px; height: 32px; border-radius: 9px; color: var(--muted); font-size: 18px; }
 html body [data-settings-close]:focus:not(:focus-visible) { outline: none; }
+
+/* ── 작업 홈(빈 대화 첫 화면): 인사 → 입력 상자 → 이어서 하기 카드, 한 덩어리로 가운데 ── */
+html body .chat-main.is-home #chatScroll { flex: 0 0 auto; margin-top: auto; overflow: visible; }
+html body .chat-main.is-home #chatScroll .chat-empty-state { margin-block: 0; }
+html body .chat-main.is-home .chat-home:not([hidden]) ~ .chat-latest { display: none; }
+html body .chat-main.is-home::after { content: ""; flex: 1 1 0; max-height: 18vh; }
+html body .home-hello { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--navy); }
+html body .chat-home { width: 100%; max-width: 780px; margin: 34px auto 0; padding: 0 4px; }
+html body .home-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
+html body .home-head h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
+html body .home-head a { font-size: 12.5px; color: var(--muted); text-decoration: none; }
+html body .home-head a:hover { color: var(--navy); }
+html body .home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+html body .home-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 14px 12px; border-radius: 14px;
+  background: var(--sheet); border: 1px solid var(--line); color: var(--ink); text-decoration: none;
+  transition: border-color .15s, box-shadow .15s, transform .15s; }
+html body .home-card:hover { border-color: #D3D8E1; box-shadow: var(--shadow-soft); transform: translateY(-1px); }
+html body .home-card:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+html body .home-ic { width: 30px; height: 30px; border-radius: 9px; background: var(--wash); color: var(--navy);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 17px; }
+html body .home-name { font-size: 13.5px; font-weight: 650; line-height: 1.4; letter-spacing: -0.01em;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.8em; }
+html body .home-meta { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--faint); min-width: 0; }
+html body .home-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+html body .home-where + .home-when::before { content: "·"; margin-right: 6px; }
+html body .home-when { flex: none; }
+@media (max-width: 900px) { html body .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { html body .home-grid { grid-template-columns: 1fr; } html body .chat-main.is-home::after { display: none; } }
