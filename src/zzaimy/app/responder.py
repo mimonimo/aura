@@ -749,6 +749,10 @@ class AgentResponder:
         _t0 = _time.time()
         self.last_grant_docs: list = []
         self.last_timing = {}                               # 단계별 걸린 시간(초) — 측정 스크립트(scripts/188)가 읽는다
+        # 에이전트가 이미 근거를 찾아 넘겼으면 보탬 검색은 빠른 색인 검색만 — 모델로 검색어 만들기·질문 읽기(각 1~4초)를 건너뛴다.
+        # 같은 질문을 두 번 깊게 찾느라 첫 글자가 13~17초 걸렸다(12-15 측정: 보탬 검색 6.4초 중 대부분이 모델 호출)
+        _agent_found = bool(pick_evidence(evidence or []))
+        self.last_timing["light_search"] = _agent_found
         if on_progress:
             on_progress("관련 근거 검색 중")
         if criteria_ids:
@@ -770,7 +774,7 @@ class AgentResponder:
                 # 질문 그대로 + 27B 가 만든 검색어(주체·이어지는 조항)로 — 묶음 질문(명예퇴직+정년+산정표)에 조항 하나만 남지 않게(11-06)
                 kw_ = dict(sector=scope.get("sector"), **reg_kwargs(scope))
                 first = find_relevant(db, attachment_text or question, **kw_)
-                qs = [] if attachment_text else rule_queries(question, _recent)
+                qs = [] if (attachment_text or _agent_found) else rule_queries(question, _recent)
                 self.last_timing["rule_queries"] = qs
                 more = [find_relevant(db, x, **kw_) for x in qs]
                 merged = merge_rule_hits(first, more)
@@ -787,7 +791,7 @@ class AgentResponder:
                 from zzaimy.app import grant_search
                 from zzaimy.graph.question_read import reader_for
                 # 질문을 온톨로지 말(사업·연차·갈래·따라갈 관계)로 읽는 일은 모델이 — 실패하면 이름 맞추기로 물러난다
-                reader = reader_for("answer")
+                reader = None if _agent_found else reader_for("answer")
                 prefer = None
                 own: set[int] = set()
                 if project and project.get("id"):
