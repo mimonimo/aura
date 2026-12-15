@@ -16,7 +16,7 @@ class Fake:
 
 def test_replaces_stray_chinese_words_and_keeps_quotes():
     t = "양식에 본문을填入했습니다. 표40의错位 문제. 「規定」는 양식 제목이라 그대로. Ⅱ-1章에서 기재"
-    f = Fake('{"填入": "입력", "错位": "어긋남", "章": "장"}')
+    f = Fake('{"填入": "입력"}\n{"错位": "어긋남", "章": "장"}')
     out = han_fix.fix(t, f)
     assert "본문을 입력했습니다" in out and "표40의 어긋남 문제" in out and "Ⅱ-1장에서" in out
     assert "「規定」" in out and len(f.calls) == 1

@@ -50,8 +50,12 @@ def _ask(found: list[tuple[str, str]], client=None) -> dict[str, str]:
             r = cl.client.chat.completions.create(model=cl.model, temperature=0.0, extra_body=cl._extra,
                                                   messages=[{"role": "user", "content": PROMPT.format(items=items)}])
             raw = r.choices[0].message.content or ""
-            m = re.search(r"\{.*\}", raw, re.S)
-            got = json.loads(m.group(0)) if m else {}
+            got: dict = {}
+            for blk in re.findall(r"\{[^{}]*\}", raw):      # 낱말마다 객체를 따로 내기도 한다 — 모두 합친다
+                try:
+                    got.update(json.loads(blk))
+                except ValueError:
+                    continue
             ok = {w: str(got[w]).strip() for w, _ in found
                   if isinstance(got.get(w), str) and got[w].strip() and not _HAN.search(got[w]) and len(got[w]) <= 20}
             if ok:
