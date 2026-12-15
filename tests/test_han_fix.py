@@ -1,0 +1,28 @@
+from types import SimpleNamespace as NS
+
+from zzaimy.app import han_fix
+
+
+class Fake:
+    model = "m"; _extra = {}
+
+    def __init__(self, reply):
+        self.calls = []
+        def create(**kw):
+            self.calls.append(kw)
+            return NS(choices=[NS(message=NS(content=reply))])
+        self.client = NS(chat=NS(completions=NS(create=create)))
+
+
+def test_replaces_stray_chinese_words_and_keeps_quotes():
+    t = "양식에 본문을填入했습니다. 표40의错位 문제. 「規定」는 양식 제목이라 그대로. Ⅱ-1章에서 기재"
+    f = Fake('{"填入": "입력", "错位": "어긋남", "章": "장"}')
+    out = han_fix.fix(t, f)
+    assert "본문을 입력했습니다" in out and "표40의 어긋남 문제" in out and "Ⅱ-1장에서" in out
+    assert "「規定」" in out and len(f.calls) == 1
+
+
+def test_no_call_without_chinese_and_keeps_text_on_bad_reply():
+    f = Fake("{}")
+    assert han_fix.fix("한글만 있는 답입니다.", f) == "한글만 있는 답입니다." and not f.calls
+    assert han_fix.fix("부서填入", Fake('{"填入": "填入"}')) == "부서填入"   # 고친 말에 또 한자 — 원문 그대로

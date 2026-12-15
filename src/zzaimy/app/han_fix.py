@@ -1,0 +1,84 @@
+"""답변에 섞인 중국어 낱말 고치기(12-15) — 로컬 모델이 「본문을填入했습니다」「错位」「写完」 처럼 중국어 낱말을 섞어 썼다.
+
+본문(작업본)은 webhwp_agent.foreign_han 이 쓰기 전에 돌려보내지만, 대화 답글에는 그 점검이 없었다.
+낱말 목록으로 바꾸지 않는다(하드코딩 금지) — 찾은 낱말과 앞뒤 글을 모델에 한 번 주고 한국어 낱말을 받아 그 자리만 바꾼다.
+「」·『』·따옴표 안(양식 제목·자료 인용)은 그대로 둔다. 모델에 못 닿거나 답이 이상하면 원문 그대로(답글이 멈추지 않게).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+log = logging.getLogger(__name__)
+
+_HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]+")
+_QUOTED = re.compile(r"「[^」\n]*」|『[^』\n]*』|\"[^\"\n]*\"|'[^'\n]*'|`[^`\n]*`")
+_HANGUL = re.compile(r"[가-힣]")
+
+PROMPT = """다음 한국어 글에 중국어·한자 낱말이 섞였다. 낱말마다 앞뒤 글에 맞는 한국어 낱말 하나로 바꿔 JSON 객체 {{"낱말": "한국어"}} 만 답한다.
+한글로 읽히는 말(예: 규정, 작성, 입력)로 쓰고 설명은 붙이지 않는다.
+
+{items}"""
+
+
+def stray(text: str) -> list[tuple[str, str]]:
+    """인용 밖의 한자 낱말 [(낱말, 앞뒤 글)] — 한글 글 안에 섞인 것만."""
+    if not text or not _HAN.search(text) or not _HANGUL.search(text):
+        return []
+    quoted = [m.span() for m in _QUOTED.finditer(text)]
+    out: list[tuple[str, str]] = []
+    for m in _HAN.finditer(text):
+        if any(a <= m.start() < b for a, b in quoted) or any(w == m.group(0) for w, _ in out):
+            continue
+        out.append((m.group(0), text[max(0, m.start() - 15):m.end() + 15].replace("\n", " ")))
+    return out[:12]
+
+
+def _ask(found: list[tuple[str, str]], client=None) -> dict[str, str]:
+    clients = [client] if client is not None else []
+    if not clients:
+        try:
+            from zzaimy.generate.client import VllmClient
+            clients = [VllmClient(role="review", timeout=15, max_retries=0), VllmClient(timeout=20, max_retries=0)]
+        except Exception as e:                            # 연결 설정 없음 — 원문 그대로
+            log.info("한자 고치기 연결 없음: %s", e)
+            return {}
+    items = "\n".join(f"- {w} : …{c}…" for w, c in found)
+    for cl in clients:
+        try:
+            r = cl.client.chat.completions.create(model=cl.model, temperature=0.0, extra_body=cl._extra,
+                                                  messages=[{"role": "user", "content": PROMPT.format(items=items)}])
+            raw = r.choices[0].message.content or ""
+            m = re.search(r"\{.*\}", raw, re.S)
+            got = json.loads(m.group(0)) if m else {}
+            ok = {w: str(got[w]).strip() for w, _ in found
+                  if isinstance(got.get(w), str) and got[w].strip() and not _HAN.search(got[w]) and len(got[w]) <= 20}
+            if ok:
+                return ok
+        except Exception as e:
+            log.info("한자 고치기 실패: %s", e)
+    return {}
+
+
+def fix(text: str, client=None) -> str:
+    found = stray(text)
+    if not found:
+        return text
+    rep = _ask(found, client)
+    if not rep:
+        return text
+    quoted = [m.span() for m in _QUOTED.finditer(text)]
+
+    def sub(m: re.Match) -> str:
+        if any(a <= m.start() < b for a, b in quoted):
+            return m.group(0)
+        k = rep.get(m.group(0))
+        if not k:
+            return m.group(0)
+        # 앞 글자가 한글이면 띄운다 — 「본문을填入했습니다」→「본문을 입력했습니다」, 「부서填入」→「부서 입력」
+        return (" " + k) if m.start() > 0 and _HANGUL.match(m.string[m.start() - 1]) else k
+
+    out = _HAN.sub(sub, text)
+    log.info("답변 한자 고침: %s", rep)
+    return out

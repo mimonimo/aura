@@ -1329,7 +1329,10 @@ def create_app(
     _inst_boot.remember(db)                  # 이 설치의 기관 이름 — 프롬프트·외부 전송 가림·규정 판정이 같은 값을 본다(코드에 학교 이름 없음)
     from zzaimy.app import privacy_policy
     from functools import partial
-    _scrub_internal = partial(privacy_policy.scrub_internal, db)
+    def _scrub_internal(text):
+        """답글 저장 전 — 식별 정보 가리기 + 섞인 중국어 낱말 한국어로(han_fix, 12-15)."""
+        from zzaimy.app import han_fix
+        return han_fix.fix(privacy_policy.scrub_internal(db, text))
     if hasattr(processor, "configure_privacy"):
         processor.configure_privacy(db)
     from zzaimy.app.chat_revisions import ChatRevisions, install_routes as install_chat_revisions
