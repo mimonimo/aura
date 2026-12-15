@@ -811,12 +811,12 @@ class AgentResponder:
                             prefer = {int(r[0]) for r in conn.execute(
                                 f"SELECT id FROM documents WHERE project_id IN ({','.join('?' * len(ref_ids))})", ref_ids).fetchall()}
                 g = grant_search.search(db, attachment_text or question, k=5, user=scope.get("user"), prefer_docs=prefer,
-                                        depts=scope.get("grant_depts"), reader=reader)
+                                        depts=scope.get("grant_depts"), reader=reader, light=_agent_found)
                 grant_hits = g["hits"]
                 self.last_steps = [str(x)[:200] for x in (g.get("steps") or [])][:12]
                 if own:
                     mine = grant_search.search(db, attachment_text or question, k=5, user=scope.get("user"), prefer_docs=own,
-                                               depts=scope.get("grant_depts"), reader=reader)["hits"]
+                                               depts=scope.get("grant_depts"), reader=reader, light=_agent_found)["hits"]
                     mine = [h for h in mine if h.get("doc_id") in own]
                     seen = {h.get("chunk_id") for h in mine}
                     grant_hits = mine + [h for h in grant_hits if h.get("chunk_id") not in seen][: max(2, 7 - len(mine))]
@@ -830,6 +830,7 @@ class AgentResponder:
                 logging.getLogger(__name__).warning("사업 문서 검색 실패: %s: %s", type(e).__name__, str(e)[:200])
                 grant_hits = []
             self.last_timing["grant_sec"] = round(_time.time() - _t1, 2)
+            self.last_timing["grant_steps"] = self.last_steps[:2]
             hits, _reg_done = _reg_future.result()
             _pool.shutdown(wait=False)
             self.last_timing["regulation_sec"] = round(_reg_done - _t0, 2)

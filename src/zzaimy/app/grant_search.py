@@ -464,10 +464,11 @@ def expand(db, hit: dict) -> str:
 
 
 def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: set[int] | None = None,
-           depts: list[str] | None = None, reader=None, graph: bool | None = None) -> dict:
+           depts: list[str] | None = None, reader=None, graph: bool | None = None, light: bool = False) -> dict:
     """질문 → {steps, hits:[{chunk_id, doc_id, content, path, score}]}. steps 는 리즈닝 단계 기록(graph/retrieve 와 같은 말).
     reader: 질문을 온톨로지 말(사업·연차·갈래·관계)로 읽는 모델(graph.question_read.reader_for). 없으면 이름 맞추기.
-    graph: False 면 그래프 단계를 건너뛴다(풀텍스트 RAG 대조 실험). None 이면 GRAPH_MODE(실험 모드, 기본은 켬)를 따른다."""
+    graph: False 면 그래프 단계를 건너뛴다(풀텍스트 RAG 대조 실험). None 이면 GRAPH_MODE(실험 모드, 기본은 켬)를 따른다.
+    light: 모델 질문 읽기를 하지 않는다(이름 맞추기만) — 에이전트가 이미 근거를 찾은 뒤의 보탬 검색(12-15)."""
     from zzaimy.app.embed_search import rrf_merge
     from zzaimy.app.regulations import _lexical_ids, extract_nouns
     from zzaimy.graph import kg_store
@@ -483,7 +484,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
     mode = GRAPH_MODE.get()
     if graph is None:
         graph = mode != "fulltext"
-    if graph and reader is None and mode == "graph_read":
+    if graph and reader is None and mode == "graph_read" and not light:
         from zzaimy.graph.question_read import reader_for
         reader = reader_for("answer", force=True)
     if not graph:
