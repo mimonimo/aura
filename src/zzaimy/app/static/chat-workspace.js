@@ -171,6 +171,7 @@
       form.querySelector('input[type=checkbox]')?.focus();
     } catch (e) { status.textContent = e.message; }
   });
+  let progressFolded = false;
   function showProgress(progress) {
     const panel = document.getElementById('chatProgress');
     if (!panel || !progress || !Array.isArray(progress.steps) || !progress.steps.length) return;
@@ -218,8 +219,11 @@
     list.replaceChildren(...items);
     const toggle = panel.querySelector('[data-progress-toggle]');
     if (toggle) {
+      // 작업 중에는 단계 목록을 펼쳐 둔다(사용자가 접으면 그대로) — 머리의 초만 오르고 무엇을 하는지 안 보였다(12-15 사용자)
       toggle.hidden = !done.length;
-      if (!done.length) { list.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.textContent = '작업 내역'; }
+      list.hidden = !done.length || progressFolded;
+      toggle.setAttribute('aria-expanded', String(!list.hidden));
+      toggle.textContent = list.hidden ? '작업 내역 ' + steps.length + '단계' : '접기';
     }
     status.textContent = steps[steps.length - 1];
     // 쓰는 중인 단계 추론 — 답이 나오기 전에도 글이 흘러나오게(11-25). 답이 시작되면 접어서 한 줄만
@@ -297,9 +301,9 @@
     const button = event.target.closest('[data-progress-toggle]');
     if (!button) return;
     const list = document.getElementById('chatProgressSteps');
-    list.hidden = !list.hidden;
+    list.hidden = !list.hidden; progressFolded = list.hidden;
     button.setAttribute('aria-expanded', String(!list.hidden));
-    button.textContent = list.hidden ? '작업 내역' : '접기';
+    button.textContent = list.hidden ? '작업 내역 ' + (list.children.length) + '단계' : '접기';
     if (!list.hidden) revealEnd(button.closest('.chat-progress'), true);
   });
   // 펼친 카드의 끝이 대화 칸 아래로 넘치면 끝이 보이게 굴린다 — 카드 머리는 화면 밖으로 밀어내지 않는다

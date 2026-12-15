@@ -544,3 +544,22 @@ body #chatForm .chat-pop-head-row { display:flex; align-items:center; justify-co
 body #chatForm .chat-pop-bulk { display:inline-flex; gap:2px; }
 body #chatForm .chat-pop-bulk button { min-height:24px; padding:2px 6px; border:0; border-radius:6px; background:transparent; color:var(--navy); font:inherit; font-size:11.5px; font-weight:600; box-shadow:none; cursor:pointer; }
 body #chatForm .chat-pop-bulk button:hover, body #chatForm .chat-pop-bulk button:focus-visible { background:#eef3fa; outline:none; }
+
+/* 진행 줄·작업 내역 — 상자 없이 담백하게, 단계는 세로 줄 타임라인(12-15 사용자 「생각·작업 과정 UI」) */
+body #chatScroll .chat-progress { border:0; background:transparent; padding:6px 0 4px; font-size:13px; }
+body #chatScroll .chat-progress [data-progress-label] { color:var(--ink, #171B26); font-weight:500; }
+body #chatScroll .chat-progress [data-progress-time] { background:transparent; padding:0; font-size:12px; color:var(--faint, #979EAB); }
+body #chatScroll .chat-progress-dot { width:14px; height:14px; border-color:#E3E6EB; border-top-color:#262B35; border-right-color:#262B35; }
+body #chatScroll .chat-progress ol { margin:10px 0 0 6px; padding-left:18px; border-left:1px solid #E7E9EE; color:var(--muted, #5C6474); }
+body #chatScroll .chat-progress li { padding:3px 0; }
+body #chatScroll .chat-progress li::before { left:-21.5px; top:10px; width:6px; height:6px; background:#C9CED6; box-shadow:0 0 0 3px #fff; }
+body #chatScroll .chat-progress li.is-now { color:var(--ink, #171B26); font-weight:500; }
+body #chatScroll .chat-progress li.is-now::before { background:#262B35; box-shadow:0 0 0 3px #E9EBEF; animation:chat-now-pulse 1.4s ease-in-out infinite; }
+@keyframes chat-now-pulse { 50% { box-shadow:0 0 0 5px #F1F2F4; } }
+@media (prefers-reduced-motion: reduce) { body #chatScroll .chat-progress li.is-now::before { animation:none; } }
+body #chatScroll .chat-progress [data-progress-toggle] { font-size:12px; color:var(--faint, #979EAB); }
+/* 끝난 답의 「작업 내역」 단추 — 작은 회색 줄, 펼치면 같은 타임라인 */
+body #chatScroll .chat-cot-btn { height:26px; padding:0 10px; border:1px solid #E7E9EE; border-radius:999px; background:#fff; color:var(--muted, #5C6474); font-size:12px; font-weight:400; }
+body #chatScroll .chat-cot-btn:hover { background:#F5F6F8; }
+body #chatScroll .chat-cot-btn span { color:var(--faint, #979EAB); }
+body #chatScroll .chat-cot-body { margin:8px 0 4px 6px; padding:2px 0 2px 16px; border-left:1px solid #E7E9EE; color:var(--muted, #5C6474); }

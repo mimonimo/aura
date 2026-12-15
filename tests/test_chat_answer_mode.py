@@ -127,7 +127,7 @@ def test_finished_answer_keeps_its_work_steps(staff, monkeypatch):
     mid = db.list_chats(sid)[-1]["id"]
     assert _wait(lambda: bool(db.get_setting(f"chat_steps:{mid}", "")))
     page = kim.get(f"/chat/{sid}").text
-    assert "작업 내역" in page.split(f'data-message-id="{mid}"', 1)[1] and "답변 작성 중" in page
+    assert "단계" in page.split(f'data-message-id="{mid}"', 1)[1] and "답변 작성 중" in page
 
 
 def test_general_answer_without_offer_has_no_chip(staff, monkeypatch):
@@ -354,4 +354,4 @@ def test_finished_answer_shows_folded_thoughts_with_counts(staff, monkeypatch):
     db.set_setting(f"chat_steps:{mid}", _json.dumps({"steps": [["요청 확인 중", 0.0], ["답변 작성 중", 192.4]], "total": 1029}))
     part = kim.get(f"/chat/{sid}").text.split(f'data-message-id="{mid}"', 1)[1]
     assert "3~5단계 · 마무리" in part and "×3" in part and "hwp_start" not in part and "작업본 만들기" in part
-    assert "작업 내역 · 17분 9초" in part and "3분 12초" in part and "0.0초" not in part
+    assert "작업 2단계 · 17분 9초" in part and "3분 12초" in part and "0.0초" not in part
