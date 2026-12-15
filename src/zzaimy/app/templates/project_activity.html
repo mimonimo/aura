@@ -5,6 +5,8 @@
 {% block content %}
 {% set a = activity %}
 {% macro num(n) %}{{ "{:,}".format(n or 0) }}{% endmacro %}
+{# 큰 수는 「264만」 꼴로 — 일곱 자리 토큰 수는 읽히지 않는다(12-15) #}
+{% macro big(n) %}{% set n = n or 0 %}{% if n >= 100000000 %}{{ "%.1f"|format(n / 100000000) }}억{% elif n >= 10000 %}{{ "{:,}".format((n / 10000)|round|int) }}만{% else %}{{ "{:,}".format(n) }}{% endif %}{% endmacro %}
 <div id="projectWorkspace" class="pa-root" data-project="{{ project.id }}">
 {% set head_tab = 'activity' %}{% include "_project_head.html" %}
 
@@ -15,7 +17,7 @@
   <div class="pa-stat" role="listitem"><span class="pa-stat-k">요청</span><b class="pa-stat-v">{{ num(a.requests|length) }}</b><span class="pa-stat-s">답 {{ num(a.people | sum(attribute='answers')) }}</span></div>
   <div class="pa-stat" role="listitem"><span class="pa-stat-k">참여자</span><b class="pa-stat-v">{{ num(a.people|length) }}</b><span class="pa-stat-s">{% if a.share_mode == 'implicit' %}담당자 부서 공개{% elif not a.shared_to %}담당자만{% else %}공유 {{ a.shared_to|length }}곳{% endif %}</span></div>
   <div class="pa-stat" role="listitem"><span class="pa-stat-k">작업 문서</span><b class="pa-stat-v">{{ num(docs_total) }}</b><span class="pa-stat-s">대화 {{ num(a.people | sum(attribute='sessions')) }}개</span></div>
-  <div class="pa-stat" role="listitem"><span class="pa-stat-k">사용량</span><b class="pa-stat-v">{{ num(u.per_user | sum(attribute='prompt')) }}<span class="pa-stat-u">토큰</span></b><span class="pa-stat-s">입력 토큰 · 호출 {{ num(u.per_user | sum(attribute='calls')) }}</span></div>
+  <div class="pa-stat" role="listitem"><span class="pa-stat-k">모델 사용</span><b class="pa-stat-v" title="모델이 읽은 양 {{ num(u.per_user | sum(attribute='prompt')) }} 토큰">{{ big(u.per_user | sum(attribute='prompt')) }}<span class="pa-stat-u">토큰</span></b><span class="pa-stat-s">모델 호출 {{ num(u.per_user | sum(attribute='calls')) }}번</span></div>
 </div>
 
 {# 아래 대시보드 자료 — 그림·거르기는 화면이 이것으로 다시 묶는다(값은 collect 가 지금 센 것) #}

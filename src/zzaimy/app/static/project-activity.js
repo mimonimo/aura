@@ -188,6 +188,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = PA_CHART;
     const total = rows.reduce((a, p) => a + p[key], 0);
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     if (!rows.length) { box.replaceChildren(el('p', 'pa-empty', '이 기간에는 기록이 없습니다.')); return; }
+    // 한 사람뿐이면 막대가 늘 100% — 보여 줄 비교가 없어 그림을 감춘다(12-15)
+    const fig = box.closest('figure');
+    if (fig) fig.hidden = rows.length < 2;
     let shown = rows.slice(0, rows.length > 7 ? 6 : 7);
     if (state.who && !shown.some(p => p.user === state.who)) { const me = rows.find(p => p.user === state.who); if (me) shown = [...shown.slice(0, 5), me]; }
     const rest = rows.filter(p => !shown.includes(p));
