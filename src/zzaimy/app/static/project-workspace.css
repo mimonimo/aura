@@ -300,3 +300,9 @@ html body #projectWorkspace .prf-sug-btn:hover { background:#F5F6F8; color:var(-
 .prf-sug-row:hover { background:#F5F6F8; }
 .prf-sug-row a { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted, #5C6474); font-size:13px; text-decoration:none; }
 .prf-sug-row a:hover { color:var(--ink, #171B26); }
+
+/* 작업 문서를 프로젝트 문서 칸 맨 위 갈래로(12-15) — 다른 갈래 제목과 같은 크기 */
+#projectDocuments .pd-work { margin-bottom:6px; }
+#projectDocuments .pd-work-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0; padding:0; border:0; }
+#projectDocuments .pd-work-head h3 { font-size:inherit; }
+#projectDocuments .pd-work .pw-list { margin-top:4px; }

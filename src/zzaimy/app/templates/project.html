@@ -55,6 +55,27 @@
     </div>
     <p class="muted pd-status" id="intakeStatus" role="status" hidden></p>
     {% endif %}
+    {# 작업 문서 — 대화에서 만든 한글·구글 문서. 문서는 오른쪽 한 칸에 모은다(12-15 사용자 「작업 문서 좌, 프로젝트 문서 우」 가 따로 노는 것처럼 보였다).
+       작업 문서는 담당자 드라이브 — 동료 화면에는 싣지 않는다 #}
+    {% if can_edit or work_docs %}<section class="project-doc-group pd-work" aria-label="작업 문서">
+    <div class="project-history-heading pd-work-head"><h3>작업 문서 <span class="project-doc-count" id="workDocCount">{{ work_docs|length }}</span></h3>
+    {% if can_edit and drive_share.shared %}<span class="muted" style="font-size:12px;">작업 문서 공유 {{ drive_share.shared }}명{% if drive_share.missing %} · 구글 미연결 {{ drive_share.missing }}명{% endif %}{% if drive_share.error %} · 확인 필요{% endif %}</span>
+    {% elif not can_edit %}<span class="muted" style="font-size:12px;">공유받은 작업 문서</span>{% endif %}</div>
+    {# 한글 문서(웹 한글 기안기)와 구글 문서를 함께 — 줄마다 그 문서를 여는 편집기 단추. 구글 줄은 대화마다 문서 패널과 같은 목록으로 다시 불러온다 #}
+    <div class="pw-list is-work" id="workDocs" data-sessions="{{ work_sessions|join(',') }}">
+      {% for w in work_docs %}
+      {% set hwp = w.kind == 'hwp' %}
+      <div class="pw-row" data-kind="{{ w.kind }}">
+        <iconify-icon icon="solar:{{ 'document-text' if hwp else 'document-add' }}-linear" aria-hidden="true"></iconify-icon>
+        {# 이름은 그 문서를 바로 연다 — 대화로 가던 이름 링크 때문에 한 대화에서 만든 문서 둘이 「같은 것」 으로 보였다(12-15 사용자). 쓴 대화는 옆 작은 단추 #}
+        <span class="pw-main"><span class="pw-name"><a href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.name }} 열기 (새 창)">{{ w.name }}</a></span>
+          <span class="pw-meta"><span>{{ '한글' if hwp else '구글' }}{% if w.where %} · {{ w.where }}{% endif %}{% if w.created_at %} · <time>{{ w.created_at[:10] }}</time>{% endif %}</span></span></span>
+        <span class="pw-open">{% if w.chat_id %}<a class="pw-ic" href="/chat/{{ w.chat_id }}" title="이 문서를 쓴 대화" aria-label="{{ w.name }}을 쓴 대화 열기"><iconify-icon icon="solar:chat-round-line-linear" aria-hidden="true"></iconify-icon></a>{% endif %}{% if w.drive_url %}<a class="pw-ic" href="{{ w.drive_url }}" target="_blank" rel="noopener" title="드라이브에 올린 최종본" aria-label="{{ w.name }} 구글 드라이브로 열기 (새 창)"><iconify-icon icon="logos:google-drive" aria-hidden="true"></iconify-icon></a>{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="project-empty" id="workDocsStatus" role="status" {% if work_docs or work_sessions %}hidden{% endif %}>대화에서 만든 한글 문서와 구글 문서가 여기에 모입니다.</p>
+    </section>{% endif %}
     {% for key, label in [('attached', '첨부 문서'), ('reference', '참고 문서'), ('rules', '기준 문서')] %}
     {% set items = doc_groups[key] %}
     <section class="project-doc-group" data-doc-group="{{ key }}" aria-label="{{ label }}"{% if key == 'rules' %} id="paneCriteria"{% endif %}>
@@ -156,27 +177,7 @@
     {% else %}<p class="project-empty">{% if project.archived %}대화가 없습니다. 보관 해제 뒤 대화를 시작할 수 있습니다.{% elif not can_edit and my_access != 'edit' %}공개된 대화가 없습니다.{% else %}대화가 없습니다. 위 입력줄에서 첫 대화를 시작합니다.{% endif %}</p>{% endif %}
   </div>
 </div>
-{% if can_edit or work_docs %}<div class="card project-chat-card">
-  <div class="card-in">
-    <div class="project-history-heading"><h3>작업 문서 <span class="project-doc-count" id="workDocCount">{{ work_docs|length }}</span></h3>
-    {% if can_edit and drive_share.shared %}<span class="muted" style="font-size:12px;">작업 문서 공유 {{ drive_share.shared }}명{% if drive_share.missing %} · 구글 미연결 {{ drive_share.missing }}명{% endif %}{% if drive_share.error %} · 확인 필요{% endif %}</span>
-    {% elif not can_edit %}<span class="muted" style="font-size:12px;">공유받은 작업 문서</span>{% endif %}</div>
-    {# 한글 문서(웹 한글 기안기)와 구글 문서를 함께 — 줄마다 그 문서를 여는 편집기 단추. 구글 줄은 대화마다 문서 패널과 같은 목록으로 다시 불러온다 #}
-    <div class="pw-list is-work" id="workDocs" data-sessions="{{ work_sessions|join(',') }}">
-      {% for w in work_docs %}
-      {% set hwp = w.kind == 'hwp' %}
-      <div class="pw-row" data-kind="{{ w.kind }}">
-        <iconify-icon icon="solar:{{ 'document-text' if hwp else 'document-add' }}-linear" aria-hidden="true"></iconify-icon>
-        {# 이름은 그 문서를 바로 연다 — 대화로 가던 이름 링크 때문에 한 대화에서 만든 문서 둘이 「같은 것」 으로 보였다(12-15 사용자). 쓴 대화는 옆 작은 단추 #}
-        <span class="pw-main"><span class="pw-name"><a href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.name }} 열기 (새 창)">{{ w.name }}</a></span>
-          <span class="pw-meta"><span>{{ '한글' if hwp else '구글' }}{% if w.where %} · {{ w.where }}{% endif %}{% if w.created_at %} · <time>{{ w.created_at[:10] }}</time>{% endif %}</span></span></span>
-        <span class="pw-open">{% if w.chat_id %}<a class="pw-ic" href="/chat/{{ w.chat_id }}" title="이 문서를 쓴 대화" aria-label="{{ w.name }}을 쓴 대화 열기"><iconify-icon icon="solar:chat-round-line-linear" aria-hidden="true"></iconify-icon></a>{% endif %}{% if w.drive_url %}<a class="pw-ic" href="{{ w.drive_url }}" target="_blank" rel="noopener" title="드라이브에 올린 최종본" aria-label="{{ w.name }} 구글 드라이브로 열기 (새 창)"><iconify-icon icon="logos:google-drive" aria-hidden="true"></iconify-icon></a>{% endif %}</span>
-      </div>
-      {% endfor %}
-    </div>
-    <p class="project-empty" id="workDocsStatus" role="status" {% if work_docs or work_sessions %}hidden{% endif %}>대화에서 만든 한글 문서와 구글 문서가 여기에 모입니다.</p>
-  </div>
-</div>{% endif %}{# 작업 문서는 담당자 드라이브 — 동료 화면에는 싣지 않는다 #}
+
 
 </section>
 </div>

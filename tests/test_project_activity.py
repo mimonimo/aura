@@ -107,7 +107,7 @@ def test_usage_totals_per_answer_and_legacy(tmp_path):
     assert sum(r["prompt"] for r in u["per_day"]) == 3400
     page = _client(app, "kim").get(f"/project/{pid}/activity").text
     assert "대화별 마지막 답만" in page
-    assert '3,400<span class="pa-stat-u">토큰</span>' in page and "입력 토큰 · 호출 7" in page   # 원래 숫자 그대로 + 단위
+    assert '3,400<span class="pa-stat-u">토큰</span>' in page and "모델 호출 7번" in page   # 만 아래는 숫자 그대로 + 단위
 
 
 class _FakeLLM:
