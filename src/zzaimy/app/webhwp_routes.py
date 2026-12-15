@@ -560,6 +560,18 @@ def _side_places(request: Request, depts: list[str], here: dict | None) -> tuple
     return favs, recent
 
 
+@router.post("/hwp/visited")
+def hwp_visited(request: Request, dept: str = Form(""), folder: str = Form("")):
+    """미리 그려 둔 폴더 화면이 실제로 보였을 때 — 최근 폴더에 올린다(hwp_home 이 미리 그리기 때는 건너뛴 일)."""
+    _need_staff(request)
+    depts = _depts(request)
+    if dept in depts:
+        folder = _check_dept(request, dept, folder)
+        if _place_ok(request, depts, dept, folder):
+            _touch(request, dept, folder)
+    return {"ok": True}
+
+
 @router.get("/hwp", response_class=HTMLResponse)
 def hwp_home(request: Request, dept: str = "", folder: str = "", ok: str = "", err: str = ""):
     """문서함 — 왼쪽 위치(즐겨찾기·최근 폴더·부서 폴더·구글 드라이브), 오른쪽 고른 곳의 폴더·문서(폴더 만들기·올리기·새 문서·지우기).
@@ -577,7 +589,9 @@ def hwp_home(request: Request, dept: str = "", folder: str = "", ok: str = "", e
         here["may_make"] = _may_make(request, dept)
         from zzaimy.app import past_forms
         here["sorts"] = past_forms.sorts_here(dept, folder)
-    if here and _place_ok(request, depts, dept, folder):
+    # 미리 그리기(크롬 speculation rules — 폴더 줄에 마우스를 올리면 다음 화면을 미리 만든다)는 연 것이 아니다 — 최근 폴더는 실제로 보일 때(/hwp/visited)
+    prerender = "prerender" in (request.headers.get("sec-purpose") or "").lower()
+    if here and not prerender and _place_ok(request, depts, dept, folder):
         _touch(request, dept, folder)
     favs, recent = _side_places(request, depts, here)
     mine = _mine(request)

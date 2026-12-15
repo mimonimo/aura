@@ -150,4 +150,18 @@
 {% endif %}
 {% endif %}
 <script src="/static/hwp-box.js?v={{ asset_v }}" defer></script>
+{# 폴더 사이 이동을 빠르게(12-15 사용자 「폴더 간 이동이 처음에 느림」) — 폴더·위치 줄에 마우스를 올리면(moderate) 크롬이 다음 화면을 미리 그려 둔다.
+   문서 열기(기안기)·지우기 같은 주소는 넣지 않는다. 미리 그린 화면이 실제로 보이면 최근 폴더에 올린다(/hwp/visited) #}
+<script type="speculationrules">{"prerender": [{"where": {"and": [{"href_matches": "/hwp"}, {"not": {"selector_matches": "[data-no-prerender]"}}]}, "eagerness": "moderate"},
+  {"where": {"and": [{"href_matches": "/hwp\\?*"}, {"not": {"selector_matches": "[data-no-prerender]"}}]}, "eagerness": "moderate"}]}</script>
+<script>
+(function () {
+  if (!document.prerendering) return;
+  document.addEventListener('prerenderingchange', function () {
+    var u = new URL(location.href), f = new FormData();
+    f.append('dept', u.searchParams.get('dept') || ''); f.append('folder', u.searchParams.get('folder') || '');
+    fetch('/hwp/visited', {method: 'POST', body: f, credentials: 'same-origin'}).catch(function () {});
+  }, {once: true});
+})();
+</script>
 {% endblock %}
