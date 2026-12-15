@@ -38,7 +38,7 @@ def test_one_screen_with_documents_principles_and_drop_zone(tmp_path, monkeypatc
     # 기준 문서는 프로젝트 문서의 기준 묶음, 작성 원칙·지난 사업은 같은 오른쪽 열 아래
     side = page.split('class="project-side"', 1)[1].split('id="projectChatList"', 1)[0]
     assert 'data-doc-group="rules"' in side and 'id="projectContext"' in side and 'id="paneRefs"' in side
-    assert "원칙 추가" not in side and "지난 사업 연결" in side   # 작성 원칙 칸은 뺐다(12-14)
+    assert "원칙 추가" not in side and "지난 사업 연결" in side and "관련 지난 사업" in side   # 작성 원칙 칸은 뺐다(12-14)
     # 끌어 놓기 자리와 「문서 추가」 메뉴 세 갈래, 공용 디렉터리 창
     assert '<section id="projectDocuments" aria-label="프로젝트 문서" data-drop-zone>' in page
     assert "여기에 놓으면 프로젝트 문서로 올립니다" in page

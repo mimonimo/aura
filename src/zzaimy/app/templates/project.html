@@ -124,13 +124,22 @@
 })();
 </script>
 {# 작성 원칙 칸은 뺐다(12-14 사용자 「없어도 될 것 같다」) — 원칙은 대화에서 「앞으로는 …」 로 저장되고 에이전트가 그대로 쓴다. 관련 지난 사업만 한 줄 #}
-<section id="projectContext" class="project-side-card" aria-label="관련 지난 사업">
-  {# 관련 지난 사업 — 참조 관계만(보관 해제·소유권 변경 없음). 덜 쓰는 기능이라 한 줄 #}
-  <div id="paneRefs" class="pr-line">
-    <span class="pr-label">관련 지난 사업</span>
-    {% for r in project_refs %}<span class="pr-chip"><a href="/project/{{ r.ref_project_id }}" title="문서 {{ r.n_docs or 0 }}{% if r.reason %} · {{ r.reason }}{% endif %}">{{ r.name }}</a>{% if can_add %}<form action="/project/{{ project.id }}/refs/{{ r.ref_project_id }}/delete" method="post" data-confirm="「{{ r.name }}」 연결을 풀까요? 지난 사업 자료는 그대로 남습니다."><button type="submit" aria-label="{{ r.name }} 연결 풀기" title="연결 풀기">×</button></form>{% endif %}</span>{% endfor %}
-    {% if can_add %}{% for c in ref_candidates[:3] %}<span class="pr-chip is-suggest" title="추천 · 문서 {{ c.n_docs }} · {{ c.why }}"><a href="/project/{{ c.id }}">{{ c.name }}</a><form action="/project/{{ project.id }}/refs" method="post"><input type="hidden" name="ref_project_id" value="{{ c.id }}"><input type="hidden" name="reason" value="{{ c.why }}"><button type="submit" aria-label="{{ c.name }} 연결" title="연결">+</button></form></span>{% endfor %}
-    <a class="pr-link" href="/projects/archived?for_project={{ project.id }}">지난 사업 연결</a>{% elif not project_refs %}<span class="pr-none">없음</span>{% endif %}
+<section id="projectContext" class="card prf" aria-label="관련 지난 사업">
+  {# 관련 지난 사업 — 참조 관계만(보관 해제·소유권 변경 없음). 프로젝트 문서와 같은 줄 목록: 이름은 두 줄까지 다 보이고, 빼기는 줄 끝 아이콘.
+     추천은 아래 「추천」 줄에서 + 로 잇는다(12-15 사용자 「관련 지난 사업 부분 개선」 — 잘린 칩·빈 위 줄이 어수선했다) #}
+  <div class="card-in" id="paneRefs">
+    <div class="prf-head"><h3>관련 지난 사업 <span class="project-doc-count">{{ project_refs|length }}</span></h3>
+      {% if can_add %}<a class="pd-ic-btn" href="/projects/archived?for_project={{ project.id }}" title="지난 사업 연결" aria-label="지난 사업 연결"><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon></a>{% endif %}</div>
+    {% if project_refs %}<div class="pw-list">{% for r in project_refs %}
+      <div class="pw-row"><iconify-icon icon="solar:archive-linear" aria-hidden="true"></iconify-icon>
+        <span class="pw-main"><span class="pw-name"><a href="/project/{{ r.ref_project_id }}" title="{{ r.name }}">{{ r.name }}</a></span>
+          <span class="pw-meta"><span>문서 {{ r.n_docs or 0 }}{% if r.reason %} · {{ r.reason }}{% endif %}</span></span></span>
+        {% if can_add %}<form class="pw-act" action="/project/{{ project.id }}/refs/{{ r.ref_project_id }}/delete" method="post" data-confirm="「{{ r.name }}」 연결을 풀까요? 지난 사업 자료는 그대로 남습니다."><button type="submit" class="pd-ic-btn" title="연결 풀기" aria-label="{{ r.name }} 연결 풀기"><iconify-icon icon="solar:close-circle-linear" aria-hidden="true"></iconify-icon></button></form>{% endif %}
+      </div>{% endfor %}</div>
+    {% else %}<p class="project-doc-empty">연결된 지난 사업이 없습니다.{% if can_add %} + 로 지난 사업을 연결하면 에이전트가 그 자료를 참고합니다.{% endif %}</p>{% endif %}
+    {% if can_add and ref_candidates %}<div class="prf-sug"><span class="prf-sug-label">추천</span>
+      {% for c in ref_candidates[:3] %}<div class="prf-sug-row"><a href="/project/{{ c.id }}" title="문서 {{ c.n_docs }} · {{ c.why }}">{{ c.name }}</a><form action="/project/{{ project.id }}/refs" method="post"><input type="hidden" name="ref_project_id" value="{{ c.id }}"><input type="hidden" name="reason" value="{{ c.why }}"><button type="submit" class="pd-ic-btn" title="연결" aria-label="{{ c.name }} 연결"><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon></button></form></div>{% endfor %}
+    </div>{% endif %}
   </div>
 </section>
 </div>

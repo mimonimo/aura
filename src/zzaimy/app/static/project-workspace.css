@@ -282,9 +282,21 @@ html body .pdg-list button.on { background:#fff; box-shadow:0 1px 2px rgba(20,28
 .pdg-empty[hidden] { display:none; }
 .pdg-open { position:absolute; right:14px; bottom:12px; padding:6px 12px; border-radius:8px; background:#262B35; color:#fff; font-size:12.5px; text-decoration:none; }
 @media (max-width:760px) { .pd-gallery[open] { grid-template-columns:1fr; grid-template-rows:42% 1fr; } .pdg-side { border-right:0; border-bottom:1px solid #E7E9EE; } }
-/* 관련 지난 사업 — 칩 대신 담백한 목록 줄 */
-#projectContext .pr-line { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; font-size:12.5px; }
-#projectContext .pr-label { flex-basis:100%; color:var(--muted, #5C6474); font-weight:500; font-size:12.5px; margin:0 0 2px; }
-#projectContext .pr-chip { border-color:#E7E9EE; background:#fff; padding:3px 4px 3px 10px; }
-#projectContext .pr-chip.is-suggest { border-style:dashed; background:transparent; }
-#projectContext .pr-link { margin-left:auto; color:var(--muted, #5C6474); font-size:12px; }
+/* 관련 지난 사업 — 프로젝트 문서와 같은 카드·줄 목록 */
+#projectWorkspace .prf { margin-top:16px; }
+.prf-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 6px; }
+.prf-head h3 { margin:0; font-size:14px; font-weight:600; }
+.prf .pw-name a { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.prf .pw-act { margin:0; }
+.prf-sug { display:flex; flex-direction:column; gap:2px; margin-top:12px; padding-top:10px; border-top:1px solid #EEF0F3; }
+.prf-sug-label { font-size:12px; color:var(--faint, #979EAB); margin:0 0 2px; }
+.prf-sug form { margin:0; }
+html body #projectWorkspace .prf-sug-btn { display:flex; align-items:center; gap:8px; width:100%; min-height:0; padding:6px 8px; border:0; border-radius:8px; background:transparent; box-shadow:none; color:var(--muted, #5C6474); font-size:13px; font-weight:400; text-align:left; justify-content:flex-start; }
+html body #projectWorkspace .prf-sug-btn:hover { background:#F5F6F8; color:var(--ink, #171B26); }
+.prf-sug-btn iconify-icon { flex:none; font-size:16px; }
+.prf-sug-btn span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.prf-sug-row { display:flex; align-items:center; gap:6px; padding:2px 0 2px 8px; border-radius:8px; }
+.prf-sug-row:hover { background:#F5F6F8; }
+.prf-sug-row a { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted, #5C6474); font-size:13px; text-decoration:none; }
+.prf-sug-row a:hover { color:var(--ink, #171B26); }

@@ -165,3 +165,9 @@ html body #chatForm .attach-menu button:hover, html body #chatForm .attach-menu 
 html body #chatForm .attach-menu iconify-icon { font-size: 16px; color: var(--muted); }
 /* 도우미 단추도 먹색 — 쨍한 남색 원 대신 */
 html body .ag-fab { background: #262B35; box-shadow: 0 6px 18px rgba(17, 24, 39, .18); width: 46px; height: 46px; font-size: 20px; }
+/* 사이드바 두 줄 이름 — 줄 간격과 위아래 여백을 넉넉히, 아이콘·개수는 첫 줄에 맞춤(12-15 사용자 「위아래 폭이 꽉 찬다」) */
+html body .sidebar .side-list .side-item { padding-top: 7px; padding-bottom: 7px; align-items: flex-start; }
+html body .sidebar .side-list .side-item > iconify-icon { margin-top: 1px; flex: none; }
+html body .sidebar .side-list .side-name, html body .sidebar .side-session-title { line-height: 1.45; font-size: 13px; }
+html body .sidebar .side-list .side-meta { line-height: 1.45; margin-top: 0; }
+html body .sidebar .side-list > * + * { margin-top: 1px; }
