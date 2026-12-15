@@ -924,6 +924,22 @@ def hwp_drive_browse(request: Request, folder: str = "", drive: str = "", q: str
     return {"account": email, **out}
 
 
+@router.get("/api/hwp/drive/{file_id}/view")
+def hwp_drive_view(request: Request, file_id: str):
+    """드라이브 파일 열람(문서함 「열어 보기」) — 연결한 학교 계정으로 받아 PDF·그림·글로. 창 안 iframe 에 그대로 띄운다."""
+    _need_staff(request)
+    from fastapi.responses import FileResponse
+    from zzaimy.app import webhwp_drive
+    email = _google(request)
+    try:
+        path, mime = webhwp_drive.view_file(_base(request), email, file_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+    return FileResponse(path, media_type=mime, headers={"Content-Disposition": "inline", "Cache-Control": "private, max-age=600"})
+
+
 @router.post("/hwp/drive/import")
 def hwp_drive_import(request: Request, file_id: str = Form(...), dept: str = Form(""), folder: str = Form("")):
     """드라이브 → 부서 디렉터리로 받아 기안기로 연다."""

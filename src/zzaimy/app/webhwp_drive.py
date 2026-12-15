@@ -150,3 +150,80 @@ def upload_final(db, fid: int, email: str, *, dept: str, http=None) -> dict:
     m["drive_out"] = {"id": up["id"], "url": up["url"], "account": email}
     db.set_setting(f"webhwp_meta:{int(fid)}", json.dumps(m, ensure_ascii=False))
     return up
+
+
+# 드라이브 파일 열람 — 구글 문서는 PDF 로 내보내고, PDF·그림·글은 그대로, 오피스·한글은 LibreOffice 로 PDF 를 그린다.
+# 브라우저의 구글 로그인에 기대는 드라이브 미리보기(iframe)는 학교 계정이 브라우저에 없으면 「로그인하십시오」 만 떴다(12-15)
+EXPORT_PDF = {"application/vnd.google-apps.document", "application/vnd.google-apps.spreadsheet",
+              "application/vnd.google-apps.presentation", "application/vnd.google-apps.drawing"}
+INLINE_EXTS = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".csv": "text/plain; charset=utf-8"}
+VIEW_MAX = 60 * 1024 * 1024
+
+
+def _prune_cache(cache: Path, days: float = 3, keep: int = 200) -> None:
+    """열람 사본은 잠깐 쓰고 버린다 — 사흘 지난 것과 200개를 넘는 오래된 것을 지운다(쌓이지 않게)."""
+    import time
+    try:
+        fs = sorted((f for f in cache.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)
+        cut = time.time() - days * 86400
+        for i, f in enumerate(fs):
+            if i >= keep or f.stat().st_mtime < cut:
+                f.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def view_file(base: Path, email: str, file_id: str, http=None) -> tuple[Path, str]:
+    """(열람 파일 경로, 미디어 형식). 같은 판(수정 시각)은 data/cache/drive_view 에 두고 다시 쓴다."""
+    import hashlib
+    from zzaimy.ingest import gdrive, gdrive_files
+    from zzaimy.app import office_pdf
+    if not _ID.fullmatch(file_id or ""):
+        raise ValueError("드라이브 id 가 올바르지 않습니다")
+    http = http or _http()
+    h = gdrive_files._headers(email, http)
+    m = http.get(f"{gdrive.API}/files/{file_id}", headers=h, params={"fields": "id,name,mimeType,modifiedTime,size", "supportsAllDrives": "true"})
+    if m.status_code != 200:
+        raise RuntimeError(f"드라이브 파일을 찾지 못했습니다({m.status_code})")
+    meta = m.json()
+    if int(meta.get("size") or 0) > VIEW_MAX:
+        raise ValueError("60MB 보다 큰 파일은 미리 볼 수 없습니다. 드라이브에서 여세요")
+    ext = Path(meta.get("name") or "").suffix.lower()
+    key = hashlib.sha1(f"{file_id}:{meta.get('modifiedTime')}".encode()).hexdigest()[:20]
+    cache = Path(base) / "cache" / "drive_view"
+    cache.mkdir(parents=True, exist_ok=True)
+    _prune_cache(cache)
+    mime = meta.get("mimeType") or ""
+    if mime in EXPORT_PDF or not ext in INLINE_EXTS:
+        out = cache / f"{key}.pdf"
+        if out.exists():
+            return out, "application/pdf"
+        if mime in EXPORT_PDF:
+            r = http.get(f"{gdrive.API}/files/{file_id}/export", headers=h, params={"mimeType": "application/pdf"})
+            if r.status_code != 200:
+                raise RuntimeError(f"PDF 로 내보내지 못했습니다({r.status_code})")
+            out.write_bytes(r.content)
+            return out, "application/pdf"
+        if not office_pdf.is_office(meta.get("name") or ""):
+            raise ValueError("이 형식은 미리 볼 수 없습니다. 드라이브에서 여세요")
+        r = http.get(f"{gdrive.API}/files/{file_id}", headers=h, params={"alt": "media", "supportsAllDrives": "true"})
+        if r.status_code != 200:
+            raise RuntimeError(f"내려받지 못했습니다({r.status_code})")
+        import tempfile, shutil
+        work = Path(tempfile.mkdtemp(prefix="zz-dview-"))
+        try:
+            src = work / ("원본" + ext)
+            src.write_bytes(r.content)
+            if office_pdf.convert_file(src, out) is None:
+                raise RuntimeError("PDF 로 그리지 못했습니다")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return out, "application/pdf"
+    out = cache / f"{key}{ext}"
+    if not out.exists():
+        r = http.get(f"{gdrive.API}/files/{file_id}", headers=h, params={"alt": "media", "supportsAllDrives": "true"})
+        if r.status_code != 200:
+            raise RuntimeError(f"내려받지 못했습니다({r.status_code})")
+        out.write_bytes(r.content)
+    return out, INLINE_EXTS[ext]

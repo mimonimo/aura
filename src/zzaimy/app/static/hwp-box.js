@@ -398,7 +398,7 @@
   }
   // 한글 밖 파일 — 드라이브 미리보기를 창 안에서(PDF·오피스·그림·구글 문서 모두). 한글은 아래 「가져오기」 로 기안기에서
   var GVIEW = {'application/vnd.google-apps.document': 'document', 'application/vnd.google-apps.spreadsheet': 'spreadsheets', 'application/vnd.google-apps.presentation': 'presentation'};
-  function previewUrl(f) { var g = GVIEW[f.mimeType]; return g ? 'https://docs.google.com/' + g + '/d/' + f.id + '/preview' : 'https://drive.google.com/file/d/' + f.id + '/preview'; }
+  function previewUrl(f) { return '/api/hwp/drive/' + encodeURIComponent(f.id) + '/view'; }   // 서버가 학교 계정으로 받아 PDF·그림으로(브라우저 구글 로그인 없이)
   function openUrl(f) { var g = GVIEW[f.mimeType]; return g ? 'https://docs.google.com/' + g + '/d/' + f.id + '/edit' : 'https://drive.google.com/file/d/' + f.id + '/view'; }
   function fileIcon(f) {
     var n = (f.name || '').toLowerCase(), m = f.mimeType || '';
