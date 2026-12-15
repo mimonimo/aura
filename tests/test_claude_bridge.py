@@ -103,7 +103,7 @@ def test_settings_and_bridge_endpoints(tmp_path, monkeypatch):
     kim = TestClient(app)
     assert _login(kim, "kim", "pass-12345678")
     r = kim.get("/settings")
-    assert r.status_code == 200 and "AI 모델" in r.text and "연결 전" in r.text and "기본 서버" in r.text
+    assert r.status_code == 200 and "AI 모델" in r.text and "연결 전" in r.text and "교내 모델" in r.text
     kim.post("/settings/claude/token", follow_redirects=False)
     page = kim.get("/settings").text
     import re

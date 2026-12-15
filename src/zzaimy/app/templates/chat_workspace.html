@@ -292,13 +292,13 @@
       </span></span>
       <div class="chat-answer-mode" id="answerMode" data-mode="{{ am.mode }}"{% if is_student %} hidden{% endif %} role="group" aria-label="답변 설정">
         <div class="chat-mode-seg" role="group" aria-label="답변 방식">
-          <button type="button" data-mode="model" data-aura="answer-general" aria-pressed="{{ 'true' if am.mode == 'model' else 'false' }}" title="모델이 바로 답합니다. 교내 문서나 인터넷 확인이 필요하면 그쪽으로 넘어갑니다">일반</button>
-          <button type="button" data-mode="rag" data-aura="answer-rag" aria-pressed="{{ 'true' if am.mode == 'rag' else 'false' }}" title="교내 문서를 찾아 근거와 함께 답합니다. 근거가 없는 질문은 모델 지식이나 인터넷으로 넘어갑니다">문서 근거</button>
+          <button type="button" data-mode="model" data-aura="answer-general" aria-pressed="{{ 'true' if am.mode == 'model' else 'false' }}" title="교내 모델이 아는 내용으로 바로 답합니다">일반</button>
+          <button type="button" data-mode="rag" data-aura="answer-rag" aria-pressed="{{ 'true' if am.mode == 'rag' else 'false' }}" title="교내 문서에서 근거를 찾아 출처와 함께 답합니다">문서 근거</button>
         </div>
         {% if am.choices | length > 1 %}
         <div class="chat-rag-pick" id="ragPick"{% if am.mode != 'rag' %} hidden{% endif %}>
           <input type="hidden" name="rags_pick" value="1">
-          <button type="button" class="chat-chip chat-rag-btn" id="ragPickBtn" data-aura="answer-rag-pick" aria-haspopup="true" aria-expanded="false" aria-controls="ragPickMenu" title="쓸 RAG 고르기"><iconify-icon icon="solar:database-linear" aria-hidden="true"></iconify-icon><span class="chat-chip-key">찾을 범위</span><span class="chat-chip-val" id="ragPickLabel">{{ am.chip or '전체' }}</span><iconify-icon class="chat-chip-caret" icon="solar:alt-arrow-down-linear" aria-hidden="true"></iconify-icon></button>
+          <button type="button" class="chat-chip chat-rag-btn" id="ragPickBtn" data-aura="answer-rag-pick" aria-haspopup="true" aria-expanded="false" aria-controls="ragPickMenu" title="찾을 범위 고르기"><iconify-icon icon="solar:database-linear" aria-hidden="true"></iconify-icon><span class="chat-chip-key">찾을 범위</span><span class="chat-chip-val" id="ragPickLabel">{{ am.chip or '전체' }}</span><iconify-icon class="chat-chip-caret" icon="solar:alt-arrow-down-linear" aria-hidden="true"></iconify-icon></button>
           {# 고르기 창 — 범위·깊이 같은 꼴(제목 + 한 줄 설명, 고른 것은 오른쪽 체크). 누른 단추 옆에, 아래가 넉넉하면 아래로 뜬다(placePop) #}
           <div class="chat-pop chat-rag-menu" id="ragPickMenu" role="group" aria-label="찾을 범위" hidden>
             <div class="chat-pop-head chat-pop-head-row">찾을 범위<span class="chat-pop-bulk"><button type="button" data-rag-all>전체 선택</button><button type="button" data-rag-none>선택 해제</button></span></div>
@@ -335,16 +335,6 @@
       <button type="button" id="asideClose" class="icon-btn" title="패널 닫기"
               style="width:32px; height:32px; font-size:15px;">
         <iconify-icon icon="solar:close-circle-linear"></iconify-icon></button>
-    </div>
-
-    <div class="aside-sec">
-      <h3>외부 참조</h3>
-      <label class="aside-item" style="cursor:pointer;">
-        <input type="checkbox" id="extBtn" style="flex:none;">
-        <span class="nm">외부 모델로 먼저 살피기</span>
-        <span class="badge-n" id="criteriaCount" hidden>0</span>
-      </label>
-      <div class="aside-empty" id="extNote" hidden>민감정보는 토큰으로 바뀌어 나가고, 답은 교내 모델이 만듭니다.</div>
     </div>
 
     <div class="aside-sec">

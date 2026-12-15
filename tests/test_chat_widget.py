@@ -190,7 +190,7 @@ def test_keeps_answer_when_model_answers_first_try(monkeypatch):
 
 def test_chat_no_longer_offers_legacy_external_api(tmp_path):
     page = _client(tmp_path).get("/chat").text
-    assert 'id="extBtn"' in page
+    assert 'id="extBtn"' not in page   # 쓰이지 않던 외부 참조 칸은 뺐다(12-15)
     assert 'name="external"' not in page
 
 
