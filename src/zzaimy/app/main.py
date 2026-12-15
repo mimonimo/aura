@@ -6555,6 +6555,10 @@ def create_app(
                     ' font-size:13.5px; line-height:1.7;">'
                     + "".join(items) + "</ul>")
                 continue
+            elif ln.strip() and len(ln.strip()) <= 40 and ln.rstrip().endswith(":") and i + 1 < len(lines) \
+                    and (_item.match(lines[i + 1]) or _num.match(lines[i + 1])):
+                # 목록 머리 줄(「완료한 작업:」) — 본문과 구별되게 조금 굵게, 위를 띄워 묶음이 보이게(12-15)
+                out.append(f'<p class="md-label">{rich(ln.strip())}</p>')
             elif ln.strip():
                 out.append(
                     f'<p style="margin:4px 0; font-size:13.5px;'

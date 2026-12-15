@@ -84,18 +84,23 @@
   // 닫히지 않은 「**」 가 그대로 보였다가 답이 끝나면 모양이 바뀌었다
   function lightMarkdown(text) {
     const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const rich = s => {
-      let t = esc(s).replace(/`([^`]+)`/g, '<code class="md-code">$1</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-      return t.replace(/\*\*/g, '');                    // 아직 닫히지 않은 굵게 기호는 감춘다(닫히면 위에서 굵게가 된다)
+    // 서버 md_view 와 같은 규칙 — 줄 안 코드는 먼저 떼고, 굵게·기울임·<br> 만 되살린다(답이 끝날 때 모양이 바뀌지 않게, 12-15)
+    const rich0 = s => {
+      let t = esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      t = t.replace(/(^|[^\w*\/\-.])\*(?=\S)([^*\n]+?)([^\s\/\-])\*(?![\w*])/g, '$1<i>$2$3</i>');
+      t = t.replace(/\*\*/g, '');                      // 아직 닫히지 않은 굵게 기호는 감춘다(닫히면 위에서 굵게가 된다)
+      return t.replace(/&lt;br\s*\/?&gt;/g, '<br>');
     };
-    const codeBlock = (lang, body) => '<div class="md-codeblock"><div class="md-codehead"><span>' + esc(lang) + '</span></div><pre><code>' + esc(body.join('\n')) + '</code></pre></div>';
+    const rich = s => s.split(/(`[^`\n]+`)/).map(x => (x.length > 1 && x[0] === '`' && x.endsWith('`')) ? '<code>' + esc(x.slice(1, -1)) + '</code>' : rich0(x)).join('');
+    const nw = c => c.replace(/[*`_]/g, '').length <= 16 ? ' class="nw"' : '';
+    const codeBlock = (lang, body) => '<div class="md-codeblock"><div class="md-codehead"><span>' + esc(lang) + '</span><button type="button" class="md-copy" data-code-copy>복사</button></div><pre><code>' + esc(body.join('\n')) + '</code></pre></div>';
     const ITEM = /^\s*(?:[-•]|\*(?!\*))\s+/, NUM = /^\s*(?:\d{1,2}|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)[.)]\s+/;
     const lines = text.split('\n'), out = [];
     let i = 0;
     while (i < lines.length) {
       const ln = lines[i];
       if (/^\s*```/.test(ln)) {
-        const lang = ln.trim().slice(3).trim().split(' ')[0] || '코드', body = [];
+        const lang = ln.trim().slice(3).trim().split(' ')[0].slice(0, 20) || '코드', body = [];
         i++;
         while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
         i++; out.push(codeBlock(lang, body)); continue;
@@ -107,8 +112,8 @@
           if (/^[|\-: ]+$/.test(r)) continue;
           rows.push(r.replace(/^\||\|$/g, '').split('|').map(c => c.trim()));
         }
-        if (rows.length) out.push('<div class="table-scroll"><table class="extract"><tr>' + rows[0].map(c => '<th>' + rich(c) + '</th>').join('') + '</tr>'
-          + rows.slice(1).map(r => '<tr>' + r.map(c => '<td>' + rich(c) + '</td>').join('') + '</tr>').join('') + '</table></div>');
+        if (rows.length) out.push('<div class="table-scroll"><table class="extract"><tr>' + rows[0].map(c => '<th' + nw(c) + '>' + rich(c) + '</th>').join('') + '</tr>'
+          + rows.slice(1).map(r => '<tr>' + r.map(c => '<td' + nw(c) + '>' + rich(c) + '</td>').join('') + '</tr>').join('') + '</table></div>');
         continue;
       }
       if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { out.push('<hr>'); i++; continue; }
@@ -128,6 +133,8 @@
         out.push('<ul style="margin:4px 0 10px; padding-left:20px; font-size:13.5px; line-height:1.7;">' + items.join('') + '</ul>');
         continue;
       }
+      else if (ln.trim() && ln.trim().length <= 40 && /:\s*$/.test(ln) && i + 1 < lines.length && (ITEM.test(lines[i + 1]) || NUM.test(lines[i + 1])))
+        out.push('<p class="md-label">' + rich(ln.trim()) + '</p>');   // 목록 머리 줄 — 서버 md_view 와 같게
       else if (ln.trim()) out.push('<p style="margin:4px 0; font-size:13.5px; line-height:1.75;">' + rich(ln) + '</p>');
       i++;
     }
