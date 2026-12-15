@@ -63,3 +63,13 @@ def test_folder_mode_inherits_and_can_be_lifted(tmp_path):
     assert not webhwp.read_only(db, a)
     webhwp.set_folder_mode(db, webhwp.COMMON, "공통 양식", "edit")          # 기본 읽기 전용도 설정으로 푼다
     assert not webhwp.folder_read_only(db, webhwp.COMMON, "공통 양식")
+
+
+def test_renaming_keeps_folder_mode(tmp_path):
+    from zzaimy.app import db as dbm, webhwp
+    db = dbm.Database(tmp_path / "app.db")
+    webhwp.set_folder_mode(db, "기획처", "규정", "readonly")
+    webhwp.move_folder_modes(db, "기획처", "규정", "규정집")
+    assert webhwp.folder_read_only(db, "기획처", "규정집/2026") and not webhwp.folder_read_only(db, "기획처", "규정")
+    webhwp.move_folder_modes(db, webhwp.COMMON, "공통 양식", "양식")
+    assert webhwp.folder_read_only(db, webhwp.COMMON, "양식") and not webhwp.folder_read_only(db, webhwp.COMMON, "공통 양식")

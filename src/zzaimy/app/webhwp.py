@@ -752,6 +752,29 @@ def set_folder_mode(db, dept: str, folder: str, mode: str) -> None:
     db.set_setting(FOLDER_MODES_KEY, json.dumps(saved, ensure_ascii=False))
 
 
+def modes_under(db, dept: str, folder: str) -> list[str]:
+    """이 폴더와 그 아래에 직접 걸린 설정 열쇠들(「부서/폴더」)."""
+    key = f"{dept}/{clean_folder(folder)}"
+    return [k for k in folder_modes(db) if k == key or k.startswith(key + "/")]
+
+
+def move_folder_modes(db, dept: str, old: str, new: str) -> None:
+    """폴더 이름을 바꾸면 그 폴더(아래 포함)에 걸린 설정도 새 경로로 — 경로가 열쇠라 이름만 바꿔 읽기 전용이 풀리지 않게."""
+    ok, nk = f"{dept}/{clean_folder(old)}", f"{dept}/{clean_folder(new)}"
+    modes = folder_modes(db)
+    try:
+        saved = json.loads(db.get_setting(FOLDER_MODES_KEY, "") or "{}")
+    except (ValueError, TypeError):
+        saved = {}
+    for k, v in modes.items():
+        if k == ok or k.startswith(ok + "/"):
+            saved.pop(k, None)
+            saved[nk + k[len(ok):]] = v
+            if k in DEFAULT_READONLY:
+                saved[k] = "edit"            # 옛 기본 경로는 이제 없는 폴더 — 남은 기본값이 새 같은 이름 폴더를 잠그지 않게
+    db.set_setting(FOLDER_MODES_KEY, json.dumps(saved, ensure_ascii=False))
+
+
 def folder_read_only(db, dept: str, folder: str, modes: dict | None = None) -> bool:
     """이 폴더(그 아래 파일)가 읽기 전용인가 — 가장 가까운 위 폴더의 설정."""
     modes = folder_modes(db) if modes is None else modes

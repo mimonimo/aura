@@ -112,6 +112,13 @@ def _may_set_mode(request: Request, dept: str) -> bool:
     return grades.at_least(grades.grade_in(user, _ap._account(user, _base(request)), dept), "head")
 
 
+def _not_into_readonly(request: Request, dept: str, folder: str) -> None:
+    """읽기 전용 폴더에는 새 파일을 넣지 않는다(올리기·새 문서·사본·양식 작업본) — 권한을 바꿀 수 있는 사람만.
+    공통의 지난 사업 문서·공통 양식 올리기는 past_forms 판정 길(따로)이 맡는다."""
+    if webhwp.folder_read_only(request.app.state.db, dept, folder) and not _may_set_mode(request, dept):
+        raise HTTPException(403, "읽기 전용 폴더입니다. 다른 폴더(내 폴더·작업)에 넣어 주세요")
+
+
 def _need_staff(request: Request) -> None:
     if getattr(request.state, "role", "") not in ("dev", *_ap.STAFF_ROLES):
         raise HTTPException(403, "교직원·관리자만 쓸 수 있습니다")
@@ -697,6 +704,10 @@ def hwp_folder_rename(request: Request, dept: str = Form(""), folder: str = Form
     folder = _check_dept(request, dept, folder)
     if not folder or not _may_make(request, dept):
         raise HTTPException(403, "이 폴더는 이름을 바꿀 수 없습니다")
+    # 읽기 전용이거나 아래에 권한 설정이 걸린 폴더 — 권한을 바꿀 수 있는 사람만(이름을 바꿔 잠금을 푸는 길을 막는다, 12-15 보안 점검)
+    if (webhwp.folder_read_only(request.app.state.db, dept, folder) or webhwp.modes_under(request.app.state.db, dept, folder)) \
+            and not _may_set_mode(request, dept):
+        raise HTTPException(403, "권한이 걸린 폴더는 관리자·그 부서 총괄 책임자만 이름을 바꿉니다")
     base = _base(request)
     old = webhwp.folder_dir(base, dept, folder)
     if not old.is_dir():
@@ -726,6 +737,7 @@ def hwp_folder_rename(request: Request, dept: str = Form(""), folder: str = Form
                 raise HTTPException(409, f"「{r['name']}」 을(를) {who_name} 님이 편집 중이라 이름을 바꾸지 않았습니다")
     old.rename(new)
     st.db.repath_files(str(old) + "/", str(new) + "/")
+    webhwp.move_folder_modes(st.db, dept, folder, new_rel)
     if str(old.resolve()) != str(old):
         st.db.repath_files(prefix, str(new.resolve()) + "/")
     for kind in ("fav", "recent"):
@@ -1062,6 +1074,7 @@ def doc_to_webhwp(request: Request, doc_id: int, dept: str = Form(""), folder: s
     except (RuntimeError, ValueError, FileNotFoundError) as e:
         return RedirectResponse(f"/doc/{doc_id}?err=webhwp&msg={_q(str(e)[:120])}", status_code=303)
     title = storage.title_of(doc.get("filename") or "") or "양식"
+    _not_into_readonly(request, dept, folder)
     fid = webhwp.add(st.db, _base(request), dept, f"{title} 작업본.hwpx", work, owner=getattr(request.state, "user", ""),
                      source=f"doc:{doc_id}", folder=folder, project=int(project["id"]) if in_project else None)
     m = webhwp.meta(st.db, fid)
@@ -1179,6 +1192,7 @@ def hwp_copy(request: Request, fid: int, dept: str = Form(""), folder: str = For
             return _back(msg, ok=False)
     folder = _check_dept(request, dept, folder)
     p = Path(f["path"])
+    _not_into_readonly(request, dept, folder)
     new = webhwp.add(request.app.state.db, _base(request), dept, _copy_name(p, name), p.read_bytes(),
                      owner=getattr(request.state, "user", ""), source=f"복사:{fid}", folder=folder,
                      project=int(proj["id"]) if project.strip() else None)
@@ -1270,6 +1284,7 @@ async def hwp_upload(request: Request, dept: str = Form(""), folder: str = Form(
             return res
         return _back(res["message"], ok=res["ok"], dept=dept, folder=folder)
     try:
+        _not_into_readonly(request, dept, folder)
         webhwp.add(request.app.state.db, _base(request), dept, file.filename or "", data,
                    owner=getattr(request.state, "user", ""), source="upload", folder=folder)
     except ValueError as e:
@@ -1336,6 +1351,7 @@ async def hwp_new_save(request: Request, dept: str = "", title: str = "", folder
     data = await _body(request)
     if data[:2] != b"PK":
         raise HTTPException(400, "한글(HWPX) 파일이 아닙니다")
+    _not_into_readonly(request, dept, folder)
     fid = webhwp.add(request.app.state.db, _base(request), dept, f"{(title or '새 문서').strip()[:60]}.hwpx", data,
                      owner=getattr(request.state, "user", ""), source="new", folder=folder)
     _touch(request, dept, folder)

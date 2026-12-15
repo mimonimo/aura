@@ -1321,5 +1321,34 @@ document.addEventListener('submit', function(event) {
 {% include "_aura_helper.html" %}
 {% endif %}
 {% if request.state.role and request.state.role != 'student' %}{% include "_project_modal.html" %}{% endif %}
+{# 화면 이동 표시 — 링크·폼으로 다른 화면에 갈 때 0.25초 넘게 걸리면 맨 위에 가는 진행 막대(12-15 사용자 「누르고 몇 초 뒤 띡 하고 바뀜」).
+   빨리 끝나는 이동에는 보이지 않는다. 새 탭·내려받기·같은 화면 안 이동·스크립트가 막은 클릭은 건드리지 않는다 #}
+<div id="navBar" aria-hidden="true"></div>
+<style>
+#navBar{position:fixed;left:0;top:0;height:2px;width:0;z-index:9999;background:#262B35;opacity:0;pointer-events:none;transition:width 8s cubic-bezier(.1,.6,.2,1),opacity .2s}
+#navBar.go{opacity:1;width:85%}
+#navBar.done{opacity:0;width:100%;transition:width .2s,opacity .3s .15s}
+@media (prefers-reduced-motion: reduce){ #navBar{transition:none} }
+</style>
+<script>
+(function () {
+  var bar = document.getElementById('navBar'), t = 0;
+  function start() { clearTimeout(t); t = setTimeout(function () { bar.classList.remove('done'); void bar.offsetWidth; bar.classList.add('go'); }, 250); }
+  function stop() { clearTimeout(t); if (bar.classList.contains('go')) { bar.classList.add('done'); bar.classList.remove('go'); } }
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.target || a.hasAttribute('download')) return;
+    var u; try { u = new URL(a.href, location.href); } catch (_) { return; }
+    if (u.origin !== location.origin || (u.pathname === location.pathname && u.search === location.search)) return;
+    if (/\/(file|raw|download)(\?|$)/.test(u.pathname)) return;
+    setTimeout(function () { if (!e.defaultPrevented) start(); }, 0);
+  });
+  document.addEventListener('submit', function (e) { setTimeout(function () { if (!e.defaultPrevented && !e.target.target) start(); }, 0); });
+  window.addEventListener('pageshow', stop);
+  window.addEventListener('pagehide', function () { clearTimeout(t); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') stop(); });
+})();
+</script>
 </body>
 </html>
