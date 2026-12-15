@@ -40,8 +40,8 @@ def test_work_docs_list_hangul_and_google_with_their_own_open_buttons(tmp_path, 
     assert f'/webhwpctrl/aura-edit?id={f["loose"]}' in work                                  # 「작업/AI 사업」 아래 폴더의 파일
     assert f'/webhwpctrl/aura-edit?id={f["other"]}' not in work                              # 못 여는 부서의 파일은 싣지 않는다
     assert f'/webhwpctrl/aura-edit?id={f["unrelated"]}' not in work                          # 다른 프로젝트 폴더
-    assert "https://docs.google.com/document/d/GDOC_abc-1/edit" in work and "구글 문서 <span" in work
-    assert "한글 문서 <span" in work and 'data-kind="hwp"' in work and 'data-kind="gdoc"' in work
+    assert "https://docs.google.com/document/d/GDOC_abc-1/edit" in work and 'class="pw-ic"' in work      # 이름이 문서를 열고, 옆은 쓴 대화 아이콘(12-15)
+    assert 'data-kind="hwp"' in work and 'data-kind="gdoc"' in work
     assert "https://drive.google.com/file/d/U1/view" in work                                 # 드라이브에 올린 한글 파일은 두 곳 다
     assert f'href="/chat/{sid}"' in work
     assert 'id="workDocCount">3<' in page

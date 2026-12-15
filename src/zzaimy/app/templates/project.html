@@ -35,14 +35,17 @@
 <div class="card">
   <div class="card-in">
     <div class="project-doc-head"><h2><iconify-icon icon="solar:documents-linear"></iconify-icon>프로젝트 문서</h2>
+      <span class="pd-head-acts">
+      {% if doc_groups.attached or doc_groups.reference or doc_groups.rules %}<button type="button" class="pd-ic-btn" data-doc-gallery title="문서 모아 보기" aria-label="문서 모아 보기"><iconify-icon icon="solar:widget-4-linear" aria-hidden="true"></iconify-icon></button>{% endif %}
       {% if can_add %}<div class="pd-add">
-        <button type="button" class="pd-add-btn" id="docAddBtn" data-aura="project-add" aria-haspopup="menu" aria-expanded="false" aria-controls="docAddMenu"><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon>문서 추가<iconify-icon icon="solar:alt-arrow-down-linear" aria-hidden="true" class="pd-caret"></iconify-icon></button>
+        <button type="button" class="pd-ic-btn" id="docAddBtn" data-aura="project-add" aria-haspopup="menu" aria-expanded="false" aria-controls="docAddMenu" title="문서 추가" aria-label="문서 추가"><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon></button>
         <div class="pd-menu" id="docAddMenu" role="menu" aria-label="문서 추가" hidden>
           <button type="button" role="menuitem" data-intake-pick><iconify-icon icon="solar:laptop-linear" aria-hidden="true"></iconify-icon>내 컴퓨터에서 올리기</button>
           <button type="button" role="menuitem" data-aura="project-add-finder" data-finder-pick hidden><iconify-icon icon="solar:folder-with-files-linear" aria-hidden="true"></iconify-icon>문서함·구글 드라이브에서 가져오기</button>
           <button type="button" role="menuitem" data-modal-open="#linkModal"><iconify-icon icon="solar:checklist-minimalistic-linear" aria-hidden="true"></iconify-icon>문서함 문서를 기준으로 연결</button>
         </div>
       </div>{% endif %}
+      </span>
     </div>
     {% if can_add %}<div class="pd-drop-hint" aria-hidden="true"><iconify-icon icon="solar:upload-linear"></iconify-icon>여기에 놓으면 프로젝트 문서로 올립니다</div>
     {# 올릴 파일 — 줄마다 이름·진행. 잘못 고른 파일은 올리기 전에 뺀다 #}
@@ -80,6 +83,46 @@
   </div>
 </div>
 </section>
+{# 문서 모아 보기 — 세 갈래 문서를 한 창에서 찾고 오른쪽에서 바로 미리 본다(12-15 사용자) #}
+<dialog class="pd-gallery" id="docGallery" aria-label="프로젝트 문서 모아 보기">
+  <div class="pdg-side">
+    <div class="pdg-head"><strong>프로젝트 문서</strong><button type="button" class="pd-ic-btn" data-gallery-close aria-label="닫기"><iconify-icon icon="solar:close-linear" aria-hidden="true"></iconify-icon></button></div>
+    <input type="search" class="pdg-find" placeholder="문서 이름 찾기" aria-label="문서 이름 찾기" data-gallery-find>
+    <div class="pdg-tabs" role="tablist">{% for key, label in [('', '전체'), ('attached', '첨부'), ('reference', '참고'), ('rules', '기준')] %}<button type="button" role="tab" data-gallery-tab="{{ key }}" aria-selected="{{ 'true' if not key else 'false' }}">{{ label }}</button>{% endfor %}</div>
+    <ul class="pdg-list">{% for key, label in [('attached', '첨부'), ('reference', '참고'), ('rules', '기준')] %}{% for d in doc_groups[key] %}
+      <li><button type="button" data-gallery-doc="{{ d.id }}" data-group="{{ key }}"><iconify-icon icon="solar:document-text-linear" aria-hidden="true"></iconify-icon><span><b>{{ doc_title(d) }}</b><small>{{ label }} · {{ d.created_at[:10] }}</small></span></button></li>{% endfor %}{% endfor %}</ul>
+  </div>
+  <div class="pdg-view"><iframe title="문서 미리보기" data-gallery-frame></iframe><p class="pdg-empty" data-gallery-empty>왼쪽에서 문서를 고르면 여기에서 미리 봅니다.</p>
+    <a class="pdg-open" data-gallery-open target="_blank" rel="noopener" hidden>새 창에서 열기</a></div>
+</dialog>
+<script>
+(function () {
+  var dlg = document.getElementById("docGallery"), btn = document.querySelector("[data-doc-gallery]");
+  if (!dlg || !btn) return;
+  var frame = dlg.querySelector("[data-gallery-frame]"), empty = dlg.querySelector("[data-gallery-empty]"), open = dlg.querySelector("[data-gallery-open]");
+  var find = dlg.querySelector("[data-gallery-find]"), tab = "";
+  function pick(b) {
+    dlg.querySelectorAll("[data-gallery-doc]").forEach(function (x) { x.classList.toggle("on", x === b); });
+    var url = "/doc/" + b.dataset.galleryDoc; frame.src = url; open.href = url; open.hidden = false; empty.hidden = true;
+  }
+  function filter() {
+    var q = find.value.trim().toLowerCase(), first = null;
+    dlg.querySelectorAll("[data-gallery-doc]").forEach(function (b) {
+      var ok = (!tab || b.dataset.group === tab) && (!q || b.textContent.toLowerCase().indexOf(q) >= 0);
+      b.parentNode.hidden = !ok; if (ok && !first) first = b;
+    });
+    return first;
+  }
+  btn.addEventListener("click", function () { dlg.showModal(); var f = dlg.querySelector("[data-gallery-doc].on") || filter(); if (f && !frame.src) pick(f); find.focus(); });
+  dlg.addEventListener("click", function (e) {
+    var d = e.target.closest("[data-gallery-doc]"); if (d) { pick(d); return; }
+    var t = e.target.closest("[data-gallery-tab]");
+    if (t) { tab = t.dataset.galleryTab; dlg.querySelectorAll("[data-gallery-tab]").forEach(function (x) { x.setAttribute("aria-selected", String(x === t)); }); filter(); return; }
+    if (e.target.closest("[data-gallery-close]") || e.target === dlg) dlg.close();
+  });
+  find.addEventListener("input", filter);
+})();
+</script>
 {# 작성 원칙 칸은 뺐다(12-14 사용자 「없어도 될 것 같다」) — 원칙은 대화에서 「앞으로는 …」 로 저장되고 에이전트가 그대로 쓴다. 관련 지난 사업만 한 줄 #}
 <section id="projectContext" class="project-side-card" aria-label="관련 지난 사업">
   {# 관련 지난 사업 — 참조 관계만(보관 해제·소유권 변경 없음). 덜 쓰는 기능이라 한 줄 #}
@@ -115,9 +158,10 @@
       {% set hwp = w.kind == 'hwp' %}
       <div class="pw-row" data-kind="{{ w.kind }}">
         <iconify-icon icon="solar:{{ 'document-text' if hwp else 'document-add' }}-linear" aria-hidden="true"></iconify-icon>
-        <span class="pw-main"><span class="pw-name">{% if w.chat_id %}<a href="/chat/{{ w.chat_id }}" title="이 문서를 쓴 대화와 문서를 함께 엽니다">{{ w.name }}</a>{% else %}<a href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.name }} 열기 (새 창)">{{ w.name }}</a>{% endif %}</span>
+        {# 이름은 그 문서를 바로 연다 — 대화로 가던 이름 링크 때문에 한 대화에서 만든 문서 둘이 「같은 것」 으로 보였다(12-15 사용자). 쓴 대화는 옆 작은 단추 #}
+        <span class="pw-main"><span class="pw-name"><a href="{{ w.url }}" target="_blank" rel="noopener" title="{{ w.name }} 열기 (새 창)">{{ w.name }}</a></span>
           <span class="pw-meta"><span>{{ '한글' if hwp else '구글' }}{% if w.where %} · {{ w.where }}{% endif %}{% if w.created_at %} · <time>{{ w.created_at[:10] }}</time>{% endif %}</span></span></span>
-        <span class="pw-open">{% if hwp %}<a class="pw-btn" href="{{ w.url }}" target="_blank" rel="noopener" aria-label="{{ w.name }} 한글 문서로 열기 (새 창)">한글 문서 <span aria-hidden="true">↗</span></a>{% if w.drive_url %}<a class="pw-btn" href="{{ w.drive_url }}" target="_blank" rel="noopener" title="드라이브에 올린 최종본" aria-label="{{ w.name }} 구글 드라이브로 열기 (새 창)">드라이브 <span aria-hidden="true">↗</span></a>{% endif %}{% else %}<a class="pw-btn" href="{{ w.url }}" target="_blank" rel="noopener" aria-label="{{ w.name }} 구글 문서로 열기 (새 창)">구글 문서 <span aria-hidden="true">↗</span></a>{% endif %}</span>
+        <span class="pw-open">{% if w.chat_id %}<a class="pw-ic" href="/chat/{{ w.chat_id }}" title="이 문서를 쓴 대화" aria-label="{{ w.name }}을 쓴 대화 열기"><iconify-icon icon="solar:chat-round-line-linear" aria-hidden="true"></iconify-icon></a>{% endif %}{% if w.drive_url %}<a class="pw-ic" href="{{ w.drive_url }}" target="_blank" rel="noopener" title="드라이브에 올린 최종본" aria-label="{{ w.name }} 구글 드라이브로 열기 (새 창)"><iconify-icon icon="logos:google-drive" aria-hidden="true"></iconify-icon></a>{% endif %}</span>
       </div>
       {% endfor %}
     </div>
@@ -601,18 +645,16 @@
         var doc = row.f.mime_type === "application/vnd.google-apps.document";
         var url = doc ? "https://docs.google.com/document/d/" + row.f.id + "/edit" : "https://drive.google.com/file/d/" + row.f.id + "/view";
         if (failed && work.querySelector('a[href="' + url + '"]')) return;
-        var label = doc ? "구글 문서" : "드라이브", nm = row.f.name || "문서";
+        var nm = row.f.name || "문서";
         var line = document.createElement("div"); line.className = "pw-row"; line.dataset.kind = "gdoc";
         var ic = document.createElement("iconify-icon"); ic.setAttribute("icon", "solar:document-add-linear"); ic.setAttribute("aria-hidden", "true");
         var name = document.createElement("span"); name.className = "pw-name";
         var a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.title = nm + " 열기 (새 창)"; a.textContent = nm; name.appendChild(a);
         var meta = document.createElement("span"); meta.className = "pw-meta"; meta.textContent = "구글";
         var openBox = document.createElement("span"); openBox.className = "pw-open";
-        var open = document.createElement("a"); open.className = "pw-btn"; open.href = url; open.target = "_blank"; open.rel = "noopener";
-        open.setAttribute("aria-label", nm + " " + label + "로 열기 (새 창)");
-        open.textContent = label + " ↗";
-        if (row.sid) { var chat = document.createElement("a"); chat.className = "pw-btn"; chat.href = "/chat/" + row.sid; chat.title = "이 문서를 쓴 대화(문서 패널에서 이어 고침)"; chat.textContent = "대화"; openBox.appendChild(chat); }
-        openBox.appendChild(open);
+        // 이름이 문서를 연다 — 옆에는 쓴 대화 아이콘만(한글 줄과 같은 꼴)
+        if (row.sid) { var chat = document.createElement("a"); chat.className = "pw-ic"; chat.href = "/chat/" + row.sid; chat.title = "이 문서를 쓴 대화"; chat.setAttribute("aria-label", nm + "을 쓴 대화 열기");
+          var ci = document.createElement("iconify-icon"); ci.setAttribute("icon", "solar:chat-round-line-linear"); ci.setAttribute("aria-hidden", "true"); chat.appendChild(ci); openBox.appendChild(chat); }
         var main = document.createElement("span"); main.className = "pw-main"; main.append(name, meta);
         line.append(ic, main, openBox);
         work.insertBefore(line, firstHwp);

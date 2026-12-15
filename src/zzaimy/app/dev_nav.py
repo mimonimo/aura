@@ -107,7 +107,8 @@ def settings_items(request) -> list[dict]:
 
 def settings_embed(request) -> bool:
     """설정 창 안에 띄운 화면인가 — 창(iframe) 안 열기이고 설정 항목 주소일 때만. 그때는 사이드바·머리 줄 없이 본문만 그린다."""
-    return request.headers.get("sec-fetch-dest", "") == "iframe" and in_settings(request.url.path)
+    # 문서 미리보기(/doc/{id}, 프로젝트 「모아 보기」 창 안) 도 같은 꼴 — 본문만(12-15)
+    return request.headers.get("sec-fetch-dest", "") == "iframe" and (in_settings(request.url.path) or request.url.path.startswith("/doc/"))
 
 
 def in_developer_space(path: str, role: str) -> bool:

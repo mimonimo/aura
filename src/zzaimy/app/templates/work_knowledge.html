@@ -101,7 +101,7 @@
         <button type="button" class="tool" id="wkFit">화면 맞춤</button>
         <a class="tool" href="/dev/final-reviews">검수 기록</a>
         {% if second_look %}<form class="wk-review" action="/settings/claude/review" method="post" title="문서 작업이 끝날 때 한 번 더 살펴 고칠 점을 반영"><input type="hidden" name="on" value="{{ '' if second_look.on else '1' }}">
-          <span>마무리 검수</span><button type="submit" class="wk-sw{{ ' on' if second_look.on }}" aria-label="마무리 검수 {{ '끄기' if second_look.on else '켜기' }}" aria-pressed="{{ 'true' if second_look.on else 'false' }}"><i></i></button></form>{% endif %}
+          <span>마무리 검수</span><button type="submit" role="switch" class="wk-sw{{ ' on' if second_look.on }}" aria-label="마무리 검수 {{ '끄기' if second_look.on else '켜기' }}" aria-checked="{{ 'true' if second_look.on else 'false' }}"><i></i></button></form>{% endif %}
       </span>
     </div>
     <div class="wk-legend">
@@ -301,7 +301,7 @@
     var to = n.status === "확정" ? "보류" : "확정";
     var f = el("form", "wk-switch"); f.method = "post"; f.action = "/dev/work-knowledge/" + encodeURIComponent(id);
     var hi = el("input"); hi.type = "hidden"; hi.name = "status"; hi.value = to; f.appendChild(hi);
-    var sw = el("button", "wk-sw" + (n.status === "확정" ? " on" : "")); sw.type = "submit";
+    var sw = el("button", "wk-sw" + (n.status === "확정" ? " on" : "")); sw.type = "submit"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(n.status === "확정"));
     sw.title = n.status === "확정" ? "에이전트가 쓰지 않게 끕니다" : "에이전트가 쓰게 켭니다";
     sw.setAttribute("aria-label", "적용"); sw.appendChild(el("i"));
     f.appendChild(el("span", "", "적용")); f.appendChild(sw);
