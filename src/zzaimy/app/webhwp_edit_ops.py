@@ -4775,8 +4775,8 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None =
     f = webhwp.get(db, fid)
     if not f or not Path(f["path"]).exists():
         return "작업본 파일이 없다."
-    if webhwp.locked(db, fid):
-        return "공통 양식은 고칠 수 없다 — 복사해 쓴다."
+    if webhwp.read_only(db, fid):
+        return "공통 양식은 고칠 수 없다 — 원본(공통 양식·지난 사업 문서)은 복사해 쓴다."
     from zzaimy.app import webhwp_coedit as ce
     # 읽고 고쳐 저장하는 사이 다른 저장(칸 글 써 넣기·칸 밖 글 살리기·문서 틀 저장)이 끼면 이 저장이 그 판을 옛 판으로 덮는다 —
     # 다른 파일 저장 길과 같은 파일 잠금 안에서 읽기부터 저장까지(11-13 동시 편집 유실 조사에서 찾은 빈틈)

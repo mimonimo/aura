@@ -39,3 +39,27 @@ def test_image_passes_through_and_bad_id_rejected(tmp_path):
     assert mime == "image/png" and p.read_bytes() == b"\x89PNG"
     with pytest.raises(ValueError):
         webhwp_drive.view_file(tmp_path, "a@ync.ac.kr", "../etc", http=h)
+
+
+def test_originals_under_common_roots_are_read_only(tmp_path):
+    from zzaimy.app import db as dbm, webhwp
+    db = dbm.Database(tmp_path / "app.db")
+    base = tmp_path
+    a = webhwp.add(db, base, webhwp.COMMON, "지난 계획서.hwpx", b"x", owner="kim", folder="지난 사업 문서/2025 사업")
+    b = webhwp.add(db, base, webhwp.COMMON, "작업본.hwpx", b"x", owner="kim", folder="작업")
+    c = webhwp.add(db, base, webhwp.COMMON, "양식.hwpx", b"x", owner="kim", folder="공통 양식")
+    assert webhwp.read_only(db, a) and webhwp.read_only(db, c) and not webhwp.read_only(db, b)
+    assert not webhwp.locked(db, a)                  # 양식 목록 고르기(locked)는 그대로
+
+
+def test_folder_mode_inherits_and_can_be_lifted(tmp_path):
+    from zzaimy.app import db as dbm, webhwp
+    db = dbm.Database(tmp_path / "app.db")
+    a = webhwp.add(db, tmp_path, "기획처", "규정집.hwpx", b"x", owner="kim", folder="규정/2026")
+    assert not webhwp.read_only(db, a)
+    webhwp.set_folder_mode(db, "기획처", "규정", "readonly")
+    assert webhwp.read_only(db, a) and webhwp.folder_read_only(db, "기획처", "규정/2026")
+    webhwp.set_folder_mode(db, "기획처", "규정/2026", "edit")              # 아래 폴더만 풀기
+    assert not webhwp.read_only(db, a)
+    webhwp.set_folder_mode(db, webhwp.COMMON, "공통 양식", "edit")          # 기본 읽기 전용도 설정으로 푼다
+    assert not webhwp.folder_read_only(db, webhwp.COMMON, "공통 양식")

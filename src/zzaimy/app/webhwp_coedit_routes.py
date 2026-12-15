@@ -59,7 +59,7 @@ def _editable(request: Request, fid: int) -> dict:
     """칸 단위 공동 편집으로 고쳐도 되는 문서 — 잠긴 공통 양식은 누구도(관리자도) 칸 공동 편집으로 고치지 않는다.
     공통 양식은 모두의 한글 완성본이 원본 서식으로 쓰는 파일이라, 관리자가 고칠 때는 문서 전체 잠금(편집 화면의 필드 없는 문서와 같은 길)으로만."""
     f = _readable(request, fid)
-    if webhwp.locked(request.app.state.db, fid):
+    if webhwp.read_only(request.app.state.db, fid):
         raise HTTPException(403, "공통 양식은 칸 공동 편집으로 고치지 않습니다. 「사본 만들기」로 사본을 만들어 쓰세요")
     _not_view_only(request, fid)
     return f
@@ -104,7 +104,7 @@ def hwp_coedit(request: Request, fid: int, field: list[str] | None = Query(None)
     if aura.get("by") and aura["by"] != "AURA":
         _name(db, aura["by"], names)                      # 「AURA · 이름」 — 시킨 사람 이름도 함께
     snap.update(me=_user(request), names=names, aura=aura,
-                readonly=(webhwp.locked(db, fid) and getattr(request.state, "role", "") != "dev") or _access(request, webhwp.get(db, fid)) == "view",
+                readonly=(webhwp.read_only(db, fid) and getattr(request.state, "role", "") != "dev") or _access(request, webhwp.get(db, fid)) == "view",
                 fields_off=webhwp.locked(db, fid))      # 공통 양식 — 관리자도 칸 공동 편집 없이(문서 전체 잠금으로만)
     return snap
 

@@ -24,7 +24,7 @@ router = APIRouter()
 def _editable(request: Request, fid: int) -> dict:
     _need_staff(request)
     f = _file(request, fid)
-    if webhwp.locked(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev":
+    if webhwp.read_only(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev":
         raise HTTPException(403, "공통 양식은 관리자만 고칠 수 있습니다")
     _not_view_only(request, fid)
     return f

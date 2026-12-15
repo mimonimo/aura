@@ -1475,7 +1475,7 @@ def normalize_file(db, base: Path, fid: int) -> int:
     if not f:
         return 0
     p = Path(f["path"])
-    if not p.exists() or p.suffix.lower() != ".hwpx" or webhwp.locked(db, fid):
+    if not p.exists() or p.suffix.lower() != ".hwpx" or webhwp.read_only(db, fid):
         return 0
     st = p.stat()
     if _NORMALIZED.get(int(fid)) == (str(p), st.st_mtime_ns, st.st_size):

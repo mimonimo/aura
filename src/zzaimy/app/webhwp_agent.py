@@ -1687,7 +1687,7 @@ class HwpTools:
         from zzaimy.app import webhwp_write as ww
         fid = self.fid()
         f = webhwp.get(self.db, fid) if fid else None
-        if not f or webhwp.locked(self.db, fid):
+        if not f or webhwp.read_only(self.db, fid):
             return 0
         try:
             raw = Path(f["path"]).read_bytes()
@@ -2226,7 +2226,7 @@ class HwpTools:
         """이어진 한글 문서가 비어 있는가(제목·빈 칸뿐) — 함께 연 빈 문서에 양식을 불러오는 장면(공동 편집 시연 등)."""
         from zzaimy.app import webhwp_write as ww
         f = webhwp.get(self.db, fid)
-        if not f or webhwp.locked(self.db, fid):
+        if not f or webhwp.read_only(self.db, fid):
             return False
         try:
             vals = ww.field_values(Path(f["path"]).read_bytes())
@@ -3248,7 +3248,7 @@ class HwpTools:
         from zzaimy.app import webhwp_write as ww
         fid = self.fid()
         f = webhwp.get(self.db, fid) if fid else None
-        if not f or webhwp.locked(self.db, fid):
+        if not f or webhwp.read_only(self.db, fid):
             return ""
         try:
             raw = Path(f["path"]).read_bytes()

@@ -219,3 +219,6 @@ button.hb-row:hover{border:0;background:#f6f7f8}
 .hb-pv-head strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:14px}
 .hb-pv-head a{text-decoration:none}
 .hb-preview iframe{flex:1;width:100%;border:0;background:#f5f6f8}
+
+.hb-ro{flex:none;margin-left:6px;font-size:13px;color:#979EAB;vertical-align:-2px}
+.hb-row .hb-ib.on{opacity:1;color:#262B35}

@@ -6275,9 +6275,9 @@ def create_app(
                 raise HTTPException(404, "문서를 찾을 수 없습니다")
             fid = int(f["id"])
             # 대화에 이으면 에이전트가 그 파일에 쓴다 — 「읽기만」 으로 받은 작업 문서는 잇지 않는다(잠긴 양식은 아래에서 사본으로)
-            if not _webhwp.locked(db, fid) and _wr._access(request, f) != "edit":
+            if not _webhwp.read_only(db, fid) and _wr._access(request, f) != "edit":
                 raise HTTPException(403, "읽기만 공유된 문서는 대화에 이을 수 없습니다. 「복사해 쓰기」로 사본을 만들어 이어 주세요")
-            if _webhwp.locked(db, fid):                       # 잠긴 양식은 내 부서 폴더에 복사해 잇는다
+            if _webhwp.read_only(db, fid):                       # 잠긴 양식은 내 부서 폴더에 복사해 잇는다
                 p_ = Path(f["path"])
                 fid = _webhwp.add(db, Path(db_path).parent, getattr(request.state, "dept", "") or _webhwp.COMMON,
                                   p_.name.replace(" 공통 양식", ""), p_.read_bytes(), owner=owner, source=f"양식복사:{f['id']}", folder="작업")

@@ -101,6 +101,17 @@ def _may_make(request: Request, dept: str) -> bool:
     return dept in _depts(request) and (dept != webhwp.COMMON or getattr(request.state, "role", "") == "dev")
 
 
+def _may_set_mode(request: Request, dept: str) -> bool:
+    """폴더 「읽기 전용」 을 켜고 끌 수 있는가 — 관리자, 또는 그 부서 총괄 책임자(공통 부서는 관리자만). 「내 폴더」 는 본인 것이라 묻지 않는다."""
+    if getattr(request.state, "role", "") == "dev":
+        return True
+    if dept == webhwp.COMMON or dept.startswith(MINE) or dept not in _depts(request):
+        return False
+    from zzaimy.app import grades
+    user = getattr(request.state, "user", "")
+    return grades.at_least(grades.grade_in(user, _ap._account(user, _base(request)), dept), "head")
+
+
 def _need_staff(request: Request) -> None:
     if getattr(request.state, "role", "") not in ("dev", *_ap.STAFF_ROLES):
         raise HTTPException(403, "교직원·관리자만 쓸 수 있습니다")
@@ -116,8 +127,8 @@ def _writable(request: Request, fid: int) -> None:
     """이 문서를 고쳐도(저장·이름 바꾸기·지우기) 되는가 — 잠긴 공통 양식은 관리자만,
     다른 사람이 편집 잠금을 잡고 있으면 409(편집 화면의 잠금만 믿지 않고 서버에서도 막는다)."""
     st = request.app.state
-    if webhwp.locked(st.db, fid) and getattr(request.state, "role", "") != "dev":
-        raise HTTPException(403, "공통 양식은 관리자만 고칩니다. 「사본 만들기」로 내 부서 폴더에 사본을 만들어 쓰세요")
+    if webhwp.read_only(st.db, fid) and getattr(request.state, "role", "") != "dev":
+        raise HTTPException(403, "원본 문서(공통 양식·지난 사업 문서)는 관리자만 고칩니다. 「사본 만들기」로 내 폴더에 사본을 만들어 쓰세요")
     _not_view_only(request, fid)
     holder = webhwp.lock_holder(st.db, fid).get("user", "")
     if holder and holder != getattr(request.state, "user", ""):
@@ -572,6 +583,19 @@ def hwp_visited(request: Request, dept: str = Form(""), folder: str = Form("")):
     return {"ok": True}
 
 
+@router.post("/hwp/folder-mode")
+def hwp_folder_mode(request: Request, dept: str = Form(""), folder: str = Form(""), mode: str = Form("readonly")):
+    """폴더 편집 권한 — readonly(읽기 전용, 복제해 쓰기)·edit(편집 가능)·inherit(위 폴더를 따름). 관리자·그 부서 총괄 책임자만."""
+    _need_staff(request)
+    if dept not in _depts(request) or not _may_set_mode(request, dept):
+        raise HTTPException(403, "폴더 권한은 관리자와 그 부서 총괄 책임자만 바꿉니다")
+    folder = _check_dept(request, dept, folder)
+    if mode not in ("readonly", "edit", "inherit") or not folder:
+        raise HTTPException(400, "바꿀 폴더와 권한을 확인하세요")
+    webhwp.set_folder_mode(request.app.state.db, dept, folder, mode)
+    return {"ok": True, "readonly": webhwp.folder_read_only(request.app.state.db, dept, folder)}
+
+
 @router.get("/hwp", response_class=HTMLResponse)
 def hwp_home(request: Request, dept: str = "", folder: str = "", ok: str = "", err: str = ""):
     """문서함 — 왼쪽 위치(즐겨찾기·최근 폴더·부서 폴더·구글 드라이브), 오른쪽 고른 곳의 폴더·문서(폴더 만들기·올리기·새 문서·지우기).
@@ -587,6 +611,7 @@ def hwp_home(request: Request, dept: str = "", folder: str = "", ok: str = "", e
     if here:
         here["label"] = _label(request, dept)
         here["may_make"] = _may_make(request, dept)
+        here["may_mode"] = _may_set_mode(request, dept)
         from zzaimy.app import past_forms
         here["sorts"] = past_forms.sorts_here(dept, folder)
     # 미리 그리기(크롬 speculation rules — 폴더 줄에 마우스를 올리면 다음 화면을 미리 만든다)는 연 것이 아니다 — 최근 폴더는 실제로 보일 때(/hwp/visited)
@@ -735,7 +760,7 @@ async def hwp_opened(request: Request, fid: int):
     f = _file(request, fid)
     db = request.app.state.db
     role = getattr(request.state, "role", "")
-    if (webhwp.locked(db, fid) and role != "dev") or _access(request, f) != "edit":
+    if (webhwp.read_only(db, fid) and role != "dev") or _access(request, f) != "edit":
         return {"ok": True, "broken": editor_broken(db, fid), "counted": False}
     try:
         n = int((await request.json()).get("fields") or 0)
@@ -800,7 +825,7 @@ async def hwp_live(request: Request, fid: int):
     """(예전 편집 화면) 칸 글 올리기·받기 — 이제 공동 편집 표 위에서. 새 화면은 /ops·/events 를 쓴다."""
     _need_staff(request)
     f = _file(request, fid)
-    if (webhwp.locked(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev") or _access(request, f) == "view":
+    if (webhwp.read_only(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev") or _access(request, f) == "view":
         return {"v": 0, "changes": []}
     try:
         body = await request.json()
@@ -844,7 +869,7 @@ def hwp_lock(request: Request, fid: int):
     """편집 잠금 잡기·늘리기(편집 화면이 45초마다) — 다른 사람이 편집 중이면 ok=false 와 그 사람."""
     _need_staff(request)
     f = _file(request, fid)
-    if (webhwp.locked(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev") or _access(request, f) == "view":
+    if (webhwp.read_only(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev") or _access(request, f) == "view":
         return {"ok": False, "by": "", "readonly": True}
     r = webhwp.take_lock(request.app.state.db, fid, getattr(request.state, "user", ""))
     r["by_name"] = webhwp.display_name(request.app.state.db, r["by"], getattr(request.app.state, "accounts", None))     # 화면에는 계정 아이디가 아닌 이름
@@ -1284,11 +1309,11 @@ def hwp_edit_page(request: Request, id: int | None = None, dept: str = "", folde
     if id is not None:
         f = _file(request, id)
         _touch_file(request, int(id))
-        form_lock = webhwp.locked(st.db, id) and getattr(request.state, "role", "") != "dev"
+        form_lock = webhwp.read_only(st.db, id) and getattr(request.state, "role", "") != "dev"
         view_only = not form_lock and _access(request, f) == "view"
         ctx = {"f": f, "dept": webhwp.dept_of_path(_base(request), f["path"]),
                "folder": webhwp.folder_of(_base(request), f["path"]), "meta": webhwp.meta(st.db, id),
-               "readonly": form_lock or view_only, "readonly_why": "공통 양식" if form_lock else ("읽기만 공유" if view_only else "")}
+               "readonly": form_lock or view_only, "readonly_why": ("공통 양식" if webhwp.locked(st.db, id) else "원본 문서") if form_lock else ("읽기만 공유" if view_only else "")}
         via = _via_project(request, f)                     # 다른 부서 문서를 프로젝트 공유로 연 것 — 돌아갈 곳은 그 프로젝트
     else:
         folder = _check_dept(request, dept, folder)
@@ -1465,7 +1490,7 @@ async def hwp_rescue(request: Request, fid: int):
     돌려준다 — 어떤 경우에도 소리 없이 버리지 않는다. 다른 사람이 문서 틀을 쥐고 있으면 기다리라고 돌려준다(그 사람 저장이 덮지 않게)."""
     _need_staff(request)
     f = _file(request, fid)
-    if webhwp.locked(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev":
+    if webhwp.read_only(request.app.state.db, fid) and getattr(request.state, "role", "") != "dev":
         raise HTTPException(403, "공통 양식은 관리자만 고칩니다")
     _not_view_only(request, fid)                      # 문서 틀 잠금은 아래에서 「기다림」 으로 돌려준다(_writable 의 409 대신)
     form = await request.form()

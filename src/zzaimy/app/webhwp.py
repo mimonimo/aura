@@ -579,12 +579,16 @@ def browse(db, base: Path, dept: str, folder: str = "", *, skip: set[int] | froz
     from zzaimy.app import webhwp_coedit
     here = folder_dir(base, dept, folder)
     cur = clean_folder(folder)
+    modes = folder_modes(db)
+    ro_here = folder_read_only(db, dept, cur, modes)
     folders = []
     if here.is_dir():
         for c in sorted(here.iterdir(), key=lambda x: x.name):
             if c.is_dir() and c.name not in HIDDEN and not c.name.startswith("."):
                 n = sum(1 for x in c.rglob("*") if x.suffix.lower() in SUFFIXES and not any(p in HIDDEN for p in x.parts))
-                folders.append({"name": c.name, "path": clean_folder(f"{cur}/{c.name}"), "count": n})
+                fp = clean_folder(f"{cur}/{c.name}")
+                folders.append({"name": c.name, "path": fp, "count": n, "readonly": folder_read_only(db, dept, fp, modes),
+                                "mode": modes.get(f"{dept}/{fp}", "")})
     holders = webhwp_coedit.struct_holders(db)
     names: dict[str, str] = {}
 
@@ -617,7 +621,7 @@ def browse(db, base: Path, dept: str, folder: str = "", *, skip: set[int] | froz
                 continue
             by = m.get("saved_by") or m.get("owner") or ""
             files.append({"id": r["id"], "name": r["name"], "size": r["size"], "owner": m.get("owner", ""),
-                          "locked": str(m.get("source", "")).startswith("양식:"),
+                          "locked": str(m.get("source", "")).startswith("양식:") or ro_here,   # 원본(read_only 와 같은 기준)
                           "editing": name_of(holders[int(r["id"])]) if holders.get(int(r["id"])) else "",
                           "saved": (m.get("saved") or m.get("created") or r.get("created_at") or "")[:16].replace("T", " "),
                           "saved_by": m.get("saved_by", ""), "by": by, "by_name": name_of(by) if by else "",
@@ -629,7 +633,7 @@ def browse(db, base: Path, dept: str, folder: str = "", *, skip: set[int] | froz
     for seg in [x for x in cur.split("/") if x]:
         acc.append(seg)
         crumbs.append({"name": seg, "path": "/".join(acc)})
-    return {"dept": dept, "folder": cur, "folders": folders, "files": files, "crumbs": crumbs}
+    return {"dept": dept, "folder": cur, "folders": folders, "files": files, "crumbs": crumbs, "readonly": ro_here}
 
 
 def display_name(db, user: str, accounts: dict | None = None) -> str:
@@ -715,6 +719,65 @@ def live_since(db, fid: int, since: int, user: str) -> tuple[int, list[dict]]:
 def locked(db, fid: int) -> bool:
     """플랫폼이 만든 공통 양식(source 「양식:」) — 모두의 한글 완성본이 이 파일을 원본 서식으로 쓰므로 관리자만 고치고 지운다."""
     return str(meta(db, fid).get("source", "")).startswith("양식:")
+
+
+# 폴더 편집 권한 — 폴더마다 「읽기 전용(복제해 쓰기)」 을 켠다. 아래 폴더는 가장 가까운 위 폴더의 설정을 물려받는다(12-15 사용자
+# 「문서를 일일이 바꾸지 말고 권한 제어로, 관리자가 체계적으로」). 켜고 끄기는 관리자와 그 부서 총괄 책임자(webhwp_routes._may_set_mode).
+# 기본값: 공통 부서의 원본 폴더 둘 — 설정에서 「edit」 로 풀 수 있다
+FOLDER_MODES_KEY = "hwp_folder_modes"
+DEFAULT_READONLY = (f"{COMMON}/공통 양식", f"{COMMON}/지난 사업 문서")
+
+
+def folder_modes(db) -> dict:
+    """{"부서/폴더": "readonly"|"edit"} — 기본값 위에 저장한 설정."""
+    out = {k: "readonly" for k in DEFAULT_READONLY}
+    try:
+        saved = json.loads(db.get_setting(FOLDER_MODES_KEY, "") or "{}")
+        out.update({str(k): v for k, v in saved.items() if v in ("readonly", "edit")})
+    except (ValueError, TypeError):
+        pass
+    return out
+
+
+def set_folder_mode(db, dept: str, folder: str, mode: str) -> None:
+    key = f"{dept}/{clean_folder(folder)}".rstrip("/")
+    try:
+        saved = json.loads(db.get_setting(FOLDER_MODES_KEY, "") or "{}")
+    except (ValueError, TypeError):
+        saved = {}
+    if mode == "inherit":
+        saved.pop(key, None)
+    elif mode in ("readonly", "edit"):
+        saved[key] = mode
+    db.set_setting(FOLDER_MODES_KEY, json.dumps(saved, ensure_ascii=False))
+
+
+def folder_read_only(db, dept: str, folder: str, modes: dict | None = None) -> bool:
+    """이 폴더(그 아래 파일)가 읽기 전용인가 — 가장 가까운 위 폴더의 설정."""
+    modes = folder_modes(db) if modes is None else modes
+    parts = [x for x in clean_folder(folder).split("/") if x]
+    for n in range(len(parts), -1, -1):
+        m = modes.get("/".join([dept, *parts[:n]]))
+        if m:
+            return m == "readonly"
+    return False
+
+
+def read_only(db, fid: int) -> bool:
+    """고치지 못하는 원본인가 — 잠긴 공통 양식(locked) 과 읽기 전용 폴더 아래 파일. 쓰기 관문에서만 쓴다(양식 목록 고르기는 locked)."""
+    if locked(db, fid):
+        return True
+    f = get(db, fid)
+    if not f:
+        return False
+    parts = Path(f["path"]).parts
+    try:
+        i = parts.index(DIR_NAME)
+    except ValueError:
+        return False
+    if len(parts) < i + 3:
+        return False
+    return folder_read_only(db, parts[i + 1], "/".join(parts[i + 2:-1]))
 
 
 def may_open(base: Path, f: dict | None, depts: list[str]) -> bool:

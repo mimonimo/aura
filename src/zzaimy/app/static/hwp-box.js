@@ -277,6 +277,15 @@
       if (row && !row.classList.contains('editing') && row.querySelector('[data-rename-folder]')) { e.preventDefault(); renameRow(row); }
     });
   }
+  // 폴더 읽기 전용 켜고 끄기(관리자·부서 총괄 책임자) — 안의 문서는 열어 보기·사본 만들기만, 아래 폴더도 따른다
+  if (dList0) dList0.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-folder-mode]'); if (!b) return;
+    e.stopPropagation();
+    var on = b.dataset.ro !== '1', f = new FormData();
+    f.append('dept', (new URL(location.href)).searchParams.get('dept') || ''); f.append('folder', b.dataset.folderMode); f.append('mode', on ? 'readonly' : 'edit');
+    ask(on ? '이 폴더를 읽기 전용으로 할까요? 안의 문서와 아래 폴더는 열어 보기·사본 만들기만 됩니다.' : '이 폴더의 읽기 전용을 풀까요? 권한 있는 사람이 안의 문서를 고칠 수 있게 됩니다.', on ? '읽기 전용' : '풀기')
+      .then(function (yes) { if (!yes) return; postJSON('/hwp/folder-mode', f).then(function () { location.reload(); }).catch(function (err) { toast(err.message, true); }); });
+  }, true);
   var nf = box.querySelector('[data-new-folder]');
   if (nf && dList0) nf.addEventListener('click', function () {
     if (dList0.querySelector('.hb-row.editing')) return;
