@@ -44,11 +44,19 @@
     }
   } catch (e) {}
 
+  // 확인 — 브라우저 기본 창(「aura.ync.ac.kr 내용:」) 대신 앱 공통 확인창(12-15 사용자 지적)
+  function ask(text, ok) {
+    if (window.platformConfirm) return window.platformConfirm(text, {title: ok || '확인', ok: ok || '확인', danger: true});
+    return Promise.resolve(window.confirm(text));
+  }
+
   // 지우기 — 한 번 묻고, 화면을 다시 불러오지 않고 그 줄만 뺀다(부서 문서 수도 하나 줄인다)
   document.querySelectorAll('form[data-delete]').forEach(function (f) {
     f.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!window.confirm(f.dataset.confirm)) return;
+      ask(f.dataset.confirm, '지우기').then(function (yes) { if (yes) go(); });
+    });
+    function go() {
       var row = f.closest('.hb-row'), b = f.querySelector('button');
       if (b) b.disabled = true;
       postJSON(f.action, new FormData(f)).then(function (j) {
@@ -62,7 +70,7 @@
         }
         toast(j.message || '휴지통으로 옮겼습니다');
       }).catch(function (err) { if (b) b.disabled = false; toast(err.message, true); });
-    });
+    }
   });
 
   // 여러 개 고르기 — 줄 앞 칸(마우스를 올리면 보인다)·Shift 로 범위·머리줄 「모두 선택」, 위 띠에서 한꺼번에 휴지통으로
@@ -87,8 +95,14 @@
     selbar.querySelector('[data-sel-clear]').addEventListener('click', function () { picks().forEach(function (c) { c.checked = false; }); paintPicks(); });
     selbar.querySelector('[data-sel-delete]').addEventListener('click', function () {
       var ids = picks().filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
-      if (!ids.length || !window.confirm(ids.length + '개 문서를 지울까요? 부서 휴지통으로 옮기며 관리자가 되살릴 수 있습니다.')) return;
-      var btn = this; btn.disabled = true;
+      if (!ids.length) return;
+      var btn = this;
+      ask(ids.length + '개 문서를 지울까요? 부서 휴지통으로 옮기며 관리자가 되살릴 수 있습니다.', ids.length + '개 지우기').then(function (yes) { if (yes) delMany(ids, btn); });
+    });
+  }
+  function delMany(ids, btn) {
+    {
+      btn.disabled = true;
       fetch('/hwp/delete-many', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify({ids: ids})})
         .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.detail || '지우지 못했습니다'); return j; }); })
         .then(function (j) {
@@ -106,7 +120,7 @@
         })
         .catch(function (err) { toast(err.message, true); })
         .then(function () { btn.disabled = false; });
-    });
+    }
   }
 
   // 사본 만들기 — 공용 위치 창(AuraFinder.save)에서 부서 폴더와 이름을 고른다. 처음 여는 곳은 내 부서에서 마지막으로 일한 폴더
@@ -243,6 +257,13 @@
       var row = e.target.closest('.hb-row'); if (!row || row.classList.contains('editing')) return;
       if (e.target.closest('a,button,input,form,label,.hb-act')) return;
       var sel = window.getSelection && String(window.getSelection() || ''); if (sel) return;
+      // 고르기 — 앞 칸(아이콘 자리) 어디를 눌러도, 이미 하나라도 골랐으면 줄 빈 곳을 눌러도 체크만 바꾼다.
+      // 작은 체크 칸을 살짝 빗나가면 문서가 열려 버렸다(12-15 사용자 「체크 누르려는데 그냥 클릭됨」)
+      var pk = row.querySelector('input[data-pick]');
+      if (pk && (e.target.closest('.hb-ic') || dList0.classList.contains('picking') || e.shiftKey)) {
+        pk.dispatchEvent(new MouseEvent('click', {shiftKey: e.shiftKey, bubbles: true, cancelable: true}));   // 체크가 바뀌고 Shift 범위 고르기도 그대로
+        return;
+      }
       var a = row.querySelector('a.hb-name'); if (!a) return;
       if (e.metaKey || e.ctrlKey) window.open(a.href, '_blank'); else a.click();
     });
@@ -292,6 +313,23 @@
   // 올리기 — 파일을 고르면 바로 보낸다
   var up = document.querySelector('[data-upload]'), upInput = up && up.querySelector('input[type=file]');
   var pick = document.querySelector('[data-pick-file]');
+  // 끌어 놓아 올리기 — 탐색기·Finder 에서 한글 파일을 목록 위에 놓으면 「파일 올리기」 와 같은 길로(12-15)
+  var dropZone = box.querySelector('.hb-main');
+  if (dropZone && upInput && box.querySelector('[data-dept-list]')) {
+    var depth = 0, hasFiles = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; };
+    dropZone.addEventListener('dragenter', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth++; dropZone.classList.add('hb-drop'); });
+    dropZone.addEventListener('dragover', function (e) { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+    dropZone.addEventListener('dragleave', function () { if (--depth <= 0) { depth = 0; dropZone.classList.remove('hb-drop'); } });
+    dropZone.addEventListener('drop', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth = 0; dropZone.classList.remove('hb-drop');
+      var fs = Array.prototype.filter.call(e.dataTransfer.files, function (f) { return /\.(hwpx?|HWPX?)$/.test(f.name); });
+      if (!fs.length) { toast('한글 파일(.hwp·.hwpx)만 올릴 수 있습니다', true); return; }
+      if (!upInput.multiple) fs = fs.slice(0, 1);
+      var dt = new DataTransfer(); fs.forEach(function (f) { dt.items.add(f); });
+      upInput.files = dt.files; upInput.dispatchEvent(new Event('change'));
+    });
+  }
   if (pick && upInput) {
     pick.addEventListener('click', function () { upInput.click(); });
     upInput.addEventListener('change', function () {
@@ -538,7 +576,7 @@
   }
   setInterval(paintTimes, 60000);
 
-  // 머리 줄 「더보기」 — 좁은 폭에서만 보이고, 보조 단추(양식·올리기·새 폴더)를 겹쳐 뜨는 작은 메뉴로 연다(줄이 밀리지 않게)
+  // 머리 줄 「새로 만들기」 — 빈 문서·양식으로 시작·올리기·새 폴더를 겹쳐 뜨는 작은 메뉴로 연다
   var moreBtn = box.querySelector('[data-more]'), sub = box.querySelector('[data-sub]');
   if (moreBtn && sub) {
     var shut = function () { sub.classList.remove('open'); moreBtn.setAttribute('aria-expanded', 'false'); };
@@ -546,9 +584,9 @@
       e.stopPropagation();
       var on = !sub.classList.contains('open');
       sub.classList.toggle('open', on); moreBtn.setAttribute('aria-expanded', String(on));
-      if (on) { var first = sub.querySelector('button:not([disabled])'); if (first) first.focus(); }
+      if (on) { var first = sub.querySelector('a,button:not([disabled])'); if (first) first.focus(); }
     });
-    sub.addEventListener('click', function (e) { if (e.target.closest('button')) shut(); });
+    sub.addEventListener('click', function (e) { if (e.target.closest('a,button')) shut(); });
     document.addEventListener('click', function (e) { if (!e.target.closest('[data-sub],[data-more]')) shut(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sub.classList.contains('open')) { shut(); moreBtn.focus(); } });
   }

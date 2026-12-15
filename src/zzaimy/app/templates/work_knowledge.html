@@ -59,9 +59,18 @@
   .wk-item.sub { padding-left: 26px; font-size: 12.5px; color: #4A3F66; }
   .wk-p-head { position: relative; } .wk-pills { padding-right: 80px; }
   .wk-switch { position: absolute; right: 16px; top: 16px; display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
-  .wk-sw { all: unset; cursor: pointer; width: 34px; height: 18px; border-radius: 9px; background: #CBD5E1; position: relative; transition: background .15s; }
-  .wk-sw i { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-  .wk-sw.on { background: #2F6FD6; } .wk-sw.on i { left: 18px; }
+  /* 켜기 스위치 — 공통 단추 꼴(테마)이 덮어 큰 파란 상자로 보였다(12-15) — 앞에 html body 를 붙여 이긴다 */
+  html body .wk-sw { all: unset; box-sizing: border-box; cursor: pointer; flex: none; width: 32px; height: 18px; min-height: 0; padding: 0; border: 0; border-radius: 9px;
+    background: #D3D7DE; position: relative; transition: background .15s; box-shadow: none; }
+  html body .wk-sw i { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  html body .wk-sw.on { background: #262B35; } html body .wk-sw.on i { left: 16px; }
+  html body .wk-sw:hover { background: #C3C8D1; } html body .wk-sw.on:hover { background: #12151B; }
+  html body .wk-sw:focus-visible { outline: 2px solid #6B82AD; outline-offset: 2px; }
+  .wk-tools { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+  html body .wk-tools .tool { height: 30px; min-height: 30px; padding: 0 10px; border: 0; background: transparent; box-shadow: none; font-size: 12.5px; font-weight: 400; color: var(--muted); border-radius: 8px; text-decoration: none; display: inline-flex; align-items: center; }
+  html body .wk-tools .tool:hover { background: #F1F2F4; color: var(--ink); }
+  html body .wk-tools .tool.main { color: var(--ink); background: #F1F2F4; }
+  .wk-tools .wk-review { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 6px; padding-left: 10px; border-left: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
   .wk-acts { display: flex; gap: 6px; margin-top: 16px; } .wk-acts form { margin: 0; }
   .wk-empty { color: var(--faint); padding: 30px 18px; line-height: 1.6; }
 </style>
@@ -90,9 +99,9 @@
       <span class="wk-tools">
         <button type="button" class="tool" id="wkTools">도구 표시</button>
         <button type="button" class="tool" id="wkFit">화면 맞춤</button>
-        <a class="tool" href="/dev/final-reviews">마무리 검수 기록</a>
-        {% if second_look %}<form action="/settings/claude/review" method="post" style="display:inline"><input type="hidden" name="on" value="{{ '' if second_look.on else '1' }}">
-          <button type="submit" class="tool" title="문서 작업이 끝날 때 한 번 더 살펴 고칠 점을 반영">마무리 검수 {{ '켜짐' if second_look.on else '꺼짐' }}</button></form>{% endif %}
+        <a class="tool" href="/dev/final-reviews">검수 기록</a>
+        {% if second_look %}<form class="wk-review" action="/settings/claude/review" method="post" title="문서 작업이 끝날 때 한 번 더 살펴 고칠 점을 반영"><input type="hidden" name="on" value="{{ '' if second_look.on else '1' }}">
+          <span>마무리 검수</span><button type="submit" class="wk-sw{{ ' on' if second_look.on }}" aria-label="마무리 검수 {{ '끄기' if second_look.on else '켜기' }}" aria-pressed="{{ 'true' if second_look.on else 'false' }}"><i></i></button></form>{% endif %}
       </span>
     </div>
     <div class="wk-legend">
@@ -272,7 +281,7 @@
     var b = el("div", "wk-p-body"); b.appendChild(el("p", "txt", n.desc || n.text));
     function listBlock(title, arr, ordered) { if (!(arr || []).length) return; b.appendChild(el("h4", "", title)); var l = el(ordered ? "ol" : "ul", "wk-steps");
       arr.forEach(function (x) { l.appendChild(el("li", "", x)); }); b.appendChild(l); }
-    listBlock("절차", n.steps, true); listBlock("완료 기준", n.checks); listBlock("사례", n.examples);
+    listBlock(n.kind === "실수" ? "고치는 순서" : "절차", n.steps, true); listBlock(n.kind === "실수" ? "고친 뒤 확인" : "완료 기준", n.checks); listBlock("사례", n.examples);
     if ((n.keys || []).length) { b.appendChild(el("h4", "", "적용 조건")); var t = el("div", "wk-tags");
       n.keys.forEach(function (x) { t.appendChild(el("span", "", x.indexOf("re:") === 0 ? "번호 지정 요청" : x)); }); b.appendChild(t); }
     else { b.appendChild(el("h4", "", "적용 조건")); b.appendChild(el("div", "wk-tags")).appendChild(el("span", "", "공통")); }

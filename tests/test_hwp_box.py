@@ -88,7 +88,7 @@ def test_drive_status_is_200_and_editor_down_keeps_buttons_disabled(tmp_path, mo
     down = kim.get("/hwp?dept=기획처").text
     bar = down[down.index('class="hb-tools"'):down.index("</div>", down.index('class="hb-tools"'))]
     assert "한글 편집기 연결 안 됨" in bar and "/hwp/new?dept=" not in bar
-    assert bar.count(" disabled ") == 2 and ">새 문서</button>" in bar and "양식으로 시작" in bar
+    assert bar.count(" disabled ") == 2 and "빈 문서</span></button>" in bar and "양식으로 시작" in bar
     assert 'data-side-open' in down and 'id="hbSide"' in down                       # 좁은 화면은 「폴더」 단추로 여는 위치 판
 
 

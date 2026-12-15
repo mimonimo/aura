@@ -55,7 +55,7 @@ def test_reviews_page_and_toggle_are_dev_only(tmp_path):
     d.post("/settings/claude/review", data={"on": "1"}, follow_redirects=False)
     assert cr.load(app.state.db) == {**cr.load(app.state.db), "on": True, "reviewer": "dv"}
     assert d.get("/dev/final-reviews").status_code == 200 and "마무리 검수 기록" in d.get("/dev/final-reviews").text
-    assert "마무리 검수" not in d.get("/settings").text and "마무리 검수 켜짐" in d.get("/dev/work-knowledge").text   # 켜고 끄기는 작업 방법 지식 화면(12-14)
+    assert "마무리 검수" not in d.get("/settings").text and "마무리 검수 끄기" in d.get("/dev/work-knowledge").text   # 켜고 끄기는 작업 방법 지식 화면(12-14)
 
 
 def test_reviewer_must_still_be_dev_and_masking_failure_blocks(tmp_path, monkeypatch):

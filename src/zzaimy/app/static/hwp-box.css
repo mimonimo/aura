@@ -50,9 +50,15 @@ main:has(> .hb){max-width:none;padding:0;display:flex;flex-direction:column;min-
 .hb-path b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:4px 6px;color:var(--ink);font-weight:600}
 .hb-sep{flex:none;color:#b4bac3}
 .hb-tools{position:relative;display:flex;align-items:center;flex:none;gap:4px}
-/* 보조 단추 묶음 — 넓으면 줄에 그대로(묶음 상자 없이), 좁으면 「더보기」 가 여는 겹쳐 뜨는 메뉴 */
-.hb-sub{display:contents}
-.hb-btn.hb-more-btn{display:none}
+/* 「새로 만들기」 메뉴 */
+.hb-sub{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:30;flex-direction:column;align-items:stretch;gap:1px;min-width:176px;padding:6px;border:1px solid #e3e6eb;border-radius:12px;background:#fff;box-shadow:0 12px 32px #15243c26}
+.hb-sub.open{display:flex}
+.hb-sub>.hb-btn.ghost{justify-content:flex-start;gap:10px;padding:0 10px;width:100%;height:34px;font-weight:400;text-decoration:none}
+.hb-sub>.hb-btn.ghost iconify-icon{font-size:17px;color:var(--muted)}
+.hb-sub-gap{display:block;height:1px;margin:4px 6px;background:#eceef2}
+.hb-make[aria-expanded=true]{background:#12151B}
+/* 끌어 놓아 올리기 */
+.hb-main.hb-drop{outline:2px dashed #9AA1AD;outline-offset:-8px;border-radius:14px;background:#f8f9fb}
 /* 단추는 모두 32px 높이·16px 아이콘 — 주 단추(새 문서)도 같은 높이 */
 .hb-btn{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:32px;min-height:0;padding:0 12px;border:1px solid #dcdfe4;border-radius:8px;background:#fff;color:#3a4049;font:inherit;font-size:13px;font-weight:500;line-height:1;box-shadow:none;white-space:nowrap;cursor:pointer;text-decoration:none}
 .hb-btn iconify-icon{font-size:16px;flex:none}
@@ -152,17 +158,8 @@ button.hb-row:hover{border:0;background:#f6f7f8}
 .hb-btn:disabled{pointer-events:none}
 .hb-side-open,.hb-sheet-head,.hb-sheet-back{display:none}
 @container hbbar (max-width:700px){
-  .hb-sub>.hb-btn.ghost .l{display:none}
-  .hb-sub>.hb-btn.ghost .s{display:inline}
-  .hb-sub>.hb-btn.ghost{padding:0 8px}
 }
 @container hbbar (max-width:560px){
-  .hb-btn.hb-more-btn{display:inline-flex;width:32px;padding:0;justify-content:center}
-  .hb-sub{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:30;flex-direction:column;align-items:stretch;gap:2px;min-width:168px;padding:6px;border:1px solid #e3e6eb;border-radius:10px;background:#fff;box-shadow:0 12px 32px #15243c26}
-  .hb-sub.open{display:flex}
-  .hb-sub>.hb-btn.ghost{justify-content:flex-start;padding:0 10px;width:100%}
-  .hb-sub>.hb-btn.ghost .l{display:inline}
-  .hb-sub>.hb-btn.ghost .s{display:none}
   .hb-status .l{display:none}
   .hb-status{padding:0 6px}
 }
@@ -198,10 +195,14 @@ button.hb-row:hover{border:0;background:#f6f7f8}
 .hb-meta.hb-err{color:#b42318;white-space:normal;line-height:1.35;overflow:visible}
 
 /* 여러 개 고르기 — 줄 앞 아이콘 자리에 칸(마우스를 올리거나 하나라도 고르면 보인다), 위 띠에 「N개 선택 · 지우기」 */
-.hb-ic{position:relative;display:inline-flex;align-items:center;justify-content:center;justify-self:center;width:22px;height:22px}
+.hb-ic{position:relative;display:inline-flex;align-items:center;justify-content:center;justify-self:stretch;align-self:stretch;min-height:32px;margin:-4px 0;border-radius:6px}
+.hb-ic:has(.hb-pick){cursor:pointer}
+.hb-ic:has(.hb-pick):hover{background:rgba(23,27,38,.05)}
 .hb-ic iconify-icon{font-size:19px;color:#476d9e}
-.hb-pick{width:15px;height:15px;margin:0;cursor:pointer;accent-color:var(--navy)}
+.hb-pick{width:16px;height:16px;margin:0;cursor:pointer;accent-color:#262B35}
 .hb-ic .hb-pick{position:absolute;inset:0;margin:auto;opacity:0}
+.picking .hb-row{cursor:default}
+.picking .hb-row .hb-name{cursor:pointer}
 .hb-row:hover .hb-ic .hb-pick,.picking .hb-ic .hb-pick,.hb-ic .hb-pick:focus-visible{opacity:1}
 .hb-row:hover .hb-ic:has(.hb-pick) iconify-icon,.picking .hb-ic:has(.hb-pick) iconify-icon{visibility:hidden}
 .hb-row.picked{background:#eef3fb}

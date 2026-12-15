@@ -245,7 +245,12 @@ def lines(base: Path, text: str = "", tools=(), k: int = 6, kinds=RULE_KINDS) ->
     got = lookup(base, text, tools, k, kinds)
     if not got:
         return ""
-    return "\n".join(f"- ({n['kind']}) {n['text']}" for n in got)
+    def one(n: dict) -> str:
+        s = f"- ({n['kind']}) {n['text']}"
+        if n.get("kind") == "실수" and n.get("steps"):     # 오류 사례는 고치는 순서까지 — 한 줄 규칙만으로는 어떻게 고칠지 몰랐다(12-15)
+            s += " 고치는 순서: " + " ".join(f"{i}) {t}" for i, t in enumerate(n["steps"][:4], 1))
+        return s
+    return "\n".join(one(n) for n in got)
 
 
 def ingest_reviews(base: Path, records: list[dict]) -> int:

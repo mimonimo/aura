@@ -463,7 +463,7 @@ def test_document_box_page_finder_layout_without_editor_radio(tmp_path, monkeypa
     assert "부서 폴더" in page and "구글 드라이브" in page and "내 드라이브" in page and "data-drive-hint" in page
     assert "/settings" in page and "학교 구글 계정을 연결하면 드라이브도 여기서 봅니다" in page
     assert "한글 완성본 열 곳" not in page and 'name="editor"' not in page and "/hwp/editor" not in page
-    assert 'class="hb-btn primary" href="/hwp/new?dept=' in page                    # 주 단추는 새 문서 하나
+    assert 'class="hb-btn ghost" role="menuitem" href="/hwp/new?dept=' in page                    # 주 단추는 새 문서 하나
     assert page.count("hb-btn primary") == 1                                        # 새 폴더는 창 없이 목록 줄에서 바로
     assert "data-new-folder" in page and 'id="hwFolder"' not in page and "solar:add-folder-linear" in page
     assert "data-drive-open" not in page                                            # 드라이브는 왼쪽 「구글 드라이브」 에서
