@@ -222,3 +222,8 @@ button.hb-row:hover{border:0;background:#f6f7f8}
 
 .hb-ro{flex:none;margin-left:6px;font-size:13px;color:#979EAB;vertical-align:-2px}
 .hb-row .hb-ib.on{opacity:1;color:#262B35}
+
+/* 읽기 전용 폴더 안내 — 만들기 메뉴 자리 */
+.hb-ro-note { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--muted, #5C6474); white-space:nowrap; }
+.hb-ro-note iconify-icon { font-size:15px; color:var(--faint, #979EAB); flex:none; }
+@media (max-width: 760px) { .hb-ro-note { white-space:normal; } }

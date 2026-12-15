@@ -621,6 +621,8 @@ def hwp_home(request: Request, dept: str = "", folder: str = "", ok: str = "", e
         here["may_mode"] = _may_set_mode(request, dept)
         from zzaimy.app import past_forms
         here["sorts"] = past_forms.sorts_here(dept, folder)
+        # 읽기 전용 폴더 — 권한을 바꿀 수 없는 사람에게는 만들기 메뉴 대신 「사본 만들기로 씀」 안내(넣기는 어차피 403, 12-15)
+        here["locked_here"] = bool(here.get("readonly")) and not here["may_mode"]
     # 미리 그리기(크롬 speculation rules — 폴더 줄에 마우스를 올리면 다음 화면을 미리 만든다)는 연 것이 아니다 — 최근 폴더는 실제로 보일 때(/hwp/visited)
     prerender = "prerender" in (request.headers.get("sec-purpose") or "").lower()
     if here and not prerender and _place_ok(request, depts, dept, folder):
