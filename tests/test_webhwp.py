@@ -113,14 +113,14 @@ def test_rejects_non_hangul_upload(tmp_path, monkeypatch):
 
 
 def test_editor_choice_saved_per_user_and_not_in_settings(tmp_path, monkeypatch):
-    """편집기는 기본 웹 한글 기안기 — 고르기는 대화 문서 창의 단추가 하고, 내 설정 화면에는 없다."""
+    """편집기는 늘 웹 한글 기안기(12-15 한글/구글 고르기 없앰) — 옛 gdocs 설정이 남아도 기안기, 설정 화면에도 없다."""
     app = _setup(tmp_path, monkeypatch)
     kim = TestClient(app)
     assert _login(kim, "kim", "pass-12345678")
     assert webhwp.editor_of(app.state.db, "kim") == "webhwp"
     r = kim.post("/hwp/editor", data={"editor": "gdocs", "back": "/"}, follow_redirects=False)
     assert r.status_code == 303
-    assert webhwp.editor_of(app.state.db, "kim") == "gdocs"
+    assert webhwp.editor_of(app.state.db, "kim") == "webhwp"
     assert webhwp.editor_of(app.state.db, "lee") == "webhwp"
     page = kim.get("/settings").text
     assert "문서 편집기" not in page and "/hwp/editor" not in page and 'id="myEditor"' not in page

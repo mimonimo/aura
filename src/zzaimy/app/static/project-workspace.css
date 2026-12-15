@@ -269,11 +269,11 @@ html body .pdg-find { margin:0 14px 8px; height:34px; padding:0 12px; border:1px
 html body .pdg-tabs button { height:28px; min-height:0; padding:0 10px; border:0; border-radius:7px; background:transparent; box-shadow:none; color:var(--muted, #5C6474); font-size:12.5px; font-weight:400; }
 html body .pdg-tabs button[aria-selected=true] { background:#fff; color:var(--ink, #171B26); font-weight:500; box-shadow:0 1px 2px rgba(20,28,45,.08); }
 .pdg-list { list-style:none; margin:0; padding:2px 8px 12px; overflow:auto; flex:1; }
-html body .pdg-list button { display:flex; align-items:flex-start; gap:9px; width:100%; min-height:0; padding:8px 10px; border:0; border-radius:9px; background:transparent; box-shadow:none; text-align:left; font-weight:400; color:var(--ink, #171B26); }
+html body .pdg-list button { display:flex; align-items:flex-start; justify-content:flex-start; gap:9px; width:100%; min-height:0; padding:8px 10px; border:0; border-radius:9px; background:transparent; box-shadow:none; text-align:left; font-weight:400; color:var(--ink, #171B26); }
 html body .pdg-list button:hover { background:rgba(23,27,38,.05); }
 html body .pdg-list button.on { background:#fff; box-shadow:0 1px 2px rgba(20,28,45,.08); }
 .pdg-list iconify-icon { flex:none; margin-top:2px; font-size:16px; color:var(--muted, #5C6474); }
-.pdg-list span { display:flex; flex-direction:column; min-width:0; }
+.pdg-list span { display:flex; flex-direction:column; align-items:flex-start; min-width:0; text-align:left; }
 .pdg-list b { font-weight:500; font-size:13px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .pdg-list small { font-size:11.5px; color:var(--faint, #979EAB); margin-top:2px; }
 .pdg-view { position:relative; min-width:0; background:#fff; }

@@ -27,6 +27,8 @@ GOOGLE_DOCS = {"application/vnd.google-apps.document", "application/vnd.google-a
 
 
 def accepts(f: dict, accept: str = "hwp") -> bool:
+    if accept == "all":                  # 문서함 드라이브 보기 — 폴더 밖 모든 파일(한글 밖은 미리보기로 연다, 12-15)
+        return f.get("mimeType") != FOLDER_MIME
     if accept == "docs":
         return f.get("mimeType") in GOOGLE_DOCS or Path(f.get("name") or "").suffix.lower() in DOC_EXTS
     return Path(f.get("name") or "").suffix.lower() in HWP_MIME
@@ -36,7 +38,7 @@ def list_files(email: str, q: str = "", page: str = "", http=None, accept: str =
     """내 드라이브의 한글 파일(accept="docs" 면 문서 갈래 전부) — 최근 고친 순 50개. q 는 이름 낱말."""
     from zzaimy.ingest import gdrive, gdrive_files
     http = http or _http()
-    cond = ["trashed = false", "mimeType != 'application/vnd.google-apps.folder'"] if accept == "docs" else \
+    cond = ["trashed = false", "mimeType != 'application/vnd.google-apps.folder'"] if accept in ("docs", "all") else \
         ["trashed = false", "(name contains '.hwp' or name contains '.hwpx' or mimeType = 'application/x-hwp' "
                             "or mimeType = 'application/haansofthwp' or mimeType = 'application/hwp+zip')"]
     if q.strip():

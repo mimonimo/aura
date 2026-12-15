@@ -902,18 +902,18 @@ def _shared_with_me(email: str) -> dict:
         raise RuntimeError(f"공유 문서함을 읽지 못했습니다({r.status_code})")
     items = r.json().get("files") or []
     return {"folders": [{"id": f["id"], "name": f["name"]} for f in items if f.get("mimeType") == webhwp_drive.FOLDER_MIME],
-            "files": [f for f in items if webhwp_drive.accepts(f, "hwp")]}
+            "files": [f for f in items if webhwp_drive.accepts(f, "all")]}
 
 
 @router.get("/api/hwp/drive/browse")
 def hwp_drive_browse(request: Request, folder: str = "", drive: str = "", q: str = "", shared: int = 0):
-    """문서함 왼쪽 구글 드라이브 — 드라이브 폴더의 하위 폴더·한글 파일. 맨 위를 물으면 공유 드라이브와 내 부서 드라이브 목록도.
+    """문서함 왼쪽 구글 드라이브 — 드라이브 폴더의 하위 폴더·모든 파일(한글은 가져오기, 나머지는 미리보기). 맨 위를 물으면 공유 드라이브와 내 부서 드라이브 목록도.
     shared=1 이면 공유 문서함(나와 공유됨) 맨 위."""
     _need_staff(request)
     from zzaimy.app import webhwp_drive
     email = _google(request)
     try:
-        out = _shared_with_me(email) if shared else webhwp_drive.browse(email, folder, drive, q)
+        out = _shared_with_me(email) if shared else webhwp_drive.browse(email, folder, drive, q, accept="all")
     except ValueError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:

@@ -57,9 +57,9 @@ DEFAULT_EDITOR = "webhwp"
 
 
 def editor_of(db, user: str) -> str:
-    """한글 작업을 열 편집기 — 고른 적 없으면 웹 한글 기안기. 대화 문서 창의 한글/구글 문서 단추가 바꾼다."""
-    v = (db.get_setting(f"editor:{user}", "") or "").strip() if user else ""
-    return v if v in EDITORS else DEFAULT_EDITOR
+    """한글 작업을 열 편집기 — 늘 웹 한글 기안기. 대화 문서 창의 한글/구글 고르기는 없앴다(12-15 사용자 「한글은 기안기로, 드라이브는
+    옮겨 쓰게」) — 구글 드라이브는 기안기 메뉴의 「구글 드라이브에 올리기」 로 사람이 고를 때만. 옛 설정(gdocs)은 읽지 않는다."""
+    return DEFAULT_EDITOR
 
 
 def set_editor(db, user: str, editor: str) -> None:

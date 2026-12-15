@@ -550,15 +550,10 @@
  // 문서 패널 맨 위 편집기 고르기(한글 문서 · 구글 문서)와 「작업 문서」 의 한글 파일 — 이 대화로 가져온 파일·양식·완성본만 선다.
  // 파일을 찾아오는 일(부서 폴더·구글 드라이브)은 머리줄 「가져오기」 의 파인더 창(openFinder)에서 한다.
  const elx=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e;};
- let editorKind='gdocs';
+ let editorKind='webhwp';
  function hwpWork(body,current,workDocs,status){
-   // 편집기 고르기 — 머리줄 제목 옆의 작은 원형 토글(한글 · 구글)
-   const sw=elx('div','chat-ed-pill');sw.setAttribute('role','group');sw.setAttribute('aria-label','문서 편집기');
-   const bH=elx('button',null,'한글'),bG=elx('button',null,'구글');bH.type=bG.type='button';bH.dataset.ed='webhwp';bG.dataset.ed='gdocs';
-   bH.title='한글 문서(웹 한글 기안기)로 작업';bG.title='구글 문서로 작업';
-   sw.append(bH,bG);const head=current.querySelector('header');head.insertBefore(sw,head.querySelector('strong').nextSibling);
-   const mark=ed=>{editorKind=ed;[bH,bG].forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.ed===ed)));};
-   const paint=st=>{
+   // 편집기는 늘 한글 기안기 — 한글/구글 고르기는 없앴다(12-15). 드라이브는 기안기 메뉴 「구글 드라이브에 올리기」
+ const paint=st=>{
      workDocs.querySelectorAll('[data-hwp-file]').forEach(x=>x.remove());
      (st.files||[]).slice().reverse().forEach(f=>{
        const row=elx('div','chat-hwp-work');row.dataset.hwpFile=f.id;
@@ -572,8 +567,7 @@
      });
      workDocs.dispatchEvent(new Event('hwp-painted'));
    };
-   api('/api/chat/'+sid+'/hwp').then(st=>{if(panel!==current)return;mark(st.editor||'gdocs');if(!st.ok){bH.title='웹 한글 기안기 서버 연결 안 됨';}paint(st);}).catch(()=>{});
-   [bH,bG].forEach(b=>b.onclick=()=>{mark(b.dataset.ed);fetch('/hwp/editor',{method:'POST',body:new URLSearchParams({editor:b.dataset.ed,back:'/'}),redirect:'manual'}).catch(()=>{});});
+   api('/api/chat/'+sid+'/hwp').then(st=>{if(panel!==current)return;editorKind='webhwp';paint(st);}).catch(()=>{});
  }
  // 파일 가져오기 — 맥 파인더처럼 왼쪽에 위치(부서 폴더 · 구글 드라이브 · 공유 드라이브), 오른쪽에 그 폴더의 폴더·한글 파일.
  // 파일을 고르고 「열기」(또는 두 번 누르기)면 이 대화의 작업 문서로 이어 기안기로 연다. 드라이브 파일은 내 부서 폴더 「작업」 으로 받아서,

@@ -396,7 +396,42 @@
       dPath.append(b);
     });
   }
+  // 한글 밖 파일 — 드라이브 미리보기를 창 안에서(PDF·오피스·그림·구글 문서 모두). 한글은 아래 「가져오기」 로 기안기에서
+  var GVIEW = {'application/vnd.google-apps.document': 'document', 'application/vnd.google-apps.spreadsheet': 'spreadsheets', 'application/vnd.google-apps.presentation': 'presentation'};
+  function previewUrl(f) { var g = GVIEW[f.mimeType]; return g ? 'https://docs.google.com/' + g + '/d/' + f.id + '/preview' : 'https://drive.google.com/file/d/' + f.id + '/preview'; }
+  function openUrl(f) { var g = GVIEW[f.mimeType]; return g ? 'https://docs.google.com/' + g + '/d/' + f.id + '/edit' : 'https://drive.google.com/file/d/' + f.id + '/view'; }
+  function fileIcon(f) {
+    var n = (f.name || '').toLowerCase(), m = f.mimeType || '';
+    if (/\.pdf$/.test(n)) return 'solar:file-text-linear';
+    if (/\.(xlsx?|csv)$/.test(n) || /spreadsheet/.test(m)) return 'solar:chart-square-linear';
+    if (/\.pptx?$/.test(n) || /presentation/.test(m)) return 'solar:presentation-graph-linear';
+    if (/^image\//.test(m)) return 'solar:gallery-linear';
+    return 'solar:document-text-linear';
+  }
+  var pv = null;
+  function preview(f) {
+    if (!pv) {
+      pv = el('dialog', 'hb-preview'); pv.setAttribute('aria-label', '파일 미리보기');
+      var head = el('div', 'hb-pv-head'), t = el('strong'), go = el('a', 'hb-btn ghost', '드라이브에서 열기'), x = el('button', 'hb-btn ghost'); x.type = 'button';
+      go.target = '_blank'; go.rel = 'noopener'; x.setAttribute('aria-label', '닫기'); x.append(icon('solar:close-linear'));
+      x.onclick = function () { pv.close(); }; pv.addEventListener('click', function (e) { if (e.target === pv) pv.close(); });
+      pv.addEventListener('close', function () { pv.querySelector('iframe').src = 'about:blank'; });
+      head.append(t, go, x); var fr = el('iframe'); fr.title = '파일 미리보기'; fr.setAttribute('allow', 'autoplay');
+      pv.append(head, fr); document.body.append(pv);
+    }
+    pv.querySelector('strong').textContent = f.name; pv.querySelector('a').href = openUrl(f);
+    pv.querySelector('iframe').src = previewUrl(f); pv.showModal();
+  }
   function fileRow(f) {
+    if (!/\.hwpx?$/i.test(f.name || '')) {
+      var o = el('div', 'hb-row'); o.dataset.kind = 'file'; o.setAttribute('role', 'listitem'); o.tabIndex = 0;
+      var oa = el('div', 'hb-act'), ob = el('button', 'hb-btn', '열어 보기'); ob.type = 'button'; ob.prepend(icon('solar:eye-linear'));
+      ob.onclick = function (e) { e.stopPropagation(); preview(f); }; oa.append(ob);
+      o.onclick = function () { preview(f); };
+      o.onkeydown = function (e) { if (e.key === 'Enter') preview(f); };
+      o.append(icon(fileIcon(f)), el('span', 'hb-name', f.name), el('span', 'hb-meta', (f.modifiedTime || '').slice(0, 10)), oa);
+      return o;
+    }
     var r = el('div', 'hb-row'); r.dataset.kind = 'file'; r.setAttribute('role', 'listitem');
     var act = el('div', 'hb-act'), b = el('button', 'hb-btn', '가져오기'); b.type = 'button';   // 문서함 지금 폴더로 받아 기안기로 연다
     b.prepend(icon('solar:download-minimalistic-linear'));
@@ -438,7 +473,7 @@
         }
         folders.forEach(function (f) { dList.append(folderRow(f)); });
         files.forEach(function (f) { dList.append(fileRow(f)); });
-        if (!folders.length && !files.length) dList.append(el('p', 'hb-empty', '이 폴더에 한글 파일이 없습니다.'));
+        if (!folders.length && !files.length) dList.append(el('p', 'hb-empty', '이 폴더는 비어 있습니다.'));
         if (j.drives) addDrives(j.drives, j.dept_drives);
       })
       .catch(function (e) {
