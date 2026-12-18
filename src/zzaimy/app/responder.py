@@ -813,6 +813,7 @@ class AgentResponder:
                 g = grant_search.search(db, attachment_text or question, k=5, user=scope.get("user"), prefer_docs=prefer,
                                         depts=scope.get("grant_depts"), reader=reader, light=_agent_found)
                 grant_hits = g["hits"]
+                self.last_timing["grant_parts"] = g.get("timing") or {}
                 self.last_steps = [str(x)[:200] for x in (g.get("steps") or [])][:12]
                 if own:
                     mine = grant_search.search(db, attachment_text or question, k=5, user=scope.get("user"), prefer_docs=own,

@@ -19,6 +19,7 @@ import os
 import re
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -526,6 +527,13 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
     partners: dict = {}
     doc_names: list[str] = []
     mode = GRAPH_MODE.get()
+    timing: dict[str, float] = {}                 # 단계별 걸린 초 — 서버 안에서만 느린 까닭을 찾으려고 기록에 남긴다(12-19)
+    _tm = [time.time()]
+
+    def mark(name: str) -> None:
+        now = time.time()
+        timing[name] = round(timing.get(name, 0.0) + now - _tm[0], 2)
+        _tm[0] = now
     if graph is None:
         graph = mode != "fulltext"
     if graph and reader is None and mode == "graph_read" and not light:
@@ -541,6 +549,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
             doc_names = list(getattr(sc, "doc_names", []) or [])
         except Exception as e:
             log.warning("그래프 좁히기 실패: %s", e)
+    mark("graph")
     if prefer_docs:
         # 프로젝트가 참조로 붙인 과거 사업 묶음의 문서부터(그래프로 좁힌 범위와 겹치면 그 겹침, 아니면 묶음 전체)
         narrowed = (prefer_docs & scope_docs) if scope_docs else set()
@@ -553,8 +562,11 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
     if want and have >= 0.5 * want:
         # 색인 경로 — 후보 조각만 읽는다(범위·열람 권한은 SQL 에서). 색인에 아직 없는 새 조각은 임베딩 축이 찾는다.
         # 기준을 높게 잡으면 새 문서가 들어오는 동안 옛 경로(조각 전체 읽기)로 물러나 검색이 수십 초로 느려진다
+        mark("coverage")
         lex = grant_lex.rank(db, lq, scope_docs, user, depts=depts) if lq else []
+        mark("lex")
         den = dense_ids(question, None, scope_docs=scope_docs, user=user, db=db, depts=depts)
+        mark("dense")
         if not lex and not den and program_docs and scope_docs is not None and scope_docs != program_docs:
             steps.append("좁힌 문서에서 맞는 조각이 없어 그 사업 문서 전체에서 찾는다")
             lex = grant_lex.rank(db, lq, program_docs, user, depts=depts) if lq else []
@@ -563,6 +575,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
             steps.append("그 사업의 문서 조각에서 맞는 것이 없어 사업 문서 전체에서 찾는다")
             lex = grant_lex.rank(db, lq, None, user, depts=depts) if lq else []
             den = dense_ids(question, None, scope_docs=None, user=user, db=db, depts=depts)
+        mark("widen")
         merged = rrf_merge(lex[:TOP_K], den, w_a=_lex_w(), w_b=1.0) if den else lex
         # 어휘 상위는 지킨다 — 드문 낱말(사업 이름·고유명사)이 정확히 맞은 조각이 임베딩 후보에 밀려 빠지지 않게. 섞은 순위 앞쪽(k)에
         # 없으면 그 바로 뒤에 둔다(재순위·문서당 상한은 그대로 거친다)
@@ -586,6 +599,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
             # 그래프 축 — 질문에 묶어 적은 절 이름이 있으면 범위 안 문서에서 그 제목의 절(그래프 절 노드)을 바로 후보 앞에
             steps.append(f"[그래프 절] 「{section_phrases(question, doc_names)[0][:30]}」 제목의 절 조각 {len(sec)}개를 먼저")
             merged = sec + [c for c in merged if c not in set(sec)]
+        mark("section")
         by_id = {c["id"]: c for c in chunks_by_ids(db, merged[: k * 6])}
         pool = f"색인 {have}개"
     else:
@@ -600,6 +614,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
         merged = rrf_merge(lex[:TOP_K], den, w_a=_lex_w(), w_b=1.0) if den else lex
         by_id = {c["id"]: c for c in chunks}
         pool = f"{len(chunks)}개"
+    mark("chunks")
     hits = []
     cands = [by_id[c] for c in merged[: k * 6] if c in by_id]
     rerank_on = os.environ.get("ZZAIMY_GRANT_RERANK", "0") == "1" and len(cands) > 1
@@ -613,6 +628,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
             c.setdefault("reg_title", c.get("filename") or "")
         cands = rerank_chunks(question, cands)
         steps.append("[재순위] 후보 조각을 재순위 모델로 다시 정렬")
+    mark("expand")
     order = rerank_hits(question, cands, skip=doc_names)
     newest = _newest_in_family(db, {c["doc_id"] for c in order})
     per_doc: dict[int, int] = {}
@@ -627,14 +643,16 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
                      "path": path_of.get(c["doc_id"], []) + [c["filename"]]})
         if len(hits) >= k:
             break
+    mark("order")
     moved = _promote_revisions(db, hits, user, depts, question)
     if any(moved.values()):
         steps.append(f"[최신 개정판] 옛 개정판 조각 — 같은 글 {moved['same']}개·고쳐진 조항 {moved['revised']}개를 최신 판 조각으로,"
                      f" 최신 판에 없는 글 {moved['stale']}개는 옛 판 표시")
     for why, n in _cover_relations(db, lq, hits, order, cover, user, depts, path_of, partners):
         steps.append(f"[관계 근거] {why} 쪽 근거가 상위에 없어 그 문서에서 {n}개를 더함")
+    mark("revisions_cover")
     steps.append(f"[3단계: 근거 선택] 사업 문서 조각 {pool} 중 어휘 {len(lex)}·임베딩 {len(den)} 순위를 섞어 {len(hits)}개")
-    return {"steps": steps, "hits": hits}
+    return {"steps": steps, "hits": hits, "timing": timing}
 
 
 PARTNER_MAX = 3      # 짝 문서로 더 담는 조각 수 상한
