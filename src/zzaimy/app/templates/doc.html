@@ -138,7 +138,7 @@
           <iconify-icon icon="solar:file-download-linear" aria-hidden="true"></iconify-icon>내려받기</button>
         <div id="expMenu" class="menu-list" role="menu" hidden>
           <a role="menuitem" href="/doc/{{ doc.id }}/original/download" title="원본 파일을 그대로 내려받습니다.">원본 파일</a>
-          {% if restored_pdf %}<a role="menuitem" href="/doc/{{ doc.id }}/export.pdf">글자 찾기 되는 PDF <span class="ext">.pdf</span></a>{% endif %}
+          {% if restored_pdf %}<a role="menuitem" href="/doc/{{ doc.id }}/export.pdf">검색 가능한 PDF <span class="ext">.pdf</span></a>{% endif %}
           <a role="menuitem" href="/doc/{{ doc.id }}/export.docx">워드 파일 <span class="ext">.docx</span></a>
           <a role="menuitem" href="/doc/{{ doc.id }}/export.md">텍스트 <span class="ext">.md</span></a>
           {% if assets %}<a role="menuitem" href="/doc/{{ doc.id }}/images.zip">그림 {{ assets|length }}장 <span class="ext">.zip</span></a>{% endif %}
