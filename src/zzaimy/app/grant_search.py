@@ -168,6 +168,38 @@ _PG_DIM: dict[str, int | None] = {"n": None}   # pgvector 색인의 벡터 차�
 PG_EF_SEARCH = 300          # 측정(scripts/178): ef 300 에서 recall@10 0.915·@50 0.963, 질의 15ms
 
 
+OVERFETCH = (100, 1000)     # 색인에서 먼저 뽑는 후보 수(모자라면 다음 값, 그래도 모자라면 정확 검색)
+
+
+def _collapsed(dists: list[float], top_k: int) -> bool:
+    """색인 결과가 같은 벡터 무더기에 갇혔나 — 「추진실적」 같은 짧은 조각이 똑같은 벡터로 수백 개 있으면 HNSW 가 그 무더기만 돌려준다
+    (12-19 측정: 「LINC 사업 연차 평가 결과」 20개가 모두 같은 거리, 정확 검색과 겹침 0/20)."""
+    if len(dists) < max(4, top_k // 2):
+        return False
+    return len({round(d, 4) for d in dists}) <= max(2, len(dists) // 4)
+
+
+def _dense_pg_overfetch(conn, vec: str, top_k: int, acc: str, acc_args: list) -> list[int] | None:
+    """계정·부서 조건을 벡터 검색 SQL 에 함께 넣으면 플래너가 HNSW 색인을 버리고 전체를 정렬해 3~8초가 걸렸다(12-19 측정, 조건 없을 땐 0.03초).
+    색인으로 가까운 후보를 넉넉히 뽑고, 볼 수 있는 문서 목록(같은 _access 조건, documents 만 읽어 0.1초)으로 거른다.
+    거른 뒤 top_k 를 못 채우거나 결과가 한 무더기에 갇혔으면 None — 부르는 쪽이 정확 검색으로 간다(권한 조건은 어느 길이든 같다)."""
+    ok_docs = {int(r[0]) for r in conn.execute(
+        "SELECT d.id FROM documents d WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed'" + acc, tuple(acc_args)).fetchall()}
+    if not ok_docs:
+        return []
+    for pool in OVERFETCH:
+        rows = conn.execute(
+            "SELECT g.chunk_id, g.doc_id, g.emb <#> ?::halfvec AS dist FROM grant_vec g JOIN documents d ON d.id = g.doc_id"
+            " WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed' ORDER BY g.emb <#> ?::halfvec LIMIT ?",
+            [vec, vec, int(pool)]).fetchall()
+        kept = sorted((float(r[2]), int(r[0])) for r in rows if int(r[1]) in ok_docs)[:top_k]
+        if _collapsed([d for d, _c in kept], top_k):
+            return None
+        if len(kept) >= top_k or len(rows) < pool:        # 다 찼거나, 색인 전체를 봤다(있는 만큼이 전부)
+            return [c for _d, c in kept]
+    return None
+
+
 def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None, depts: list[str] | None,
               allowed: set[int] | None = None) -> list[int] | None:
     """pgvector(표 grant_vec, halfvec + HNSW) 로 조밀 순위 — 권한·부서·범위를 같은 SQL 에서 거른다. 못 쓰면 None(배열 방식으로).
@@ -199,10 +231,22 @@ def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None,
                 return []
             conn.execute(f"SET hnsw.ef_search = {PG_EF_SEARCH}")
             conn.execute("SET hnsw.iterative_scan = relaxed_order")      # 거르는 조건이 있어도 k 개를 채운다
-            rows = conn.execute(
-                "SELECT g.chunk_id FROM grant_vec g JOIN documents d ON d.id = g.doc_id"
-                f" WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed'{acc}{scope_sql}"
-                " ORDER BY g.emb <#> ?::halfvec LIMIT ?", [*args, vec, int(top_k)]).fetchall()
+            exact = False
+            if scope_docs is None and allowed is None:
+                got = _dense_pg_overfetch(conn, vec, top_k, acc, args)
+                if got is not None:
+                    return got
+                exact = True                                             # 색인이 못 채웠거나 갇혔다 — 색인 없이 정확히
+            if exact:
+                conn.execute("SET enable_indexscan = off")
+            try:
+                rows = conn.execute(
+                    "SELECT g.chunk_id FROM grant_vec g JOIN documents d ON d.id = g.doc_id"
+                    f" WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed'{acc}{scope_sql}"
+                    " ORDER BY g.emb <#> ?::halfvec LIMIT ?", [*args, vec, int(top_k)]).fetchall()
+            finally:
+                if exact:
+                    conn.execute("SET enable_indexscan = on")
         return [int(r[0]) for r in rows]
     except Exception as e:                                              # 표·확장이 없거나 연결 문제 — 배열 방식으로
         log.warning("pgvector 조밀 검색 실패(%s) — 배열 방식으로", type(e).__name__)
