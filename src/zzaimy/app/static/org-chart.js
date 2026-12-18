@@ -276,7 +276,7 @@
   // 작업 줄 — 고른 것이 있으면 목록 위 같은 자리에 겹쳐 뜬다(목록이 밀리지 않게 자리는 늘 잡혀 있다)
   function bulkBar(unit, actions, onClear) {
     var n = h('span', {class: 'bulk-n'});
-    var bar = h('div', {class: 'bulk-bar', role: 'toolbar', 'aria-label': '고른 것에 할 일', hidden: true}, [n]);
+    var bar = h('div', {class: 'bulk-bar', role: 'toolbar', 'aria-label': '고른 사람 일괄 작업', hidden: true}, [n]);
     actions.forEach(function (a) { bar.appendChild(h('button', {type: 'button', class: 'btn-ghost' + (a.danger ? ' danger-text' : ''), text: a.label, onclick: a.run})); });
     bar.append(h('span', {class: 'bulk-gap'}), h('button', {type: 'button', class: 'btn-ghost bulk-clear', text: '선택 해제', onclick: onClear}));
     return {el: bar, set: function (k) { n.textContent = k + unit + ' 선택'; bar.hidden = !k; }};
