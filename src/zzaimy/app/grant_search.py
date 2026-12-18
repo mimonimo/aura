@@ -244,6 +244,7 @@ def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None,
                 _DENSE_LAST.path = "exact"                                             # 색인이 못 채웠거나 갇혔다 — 색인 없이 정확히
             if exact:
                 conn.execute("SET enable_indexscan = off")
+                conn.execute("SET max_parallel_workers_per_gather = 4")    # 정확 검색 3.3→2.5초(12-19 측정, VM 8코어)
             try:
                 rows = conn.execute(
                     "SELECT g.chunk_id FROM grant_vec g JOIN documents d ON d.id = g.doc_id"
@@ -252,6 +253,7 @@ def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None,
             finally:
                 if exact:
                     conn.execute("SET enable_indexscan = on")
+                    conn.execute("RESET max_parallel_workers_per_gather")
         return [int(r[0]) for r in rows]
     except Exception as e:                                              # 표·확장이 없거나 연결 문제 — 배열 방식으로
         log.warning("pgvector 조밀 검색 실패(%s) — 배열 방식으로", type(e).__name__)
@@ -569,12 +571,19 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
         # 색인 경로 — 후보 조각만 읽는다(범위·열람 권한은 SQL 에서). 색인에 아직 없는 새 조각은 임베딩 축이 찾는다.
         # 기준을 높게 잡으면 새 문서가 들어오는 동안 옛 경로(조각 전체 읽기)로 물러나 검색이 수십 초로 느려진다
         mark("coverage")
-        lex = grant_lex.rank(db, lq, scope_docs, user, depts=depts) if lq else []
-        mark("lex")
-        den = dense_ids(question, None, scope_docs=scope_docs, user=user, db=db, depts=depts)
-        mark("dense")
-        timing["dense_encode"] = getattr(_DENSE_LAST, "encode", None)
-        timing["dense_path"] = getattr(_DENSE_LAST, "path", None)
+        # 어휘·의미 검색은 서로 기대지 않고 둘 다 DB 를 기다린다 — 함께 돌려 합이 아니라 긴 쪽만 기다린다(결과는 같다)
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _dense_job():
+            t_ = time.time()
+            got = dense_ids(question, None, scope_docs=scope_docs, user=user, db=db, depts=depts)
+            return got, round(time.time() - t_, 2), getattr(_DENSE_LAST, "encode", None), getattr(_DENSE_LAST, "path", None)
+        with ThreadPoolExecutor(max_workers=1) as _ex:
+            _fut = _ex.submit(contextvars.copy_context().run, _dense_job)
+            lex = grant_lex.rank(db, lq, scope_docs, user, depts=depts) if lq else []
+            mark("lex")
+            den, timing["dense"], timing["dense_encode"], timing["dense_path"] = _fut.result()
+        mark("dense_wait")
         if not lex and not den and program_docs and scope_docs is not None and scope_docs != program_docs:
             steps.append("좁힌 문서에서 맞는 조각이 없어 그 사업 문서 전체에서 찾는다")
             lex = grant_lex.rank(db, lq, program_docs, user, depts=depts) if lq else []
