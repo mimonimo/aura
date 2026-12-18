@@ -169,6 +169,7 @@ _PG_DIM: dict[str, int | None] = {"n": None}   # pgvector 색인의 벡터 차�
 PG_EF_SEARCH = 300          # 측정(scripts/178): ef 300 에서 recall@10 0.915·@50 0.963, 질의 15ms
 
 
+_DENSE_LAST = threading.local()   # 마지막 조밀 검색의 질문 임베딩 시간·경로(index/exact) — 검색 단계 기록용
 OVERFETCH = (100, 1000)     # 색인에서 먼저 뽑는 후보 수(모자라면 다음 값, 그래도 모자라면 정확 검색)
 
 
@@ -233,11 +234,14 @@ def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None,
             conn.execute(f"SET hnsw.ef_search = {PG_EF_SEARCH}")
             conn.execute("SET hnsw.iterative_scan = relaxed_order")      # 거르는 조건이 있어도 k 개를 채운다
             exact = False
+            _DENSE_LAST.path = "scoped"
             if scope_docs is None and allowed is None:
                 got = _dense_pg_overfetch(conn, vec, top_k, acc, args)
                 if got is not None:
+                    _DENSE_LAST.path = "index"
                     return got
-                exact = True                                             # 색인이 못 채웠거나 갇혔다 — 색인 없이 정확히
+                exact = True
+                _DENSE_LAST.path = "exact"                                             # 색인이 못 채웠거나 갇혔다 — 색인 없이 정확히
             if exact:
                 conn.execute("SET enable_indexscan = off")
             try:
@@ -258,8 +262,10 @@ def dense_ids(question: str, allowed: set[int] | None, top_k: int = TOP_K, scope
               user: str | None = None, db=None, pool: int = 3000, depts: list[str] | None = None) -> list[int]:
     """임베딩 순위. allowed 를 주면 그 조각만(옛 경로). 아니면 유사도 상위 pool 개를 뽑고 범위·열람 권한은 SQL 로 거른다 —
     범위가 좁으면(사업 하나) 그 범위의 조각 번호만 놓고 유사도를 잰다."""
+    _t = time.time()
     try:
         qv = _encode([question])[0]
+        _DENSE_LAST.encode = round(time.time() - _t, 2)
     except Exception as e:  # 임베딩 서비스가 없으면 어휘 단독
         log.warning("사업 문서 임베딩 질의 실패: %s", e)
         return []
@@ -567,6 +573,8 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
         mark("lex")
         den = dense_ids(question, None, scope_docs=scope_docs, user=user, db=db, depts=depts)
         mark("dense")
+        timing["dense_encode"] = getattr(_DENSE_LAST, "encode", None)
+        timing["dense_path"] = getattr(_DENSE_LAST, "path", None)
         if not lex and not den and program_docs and scope_docs is not None and scope_docs != program_docs:
             steps.append("좁힌 문서에서 맞는 조각이 없어 그 사업 문서 전체에서 찾는다")
             lex = grant_lex.rank(db, lq, program_docs, user, depts=depts) if lq else []
