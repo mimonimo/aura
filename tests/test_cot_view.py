@@ -44,3 +44,19 @@ def test_chat_template_shows_gist_with_full_text_on_click_and_drops_zero_seconds
     assert 'class="chat-cot-text" hidden' in tpl and "chat-cot-more" in tpl                  # 전문은 눌러서
     assert '<div class="chat-cot-body" hidden>' in tpl                                       # 생각 과정은 기본 접힘
     assert "st[1] >= 0.1" in tpl                                                             # 「0.0초」 빼기
+
+
+def test_plain_names_fits_josa_after_label():
+    from zzaimy.app.cot_view import plain_names
+    w = {"answer_question": "답하기", "search": "근거 찾기", "hwp_fill": "칸 채우기"}
+    assert plain_names("answer_question으로 답한다", w) == "답하기로 답한다"
+    assert plain_names("search를 먼저 한다", w) == "근거 찾기를 먼저 한다"
+    assert plain_names("hwp_fill이 끝나면", w) == "칸 채우기가 끝나면"
+    assert plain_names("unknown_tool을 부른다", w) == "도구를 부른다"
+    assert plain_names("rules 폴더", w) == "rules 폴더"
+
+
+def test_plain_names_turns_search_source_into_words():
+    from zzaimy.app.cot_view import plain_names
+    assert plain_names("rules 소스에서 먼저 검색한다", {}) == "규정에서 먼저 검색한다"
+    assert plain_names("library source를 본다", {}) == "문서함을 본다"

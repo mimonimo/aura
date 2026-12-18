@@ -60,3 +60,25 @@ def test_partial_answer_is_masked_and_holds_back_last_word(tmp_path, monkeypatch
     client.post("/chat/send", data={"question": "질문"})
     assert "010-1234-5678" not in observed[0] and observed[0].startswith("연락처")
     assert observed[1] == "연락처"
+
+
+def test_partial_answer_never_calls_han_fix_model(tmp_path, monkeypatch):
+    """쓰는 중 표시는 한자 고치기 모델을 부르지 않는다 — 조각마다 불러 답 쓰기가 215초로 늘었다(12-19). 저장하는 최종 답만 고친다."""
+    from zzaimy.app import han_fix
+    calls = []
+    monkeypatch.setattr(han_fix, "_ask", lambda found, client=None: calls.append(found) or {w: "학제" for w, _ in found})
+    observed = []
+
+    class R:
+        def answer(self, db, question, on_progress=None, on_partial=None, **kw):
+            on_partial("졸업 학점은 學制 기준 ")
+            on_partial("졸업 학점은 學制 기준 학제(學制)에 따라 ")
+            observed.append(client.get("/chat/1/status").json()["progress"]["partial"])
+            assert not calls
+            return "졸업 학점은 學制 기준"
+
+    app = create_app(db_path=tmp_path / "c.db", inbox_dir=tmp_path / "in", processor=FakeProcessor(), drafter=FakeDrafter(), responder=R())
+    client = TestClient(app)
+    client.post("/chat/send", data={"question": "질문"})
+    assert "학제(學制)" not in observed[0]                  # 괄호 한자 풀이는 쓰는 중에도 뺀다(모델 없이)
+    assert len(calls) == 1                                  # 저장할 때 한 번만

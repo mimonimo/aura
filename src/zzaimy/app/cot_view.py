@@ -15,7 +15,23 @@ SIMILAR = 0.8                      # 이어진 두 생각의 글자 겹침이 �
 GIST_MAX = 90                      # 요지 한 줄 최대 글자
 
 _STEP = re.compile(r"^\[(\d+)단계(?:\s*[:：]\s*([^\]]*))?\]\s*(.*)$")
-_CODE = re.compile(r"(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z]{3,})(?![A-Za-z0-9_])")
+_CODE = re.compile(r"(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z]{3,})(?![A-Za-z0-9_])(으로|로|을|를|은|는|이|가|과|와)?")
+_JOSA = {"으로": ("으로", "로"), "로": ("으로", "로"), "을": ("을", "를"), "를": ("을", "를"), "은": ("은", "는"), "는": ("은", "는"),
+         "이": ("이", "가"), "가": ("이", "가"), "과": ("과", "와"), "와": ("과", "와")}
+
+
+def _fit_josa(word: str, josa: str) -> str:
+    """바꾼 이름 뒤 조사를 받침에 맞춘다 — 「answer_question으로」→「답하기로」(「답하기으로」 가 되던 것, 12-19)."""
+    if not josa:
+        return ""
+    last = word[-1:] if word else ""
+    if not ("가" <= last <= "힣"):
+        return josa
+    jong = (ord(last) - 0xAC00) % 28
+    with_b, without_b = _JOSA[josa]
+    if with_b == "으로" and jong == 8:                    # ㄹ 받침은 「로」(서울로)
+        return "로"
+    return with_b if jong else without_b
 _SENT = re.compile(r"^(.+?(?:[.!?。]|다\.|요\.))(?:\s|$)", re.S)
 
 
@@ -37,13 +53,23 @@ def tool_words(extra: dict | None = None) -> dict:
     return words
 
 
+# 찾기 출처(search 의 source) — 생각에 「rules 소스에서 먼저 검색한다」 처럼 그대로 나왔다(12-19)
+SOURCE_WORDS = {"project": "프로젝트 문서", "library": "문서함", "criteria": "기준 문서", "rules": "규정"}
+_SOURCE = re.compile(r"(?<![A-Za-z0-9_])(project|library|criteria|rules)\s*(?:소스|출처|source)(으로|로|을|를|은|는|이|가|과|와)?")
+
+
 def plain_names(text: str, words: dict) -> str:
     """글 속 도구 코드 이름을 화면 이름으로. 밑줄 든 낯선 이름은 「도구」, 밑줄 없는 영어 낱말은 표에 있을 때만 바꾼다."""
+    text = _SOURCE.sub(lambda m: SOURCE_WORDS[m.group(1)] + _fit_josa(SOURCE_WORDS[m.group(1)], m.group(2) or ""), str(text or ""))
     def sub(m: re.Match) -> str:
-        w = m.group(1)
+        w, josa = m.group(1), m.group(2) or ""
         if w in words:
-            return str(words[w])
-        return "도구" if "_" in w else w
+            name = str(words[w])
+        elif "_" in w:
+            name = "도구"
+        else:
+            return m.group(0)
+        return name + _fit_josa(name, josa)
     return _CODE.sub(sub, str(text or ""))
 
 

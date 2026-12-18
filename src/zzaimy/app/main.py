@@ -1329,10 +1329,13 @@ def create_app(
     _inst_boot.remember(db)                  # 이 설치의 기관 이름 — 프롬프트·외부 전송 가림·규정 판정이 같은 값을 본다(코드에 학교 이름 없음)
     from zzaimy.app import privacy_policy
     from functools import partial
-    def _scrub_internal(text):
-        """답글 저장 전 — 식별 정보 가리기 + 섞인 중국어 낱말 한국어로(han_fix, 12-15)."""
+    def _scrub_internal(text, han: bool = True):
+        """답글 저장 전 — 식별 정보 가리기 + 섞인 중국어 낱말 한국어로(han_fix, 12-15).
+        han=False: 쓰는 중 표시용 — 모델을 부르지 않는다(괄호 한자 풀이 빼기만). 흘러나오는 조각마다 한자 고치기 모델을 불러
+        답 쓰기가 멈췄다(12-19: 449토큰에 215초, 평소 14초). 저장하는 최종 답은 han=True 로 고친다."""
         from zzaimy.app import han_fix
-        return han_fix.fix(privacy_policy.scrub_internal(db, text))
+        masked = privacy_policy.scrub_internal(db, text)
+        return han_fix.fix(masked) if han else han_fix.drop_gloss(masked)
     if hasattr(processor, "configure_privacy"):
         processor.configure_privacy(db)
     from zzaimy.app.chat_revisions import ChatRevisions, install_routes as install_chat_revisions
@@ -1365,7 +1368,7 @@ def create_app(
         progress = _chat_progress.get(session_id)
         if progress is not None:
             try:
-                masked = _scrub_internal(text)
+                masked = _scrub_internal(text, han=False)
                 cut = max(masked.rfind(" "), masked.rfind("\n"), masked.rfind("\t"))
                 progress["partial"] = masked[:cut][-12000:] if cut > 0 else ""
             except Exception:                                   # 가림이 실패하면 쓰는 중인 답을 보이지 않는다(최종 답만)
@@ -1377,7 +1380,7 @@ def create_app(
         progress = _chat_progress.get(session_id)
         if progress is not None:
             try:
-                masked = _scrub_internal(text)
+                masked = _scrub_internal(text, han=False)
                 cut = max(masked.rfind(" "), masked.rfind("\n"))
                 progress["reasoning"] = masked[:cut][-4000:] if cut > 0 else ""
             except Exception:
@@ -1436,7 +1439,7 @@ def create_app(
         if progress is None or name not in _WRITE_ACTS:
             return
         w = progress.setdefault("writing", {"done": []})
-        section = _scrub_internal(str(args.get("section") or args.get("title") or ""))[:60]
+        section = _scrub_internal(str(args.get("section") or args.get("title") or ""), han=False)[:60]
         if phase == "start":
             w.update(act=name, section=section, state="writing", since=time.time())
         else:
