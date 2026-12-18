@@ -309,8 +309,8 @@
   {% endif %}
 {% endif %}
 {% if doc.doc_type not in ('regulation', 'ocr') and doc.ai_review %}
-<section class="card reveal document-review-summary" aria-label="에이전트 결과 요약"><div class="card-in">
-  <h2><iconify-icon icon="solar:chat-square-check-linear"></iconify-icon>에이전트 검토 의견</h2>
+<section class="card reveal document-review-summary" aria-label="검토 결과 요약"><div class="card-in">
+  <h2><iconify-icon icon="solar:chat-square-check-linear"></iconify-icon>AURA 검토 의견</h2>
   <div class="draft-body">{{ doc.ai_review | md_view }}</div>
   <p class="notice">검토 결과의 수치와 근거는 아래 원문 및 연결 기준과 함께 확인하세요.</p>
 </div></section>

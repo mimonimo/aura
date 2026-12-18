@@ -97,7 +97,7 @@
         {% endfor %}
       </div>
       {% else %}
-      <p class="project-doc-empty">{{ {'attached': '아직 올리거나 첨부한 문서가 없습니다.', 'reference': '대화에서 에이전트가 근거로 불러온 문서가 여기에 쌓입니다.', 'rules': '연결된 기준 문서가 없습니다.' ~ (' 「문서 추가」에서 연결합니다.' if can_add else '')}[key] }}</p>
+      <p class="project-doc-empty">{{ {'attached': '아직 올리거나 첨부한 문서가 없습니다.', 'reference': '대화에서 근거로 쓴 문서가 여기에 쌓입니다.', 'rules': '연결된 기준 문서가 없습니다.' ~ (' 오른쪽 위 + 에서 연결합니다.' if can_add else '')}[key] }}</p>
       {% endif %}
     </section>
     {% endfor %}
@@ -157,7 +157,7 @@
           <span class="pw-meta"><span>문서 {{ r.n_docs or 0 }}{% if r.reason %} · {{ r.reason }}{% endif %}</span></span></span>
         {% if can_add %}<form class="pw-act" action="/project/{{ project.id }}/refs/{{ r.ref_project_id }}/delete" method="post" data-confirm="「{{ r.name }}」 연결을 풀까요? 지난 사업 자료는 그대로 남습니다."><button type="submit" class="pd-ic-btn" title="연결 풀기" aria-label="{{ r.name }} 연결 풀기"><iconify-icon icon="solar:close-circle-linear" aria-hidden="true"></iconify-icon></button></form>{% endif %}
       </div>{% endfor %}</div>
-    {% else %}<p class="project-doc-empty">연결된 지난 사업이 없습니다.{% if can_add %} + 로 지난 사업을 연결하면 에이전트가 그 자료를 참고합니다.{% endif %}</p>{% endif %}
+    {% else %}<p class="project-doc-empty">연결된 지난 사업이 없습니다.{% if can_add %} + 로 연결하면 대화에서 그 자료를 함께 참고합니다.{% endif %}</p>{% endif %}
     {% if can_add and ref_candidates %}<div class="prf-sug"><span class="prf-sug-label">추천</span>
       {% for c in ref_candidates[:3] %}<div class="prf-sug-row"><a href="/project/{{ c.id }}" title="문서 {{ c.n_docs }} · {{ c.why }}">{{ c.name }}</a><form action="/project/{{ project.id }}/refs" method="post"><input type="hidden" name="ref_project_id" value="{{ c.id }}"><input type="hidden" name="reason" value="{{ c.why }}"><button type="submit" class="pd-ic-btn" title="연결" aria-label="{{ c.name }} 연결"><iconify-icon icon="solar:add-circle-linear" aria-hidden="true"></iconify-icon></button></form></div>{% endfor %}
     </div>{% endif %}
