@@ -156,6 +156,31 @@ def _hidden_docs(conn, user: str, depts: list[str] | None) -> set[int]:
             if r[1] != user and not (depts and r[2] == "dept" and r[3] in ok_depts)}
 
 
+def _first_allowed(conn, sql: str, args: tuple, allowed: set[int] | None, cap: int) -> list:
+    """후보 질의 결과에서 볼 수 있는 문서의 조각을 앞에서부터 cap 개 — DB 쪽 커서로 조금씩 받다가 다 차면 멈춘다.
+    전부 받으면 7만 줄을 읽어 0.4~0.9초, 서버가 바쁠 때 2초(12-19 측정) — 볼 수 있는 비율이 높아 2.2만 줄쯤에서 찬다.
+    질의·순서·거르는 조건은 그대로라 고르는 조각도 같다. 커서를 못 쓰면 예전처럼 한 번에 받는다."""
+    raw = getattr(conn, "raw", None)
+    if raw is not None and hasattr(raw, "transaction"):
+        try:
+            from zzaimy.app.database_backend import placeholders
+            out: list = []
+            with raw.transaction():
+                with raw.cursor(name="grant_lex_cand") as cur:
+                    cur.itersize = 5000
+                    cur.execute(placeholders(sql), args)
+                    for r in cur:
+                        if allowed is None or int(r[2]) in allowed:
+                            out.append(r)
+                            if len(out) >= cap:
+                                break
+            return out
+        except Exception as e:                            # 커서 문제 — 한 번에 받기로
+            import logging
+            logging.getLogger(__name__).info("어휘 후보 커서 실패(%s) — 한 번에 받는다", type(e).__name__)
+    return [r for r in conn.execute(sql, args).fetchall() if allowed is None or int(r[2]) in allowed][:cap]
+
+
 def rank(db, query: frozenset[str], scope_docs: set[int] | None = None, user: str | None = None,
          min_overlap: int = 1, limit: int = CANDIDATE_LIMIT, depts: list[str] | None = None) -> list[int]:
     """질의 명사 → 조각 id 순위(규정 검색과 같은 점수 규칙). 범위(scope_docs)·열람 권한은 후보를 뽑을 때 SQL 로 자른다."""
@@ -194,10 +219,8 @@ def rank(db, query: frozenset[str], scope_docs: set[int] | None = None, user: st
             if acc:
                 allowed = {int(r[0]) for r in conn.execute("SELECT d.id FROM documents d WHERE 1=1" + acc, tuple(acc_args)).fetchall()}
             cap = max(limit, 20000)
-            rows = [r for r in conn.execute(
-                "SELECT g.chunk_id, g.nouns, g.doc_id FROM grant_lex g WHERE g.tsv @@ to_tsquery('simple', ?)" + scope_sql + " LIMIT ?",
-                (tsq, *scope_args, cap + 50000)).fetchall()
-                    if allowed is None or int(r[2]) in allowed][:cap]
+            rows = _first_allowed(conn, "SELECT g.chunk_id, g.nouns, g.doc_id FROM grant_lex g WHERE g.tsv @@ to_tsquery('simple', ?)"
+                                  + scope_sql + " LIMIT ?", (tsq, *scope_args, cap + 50000), allowed, cap)
         else:                                             # 시험용 SQLite — 색인 없이 훑는다(작은 DB)
             all_rows = conn.execute("SELECT g.chunk_id, g.nouns FROM grant_lex g JOIN documents d ON d.id = g.doc_id"
                                     " WHERE 1=1" + scope_sql + acc, (*scope_args, *acc_args)).fetchall()
