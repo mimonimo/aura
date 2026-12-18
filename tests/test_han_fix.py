@@ -26,3 +26,11 @@ def test_no_call_without_chinese_and_keeps_text_on_bad_reply():
     f = Fake("{}")
     assert han_fix.fix("한글만 있는 답입니다.", f) == "한글만 있는 답입니다." and not f.calls
     assert han_fix.fix("부서填入", Fake('{"填入": "填入"}')) == "부서填入"   # 고친 말에 또 한자 — 원문 그대로
+
+
+def test_drop_gloss_removes_hanja_in_parens_but_keeps_quotes():
+    from zzaimy.app.han_fix import drop_gloss
+    assert drop_gloss("학제(學制)에 따라 다릅니다") == "학제에 따라 다릅니다"
+    assert drop_gloss("학제 (學制) 기준") == "학제 기준"
+    assert drop_gloss("「학칙(學則)」 제3조") == "「학칙(學則)」 제3조"
+    assert drop_gloss("140학점(2024)") == "140학점(2024)"

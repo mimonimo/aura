@@ -91,10 +91,17 @@ def _edge(r: dict) -> dict:
     return {**r, "evidence": json.loads(r["evidence"] or "[]") if isinstance(r.get("evidence"), str) else (r.get("evidence") or [])}
 
 
-def _in(ids: list, size: int = 5000):
+def _in(ids: list, size: int = 5000, conn=None):
+    """(인자, 조건) — PostgreSQL 이면 배열 하나(= ANY(?)) 로 한 번에. 번호 수천 개를 IN (?, ?, …) 로 풀면 질의 변환만 0.45초 걸렸다(12-19).
+    SQLite(시험)는 예전처럼 IN 목록을 나눠서."""
+    if not ids:
+        return
+    if conn is not None and getattr(conn, "dialect", "") == "postgres":
+        yield [list(ids)], "= ANY(?)"
+        return
     for i in range(0, len(ids), size):
         part = ids[i:i + size]
-        yield part, ",".join("?" * len(part))
+        yield part, "IN (" + ",".join("?" * len(part)) + ")"
 
 
 _SKELETON: dict = {}
@@ -108,9 +115,10 @@ def _skeleton(db) -> tuple[dict, list]:
     if hit and hit[0] == key:
         return hit[1], hit[2]
     with db._conn() as conn:
-        base = {r["id"]: _node(r) for r in _rows(conn, "SELECT * FROM kg_nodes WHERE type IN ('program', 'program_group', 'year')")}
+        base = {r["id"]: _node(r) for r in _rows(conn, "SELECT * FROM kg_nodes WHERE type IN ('program', 'program_group', 'year') ORDER BY id")}
         struct = [_edge(r) for r in _rows(conn, "SELECT * FROM kg_edges WHERE (kind = 'contains' AND (src LIKE 'program:%' OR src LIKE 'year:%'"
-                                                 " OR src LIKE 'group:%')) OR kind IN ('integrated_into', 'succeeded_by', 'related')")]
+                                                 " OR src LIKE 'group:%')) OR kind IN ('integrated_into', 'succeeded_by', 'related')"
+                                                 " ORDER BY src, dst, kind, basis")]   # 순서를 정해 둔다 — 안 정하면 열 때마다 칸에 보이는 문서가 달랐다(12-19)
     _SKELETON["v"] = (key, base, struct)
     return base, struct
 
@@ -166,29 +174,30 @@ def _subgraph(db, program_id: str | None, scope: dict | None) -> tuple[dict, lis
         years = [e["dst"] for e in struct if e["src"] == pid and e["dst"].startswith("year:")]
         doc_ids = sorted({e["dst"] for e in struct if e["kind"] == "contains" and e["src"] in {pid, *years}
                           and e["dst"].startswith("doc:") and doc_ok(e["dst"])})
-        for part, ph in _in(doc_ids):
-            nodes.update({r["id"]: _node(r) for r in _rows(conn, f"SELECT * FROM kg_nodes WHERE id IN ({ph})", part)})
+        for part, ph in _in(doc_ids, conn=conn):
+            nodes.update({r["id"]: _node(r) for r in _rows(conn, f"SELECT * FROM kg_nodes WHERE id {ph}", part)})
         nums = [int(d.split(":")[1]) for d in doc_ids]
         # 성과지표 — 값을 낸 문서 중 하나라도 볼 수 있을 때만
-        ind = [_edge(r) for r in _rows(conn, "SELECT * FROM kg_edges WHERE src = ? AND kind = 'has_indicator'", (pid,))]
-        for part, ph in _in([e["dst"] for e in ind]):
-            for r in _rows(conn, f"SELECT * FROM kg_nodes WHERE id IN ({ph})", part):
+        ind = [_edge(r) for r in _rows(conn, "SELECT * FROM kg_edges WHERE src = ? AND kind = 'has_indicator' ORDER BY dst", (pid,))]
+        for part, ph in _in([e["dst"] for e in ind], conn=conn):
+            for r in _rows(conn, f"SELECT * FROM kg_nodes WHERE id {ph}", part):
                 n = _node(r)
                 if dev or any(o.get("doc_id") in allowed_docs for o in n["props"].get("obs", [])):
                     nodes[n["id"]] = n
         # 계획↔실적·연차 이어짐·평가 — 고른 사업 문서(또는 그 절)에서 나가는 것만, 양 끝을 볼 수 있을 때
         pairs, n_sections, counts = [], 0, defaultdict(int)
-        for part, ph in _in(nums):
+        for part, ph in _in(nums, conn=conn):
             pairs += [_edge(r) for r in _rows(conn, "SELECT e.* FROM kg_edges e JOIN kg_nodes n ON n.id = e.src"
-                                                   f" WHERE n.doc_id IN ({ph}) AND e.kind IN ('plans_reports', 'continues', 'evaluates')", part)]
-            n_sections += int(conn.execute(f"SELECT COUNT(*) FROM kg_nodes WHERE type = 'section' AND doc_id IN ({ph})", part).fetchone()[0])
+                                                   f" WHERE n.doc_id {ph} AND e.kind IN ('plans_reports', 'continues', 'evaluates')"
+                                                   " ORDER BY e.src, e.dst, e.kind", part)]
+            n_sections += int(conn.execute(f"SELECT COUNT(*) FROM kg_nodes WHERE type = 'section' AND doc_id {ph}", part).fetchone()[0])
             for r in conn.execute("SELECT e.kind, e.basis, COUNT(*) FROM kg_edges e JOIN kg_nodes n ON n.id = e.src"
-                                  f" WHERE n.doc_id IN ({ph}) GROUP BY e.kind, e.basis", part).fetchall():
+                                  f" WHERE n.doc_id {ph} GROUP BY e.kind, e.basis", part).fetchall():
                 counts[(r[0], r[1])] += int(r[2])
         pairs = [e for e in pairs if doc_ok(e["dst"].split(":sec:")[0])]
         ends = sorted({x for e in pairs for x in (e["src"], e["dst"])} - set(nodes))
-        for part, ph in _in(ends):
-            nodes.update({r["id"]: _node(r) for r in _rows(conn, f"SELECT * FROM kg_nodes WHERE id IN ({ph})", part)})
+        for part, ph in _in(ends, conn=conn):
+            nodes.update({r["id"]: _node(r) for r in _rows(conn, f"SELECT * FROM kg_nodes WHERE id {ph}", part)})
     edges = [e for e in struct + ind + pairs if e["src"] in nodes and e["dst"] in nodes]
     return nodes, edges, {"counts": counts, "n_sections": n_sections, "allowed_docs": allowed_docs}
 

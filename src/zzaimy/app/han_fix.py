@@ -22,6 +22,17 @@ PROMPT = """다음 한국어 글에 중국어·한자 낱말이 섞였다. 낱�
 {items}"""
 
 
+_GLOSS = re.compile(r"([가-힣]+)\s?[(（]\s*[㐀-䶿一-鿿豈-﫿]+\s*[)）]")
+
+
+def drop_gloss(text: str) -> str:
+    """한글 낱말 뒤 괄호 속 한자 풀이를 뺀다 — 「학제(學制)」→「학제」. 한자만 바꾸면 「학제(학제)」 처럼 같은 말이 겹쳤다(12-19)."""
+    if not text or not _GLOSS.search(text):
+        return text
+    quoted = [m.span() for m in _QUOTED.finditer(text)]          # 인용(양식 제목·자료 글) 안은 그대로
+    return _GLOSS.sub(lambda m: m.group(0) if any(a <= m.start() < b for a, b in quoted) else m.group(1), text)
+
+
 def stray(text: str) -> list[tuple[str, str]]:
     """인용 밖의 한자 낱말 [(낱말, 앞뒤 글)] — 한글 글 안에 섞인 것만."""
     if not text or not _HAN.search(text) or not _HANGUL.search(text):
@@ -66,6 +77,7 @@ def _ask(found: list[tuple[str, str]], client=None) -> dict[str, str]:
 
 
 def fix(text: str, client=None) -> str:
+    text = drop_gloss(text)
     found = stray(text)
     if not found:
         return text
