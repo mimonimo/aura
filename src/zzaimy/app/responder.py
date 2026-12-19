@@ -315,6 +315,46 @@ def foreign_han_words(text: str, given: str | None = "") -> list[str]:
     return out
 
 
+_JOSA_AFTER = re.compile(r"^(으로|로|을|를|은|는|이|가|과|와)(?![가-힣])")
+
+
+def _swap_han_words(lines: list[str], bad: list[int], found: dict, client) -> tuple[list[str], list[int]]:
+    """한자 낱말을 한국어 낱말로 그 자리에서 바꾼다(han_fix._ask: 낱말 수만큼의 짧은 JSON). 한글 바로 뒤면 띄우고, 뒤에 붙은 조사는
+    받침에 맞춘다(뒤가 한글로 이어지면 조사가 아니라 낱말의 일부라 그대로). 돌려주는 bad 는 아직 한자 낱말이 남은 줄."""
+    from zzaimy.app import han_fix
+    from zzaimy.app.cot_view import _fit_josa
+    lines = list(lines)
+    for i in bad:
+        lines[i] = han_fix.drop_gloss(lines[i])               # 「학제(學制)」 → 「학제」 — 바꾸면 「학제(학제)」 로 겹친다
+    words = list(dict.fromkeys(w for i in bad for w in found[i] if w in lines[i]))
+    if not words:
+        return lines, []
+    ctx = {w: next((lines[i] for i in bad if w in lines[i]), "") for w in words}
+    rep: dict = {}
+    for _round in range(2):                                    # 모델이 몇 낱말을 빠뜨리면 그 낱말만 한 번 더 묻는다
+        ask = [w for w in words[:12] if w not in rep]
+        if not ask:
+            break
+        rep.update(han_fix._ask([(w, ctx[w][max(0, ctx[w].find(w) - 15):ctx[w].find(w) + len(w) + 15]) for w in ask], client))
+    if rep:
+        pat = re.compile("|".join(re.escape(w) for w in sorted(rep, key=len, reverse=True)))
+        for i in bad:
+            ln, out, pos = lines[i], [], 0
+            for m in pat.finditer(ln):
+                k = rep[m.group(0)]
+                out.append(ln[pos:m.start()])
+                out.append((" " + k) if m.start() > 0 and re.match(r"[가-힣]", ln[m.start() - 1]) else k)
+                pos = m.end()
+                j = _JOSA_AFTER.match(ln[pos:])
+                if j:
+                    out.append(_fit_josa(k, j.group(1)))
+                    pos += len(j.group(1))
+            out.append(ln[pos:])
+            lines[i] = "".join(out)
+    left = [i for i in bad if any(w in lines[i] for w in found[i])]
+    return lines, left
+
+
 @_llm_purpose("한자 섞임 고치기")
 def fix_foreign_han(answer: str, given: str, client, words: list[str] | None = None) -> str:
     """답에 섞인 중국어 낱말(「인재缺口」「3章」)을 한국어로 — 건넨 글(질문·근거)에 없는 한자 줄만 골라 그 줄만 다시 쓰게 한다.
@@ -326,6 +366,11 @@ def fix_foreign_han(answer: str, given: str, client, words: list[str] | None = N
     bad = [i for i, ws in found.items() if ws][:12]
     if not bad:
         return answer
+    # 먼저 낱말만 — 「낱말 → 한국어」 짧은 JSON 을 받아 그 자리만 바꾸고 뒤 조사를 받침에 맞춘다. 줄째 다시 쓰게 하면 표 줄 열두 개를
+    # 다시 내느라(초당 30토큰) 답 저장이 13~21초 기다렸다(12-19 운영). 대응을 못 받은 낱말이 남은 줄만 아래 줄 다시 쓰기로
+    lines, bad = _swap_han_words(lines, bad, found, client)
+    if not bad:
+        return "\n".join(lines)
     try:
         numbered = "\n".join(f"{k}|{lines[i]}" for k, i in enumerate(bad))
         words = sorted({w for i in bad for w in found[i]})
@@ -345,6 +390,8 @@ def fix_foreign_han(answer: str, given: str, client, words: list[str] | None = N
             src = lines[bad[int(k)]]
             if len(body.strip()) < 0.5 * len(src.strip()):
                 continue                                       # 줄이 반 넘게 사라졌다 — 고치기가 아니라 잘림
+            if src.count("|") != body.count("|"):
+                continue                                       # 표 칸막이가 달라졌다 — 맨 앞 「|」 를 떨어뜨려 표가 깨지던 것(12-19)
             lines[bad[int(k)]] = body
     except Exception:
         return answer

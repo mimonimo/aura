@@ -149,3 +149,39 @@ def test_conversation_intent_keeps_strategy_drops_commands():
             {"role": "user", "content": "좋아. 위 목차대로 초안 써 줘."}]
     got = conversation_intent(hist)
     assert "쿠팡" in got and "[첨부" not in got and "다음 절" not in got and "초안 써 줘" not in got
+
+
+def test_fix_foreign_han_swaps_words_in_place_with_josa():
+    """먼저 낱말 대응만 받아 그 자리에서 바꾼다(줄째 다시 쓰기는 13~21초, 12-19) — 뒤 조사는 받침에 맞추고, 이어진 한글은 그대로."""
+    fake = _Fake('{"缺口": "부족", "章": "장"}')
+    fake._extra = {}
+    ans = "| 항목 | 인재缺口를 메운다 |\n- 핵심은 缺口이다\n- 3章에서 다룬다\n- 산학협력(産學協力)"
+    out = fix_foreign_han(ans, "질문 産學協力", fake)
+    assert out.splitlines() == ["| 항목 | 인재 부족을 메운다 |", "- 핵심은 부족이다", "- 3장에서 다룬다", "- 산학협력(産學協力)"]
+    assert len(fake.sent) == 1 and fake.sent[0]["max_tokens"] <= 200       # 짧은 JSON 한 번
+
+
+def test_fix_foreign_han_rewrites_lines_left_after_word_swap():
+    """대응을 못 받은 낱말이 남은 줄만 줄째 다시 쓰기로."""
+    replies = iter(['{"缺口": "부족"}', "{}", "0|- 협력 강화"])     # 낱말 두 번(빠진 것만 다시) → 줄 다시 쓰기
+
+    class _F(_Fake):
+        def __init__(self):
+            super().__init__("")
+            self._extra = {}
+            outer = self
+
+            class _C:
+                def create(self, **kw):
+                    outer.sent.append(kw)
+                    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=next(replies)))])
+            self.client = SimpleNamespace(chat=SimpleNamespace(completions=_C()))
+    f = _F()
+    out = fix_foreign_han("- 인재缺口 분석\n- 协力 강화", "질문", f)
+    assert out.splitlines() == ["- 인재 부족 분석", "- 협력 강화"] and len(f.sent) == 3
+
+
+def test_line_rewrite_that_breaks_table_pipes_is_dropped():
+    """줄 다시 쓰기가 표 칸막이를 떨어뜨리면(「| 1. 과제」 → 「1. 과제」) 쓰지 않는다."""
+    fake = _Fake("0|1. 과제 | 분석함 |")
+    assert fix_foreign_han("| 1. 과제 | 分析함 |", "", fake) == "| 1. 과제 | 分析함 |"

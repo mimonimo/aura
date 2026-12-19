@@ -69,11 +69,20 @@ def _ask(found: list[tuple[str, str]], client=None) -> dict[str, str]:
                 u = getattr(r, "usage", None)
                 log.warning("한자 고치기 느림: %.1f초 · 낱말 %d · 출력 %s토큰", _t.time() - t0, len(found), getattr(u, "completion_tokens", "?"))
             got: dict = {}
+            pairs: list = []
             for blk in re.findall(r"\{[^{}]*\}", raw):      # 낱말마다 객체를 따로 내기도 한다 — 모두 합친다
                 try:
-                    got.update(json.loads(blk))
+                    obj = json.loads(blk)
                 except ValueError:
                     continue
+                if isinstance(obj, dict):
+                    got.update(obj)
+                    pairs += list(obj.items())
+            if len(pairs) == len(found):
+                # 열쇠를 한글로 바꿔 적기도 한다(「分析」 → {"분석": "분석"}, 12-19) — 낱말 수와 짝 수가 같으면 차례로 맞춘다
+                for (w, _c), (k, v) in zip(found, pairs):
+                    if w not in got and k not in {x for x, _ in found}:
+                        got[w] = v
             ok = {w: str(got[w]).strip() for w, _ in found
                   if isinstance(got.get(w), str) and got[w].strip() and not _HAN.search(got[w]) and len(got[w]) <= 20}
             if ok:

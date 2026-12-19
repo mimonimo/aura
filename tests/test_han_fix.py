@@ -41,3 +41,9 @@ def test_reply_length_capped_by_word_count():
     f = Fake('{"填入": "입력"}')
     han_fix.fix("본문을填入했습니다", f)
     assert 0 < f.calls[0]["max_tokens"] <= 200
+
+
+def test_keys_written_in_hangul_are_matched_by_order():
+    """모델이 열쇠를 한글로 적어도({"분석": "분석"}) 낱말 수와 짝 수가 같으면 차례로 맞춘다."""
+    assert han_fix._ask([("分析", "…결과를 分析하여…")], Fake('{"분석": "분석"}')) == {"分析": "분석"}
+    assert han_fix._ask([("分析", "…"), ("整理", "…")], Fake('{"분석": "분석"}')) == {}       # 수가 다르면 짐작하지 않는다
