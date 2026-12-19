@@ -51,6 +51,23 @@ def test_program_graph_hides_private_nodes_pairs_and_counts(tmp_path):
     assert client.get("/graph/program?id=program:missing").status_code == 404
 
 
+def test_program_page_reuse_follows_permission_change_at_once(tmp_path):
+    """다시 쓰는 사업 화면 자료는 「지금 볼 수 있는 문서 집합」 마다 따로 — 권한을 바꾸면 바로 새 범위가 보인다(12-19)."""
+    from zzaimy.app import kg_view
+    app, db, docs = _scoped_graph(tmp_path)
+    kg_view._VIEW_CACHE.clear()
+    client = TestClient(app)
+    assert _login(client, "zzaimy", "boot-pass-1")
+    assert "private.txt" not in client.get("/graph/program?id=program:shared").text
+    assert "private.txt" not in client.get("/graph/program?id=program:shared").text      # 두 번째는 다시 쓴 자료
+    with db._conn() as conn:
+        conn.execute("UPDATE documents SET access_level='public' WHERE id=?", (docs["private"],))
+    assert "private.txt" in client.get("/graph/program?id=program:shared").text
+    with db._conn() as conn:
+        conn.execute("UPDATE documents SET access_level='owner' WHERE id=?", (docs["private"],))
+    assert "private.txt" not in client.get("/graph/program?id=program:shared").text
+
+
 def test_program_graph_admin_keeps_all_visible_documents(tmp_path):
     app, db, docs = _scoped_graph(tmp_path)
     data = program_view(db, "program:shared", scope={"user": "zzdev", "role": "dev", "dept": None})

@@ -123,22 +123,26 @@ def _skeleton(db) -> tuple[dict, list]:
     return base, struct
 
 
-def _subgraph(db, program_id: str | None, scope: dict | None) -> tuple[dict, list, dict | None]:
+def _allowed_docs(db, scope: dict | None) -> set[int] | None:
+    """보는 사람이 지금 열람할 수 있는 문서 번호 — 관리자(전부 보는 범위)는 None. 요청마다 지금 권한으로 센다(3만 5천 건 0.16초)."""
+    from zzaimy.app.access_policy import visible
+    if scope is None or scope.get("role") == "dev":
+        return None
+    with db._conn() as conn:
+        return {int(r["id"]) for r in _rows(conn, "SELECT id, access_level, dept, owner, doc_type, audience FROM documents")
+                if visible(r, **scope)}
+
+
+def _subgraph(db, program_id: str | None, scope: dict | None, allowed: set[int] | None | bool = False) -> tuple[dict, list, dict | None]:
     """고른 사업 하나를 그리는 데 필요한 노드·관계만 읽는다.
 
     그래프 전체(노드 수십만)와 문서 본문까지 읽으면 화면이 수십 초 걸린다. 그래서 사업·연차 뼈대(분류 관계)는 전부, 문서·지표·대응 관계는 고른 사업 것만 읽고, 절 수·관계 수는 SQL 로 센다."""
-    from zzaimy.app.access_policy import visible
-
     base0, struct0 = _skeleton(db)
     base = {k: dict(v) for k, v in base0.items()}                  # 화면마다 고쳐 쓰므로 사본(뼈대 자체는 그래프 판마다 한 번 읽는다)
     struct = [dict(e) for e in struct0]
     with db._conn() as conn:
         dev = scope is None or scope.get("role") == "dev"
-        if dev:
-            allowed_docs = None
-        else:
-            allowed_docs = {int(r["id"]) for r in _rows(conn, "SELECT id, access_level, dept, owner, doc_type, audience FROM documents")
-                            if visible(r, **scope)}
+        allowed_docs = _allowed_docs(db, scope) if allowed is False else allowed
 
         def doc_ok(node_id: str) -> bool:
             if not node_id.startswith("doc:"):
@@ -203,8 +207,25 @@ def _subgraph(db, program_id: str | None, scope: dict | None) -> tuple[dict, lis
 
 
 def program_view(db, program_id: str | None, scope: dict | None = None) -> dict:
+    """사업 화면 자료 — 권한으로 거른 그래프 몫(_program_core)에 위 칩·문서 수(그래프 탐색과 같은 값)를 붙인다."""
+    data = _program_core(db, program_id, scope)
+    return _with_chips(db, data, scope)
+
+
+def _with_chips(db, data: dict, scope: dict | None) -> dict:
+    if not data.get("program"):
+        return data
+    # 위 칩 — 그래프 탐색 왼쪽 목록과 같은 이름·같은 수(kg_explore.programs). 볼 수 있는 사업만
+    from zzaimy.app.kg_explore import program_doc_sets, programs as program_list
+    visible_ids = {p["id"] for p in data["programs"]}
+    chips = [p for p in program_list(db, scope) if p["type"] == "program" and set(p["ids"]) & visible_ids]
+    n_prog_docs = len(program_doc_sets(db, scope).get(data["program"]["id"], set()))
+    return {**data, "chips": chips, "n_docs": n_prog_docs}
+
+
+def _program_core(db, program_id: str | None, scope: dict | None = None, allowed: set[int] | None | bool = False) -> dict:
     kg_store.ensure(db)
-    nodes, edges, sql = _subgraph(db, program_id, scope)
+    nodes, edges, sql = _subgraph(db, program_id, scope, allowed)
     allowed_docs = (sql or {}).get("allowed_docs")
     progs = [n for n in nodes.values() if n["type"] == "program"]
     if program_id and not any(p["id"] == program_id for p in progs):
@@ -247,9 +268,15 @@ def program_view(db, program_id: str | None, scope: dict | None = None) -> dict:
     def doc_of(node_id: str) -> str:
         return node_id.split(":sec:")[0]
 
+    labels: dict[str, str] = {}
+
+    def lab(nid: str) -> str:                         # 같은 절이 짝 여러 개에 나온다 — 이름은 절마다 한 번만 다듬는다
+        if nid not in labels:
+            labels[nid] = _sec_label(nodes.get(nid, {}), nid)
+        return labels[nid]
+
     def pair(e: dict) -> dict:
-        a, b = nodes.get(e["src"], {}), nodes.get(e["dst"], {})
-        return {"src": e["src"], "dst": e["dst"], "a": _sec_label(a, e["src"]), "b": _sec_label(b, e["dst"]),
+        return {"src": e["src"], "dst": e["dst"], "a": lab(e["src"]), "b": lab(e["dst"]),
                 "a_doc": doc_of(e["src"]).split(":")[1], "b_doc": doc_of(e["dst"]).split(":")[1],
                 "basis": e["basis"], "why": match_degree(e["evidence"][-1] if e["evidence"] else "")}
     plans_reports = defaultdict(list)
@@ -315,13 +342,8 @@ def program_view(db, program_id: str | None, scope: dict | None = None) -> dict:
     _plus = __import__("re").compile(r"(?<=[가-힣0-9])\+(?=[가-힣])")
     aliases = list(dict.fromkeys(_plus.sub(" ", a) for a in aliases))
     aliases = [a for a in aliases if a.replace(" ", "") != shown.replace(" ", "")]
-    # 위 칩 — 그래프 탐색 왼쪽 목록과 같은 이름·같은 수(kg_explore.programs). 볼 수 있는 사업만
-    from zzaimy.app.kg_explore import program_doc_sets, programs as program_list
-    visible_ids = {p["id"] for p in progs}
-    chips = [p for p in program_list(db, scope) if p["type"] == "program" and set(p["ids"]) & visible_ids]
-    n_prog_docs = len(program_doc_sets(db, scope).get(prog["id"], set()))
-    return {"indicators": indicators, "programs": progs, "chips": chips, "cell_max": CELL_MAX, "program": prog, "program_label": shown,
-            "n_docs": n_prog_docs, "aliases": aliases, "more_aliases": more_aliases,
+    return {"indicators": indicators, "programs": progs, "cell_max": CELL_MAX, "program": prog, "program_label": shown,
+            "aliases": aliases, "more_aliases": more_aliases,
             "taxonomy": taxonomy, "ledger": ledger, "cols": cols, "rows": ROWS,
             "loose": loose_all[:LOOSE_MAX], "more_loose": max(len(loose_all) - LOOSE_MAX, 0),
             "plans_reports": {y: v[:PAIRS_MAX] for y, v in plans_reports.items()},
@@ -364,20 +386,23 @@ _VIEW_CACHE: dict = {}
 
 
 def _program_view_cached(db, program_id, scope) -> dict:
-    """사업 화면 자료 — 관리자(전부 보는 범위)만 그래프 판·사업이 같고 5분 안이면 지난 계산(큰 사업은 문서 수천 건이라 2초, 10-28).
-    다른 계정은 문서 권한이 바뀌면 바로 따라야 해서 재사용하지 않는다(10-28 보안 점검)."""
+    """사업 화면 자료 — 그래프 판·사업·「지금 볼 수 있는 문서 집합」 이 같고 5분 안이면 지난 계산을 다시 쓴다(큰 사업은 2초).
+    볼 수 있는 문서는 요청마다 지금 권한으로 다시 세어 열쇠에 넣는다 — 권한이 바뀌면 열쇠가 달라져 옛 범위가 보이지 않는다(10-28 보안 점검 유지, 12-19).
+    위 칩·문서 수는 그래프 탐색과 같은 값을 요청마다 붙인다."""
+    import hashlib
     import time
-    if scope is not None and scope.get("role") != "dev":
-        return program_view(db, program_id, scope=scope)  # 권한으로 거르는 화면은 늘 지금 권한으로(재사용하면 권한을 바꾼 뒤 5분 동안 옛 범위가 보인다)
-    key = (str(getattr(db, "path", "")), kg_store.version(db), program_id, json.dumps(scope or {}, sort_keys=True, default=str))
+    allowed = _allowed_docs(db, scope)
+    seen = "all" if allowed is None else hashlib.md5(",".join(map(str, sorted(allowed))).encode()).hexdigest()
+    key = (str(getattr(db, "path", "")), kg_store.version(db), program_id, allowed is None, seen)
     hit = _VIEW_CACHE.get(key)
     if hit and time.time() - hit[0] < 300:
-        return hit[1]
-    data = program_view(db, program_id, scope=scope)
-    if len(_VIEW_CACHE) > 64:
-        _VIEW_CACHE.clear()
-    _VIEW_CACHE[key] = (time.time(), data)
-    return data
+        data = hit[1]
+    else:
+        data = _program_core(db, program_id, scope, allowed)
+        if len(_VIEW_CACHE) > 32:
+            _VIEW_CACHE.clear()
+        _VIEW_CACHE[key] = (time.time(), data)
+    return _with_chips(db, data, scope)
 
 
 @router.get("/graph/program", response_class=HTMLResponse)
