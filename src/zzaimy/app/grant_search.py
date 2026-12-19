@@ -666,6 +666,7 @@ def search(db, question: str, k: int = 6, user: str | None = None, prefer_docs: 
             _fut = _ex.submit(contextvars.copy_context().run, _dense_job)
             lex = grant_lex.rank(db, lq, scope_docs, user, depts=depts) if lq else []
             mark("lex")
+            timing["lex_parts"] = grant_lex.last_parts()      # 누적 초: 연결·df·권한 문서·후보 받기·점수
             den, timing["dense"], timing["dense_encode"], timing["dense_path"] = _fut.result()
         mark("dense_wait")
         if not lex and not den and program_docs and scope_docs is not None and scope_docs != program_docs:

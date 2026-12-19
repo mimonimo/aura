@@ -13,8 +13,16 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 
 from zzaimy.app.database_backend import table_names
+
+_LAST = threading.local()   # 마지막 rank 의 단계별 시간(초) — 검색 단계 기록(grant_parts.lex_parts)용
+
+
+def last_parts() -> dict:
+    return dict(getattr(_LAST, "parts", {}) or {})
 
 TEXT_KINDS = ("text", "table", "image_text")
 _TERM = re.compile(r"^[0-9A-Za-z가-힣]+$")
@@ -127,6 +135,34 @@ def _cached(key, fn):
     return val
 
 
+_COUNTS: dict = {}                 # 색인 수(n)·낱말별 조각 수(df) — 색인이 바뀔 때까지 그대로 쓴다
+
+
+def _change_token(conn):
+    """grant_lex 가 바뀌었는지 알리는 값 — 표의 넣기·고치기·지우기 누계(pg_stat_user_tables, 읽는 데 1ms 안). 못 읽으면 None."""
+    try:
+        r = conn.execute("SELECT n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_user_tables"
+                         " WHERE relname = 'grant_lex' AND schemaname = current_schema()").fetchone()
+        return tuple(int(x or 0) for x in r) if r else None
+    except Exception:
+        return None
+
+
+def _counted(key, token, fn):
+    """색인이 그대로(token 같음)면 셌던 수를 그대로 — 10분마다 버리고 다시 세면 흔한 낱말(「교육」 수십만 조각)을 세느라 질문마다
+    0.4~2.3초가 더 들었다(12-19 측정). token 을 못 읽으면 예전처럼 10분 기억."""
+    if token is None:
+        return _cached(key, fn)
+    got = _COUNTS.get(key)
+    if got and got[0] == token:
+        return got[1]
+    if len(_COUNTS) > 50000:
+        _COUNTS.clear()
+    val = fn()
+    _COUNTS[key] = (token, val)
+    return val
+
+
 def coverage(db) -> tuple[int, int]:
     """(색인된 조각 수, 색인 대상 조각 수) — 색인이 덜 찼으면 검색이 옛 방식으로 물러난다. 10분 캐시(질의마다 133만 줄을 세지 않게)."""
     return _cached(("coverage", str(getattr(db, "path", ""))), lambda: _coverage(db))
@@ -197,11 +233,16 @@ def rank(db, query: frozenset[str], scope_docs: set[int] | None = None, user: st
         ids = sorted(scope_docs)
         scope_sql = f" AND g.doc_id IN ({','.join('?' * len(ids))})"
         scope_args = ids
+    parts: dict = {}
+    _LAST.parts = parts
+    t0 = time.time()
     with db._conn() as conn:
+        parts["conn"] = round(time.time() - t0, 3)
         if _pg(conn):
             key = str(getattr(db, "path", ""))
-            n = _cached(("n", key), lambda: int(conn.execute("SELECT COUNT(*) FROM grant_lex").fetchone()[0]))
-            df = {t: _cached(("df", key, t), lambda t=t: int(conn.execute(
+            tok = _change_token(conn)
+            n = _counted(("n", key), tok, lambda: int(conn.execute("SELECT COUNT(*) FROM grant_lex").fetchone()[0]))
+            df = {t: _counted(("df", key, t), tok, lambda t=t: int(conn.execute(
                 "SELECT COUNT(*) FROM grant_lex WHERE tsv @@ to_tsquery('simple', ?)", (t,)).fetchone()[0])) for t in terms}
             # 후보는 드문 명사부터, 그 명사들이 든 조각 합이 5만을 넘지 않을 만큼만(흔한 명사로 수십만 줄을 읽지 않게) — 점수는 전체 명사로
             pick, total = [], 0
@@ -210,6 +251,7 @@ def rank(db, query: frozenset[str], scope_docs: set[int] | None = None, user: st
                     break
                 pick.append(t)
                 total += df[t]
+            parts["df"] = round(time.time() - t0, 3)
             if not pick:
                 return []
             tsq = " | ".join(pick)
@@ -218,6 +260,7 @@ def rank(db, query: frozenset[str], scope_docs: set[int] | None = None, user: st
             allowed = None
             if acc:
                 allowed = {int(r[0]) for r in conn.execute("SELECT d.id FROM documents d WHERE 1=1" + acc, tuple(acc_args)).fetchall()}
+            parts["acl"] = round(time.time() - t0, 3)
             cap = max(limit, 20000)
             rows = _first_allowed(conn, "SELECT g.chunk_id, g.nouns, g.doc_id FROM grant_lex g WHERE g.tsv @@ to_tsquery('simple', ?)"
                                   + scope_sql + " LIMIT ?", (tsq, *scope_args, cap + 50000), allowed, cap)
@@ -228,5 +271,11 @@ def rank(db, query: frozenset[str], scope_docs: set[int] | None = None, user: st
             sets = [(int(r[0]), frozenset(str(r[1]).split())) for r in all_rows]
             df = {t: sum(1 for _i, s in sets if t in s) for t in terms}
             rows = [(i, " ".join(s)) for i, s in sets if s & set(terms)][:limit]
-    nouns = {int(r[0]): frozenset(str(r[1]).split()) for r in rows}
-    return lexical_score(frozenset(terms), nouns, df, int(n or 0), min_overlap)
+    parts["fetch"] = round(time.time() - t0, 3)
+    parts["rows"] = len(rows)
+    # 점수는 질의 낱말과 겹친 것(query & 명사)만 본다 — 조각 명사 전체 집합 대신 겹친 낱말만 넘겨 같은 순위를 2만 줄에 0.2초 덜 들여 낸다
+    qset = frozenset(terms)
+    nouns = {int(r[0]): frozenset(qset.intersection(str(r[1]).split())) for r in rows}
+    out = lexical_score(qset, nouns, df, int(n or 0), min_overlap)
+    parts["score"] = round(time.time() - t0, 3)
+    return out
