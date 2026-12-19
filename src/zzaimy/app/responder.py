@@ -15,6 +15,8 @@ from zzaimy.app.metrics import elapsed_text as _elapsed
 from zzaimy.app.db import Database
 from zzaimy.app.regulations import compose_review_context
 
+ORIGINAL_MARK = "[담당자 원문]"   # 에이전트가 고쳐 쓴 질문 뒤에 담당자 원문을 붙일 때의 표지(main.t_answer) — 검색어에서는 뺀다
+
 _SYSTEM = """당신은 〔기관〕 행정 담당자(교직원)를 돕는 AI 에이전트입니다.
 사용자는 학생이 아니라 업무를 처리하는 교직원입니다. 학생 관련 규정을 물어도
 그것은 담당자가 민원·서류를 처리하기 위한 것이므로, 처리 절차·확인 사항·근거 조항
@@ -739,6 +741,9 @@ class AgentResponder:
         # 범위(부서·역할)는 검색 단계에서 자른다 — 범위 밖 조각은 모델에게 건네지지 않는다(절대 규칙 4)
         scope = scope or {}
         question = normalize_input(question)
+        # 검색어에는 표지 글(「[담당자 원문]」)을 넣지 않는다 — 에이전트가 고쳐 쓴 질문 뒤에 붙이는 표지라, 그대로 찾으면 「담당자」「원문」 이
+        # 낱말 검색어가 되어 묻지 않은 말이 든 조각이 순위에 끼었다(12-19). 답 쓰기 프롬프트에는 그대로 둔다(원문을 구분해 읽게)
+        search_q = re.sub(re.escape(ORIGINAL_MARK) + r"\s*", " ", question).strip() or question
 
         self.last_sources = []
         self.last_offer_web = False
@@ -760,7 +765,7 @@ class AgentResponder:
             # 기준 문서가 여럿일 때 첫 문서만 들어가고 나머지(공고의 신청 기한 등)가 빠진다.
             # 그래서 질문과의 관련도로 고르고, 기준 문서마다 적어도 한 조각은 들어가게 한다.
             chunks = db.chunks_for_docs(criteria_ids)
-            ordered = rank_criteria_chunks(db, question, chunks, criteria_ids)
+            ordered = rank_criteria_chunks(db, search_q, chunks, criteria_ids)
             context, hits = pack_criteria_context(ordered)
         else:
             # 현재 등록 문서만 검색한다. 폐기한 공개 코퍼스는 조회하지 않는다.
@@ -773,7 +778,7 @@ class AgentResponder:
             def _find_rules():
                 # 질문 그대로 + 27B 가 만든 검색어(주체·이어지는 조항)로 — 묶음 질문(명예퇴직+정년+산정표)에 조항 하나만 남지 않게(11-06)
                 kw_ = dict(sector=scope.get("sector"), **reg_kwargs(scope))
-                first = find_relevant(db, attachment_text or question, **kw_)
+                first = find_relevant(db, attachment_text or search_q, **kw_)
                 qs = [] if (attachment_text or _agent_found) else rule_queries(question, _recent)
                 self.last_timing["rule_queries"] = qs
                 more = [find_relevant(db, x, **kw_) for x in qs]
@@ -810,13 +815,13 @@ class AgentResponder:
                         with db._conn() as conn:
                             prefer = {int(r[0]) for r in conn.execute(
                                 f"SELECT id FROM documents WHERE project_id IN ({','.join('?' * len(ref_ids))})", ref_ids).fetchall()}
-                g = grant_search.search(db, attachment_text or question, k=5, user=scope.get("user"), prefer_docs=prefer,
+                g = grant_search.search(db, attachment_text or search_q, k=5, user=scope.get("user"), prefer_docs=prefer,
                                         depts=scope.get("grant_depts"), reader=reader, light=_agent_found)
                 grant_hits = g["hits"]
                 self.last_timing["grant_parts"] = g.get("timing") or {}
                 self.last_steps = [str(x)[:200] for x in (g.get("steps") or [])][:12]
                 if own:
-                    mine = grant_search.search(db, attachment_text or question, k=5, user=scope.get("user"), prefer_docs=own,
+                    mine = grant_search.search(db, attachment_text or search_q, k=5, user=scope.get("user"), prefer_docs=own,
                                                depts=scope.get("grant_depts"), reader=reader, light=_agent_found)["hits"]
                     mine = [h for h in mine if h.get("doc_id") in own]
                     seen = {h.get("chunk_id") for h in mine}

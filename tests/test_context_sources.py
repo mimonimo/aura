@@ -136,3 +136,24 @@ def test_rag_without_evidence_hands_over_to_model_or_web(monkeypatch, mark, expe
         out_s = responder.AgentResponder().answer(SimpleNamespace(all_settings=lambda: {}), "구구단 짜 줘",
                                                   scope={"user": "s", "role": "student", "levels": ("student",)})
         assert not out_s.startswith("교내 문서에서 관련 근거를 찾지 못해")
+
+
+def test_original_request_marker_kept_out_of_search_terms(monkeypatch):
+    """에이전트가 붙이는 「[담당자 원문]」 표지는 검색어에 넣지 않는다(「담당자」「원문」 이 낱말 검색어가 되던 것, 12-19) — 답 프롬프트에는 남는다."""
+    from zzaimy.app import grant_search, regulations, responder
+    from zzaimy.generate import client
+
+    seen = []
+    monkeypatch.setattr(regulations, "find_relevant", lambda db, q, **scope: seen.append(("reg", q)) or [])
+    monkeypatch.setattr(grant_search, "search", lambda db, q, **k: seen.append(("grant", q)) or {"hits": []})
+    received = []
+
+    def create(**kwargs):
+        received.append(kwargs["messages"][-1]["content"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="답"))])
+    fake = SimpleNamespace(model="fake", client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+    monkeypatch.setattr(client, "VllmClient", lambda **kwargs: fake)
+    q = f"교원 연구년 신청 자격은 무엇인가?\n\n{responder.ORIGINAL_MARK}\n연구년 자격 알려줘"
+    responder.AgentResponder().answer(SimpleNamespace(all_settings=lambda: {}), q, scope={"user": "s"})
+    assert seen and all(responder.ORIGINAL_MARK not in x and "연구년 자격 알려줘" in x for _k, x in seen)
+    assert responder.ORIGINAL_MARK in received[0]
