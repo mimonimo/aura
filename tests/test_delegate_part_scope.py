@@ -75,7 +75,7 @@ def test_delegate_part_scope_reaches_brief_and_appends_to_section(tmp_path, monk
     app, db, hw, secs = _work(tmp_path, monkeypatch, sid=97)
     assert hw.write({"field": secs[0], "text": "1.1. 대외 여건\n1) 국가 정책을 분석함"}).startswith("「")
     client = FakeClient(["[본문]\n1.2. 대내 여건\n1) 대학은 오랜办学 경험을 보유함\n[확인 필요]\n- 없음",
-                         "0|1) 대학은 오랜 학교 운영 경험을 보유함"])
+                         '{"办学": "학교 운영"}'])                     # 한자 고치기는 낱말 대응(짧은 JSON)으로 그 자리만 바꾼다(12-19)
     hw.client, hw.evidence, hw.delegating = client, (lambda: ["자료"]), True
     dlg = delegate.Delegator(client, db, hw.sid, hw, "1.2 대내 여건 써 줘", quality=False)
     out = dlg.run({"section": secs[0], "gist": "대내 여건", "part": "1.2. 대내 여건"})
