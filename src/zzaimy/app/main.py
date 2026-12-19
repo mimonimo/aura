@@ -1714,6 +1714,7 @@ def create_app(
                 ("검색 색인", lambda: __import__("zzaimy.app.grant_lex", fromlist=["x"]).rank(db, frozenset({"사업"}))),
                 ("지표", lambda: __import__("zzaimy.app.metrics", fromlist=["x"]).live(db)),
                 ("사업 화면", lambda: __import__("zzaimy.app.kg_view", fromlist=["x"])._skeleton(db)),   # 사업·연차 뼈대(재시작 뒤 첫 사업 화면 1.5~2.7초)
+                ("문서함 양식", lambda: __import__("zzaimy.app.webhwp_routes", fromlist=["x"])._ensure_templates(db, app.state.data_dir)),   # 공통 양식 맞추기(첫 문서함 1.4초)
             )
             for name, fn in steps:
                 try:
