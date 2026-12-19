@@ -117,7 +117,7 @@ def _rel_parts(base: Path, path: str) -> tuple[str, ...] | None:
     if ck in _OUTSIDE:                                # 뿌리 밖 경로(지난 사업 문서·반입 원본 등)를 화면마다 다시 풀던 것 — 12-14 문서함 0.8초 중 60%
         return _OUTSIDE[ck]
     try:
-        got = Path(p).resolve().relative_to(Path(roots[1])).parts
+        got = _resolve_file(p).relative_to(Path(roots[1])).parts
     except (ValueError, OSError):
         got = None
     if len(_OUTSIDE) > 50000:
@@ -127,6 +127,23 @@ def _rel_parts(base: Path, path: str) -> tuple[str, ...] | None:
 
 
 _OUTSIDE: dict = {}
+_DIRS: dict = {}
+
+
+def _resolve_file(p: str) -> Path:
+    """Path(p).resolve() 와 같은 값 — 폴더는 한 번만 풀고 파일 이름을 붙인다. 저장된 경로 700여 개가 바로가기 폴더
+    (~/zzaimy-capstone → ~/aura)를 거쳐 재시작 뒤 첫 문서함이 파일마다 전체 경로를 풀었다(12-20, 폴더는 118개).
+    파일 자체가 바로가기면 예전처럼 통째로 푼다."""
+    path = Path(p)
+    if not path.name or path.name in (".", "..") or os.path.islink(p):
+        return path.resolve()
+    parent = str(path.parent)
+    d = _DIRS.get(parent)
+    if d is None:
+        if len(_DIRS) > 20000:
+            _DIRS.clear()
+        d = _DIRS[parent] = Path(parent).resolve()
+    return d / path.name
 
 
 def dept_of_path(base: Path, path: str) -> str:
