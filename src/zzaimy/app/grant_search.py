@@ -167,10 +167,11 @@ def _encode_batch(texts: list[str]):
 
 _PG_DIM: dict[str, int | None] = {"n": None}   # pgvector 색인의 벡터 차원(모델 교체 감지)
 PG_EF_SEARCH = 300          # 측정(scripts/178): ef 300 에서 recall@10 0.915·@50 0.963, 질의 15ms
+PG_EF_SEARCH_REP = 1000     # 대표만 담은 색인(scripts/245): 300→1000 이 질의 21→52ms, 정확 검색 상위 60 적중 45→60·55→59(12-19, 질문 16)
 
 
 _DENSE_LAST = threading.local()   # 마지막 조밀 검색의 질문 임베딩 시간·경로(index/exact) — 검색 단계 기록용
-OVERFETCH = (100, 1000)     # 색인에서 먼저 뽑는 후보 수(모자라면 다음 값, 그래도 모자라면 정확 검색)
+OVERFETCH = (100, 1000, 5000)     # 색인에서 먼저 뽑는 후보 수(모자라면 다음 값, 그래도 모자라면 정확 검색)
 
 
 def _collapsed(dists: list[float], top_k: int) -> bool:
@@ -181,25 +182,105 @@ def _collapsed(dists: list[float], top_k: int) -> bool:
     return len({round(d, 4) for d in dists}) <= max(2, len(dists) // 4)
 
 
-def _dense_pg_overfetch(conn, vec: str, top_k: int, acc: str, acc_args: list) -> list[int] | None:
+def _dense_pg_overfetch(conn, vec: str, top_k: int, acc: str, acc_args: list,
+                        scope_docs: set[int] | None = None, allowed: set[int] | None = None,
+                        ok_docs: set[int] | None = None) -> list[int] | None:
     """계정·부서 조건을 벡터 검색 SQL 에 함께 넣으면 플래너가 HNSW 색인을 버리고 전체를 정렬해 3~8초가 걸렸다(12-19 측정, 조건 없을 땐 0.03초).
     색인으로 가까운 후보를 넉넉히 뽑고, 볼 수 있는 문서 목록(같은 _access 조건, documents 만 읽어 0.1초)으로 거른다.
     거른 뒤 top_k 를 못 채우거나 결과가 한 무더기에 갇혔으면 None — 부르는 쪽이 정확 검색으로 간다(권한 조건은 어느 길이든 같다)."""
-    ok_docs = {int(r[0]) for r in conn.execute(
-        "SELECT d.id FROM documents d WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed'" + acc, tuple(acc_args)).fetchall()}
+    if ok_docs is None:
+        ok_docs = _ok_docs(conn, acc, acc_args, scope_docs)
     if not ok_docs:
         return []
+    reps = _has_rep(conn)
     for pool in OVERFETCH:
-        rows = conn.execute(
-            "SELECT g.chunk_id, g.doc_id, g.emb <#> ?::halfvec AS dist FROM grant_vec g JOIN documents d ON d.id = g.doc_id"
-            " WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed' ORDER BY g.emb <#> ?::halfvec LIMIT ?",
-            [vec, vec, int(pool)]).fetchall()
-        kept = sorted((float(r[2]), int(r[0])) for r in rows if int(r[1]) in ok_docs)[:top_k]
+        if reps:
+            # 같은 벡터는 대표 하나만 색인에 있다(scripts/245) — 대표를 뽑고 같은 벡터 조각을 모두 펼친 뒤 거른다(거리는 대표와 같다).
+            # 대표의 문서가 범위 밖이어도 묶인 조각은 범위 안일 수 있어, 문서 조건은 펼친 뒤에만 건다
+            got = conn.execute("SELECT g.chunk_id, g.doc_id, g.emb <#> ?::halfvec AS dist FROM grant_vec g WHERE g.rep_id IS NULL"
+                               " ORDER BY g.emb <#> ?::halfvec LIMIT ?", [vec, vec, int(pool)]).fetchall()
+            dist = {int(r[0]): float(r[2]) for r in got}
+            rows = [(int(r[0]), int(r[1]), float(r[2])) for r in got]
+            if dist:
+                rows += [(int(r[0]), int(r[1]), dist[int(r[2])]) for r in conn.execute(
+                    "SELECT chunk_id, doc_id, rep_id FROM grant_vec WHERE rep_id = ANY(?)", [list(dist)]).fetchall()]
+            seen_all = len(got) < pool
+        else:
+            rows = conn.execute(
+                "SELECT g.chunk_id, g.doc_id, g.emb <#> ?::halfvec AS dist FROM grant_vec g JOIN documents d ON d.id = g.doc_id"
+                " WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed' ORDER BY g.emb <#> ?::halfvec LIMIT ?",
+                [vec, vec, int(pool)]).fetchall()
+            seen_all = len(rows) < pool
+        kept = sorted((float(r[2]), int(r[0])) for r in rows if r[1] is not None and int(r[1]) in ok_docs
+                      and (allowed is None or int(r[0]) in allowed))[:top_k]
         if _collapsed([d for d, _c in kept], top_k):
             return None
-        if len(kept) >= top_k or len(rows) < pool:        # 다 찼거나, 색인 전체를 봤다(있는 만큼이 전부)
+        if len(kept) >= top_k or seen_all:                # 다 찼거나, 색인 전체를 봤다(있는 만큼이 전부)
             return [c for _d, c in kept]
     return None
+
+
+def _ok_docs(conn, acc: str, acc_args: list, scope_docs: set[int] | None) -> set[int]:
+    """볼 수 있는 사업 문서 번호(같은 _access 조건, documents 만 읽어 0.1초) — 범위가 있으면 그 안에서만."""
+    ok = {int(r[0]) for r in conn.execute(
+        "SELECT d.id FROM documents d WHERE d.doc_type IN ('grant', 'auto') AND d.status = 'reviewed'" + acc, tuple(acc_args)).fetchall()}
+    if scope_docs is not None:
+        ok &= {int(x) for x in scope_docs}
+    return ok
+
+
+SMALL_SCOPE_CHUNKS = 50000   # 범위 안 조각이 이만큼 아래면 색인 없이 바로 정확 검색(문서 번호 색인, 12-19 측정 300건 0.07초)
+
+
+def _dense_pg_rep(conn, vec: str, top_k: int, acc: str, acc_args: list, scope_docs: set[int] | None,
+                  allowed: set[int] | None) -> list[int]:
+    """대표 색인 표(scripts/245)의 조밀 순위. 볼 수 있는 문서 번호를 먼저 구해 — 계정 조건을 벡터 질의에 넣으면 플래너가 전체를 훑는다 —
+    좁은 범위는 그 문서들의 조각만 정확히 정렬, 넓으면 대표 색인으로 뽑아 거르고, 못 채우면 같은 정확 정렬로."""
+    ok = _ok_docs(conn, acc, acc_args, scope_docs)
+    if not ok:
+        _DENSE_LAST.path = "scoped" if scope_docs is not None or allowed is not None else "exact"
+        return []
+    small = allowed is not None and len(allowed) <= SMALL_SCOPE_CHUNKS
+    if not small and len(ok) <= 5000:
+        n_ = conn.execute("SELECT count(*) FROM grant_vec WHERE doc_id = ANY(?)", [sorted(ok)]).fetchone()
+        small = bool(n_) and int(n_[0]) <= SMALL_SCOPE_CHUNKS
+    if not small:
+        conn.execute(f"SET hnsw.ef_search = {PG_EF_SEARCH_REP}")
+        got = _dense_pg_overfetch(conn, vec, top_k, acc, acc_args, allowed=allowed, ok_docs=ok)
+        if got is not None:
+            _DENSE_LAST.path = "index" if scope_docs is None and allowed is None else "scoped-index"
+            return got
+    _DENSE_LAST.path = "scoped" if scope_docs is not None or allowed is not None else "exact"
+    sql = "SELECT chunk_id FROM grant_vec WHERE doc_id = ANY(?)"
+    args_: list = [sorted(ok)]
+    if allowed is not None:
+        sql += " AND chunk_id = ANY(?)"
+        args_.append(sorted(int(x) for x in allowed))
+    if not small:
+        conn.execute("SET max_parallel_workers_per_gather = 4")
+    try:
+        rows = conn.execute(sql + " ORDER BY emb <#> ?::halfvec, chunk_id LIMIT ?", [*args_, vec, int(top_k)]).fetchall()
+    finally:
+        if not small:
+            conn.execute("RESET max_parallel_workers_per_gather")
+    return [int(r[0]) for r in rows]
+
+
+_PG_REP: dict = {"v": None, "at": 0.0}
+
+
+def _has_rep(conn) -> bool:
+    """grant_vec 에 대표 열(rep_id)이 있나 — 있으면 색인은 대표만 담는다(scripts/245). 표를 바꿔 끼우는 순간 옛 질의로 남지 않게
+    「없음」 은 1분만 기억한다(있음은 계속)."""
+    if _PG_REP["v"] is None or (not _PG_REP["v"] and time.time() - _PG_REP["at"] > 60):
+        try:
+            _PG_REP["v"] = bool(conn.execute(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'grant_vec'"
+                " AND column_name = 'rep_id'").fetchone())
+            _PG_REP["at"] = time.time()
+        except Exception:
+            return False
+    return bool(_PG_REP["v"])
 
 
 def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None, depts: list[str] | None,
@@ -209,6 +290,7 @@ def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None,
     if (scope_docs is not None and not scope_docs) or (allowed is not None and not allowed):
         return []
     acc, args = _access(user, depts)
+    acc_args = list(args)
     vec = "[" + ",".join(f"{float(x):.5f}" for x in qv) + "]"
     scope_sql = ""
     if scope_docs is not None:
@@ -233,10 +315,12 @@ def _dense_pg(db, qv, top_k: int, scope_docs: set[int] | None, user: str | None,
                 return []
             conn.execute(f"SET hnsw.ef_search = {PG_EF_SEARCH}")
             conn.execute("SET hnsw.iterative_scan = relaxed_order")      # 거르는 조건이 있어도 k 개를 채운다
+            if _has_rep(conn):
+                return _dense_pg_rep(conn, vec, top_k, acc, acc_args, scope_docs, allowed)
             exact = False
             _DENSE_LAST.path = "scoped"
             if scope_docs is None and allowed is None:
-                got = _dense_pg_overfetch(conn, vec, top_k, acc, args)
+                got = _dense_pg_overfetch(conn, vec, top_k, acc, acc_args)
                 if got is not None:
                     _DENSE_LAST.path = "index"
                     return got
