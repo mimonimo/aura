@@ -34,3 +34,10 @@ def test_drop_gloss_removes_hanja_in_parens_but_keeps_quotes():
     assert drop_gloss("학제 (學制) 기준") == "학제 기준"
     assert drop_gloss("「학칙(學則)」 제3조") == "「학칙(學則)」 제3조"
     assert drop_gloss("140학점(2024)") == "140학점(2024)"
+
+
+def test_reply_length_capped_by_word_count():
+    """답은 낱말 수만큼의 짧은 JSON — 상한 없이 부르면 모델이 늘어놓는 동안 답 저장이 기다렸다(12-19 21초)."""
+    f = Fake('{"填入": "입력"}')
+    han_fix.fix("본문을填入했습니다", f)
+    assert 0 < f.calls[0]["max_tokens"] <= 200

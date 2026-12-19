@@ -56,11 +56,18 @@ def _ask(found: list[tuple[str, str]], client=None) -> dict[str, str]:
             log.info("한자 고치기 연결 없음: %s", e)
             return {}
     items = "\n".join(f"- {w} : …{c}…" for w, c in found)
+    # 답은 낱말 수만큼의 짧은 JSON — 상한이 없으면 모델이 JSON 뒤로 말을 늘어놓는 동안(초당 30토큰) 답 저장이 기다렸다(12-19 운영 21.4초)
+    cap = 64 + 40 * len(found)
+    import time as _t
     for cl in clients:
         try:
-            r = cl.client.chat.completions.create(model=cl.model, temperature=0.0, extra_body=cl._extra,
+            t0 = _t.time()
+            r = cl.client.chat.completions.create(model=cl.model, temperature=0.0, extra_body=cl._extra, max_tokens=cap,
                                                   messages=[{"role": "user", "content": PROMPT.format(items=items)}])
             raw = r.choices[0].message.content or ""
+            if _t.time() - t0 > 5:
+                u = getattr(r, "usage", None)
+                log.warning("한자 고치기 느림: %.1f초 · 낱말 %d · 출력 %s토큰", _t.time() - t0, len(found), getattr(u, "completion_tokens", "?"))
             got: dict = {}
             for blk in re.findall(r"\{[^{}]*\}", raw):      # 낱말마다 객체를 따로 내기도 한다 — 모두 합친다
                 try:
