@@ -85,3 +85,29 @@ def test_watch_file_trigger(tmp_path):
         _t.sleep(0.1)
     assert "표본" in (tmp_path / ".profile_out.txt").read_text(encoding="utf-8")
     assert not (tmp_path / ".profile_request").exists()
+
+
+def _sized(ctype, chunks, length=None):
+    async def app(scope, receive, send):
+        hd = [(b"content-type", ctype)]
+        if length is not None:
+            hd.append((b"content-length", str(length).encode()))
+        await send({"type": "http.response.start", "status": 200, "headers": hd})
+        for i, c in enumerate(chunks):
+            await send({"type": "http.response.body", "body": c, "more_body": i < len(chunks) - 1})
+    return app
+
+
+def test_sized_multi_chunk_file_is_compressed_whole():
+    """정적 파일은 64KB 조각으로 온다 — 길이가 정해져 있으면 모아 압축한다(12-20: 80KB 화면 스크립트가 날로 나감)."""
+    body = ("const x = '가나다';\n" * 6000).encode()
+    chunks = [body[i:i + 65536] for i in range(0, len(body), 65536)]
+    sent = _run(_sized(b"text/javascript; charset=utf-8", chunks, len(body)), ACC)
+    h = dict(sent[0]["headers"])
+    assert h[b"content-encoding"] == b"gzip" and len(sent) == 2
+    assert gzip.decompress(sent[1]["body"]) == body and int(h[b"content-length"]) == len(sent[1]["body"])
+
+
+def test_stream_without_length_passes_through():
+    sent = _run(_sized(b"text/event-stream", [b"data: a\n\n" * 300, b"data: b\n\n"]), ACC)
+    assert b"content-encoding" not in dict(sent[0]["headers"]) and len(sent) == 3

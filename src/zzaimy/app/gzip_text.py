@@ -2,13 +2,16 @@
 
 인증서가 자체 서명이라 브라우저가 캐시도 하지 않으므로 매번 그만큼 받는다 — 앱에서 직접 줄인다.
 고르는 것만 압축한다: 글 갈래(text/*·json·js·svg), 한 번에 끝나는 응답(흘려 보내는 SSE·내려받기는 그대로), 이미 압축된 것 제외,
-작은 응답 제외. 한글 파일·그림·편집기 파일처럼 이미 압축된 것은 손대지 않는다."""
+작은 응답 제외. 한글 파일·그림·편집기 파일처럼 이미 압축된 것은 손대지 않는다.
+길이가 정해진 응답(content-length)은 여러 조각으로 와도 BUFFER_MAX 까지 모아 압축한다 — 정적 파일은 64KB 조각으로 와서
+가장 큰 화면 스크립트 둘(80·70KB)이 압축 없이 나갔다(12-20). 길이 없는 흘려 보내기(SSE)는 그대로."""
 from __future__ import annotations
 
 import gzip
 
 _TYPES = ("text/html", "text/plain", "text/css", "application/json", "application/javascript", "text/javascript", "image/svg+xml")
 MIN_SIZE = 1400
+BUFFER_MAX = 2 * 1024 * 1024
 
 
 def _accepts_gzip(scope) -> bool:
@@ -29,9 +32,11 @@ class GzipText:
             return
         start: dict | None = None
         passthrough = False
+        length = -1
+        parts: list[bytes] = []
 
         async def wrapped(message):
-            nonlocal start, passthrough
+            nonlocal start, passthrough, length
             if passthrough:
                 await send(message)
                 return
@@ -42,10 +47,18 @@ class GzipText:
                     passthrough = True
                     await send(message)
                     return
+                try:
+                    length = int(hdrs.get(b"content-length", b"-1"))
+                except ValueError:
+                    length = -1
                 start = message                               # 몸통 첫 조각을 보고 정한다
                 return
             if message["type"] == "http.response.body" and start is not None:
-                body = message.get("body", b"")
+                if message.get("more_body") and MIN_SIZE <= length <= BUFFER_MAX:
+                    parts.append(message.get("body", b""))    # 길이가 정해진 여러 조각 응답 — 끝까지 모아 한 번에
+                    return
+                body = b"".join(parts) + message.get("body", b"")
+                parts.clear()
                 if message.get("more_body") or len(body) < MIN_SIZE:
                     passthrough = True                         # 흘려 보내는 응답·작은 응답은 그대로
                     await send(start)
