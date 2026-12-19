@@ -386,7 +386,7 @@ _VIEW_CACHE: dict = {}
 
 
 def _program_view_cached(db, program_id, scope) -> dict:
-    """사업 화면 자료 — 그래프 판·사업·「지금 볼 수 있는 문서 집합」 이 같고 5분 안이면 지난 계산을 다시 쓴다(큰 사업은 2초).
+    """사업 화면 자료 — 그래프 판·사업·「지금 볼 수 있는 문서 집합」 이 같고 30분 안이면 지난 계산을 다시 쓴다(큰 사업은 2초).
     볼 수 있는 문서는 요청마다 지금 권한으로 다시 세어 열쇠에 넣는다 — 권한이 바뀌면 열쇠가 달라져 옛 범위가 보이지 않는다(10-28 보안 점검 유지, 12-19).
     위 칩·문서 수는 그래프 탐색과 같은 값을 요청마다 붙인다."""
     import hashlib
@@ -395,7 +395,7 @@ def _program_view_cached(db, program_id, scope) -> dict:
     seen = "all" if allowed is None else hashlib.md5(",".join(map(str, sorted(allowed))).encode()).hexdigest()
     key = (str(getattr(db, "path", "")), kg_store.version(db), program_id, allowed is None, seen)
     hit = _VIEW_CACHE.get(key)
-    if hit and time.time() - hit[0] < 300:
+    if hit and time.time() - hit[0] < 1800:        # 열쇠(그래프 판·볼 수 있는 문서)가 같으면 내용도 같다 — 사업 장부 파일 고침만 30분 안에 따라온다
         data = hit[1]
     else:
         data = _program_core(db, program_id, scope, allowed)

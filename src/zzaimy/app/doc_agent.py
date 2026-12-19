@@ -24,6 +24,7 @@ from zzaimy.app import step_timing
 
 import json
 import os
+import threading
 import time
 import re
 from dataclasses import dataclass, field
@@ -559,6 +560,7 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
             return stream
         parts: list[str] = []
         finish, last = "", 0.0
+        t_req, first = time.monotonic(), None                   # 첫 글자까지(입력 읽기)·글 길이(쓰기) — 걸음 고르기가 어디서 시간을 쓰는지 기록
         try:
             on_draft("")
         except Exception:
@@ -574,6 +576,8 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                 think = getattr(getattr(ch, "delta", None), "reasoning_content", None)
                 if piece or think:
                     got_at = time.monotonic()
+                    if first is None:
+                        first = got_at - t_req
                     add = (piece or "") + (think or "")
                     tail = (tail + add)[-LOOP_WINDOW:]
                     seen += len(add)
@@ -607,6 +611,7 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                     except Exception:
                         pass
         raw = "".join(parts)
+        _STEP_IO.first_s, _STEP_IO.out_chars = (round(first, 2) if first is not None else None), seen
         if raw:
             return _NS(choices=[_NS(message=_NS(content=raw, tool_calls=None), finish_reason=finish)])
     except (llm_budget.ContextOverflow, StreamStalled):
@@ -615,6 +620,9 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
         pass
     return llm_budget.create_fitted(client, messages, out_tokens, cuts, floor=300, temperature=temperature,
                                     extra_body=getattr(client, "_extra", {}))
+
+
+_STEP_IO = threading.local()     # 마지막 조각 응답의 첫 글자 시간·글 길이(스레드마다)
 
 
 LOOP_WINDOW = 6000
@@ -858,6 +866,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         step = None
         extra: list[dict] = []
         t_decide = time.monotonic()                                    # 걸음 기록에 시간을 남긴다 — 고르기(27B)와 도구 실행을 따로
+        _STEP_IO.first_s = _STEP_IO.out_chars = None
         out_tokens = step_tokens(client)
         looped = False
         for _try in range(3):                                  # 형식 오류는 꼴 예시를 붙여 두 번까지 다시 청한다
@@ -937,6 +946,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             except Exception:
                 pass
         decide_s = round(time.monotonic() - t_decide, 1)
+        io_first, io_chars = getattr(_STEP_IO, "first_s", None), getattr(_STEP_IO, "out_chars", None)
         run_s = 0.0
         stages: dict[str, float] = {}
         name, args = step["action"], step.get("args") if isinstance(step.get("args"), dict) else {}
@@ -1126,6 +1136,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         obs = "\n".join(x for x in (note, data) if x)                # 기록용(episodes) — 모델에는 아래처럼 나눠 건넨다
         ep.steps.append({"thought": str(step.get("thought") or "")[:500], "action": name, "args": args, "observation": obs[:OBS_CHARS],
                          "decide_s": decide_s, "run_s": run_s, **({"stages": stages} if stages else {}),
+                         **({"first_s": io_first, "out_chars": io_chars} if io_first is not None else {}),
                          **({"changed": True} if len(changed) > n_changed else {})})
         outcome = ("같은 걸음 — 거절" if duplicate else "막음 — 잇달아 바꾼 것 없음" if blocked else _summary(data) if done
                    else "실패" if name in [f_["action"] for f_ in ep.failures[-1:]] and data else "하지 않음")
