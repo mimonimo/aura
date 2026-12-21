@@ -1024,6 +1024,25 @@ def test_rebuild_body_keeps_head_and_merges_groups(tmp_path, monkeypatch):
     assert "ㄴ[합침" not in view                                   # 「가」 의 ㄴ 과 「나」 의 ㄴ 은 다른 묶음
 
 
+def test_rebuild_turns_ditto_marks_into_vertical_merge(tmp_path, monkeypatch):
+    """rebuild 값의 「〃」 은 글자로 남기지 않고 위 칸과 세로로 합친다 — merge_cols 를 주지 않아도(12-22 v4 요청 16: 42칸이 「〃」 로 남음)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 58, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "같음 표시 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["연도", "학과", "정원"], ["", "", ""]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    vals = [["1차년도", "기계과", "40"], ["〃", "전기과", "40"], ["〃", "전자과", "30"], ["2차년도", "기계과", "40"]]
+    got = et.run("hwp_table_edit", {"table": no, "op": "rebuild", "head_rows": 1, "values": vals})
+    view = et.run("hwp_table_view", {"table": no})
+    assert "〃" not in view and "1차년도[합침 3×1]" in view, view
+    assert "40[합침" not in view                                   # 같은 값이어도 「〃」 가 아니면 합치지 않는다
+
+
 def test_merge_refuses_mixing_different_columns(tmp_path, monkeypatch):
     """여러 행·여러 열을 한 칸으로 합칠 때 열마다 글이 다르면 막는다 — 과제 명칭과 예산이 한 칸에 섞이지 않게(12-12 요청 41)."""
     app = _setup(tmp_path, monkeypatch)

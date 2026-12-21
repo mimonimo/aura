@@ -910,6 +910,10 @@ class _Table:
             raise EditError("rebuild 는 values(본문 행 목록)를 준다.")
         if H + len(rows) > MAX_ROWS or (H + len(rows)) * nc > MAX_CELLS:
             raise EditError(f"표가 너무 커진다(행 {MAX_ROWS}·칸 {MAX_CELLS} 상한) — 표를 나누어 넣는다.")
+        # 「〃」(위와 같음) 칸 — 위 값으로 채우고 그 구간을 세로로 합친다. 글자로 남겨 42칸을 지우느라 7분 넘게 썼다(12-22 v4 요청 16)
+        dittos = {(i, c) for i, r in enumerate(rows) for c in range(nc) if i and r[c].strip() in ("〃", "″")}
+        for i, c in sorted(dittos):
+            rows[i][c] = rows[i - 1][c]
         look = {c: self.covering(H, c) for c in range(nc)}           # 첫 본문 행의 칸 모양
         body_h = self.row_h[H] if H < len(self.row_h) else hs.MIN_ROW_HEIGHT
         # 묶음 — 열마다 [시작 행, 끝 행] 구간. 앞 열의 구간 경계를 넘지 않는다
@@ -928,6 +932,16 @@ class _Table:
                 runs.add(i)
                 i = j
             starts |= runs
+        in_span = {(i, c) for c, a, b in spans for i in range(a, b + 1)}
+        for c in sorted({c for _, c in dittos}):
+            i = 0
+            while i < len(rows):
+                j = i
+                while (j + 1, c) in dittos and (j + 1, c) not in in_span:
+                    j += 1
+                if j > i and (i, c) not in in_span:
+                    spans.append((c, i, j))
+                i = j + 1
         covered = {(i, c) for c, a, b in spans for i in range(a + 1, b + 1)}
         keep = []
         for x in self.cells:
