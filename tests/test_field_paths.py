@@ -499,3 +499,13 @@ def test_side_by_side_and_single_pictures_keep_captions():
         assert all(c in sec for c in caps) and "설명" in msg and eo.check_bytes(new) == []
     assert eo.caption_note(["file:15010"], ["스마트폰 교실"]) == ""
     assert eo.caption_note(["멘토링.png"], ["스마트폰 교실"]) != ""
+
+
+def test_ref_note_hint_lists_material_titles_with_chapter_and_number():
+    """번호 확인 안내에 장+번호를 단 프로젝트 자료 제목을 함께 — 「2.1 비전이랑 목표」 의 장을 모델이 자료로 가리게(12-22 v4 요청 12)."""
+    from zzaimy.app import webhwp_agent as wa
+    cands = [{"name": "절:2. 특성화 계획", "chapter": "Ⅰ", "how": "아래 항목", "num": "2.1"},
+             {"name": "절:2.1. 교육과정 혁신", "chapter": "Ⅱ", "how": "같은 번호", "num": "2.1"}]
+    got = wa._titled_hint(cands, ["메모 Ⅰ 2.1. 특성화 사업 비전 및 목표", "메모 Ⅰ 2.11 다른 것", "자료 Ⅲ 2.1 지표", "회의록"])
+    assert "《메모 Ⅰ 2.1. 특성화 사업 비전 및 목표》" in got and "2.11" not in got and "Ⅲ" not in got
+    assert wa._titled_hint(cands, ["회의록"]) == ""

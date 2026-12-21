@@ -1064,7 +1064,24 @@ def _parent_title(sec: str, chap: dict[str, str]) -> str:
     return ""
 
 
-def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) -> str:
+def _titled_hint(cands: list[dict], titles: list[str] | None) -> str:
+    """후보 장(Ⅰ·Ⅱ…)과 번호를 함께 단 프로젝트 자료 제목(「메모 Ⅰ 2.1. 특성화 사업 비전 및 목표」) — 담당자가 자료를 어느 장 번호로 묶었는지가
+    요청 번호의 장을 알려 준다. 「2.1 비전이랑 목표」 를 경고 뒤에도 Ⅱ장 2.1.1 에 썼다(12-11·12-22 v4 요청 12) — 판단은 모델이 한다."""
+    hits = []
+    for c in cands:
+        ch = c.get("chapter") or ""
+        if not ch:
+            continue
+        pat = re.compile(rf"(?<![ⅠⅡⅢⅣⅤⅥ\w]){re.escape(ch)}(?:장)?\s*[-.]?\s*{re.escape(c['num'])}(?![\d])")
+        for t in titles or []:
+            if pat.search(t) and t not in hits:
+                hits.append(t)
+    if not hits:
+        return ""
+    return " 프로젝트 자료 제목이 이 번호를 단 장: " + ", ".join(f"《{t[:50]}》" for t in hits[:3]) + "."
+
+
+def ref_note(data: bytes, request: str, field: str, chapter: str | None = None, titles: list[str] | None = None) -> str:
     """요청의 번호(「2.2」)가 가리킬 수 있는 절과 쓰려는 필드가 맞는가 — 맞으면 빈 글, 아니면 후보를 적은 안내.
     후보 고르기: 요청에 장(「Ⅱ장」)이 있으면 그 장, 제목 낱말이 맞는 후보가 있으면 그것, 아니면 chapter(이 대화에서 마지막으로 쓴 절의 장).
     그래도 후보가 여러 장에 걸치면 담당자에게 묻게 한다."""
@@ -1132,9 +1149,9 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None) 
         elif top.get("name", "").startswith("절:"):
             call = f" 바로 부르기: field 를 「{top['name'][2:]}」 로."
         return (f"번호 확인 — 요청의 {nums} 가 가리킬 수 있는 자리: {listing}. 「{field.split(':', 1)[-1][:30]}」{here} 는 그 가운데 없다."
-                + call + " 이 자리가 맞다고 판단하면 같은 호출을 그대로 다시 낸다.")
+                + call + _titled_hint(cands, titles) + " 이 자리가 맞다고 판단하면 같은 호출을 그대로 다시 낸다.")
     if len({c["chapter"] for c in cands}) > 1 and not settled:
-        return (f"번호 확인 — 요청의 {nums} 가 장마다 있다: {listing}. 요청과 앞 대화로 어느 장인지 정해지지 않으면 "
+        return (f"번호 확인 — 요청의 {nums} 가 장마다 있다: {listing}." + _titled_hint(cands, titles) + " 요청과 앞 대화로 어느 장인지 정해지지 않으면 "
                 "ask_user 로 담당자에게 묻는다. 이 자리가 맞다고 확신하면 같은 호출을 그대로 다시 낸다.")
     return ""
 
@@ -2581,7 +2598,7 @@ class HwpTools:
             if not note and fields:
                 ctx = self.last_chapter(data)
                 for f_ in fields:
-                    if f_ and (note := ref_note(data, req, f_, ctx)):
+                    if f_ and (note := ref_note(data, req, f_, ctx, self._doc_titles())):
                         break
             if not note and targets is not None:
                 ts = targets() if callable(targets) else targets
@@ -2594,6 +2611,12 @@ class HwpTools:
             held[key] = note
             raise doc_agent.Hold(note)
         return ""
+
+    def _doc_titles(self) -> list[str]:
+        try:
+            return [storage.title_of(d.get("filename") or "") for d in self.project_docs() or []]
+        except Exception:
+            return []
 
     def _target_field(self, a: dict) -> str:
         field = str(a.get("field") or "").strip()
