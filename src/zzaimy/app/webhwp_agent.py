@@ -760,7 +760,7 @@ def year_mismatch(text: str, title: str) -> str:
 
 def _squash(s: str) -> str:
     """띄어쓰기 없이 — 제목 비교용."""
-    return re.sub(r"\s+", "", s or "")
+    return re.sub(r"[’‘`´]", "'", re.sub(r"\s+", "", s or ""))
 
 
 def _house_tables(data: bytes, put: list[str]) -> bytes:
@@ -1829,9 +1829,8 @@ class HwpTools:
         fl = [x["name"] for x in self._fields()]
         if name in fl:
             return name
-        key = lambda n: re.sub(r"\s+", "", re.sub(r"^(칸|절|입력|표\d+):", "", n))
-        hits = [n for n in fl if key(n) == key(name) and (n.split(":")[0].rstrip("0123456789") in kinds)]
-        return hits[0] if len(hits) == 1 else None
+        from zzaimy.app.webhwp_edit_ops import match_field
+        return match_field(fl, name, lambda n: n.split(":")[0].rstrip("0123456789") in kinds)[0]
 
     # ── 도구 ──
     def project_form_docs(self) -> list[dict]:

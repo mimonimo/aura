@@ -492,15 +492,25 @@ def field_names(doc: _Doc) -> list[str]:
     return [x for x in (_unq(m.group(2)) for n in doc.sec_names for m in _FIELD.finditer(doc.secs[n])) if not x.startswith("문단:")]
 
 
-def _resolve_field(doc: _Doc, name: str) -> str:
-    """에이전트가 쓴 필드 이름 → 실제 이름(접두사·띄어쓰기 달라도 하나로 맞으면)."""
-    names = field_names(doc)
+def match_field(names: list[str], name: str, ok=lambda n: True) -> tuple[str | None, list[str]]:
+    """에이전트가 쓴 필드 이름 → (하나로 맞은 실제 이름 또는 None, 후보들). 접두사(칸:·절:·입력:·표n:)·띄어쓰기·따옴표 갈래(’‘'`)는
+    같은 것으로 보고, 그래도 없으면 기간 괄호(「(’26~’27년)」)를 뺀 이름으로 — 「('26~'27년)」·괄호를 빼고 적어 필드를 못 찾았다(12-22 v4 요청 25)."""
     if name in names:
-        return name
-    key = lambda n: re.sub(r"\s+", "", re.sub(r"^(칸|절|표\d+):", "", n))
-    hits = [n for n in names if key(n) == key(name)]
-    if len(hits) == 1:
-        return hits[0]
+        return name, [name]
+    key = lambda n: re.sub(r"[’‘`´]", "'", re.sub(r"\s+", "", re.sub(r"^(칸|절|입력|표\d+):", "", n)))
+    hits = [n for n in names if key(n) == key(name) and ok(n)]
+    if hits:
+        return (hits[0] if len(hits) == 1 else None), hits
+    loose = lambda n: re.sub(r"\([^()]*\d[^()]*년[^()]*\)", "", key(n))
+    hits = [n for n in names if loose(n) == loose(name) and loose(n) != key(n) and ok(n)]
+    return (hits[0] if len(hits) == 1 else None), hits
+
+
+def _resolve_field(doc: _Doc, name: str) -> str:
+    """에이전트가 쓴 필드 이름 → 실제 이름(접두사·띄어쓰기·따옴표가 달라도 하나로 맞으면)."""
+    hit, hits = match_field(field_names(doc), name)
+    if hit:
+        return hit
     raise EditError(f"필드 「{name}」 이 없다" + (f"(비슷한 것이 여럿: {', '.join(hits[:5])})" if hits else "") + " — hwp_fields 의 이름을 쓴다.")
 
 

@@ -1129,3 +1129,12 @@ def test_replace_number_does_not_match_inside_longer_number():
     with pytest.raises(eo.EditError, match="토막으로만|칸 글에 있다"):
         eo.replace_text(d, {"find": "553원", "replace": "500원"})       # 「13,553원」 의 토막이 아니라 수 전체로만
     _ok(d2)
+
+
+def test_match_field_accepts_straight_quotes_and_missing_period_parens():
+    """「('26~'27년)」(곧은 따옴표)나 기간 괄호를 뺀 이름도 하나로 맞으면 그 필드(12-22 v4 요청 25)."""
+    from zzaimy.app.webhwp_edit_ops import match_field
+    names = ["절:(2) 1단계(’26~’27년) 세부 추진계획#10", "절:(1) 5개년 추진계획(’26~’30년)#10", "절:(2) 1단계(’26~’27년) 세부 추진계획#11"]
+    assert match_field(names, "(2) 1단계('26~'27년) 세부 추진계획#10")[0] == names[0]
+    assert match_field(names, "(2) 1단계 세부 추진계획#10")[0] == names[0]
+    assert match_field(names, "(2) 1단계 세부 추진계획")[0] is None
