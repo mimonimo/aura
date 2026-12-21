@@ -509,3 +509,20 @@ def test_ref_note_hint_lists_material_titles_with_chapter_and_number():
     got = wa._titled_hint(cands, ["메모 Ⅰ 2.1. 특성화 사업 비전 및 목표", "메모 Ⅰ 2.11 다른 것", "자료 Ⅲ 2.1 지표", "회의록"])
     assert "《메모 Ⅰ 2.1. 특성화 사업 비전 및 목표》" in got and "2.11" not in got and "Ⅲ" not in got
     assert wa._titled_hint(cands, ["회의록"]) == ""
+
+
+def test_ordinal_year_words_are_structure_not_counts():
+    """「2차년도」「2연차별」 은 짜임 단위다 — 조사 떼기가 「도」 를 떼거나 「별」 이 남아 근거 없는 수로 막던 것(12-22 v4 요청 21)."""
+    from zzaimy.app import webhwp_agent as wa
+    for t in ["(1) 1·2연차별 추진목표를 단계적으로 설정함", "2차년도에 확대함", "2단계별로 나눔"]:
+        assert wa.check_body(t, ["거버넌스 구축"], 2000) is None, t
+    assert "25" in (wa.check_body("참여 학생 25명을 모집함", ["거버넌스 구축"], 2000) or "")
+
+
+def test_drop_md_table_replaces_only_matching_table_with_reference():
+    from zzaimy.app import webhwp_agent as wa
+    text = ("가) 추진 목표를 정함\n<표 2> 핵심 지표\n| 지표 | 목표 |\n|---|---|\n| 취업률 | 90% |\n\n"
+            "| 연도 | 내용 |\n|---|---|\n| 2026 | 구축 |\n나) 끝")
+    got = wa.drop_md_table(text, [["지표", "목표"], ["취업률", "90%"]], "(표5 참조)")
+    assert "(표5 참조)" in got and "취업률" not in got and "<표 2>" not in got and "| 2026 | 구축 |" in got and "나) 끝" in got
+    assert wa.drop_md_table(text, [["없는", "머리"]], "(표5 참조)") == text

@@ -1064,6 +1064,38 @@ def _parent_title(sec: str, chap: dict[str, str]) -> str:
     return ""
 
 
+def _sec_label(sec) -> str:
+    """절 이름을 알림 글에 — 절 밖(표지·요약 등 첫 절 앞)이면 「문서 앞부분」. 「표5(「None」)」 로 나왔다(12-22)."""
+    return f"「{str(sec).removeprefix('절:')}」" if sec else "문서 앞부분"
+
+
+def drop_md_table(text: str, rows: list[list[str]], ref: str) -> str:
+    """마크다운 글에서 rows 와 머리가 같은 표 덩이(「|」 줄 묶음)를 ref 한 줄로 바꾼다 — 바로 앞 표 제목 줄(「<표 N> …」)도 함께 뺀다."""
+    lines = text.split("\n")
+    want = [c.strip() for c in (rows[0] if rows else [])]
+    out, i = [], 0
+    done = False
+    while i < len(lines):
+        if not done and lines[i].strip().startswith("|"):
+            j = i
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                j += 1
+            head = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+            if want and head == want:
+                if out and re.match(r"\s*<\s*표", out[-1]):
+                    out.pop()
+                out.append(ref)
+                done = True
+                i = j
+                continue
+            out.extend(lines[i:j])
+            i = j
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
 def _titled_hint(cands: list[dict], titles: list[str] | None) -> str:
     """후보 장(Ⅰ·Ⅱ…)과 번호를 함께 단 프로젝트 자료 제목(「메모 Ⅰ 2.1. 특성화 사업 비전 및 목표」) — 담당자가 자료를 어느 장 번호로 묶었는지가
     요청 번호의 장을 알려 준다. 「2.1 비전이랑 목표」 를 경고 뒤에도 Ⅱ장 2.1.1 에 썼다(12-11·12-22 v4 요청 12) — 판단은 모델이 한다."""
@@ -3094,8 +3126,16 @@ class HwpTools:
                             return (f"쓰지 않았다 — 하위 절 「{str(emp_['section']).removeprefix('절:')}」 에 첫 열이 같은 빈 서식 표 표{emp_['no']}"
                                     f"({emp_['head']})가 있다 — 작년 짜임의 그 표가 이 값의 자리다. 값은 hwp_table_edit set_cells 로 표{emp_['no']}의 열 머리에 "
                                     "맞춰 넣고, 이 절에는 글만 쓴다(그 표와 다른 새 표가 꼭 필요하면 new_table: true 로 다시 쓴다).")
+                        if dup_ and by == "서브" and not a.get("_dup_dropped"):
+                            # 서브는 거절을 받아 고쳐 쓸 수 없다 — 글 전체(5분 넘게 쓴 것)를 버리지 말고 겹친 표만 「표N 참조」 로 바꿔 쓴다
+                            # (12-22 v4 요청 21: 같은 까닭으로 두 번 막혀 12분)
+                            cut_ = drop_md_table(text, [[str(c) for c in r] for r in val_], f"(표{dup_['no']} 참조)")
+                            if cut_ != text:
+                                res_ = self.write({**a, "field": field.removeprefix("절:"), "text": cut_, "_dup_dropped": True}, by=by)
+                                return res_ + (f" [겹친 표 뺌] 머리·행 이름이 같은 표가 이미 표{dup_['no']}"
+                                               f"({_sec_label(dup_['section'])})에 있어 이 절에서는 그 표를 빼고 「표{dup_['no']} 참조」 로 썼다.")
                         if dup_:
-                            return (f"쓰지 않았다 — 머리·행 이름이 같은 표가 이미 표{dup_['no']}(「{str(dup_['section']).removeprefix('절:')}」)에 채워져 있다. "
+                            return (f"쓰지 않았다 — 머리·행 이름이 같은 표가 이미 표{dup_['no']}({_sec_label(dup_['section'])})에 채워져 있다. "
                                     "이 절에는 같은 표를 되풀이하지 않고 글로 그 표를 가리키거나 이 절에 맞는 내용만 쓴다"
                                     "(같은 표가 꼭 이 절에도 있어야 하면 new_table: true 로 다시 쓴다).")
                         if hit_:
