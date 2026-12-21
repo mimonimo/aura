@@ -12,7 +12,7 @@ import re
 
 from zzaimy.app import webhwp_write as ww
 
-_PH = re.compile(r"확인\s*필요|○○|\(\s*\)|XX|본문\s*입력")
+_PH = re.compile(r"확인\s*필요|○○|\(\s*\)|XX|본문\s*입력|(?<![A-Za-z])O{3,}(?![A-Za-z])|△△")     # 「1. OOO」 양식 자리표시(12-22)
 _HAN = re.compile(r"[一-鿿]+")
 class _Match:
     def __init__(self, text: str, start: int, end: int):
@@ -502,6 +502,36 @@ def start_totals(start) -> dict[str, list[int]]:
     return out
 
 
+def twin_header_tables(tables: list[tuple[str, int, list[list[str]]]]) -> list[str]:
+    """같은 절에 머리 앞 세 칸·열 수가 같은 표가 둘 — 양식에 있던 표를 채우지 않고 같은 표를 새로 만든 것일 수 있다(12-22 특성화 v4:
+    사업추진 계획 총괄표를 새로 만들어 채우고 양식 표는 「1. OOO」 째로 남김 → 같은 표 둘·자리표시 잔재). 자리표시·빈 칸이 많은 쪽을 짚는다."""
+    def key(rows):
+        h = [re.sub(r"\s+", "", c) for c in rows[0] if c.strip()]
+        return (tuple(h[:3]), max(len(r) for r in rows)) if len(h) >= 3 else None
+
+    def rest(rows):
+        cells = [c for r in rows[1:] for c in r[1:]]
+        return sum(1 for c in cells if not c.strip() or _PH.search(c)), len(cells)
+    out, seen = [], {}
+    for label, no, rows in tables:
+        if len(rows) < 3:
+            continue
+        k = key(rows)
+        if not k:
+            continue
+        other = seen.get((label, k))
+        if other is None:
+            seen[(label, k)] = (no, rows)
+            continue
+        no0, rows0 = other
+        (e0, n0), (e1, n1) = rest(rows0), rest(rows)
+        left, kept = (no0, no) if e0 / max(n0, 1) >= e1 / max(n1, 1) else (no, no0)
+        out.append(f"「{label}」 표{no0} 과 표{no} 은 머리({' | '.join(k[0])})·열 수가 같다 — 양식 표를 두고 같은 표를 새로 만들었는지 본다. "
+                   f"빈 칸·자리표시가 많은 표{left} 이 양식에 있던 표면 표{kept} 의 값을 그 표에 옮기고 표{kept} 을 지우거나, 쓸모없는 표{left} 을 지운다 "
+                   "(서로 다른 내용을 담은 두 표면 그대로 둔다).")
+    return out[:2]
+
+
 def total_mismatches(tables: list[tuple[str, int, list[list[str]]]], recs: list[dict] | None = None, start=None) -> list[str]:
     """머리 이름이 같은 수 열의 합이 표마다 다르면 후보 — 같은 대상을 다른 묶음(과제별·분기별 등)으로 나눈 표면 합이 같아야 한다.
     40차 B: 과제별 참석자 합 300, 분기별 합 315(운영위원회 기록 3건이 분기 묶음에만 섞였다)를 세 번 다 못 봤다. 판단은 27B."""
@@ -788,6 +818,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     issues = issues + gone_
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
+    issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)
     head = ("마치기 전에 이번에 쓴 절을 다시 읽는다(나머지 절은 제목만)." if only else "마치기 전에 작업본을 처음부터 다시 읽는다.")

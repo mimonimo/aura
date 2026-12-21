@@ -37,3 +37,15 @@ def test_orphan_rates_flags_total_left_when_items_unknown():
                         ["워크숍", "확인 필요", "1,250", "확인 필요"], ["합계", "3,770", "3,770", ""]])]
     got = dr.orphan_rates(t)
     assert any("합계 행 「계획 금액」 3,770" in x for x in got) and not any("집행 금액」" in x for x in got)
+
+
+def test_twin_header_tables_flags_form_table_left_beside_new_copy():
+    # 12-22 특성화 v4: 총괄표를 새로 만들어 채우고 양식 표(과제 칸 「1. OOO」)는 남김
+    from zzaimy.app import doc_review as dr
+    form = [["영역", "과제", "프로그램", "연차별 추진일정", "관련 지표"], ["① 정원", "1. OOO", "①", "", ""], ["", "2. OOO", "①", "", ""]]
+    new = [["영역", "과제", "프로그램", "1차년도", "핵심"], ["① 정원", "1. 정원감축 체계", "① 규정 정비", "➜", "①"],
+           ["", "2. 의견수렴", "① 설명회", "➜", "①"]]
+    got = dr.twin_header_tables([("Ⅱ. 사업추진 계획", 28, form), ("Ⅱ. 사업추진 계획", 29, new)])
+    assert len(got) == 1 and "표28 과 표29" in got[0] and "많은 표28" in got[0]
+    assert dr.twin_header_tables([("가", 28, form), ("나", 29, new)]) == []       # 다른 절의 같은 꼴 표는 그대로
+    assert dr._PH.search("1. OOO") and not dr._PH.search("GOOGLE") and not dr._PH.search("BOOK")
