@@ -1080,3 +1080,21 @@ def test_editor_insert_into_empty_section_uses_write_path():
         assert et._body_write(1, "칸:사업명", "AI") == ""
     finally:
         eo._resolve_step_fields, ce.state = orig_r, orig_s
+
+
+def test_scattered_cells_match_one_by_one_and_skip_failed_cell():
+    """떨어진 칸은 문서를 한 번만 열고 묶는다(12-22) — 칸마다 따로 넣은 결과와 글이 같고, 못 넣은 칸(표 밖)은 앞 상태 그대로 둔다."""
+    rows = [["구분", "1차년도", "2차년도"], ["가", "", ""], ["나", "", ""]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    cells = [[2, 2, "10"], [9, 9, "넘침"], [3, 3, "20"]]
+    got, msg = eo.table_edit(d, {"table": {"head": "구분"}, "op": "set_cells", "cells": cells})
+    one = d
+    for r, c, v in cells:
+        try:
+            one, _ = eo.table_edit(one, {"table": {"head": "구분"}, "op": "set_cells", "start": [r, c], "values": [[v]]})
+        except eo.EditError:
+            pass
+    norm = lambda b: re.sub(r'(<hp:p\b[^>]*?)\bid="\d+"', r'\1id="X"', _sec(b))
+    assert norm(got) == norm(one)
+    assert "3개 가운데 2개" in msg and "9행 9열: 넣지 않았다" in msg
+    _ok(got)

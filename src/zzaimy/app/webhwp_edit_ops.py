@@ -2006,17 +2006,24 @@ def _covered_target(tb: "_Table", r: int, c: int, value: str = "") -> tuple[int,
 
 def _cells_edit(data: bytes, a: dict, cells: list) -> tuple[bytes, str]:
     """떨어진 칸 여럿을 메모리에서 차례로 넣는다 — 파일 읽기·다듬기·저장·뒷점검은 부르는 쪽(apply)이 한 번만.
-    칸마다 따로 저장하던 첫 판은 46칸에 254초(12-10 v4 요청 4). 못 넣은 칸은 까닭과 함께 알리고 나머지는 넣는다."""
-    out, notes, done = data, [], 0
+    칸마다 따로 저장하던 첫 판은 46칸에 254초(12-10 v4 요청 4). 못 넣은 칸은 까닭과 함께 알리고 나머지는 넣는다.
+    문서도 한 번만 열고 한 번만 묶는다 — 칸마다 풀고 묶어 42칸에 연산만 19초(12-22 v4 요청 4). 못 넣은 칸은 그 칸 앞 상태로 되돌린다."""
+    doc, notes, done = _Doc(data), [], 0
     for r, c, v in cells:
         one = {k: x for k, x in a.items() if k not in ("cells", "start", "values")}
         one.update({"start": [r, c], "values": [[v]]})
+        snap = (dict(doc.secs), doc.hdr.xml, doc.hpf, dict(doc.added))
         try:
-            out, msg = table_edit(out, one)
+            doc, msg = table_edit(doc, one)
             done += 1
             notes.append(f"{r}행 {c}열: " + msg.split(" — 지금 ")[0][:160])
         except EditError as e:
+            if (dict(doc.secs), doc.hdr.xml, doc.hpf, dict(doc.added)) != snap:     # 반쯤 바뀐 채 멈췄으면 그 칸 앞으로
+                doc.secs, doc.hpf, doc.added = snap[0], snap[2], snap[3]
+                doc.hdr.xml = snap[1]
+                doc = _Doc(doc.pack())
             notes.append(f"{r}행 {c}열: 넣지 않았다 — {str(e)[:200]}")
+    out = doc.pack() if done else data
     if not done:
         raise EditError("cells 의 칸을 하나도 넣지 못했다:\n" + "\n".join(notes[:12]))
     return out, (f"떨어진 칸 {len(cells)}개 가운데 {done}개를 넣었다.\n" + "\n".join(notes)
@@ -2417,7 +2424,8 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             raise EditError("set_cells 에 values 와 cells 를 함께 주지 않는다 — 아무것도 쓰지 않았다. 이어진 칸은 start+values, "
                             "떨어진 칸은 cells [[행, 열, 값], …] 하나로 다시 부른다.")
         return _cells_edit(data, a, cl_)
-    doc = _Doc(data)
+    keep_doc = isinstance(data, _Doc)            # 떨어진 칸 묶음(_cells_edit)은 연 문서를 그대로 넘겨받아 돌려준다 — 칸마다 풀고 묶지 않게
+    doc = data if keep_doc else _Doc(data)
     op = str(a.get("op") or "").strip()
     if op not in TABLE_OPS:
         raise EditError(f"op 는 {', '.join(TABLE_OPS)} 가운데 하나다.")
@@ -2439,7 +2447,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             p = max(ps, key=lambda p: p[2])
             sx = sx[:p[0]] + _strip_ls(sx[p[0]:p[1]]) + sx[p[1]:]
         doc.secs[t["sec"]] = sx
-        return doc.pack(), f"표{t['no']} 을 통째로 지웠다(뒤 표 번호가 하나씩 당겨진다 — 다음 표 도구 전에 hwp_tables 로 번호를 다시 본다)."
+        return (doc if keep_doc else doc.pack()), f"표{t['no']} 을 통째로 지웠다(뒤 표 번호가 하나씩 당겨진다 — 다음 표 도구 전에 hwp_tables 로 번호를 다시 본다)."
     xml = _table_xml(doc, t)
     tb = _Table(xml)
     count = _int(a.get("count"), "count", 1, 100, default=1)
@@ -2522,7 +2530,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
             _replace_table(doc, t, _unmask(t, tb.to_xml()))
             now_n = len([1 for x in (m_.group(0) for m_ in _top_ps(body)) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
-            return doc.pack(), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 「{old_k[:30]}」{what_}. 이제 그 칸 문단 {now_n}개"
+            return (doc if keep_doc else doc.pack()), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 「{old_k[:30]}」{what_}. 이제 그 칸 문단 {now_n}개"
                                 "(뒤 문단 번호가 하나씩 당겨진다). 다른 문단은 그대로." + moved_)
         m = filled[k - 1]
         p_ = m.group(0)
@@ -2572,7 +2580,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         cv["xml"] = cv["xml"][:sub.start(2)] + body + cv["xml"][sub.end(2):]
         _replace_table(doc, t, _unmask(t, tb.to_xml()))
         now_n = len([1 for x in (m_.group(0) for m_ in _top_ps(body)) if _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x, flags=re.S))])
-        return doc.pack(), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 자리에 문단 {len(lines_)}개를 넣었다({len(_text(p_))}자 → {len(text)}자)"
+        return (doc if keep_doc else doc.pack()), (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸의 {k}번째 문단 자리에 문단 {len(lines_)}개를 넣었다({len(_text(p_))}자 → {len(text)}자)"
                             + (f", 새 글과 같은 옛 문단 {dropped}개를 걷었다" if dropped else "")
                             + f". 이제 그 칸 문단 {now_n}개. 다른 문단은 그대로." + moved_)
     elif op == "set_cells":
@@ -2760,7 +2768,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                "valign": "세로 정렬을 바꿨다"}[op]
     _replace_table(doc, t, _unmask(t, new_tbl))
     after = _Table(new_tbl)
-    return doc.pack(), f"표{t['no']}: {msg} — 지금 {after.nr}행×{after.nc}열."
+    return (doc if keep_doc else doc.pack()), f"표{t['no']}: {msg} — 지금 {after.nr}행×{after.nc}열."
 
 
 def _restyle(tb: _Table, tbl: str, op: str, a: dict, doc: _Doc) -> str:
