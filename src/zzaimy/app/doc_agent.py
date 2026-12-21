@@ -1329,6 +1329,9 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
             v = vm.group(0)
             if _section_ref(v, seg[vm.end():]):
                 continue
+            pre_ = re.search(r"(\d+(?:\.\d+)+)\s*[~∼]\s*$", seg[:vm.start()])
+            if pre_ and _section_ref(pre_.group(1), seg[pre_.end(1):]):
+                continue                                    # 범위 끝 「2.4~2.6)」 의 2.6 도 절 번호(12-22 v4 요청 22: 남은 절 안내가 채운 값으로 읽힘)
             if re.match(r"\s*자\b|\s*자[)\s,]", seg[vm.end():] + " "):
                 continue                                    # 「2,593자」 글자 수는 채운 값이 아니다(12-13 요청 36)                                    # 「1.1 전담조직」·「2.1~2.6」 같은 절 번호는 채운 값이 아니다(12-09 v4 요청 29~31)
             k_ = re.sub(r"[,\s]", "", v)

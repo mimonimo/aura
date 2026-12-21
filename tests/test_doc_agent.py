@@ -441,3 +441,11 @@ def test_already_done_message_is_not_a_change_claim():
     assert not doc_agent._claims_change(msg17) and not doc_agent._claims_change(msg18)
     assert doc_agent._claims_change("2.1 절을 작성했습니다. 표도 채웠습니다.")
     assert doc_agent._claims_change("앞 절은 이미 있습니다. 이번에 2.2 절을 새로 썼습니다.")
+
+
+def test_section_range_end_is_not_a_filled_value():
+    """「(2.4~2.6) 등 남은 빈 절」 의 2.6 은 절 번호다 — 채웠다고 적은 값으로 읽지 않는다(12-22 v4 요청 22)."""
+    rv = "[작업본]\n2.3.1 추진배경 중도탈락률 8.1%"
+    msg = "과제3의 9개 절을 작성했습니다.\n이어 쓸 절: Ⅱ장 2번의 나머지(2.4~2.6) 등 남은 빈 절 70개"
+    assert doc_agent.unbacked_figures(msg, rv) == []
+    assert doc_agent.unbacked_figures("합계 51,600천원을 채웠습니다.", rv)
