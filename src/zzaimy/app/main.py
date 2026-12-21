@@ -3773,8 +3773,15 @@ def create_app(
                 raise doc_agent.Retry("열람 범위 밖 문서라 읽지 않는다.")
             fd = found_docs[did]
             # 한 요청에서 한 문서는 READ_PER_DOC 번까지 — 찾는 내용이 그 문서에 없을 때 조각을 하나씩 넘기며 걸음을 다 쓰지 않게
-            fd["reads"] = fd.get("reads", 0) + 1
-            if fd["reads"] > doc_agent.READ_PER_DOC:
+            # 앞 읽기가 알려 준 「다음 위치」 그대로 이어 읽기는 새 내용이라 세지 않는다 — 8조각 교과목 자료를 4조각에서 끊어
+            # 표에 학과 둘의 교과목이 빠졌다(12-22 v4 요청 6). 같은 곳을 다시 읽거나 여기저기 짚는 것만 센다
+            try:
+                at_ = (int(a.get("from") or 0) - 1, max(0, int(a.get("line") or 1) - 1))
+            except (TypeError, ValueError):
+                at_ = None
+            if not (at_ is not None and fd.get("next") == at_):
+                fd["reads"] = fd.get("reads", 0) + 1
+            if fd.get("reads", 0) > doc_agent.READ_PER_DOC:
                 raise doc_agent.Retry(f"이 문서는 이번 요청에서 이미 {doc_agent.READ_PER_DOC}번 읽었다 — 찾는 내용이 여기 없으면 다른 걸음을 고른다"
                                       + ("(근거는 이만하면 됐다 — 이제 hwp_write 로 절을 쓴다)." if hw is not None else
                                          "(절을 쓰는 일이면 write_section 이 그 절의 작성방법·평가 기준·지난 자료를 모아 쓴다)."))
@@ -3802,6 +3809,7 @@ def create_app(
                     pos = {cid: k for k, cid in enumerate(ids)}
                     start = min((pos[c] for c in fd["chunks"] if c in pos), default=0)
             text, end, nxt = doc_agent.read_window(texts, start, line)
+            fd["next"] = (nxt[0], nxt[1]) if nxt else None
             if fd["src"] == "project":                          # 그림 자리([그림 image_001.png])에 따로 올린 그 그림의 글을 붙인다
                 text = mats().with_figures(text)
             head = f"《{fd['title']}》 (문서 {did}) — 조각 {start + 1}~{end + 1} / 전체 {len(texts)}" + (f", {line + 1}째 줄부터" if line else "")

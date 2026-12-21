@@ -610,6 +610,29 @@ def test_read_found_stops_after_per_document_budget(agent_app, tmp_path, monkeyp
     assert "이미 4번 읽었다" in steps[-1]["observation"] and "write_section" in steps[-1]["observation"]
 
 
+def test_read_found_follow_next_position_is_not_counted(agent_app, tmp_path, monkeypatch):
+    """앞 읽기가 알려 준 다음 위치 그대로 이어 읽기는 세지 않는다 — 8조각 자료를 끝까지 읽고(12-22 v4 요청 6), 같은 곳 다시 읽기만 상한에 걸린다."""
+    from zzaimy.app import doc_agent as da
+    app, client = agent_app
+    db = app.state.db
+    did = db.add_document(filename=f"{_TITLE}.hwpx", stored_path=str(tmp_path / "x.hwpx"), doc_type="grant", sector="grant")
+    db.update_document(did, status="reviewed")
+    db.replace_doc_chunks(did, [{"kind": "text", "content": f"교과목 묶음 {k}\n" + "\n".join(f"가상과목{k}-{i:02d} | 이론 | 3" for i in range(60))[:1000]}
+                                for k in range(1, 9)])
+    cid = db.list_doc_chunks(did)[0]["id"]
+    monkeypatch.setattr(drafting.Materials, "search_library",
+                        lambda self, query, k=4: [{"title": _TITLE, "text": "교과목 묶음 1", "doc_id": did, "chunk_id": cid, "note": ""}])
+    reads = [_step("read_found", document=str(did), **({"from": k} if k > 1 else {"from": 1})) for k in range(1, 9)]
+    again = [_step("read_found", document=str(did), around=f"가상과목1-{i:02d}") for i in range(da.READ_PER_DOC)]
+    _use_agent(monkeypatch, [_step("search", source="library", query="교과목")] + reads + again + [_step("finish", message="끝")])
+    client.post("/chat/send", data={"question": "교과목 운영 현황 계획서 초안 작성해 줘", "session_id": str(db.create_chat_session("교과목", owner="zzaimy"))},
+                follow_redirects=False)
+    steps = [s_ for s_ in _episodes(tmp_path)[-1]["steps"] if s_.get("action") == "read_found"]
+    assert all(f"교과목 묶음 {k}" in steps[k - 1]["observation"] for k in range(1, 9))
+    assert "문서 끝" in steps[7]["observation"]
+    assert "이미 4번 읽었다" in steps[-1]["observation"] and "교과목 묶음" in steps[-2]["observation"]
+
+
 def test_lead_placeholder_pattern_catches_form_leftovers_only():
     # 끝내기 전 앞부분 자리표시 되짚기(t_finish)가 보는 꼴 — 양식 자리표시만, 실제 값은 아니다(11-09 회의록 표지)
     from zzaimy.app.main import _PLACEHOLDER as P
