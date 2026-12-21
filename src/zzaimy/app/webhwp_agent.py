@@ -1215,6 +1215,22 @@ _LATIN_OK = re.compile(r"^(?:https?|www|html|json|hwpx?|pdf|xlsx?|docx?|pptx?)$"
 _EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)(?:에|을|를)\s*(?:부합|충족|맞추|맞도록)|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)")
 
 
+def strip_eval_talk(text: str, evidence: str = "") -> str:
+    """평가자에게 하는 말(「배점 30점」·「평가위원에게」)을 뺀 글 — 괄호 안이면 그 괄호만, 아니면 그 줄을 뺀다. 근거에 같은 말이 있으면 그대로.
+    서브는 거절을 받아 고쳐 쓸 수 없어 8분 쓴 글 전체가 한 구절로 버려졌다(12-22 v4 요청 24)."""
+    if not text or _EVAL_TALK.search(evidence or ""):
+        return text
+    out = []
+    for ln in text.split("\n"):
+        if not _EVAL_TALK.search(ln):
+            out.append(ln)
+            continue
+        ln2 = re.sub(r"\s*[(（][^()（）]*?(?:" + _EVAL_TALK.pattern + r")[^()（）]*[)）]", "", ln)
+        if ln2 != ln and not _EVAL_TALK.search(ln2) and ln2.strip():
+            out.append(ln2)
+    return "\n".join(out)
+
+
 def foreign_latin(text: str, evidence: str = "") -> list[str]:
     """한국어 글에 섞인 영어 낱말 — 한글에 바로 붙은 영어(「월간Units」)나 소문자 영어 낱말(「jointly」). 근거 글에 있는 것·약어(대문자)는 뺀다."""
     t = re.sub(r"https?://\S+|\S+@\S+", " ", str(text or ""))

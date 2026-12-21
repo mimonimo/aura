@@ -1038,6 +1038,9 @@ class Delegator:
         if saved is not None:
             raw_ev = job.get("raw_ev", [])
             self.hw.evidence = lambda: list(saved()) + raw_ev
+        # 평가자에게 하는 말만 덜어 낸다 — 글 전체를 버리지 않게(12-22 v4 요청 24)
+        from zzaimy.app import webhwp_agent as _wa
+        body = _wa.strip_eval_talk(body, "\n".join(str(e) for e in (_gate_ev(self.hw) if self.hw.evidence is not None else []) + job.get("raw_ev", [])))
         text = body
         if job.get("part"):
             # 소제목 하나만 맡긴 글 — 절에 이미 쓴 글(다른 소제목)은 두고 그 소제목 덩이만 넣거나 바꾼다

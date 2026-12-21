@@ -526,3 +526,13 @@ def test_drop_md_table_replaces_only_matching_table_with_reference():
     got = wa.drop_md_table(text, [["지표", "목표"], ["취업률", "90%"]], "(표5 참조)")
     assert "(표5 참조)" in got and "취업률" not in got and "<표 2>" not in got and "| 2026 | 구축 |" in got and "나) 끝" in got
     assert wa.drop_md_table(text, [["없는", "머리"]], "(표5 참조)") == text
+
+
+def test_strip_eval_talk_keeps_rest_of_sub_draft():
+    """서브 글의 평가자에게 하는 말만 덜어 낸다 — 괄호면 괄호만, 아니면 그 줄(12-22 v4 요청 24)."""
+    from zzaimy.app import webhwp_agent as wa
+    text = "가. 추진배경\n1) 우수 교원 확보 계획의 적정성(배점 30점)을 갖춤\n2) 평가위원에게 강조할 점은 다음과 같음\n3) JA교원 12명을 확보함"
+    got = wa.strip_eval_talk(text)
+    assert "배점" not in got and "평가위원" not in got and "1) 우수 교원 확보 계획의 적정성을 갖춤" in got and "3) JA교원 12명" in got
+    assert wa.check_body(got, None, 4000) is None
+    assert wa.strip_eval_talk(text, "기본계획: 배점 30점 평가위원이 본다") == text
