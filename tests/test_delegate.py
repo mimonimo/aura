@@ -686,3 +686,20 @@ def test_parallel_each_applies_in_job_order():
     jobs = [{"n": 1, "wait": 0.3, "rec": {}}, {"n": 2, "wait": 0.05, "rec": {}}, {"n": 3, "wait": 0.1, "rec": {}}]
     d._parallel_each(fn, jobs, [object(), object(), object()], lambda j: got.append(j["n"]))
     assert got == [1, 2, 3]
+
+
+def test_missing_diagrams_lists_written_sections_without_required_diagram(tmp_path, monkeypatch):
+    """작성방법이 도식을 요구한 절에 글만 있으면 빠진 도식 후보, 도식을 넣으면 빠진다(12-22 v4 요청 30)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 96, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "사업계획서"}).splitlines()
+               if line.startswith("tpl:") and "사업계획서" in line)
+    hw.start({"form": tid, "title": "계획서"})
+    field = next(k for k, v in hw.needs_map().items() if "도식" in v and k.startswith("절:"))
+    assert field not in hw.missing_diagrams()                                # 빈 절은 후보가 아니다(쓰기 요청이 맡는다)
+    hw.write({"field": field, "text": "1) 추진 체계를 적음(출처: 기본계획)\n| 구분 | 내용 |\n|---|---|\n| 가 | 나 |"})
+    assert field in hw.missing_diagrams()
+    hw.write({"field": field, "text": "1) 추진 체계를 적음(출처: 기본계획)\n| 구분 | 내용 |\n|---|---|\n| 가 | 나 |\n```도식\n총장\n사업단 → 위원회\n```"})
+    assert field not in hw.missing_diagrams()

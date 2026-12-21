@@ -605,6 +605,15 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
                                      "그 칸을 다시 쓴다(hwp_table_edit set_cells overwrite: true). 담당자가 개조식을 바랐으면 그대로 둔다.")
     except Exception:
         pass
+    try:                                                     # 작성방법이 도식을 요구했는데 도식이 없는 절(12-22 v4 요청 30)
+        miss_ = hw.missing_diagrams() if hasattr(hw, "missing_diagrams") else []
+        if miss_:
+            out_ = _add_review_issue(out_, "작성방법이 도식을 요구했는데 도식이 없는 절 " + str(len(miss_)) + "곳: "
+                                     + ", ".join(f"「{m_.split(':', 1)[-1]}」" for m_ in miss_[:12])
+                                     + " — 그 절 자료·메모의 도식 계획(「도식:」 줄)이나 본문의 단계·흐름으로 hwp_diagram {spec, at: {field: 절}} 을 넣는다. "
+                                       "자료에 도식으로 그릴 단계·구조가 없으면 그대로 두고 finish 글에 그 절과 까닭을 적는다.")
+    except Exception:
+        pass
     told_ = False
     try:                                                     # 앞 답에서 「확인 필요」 를 이미 알렸는지 — 같은 빈 값을 매 답 다시 묻지 않게
         if sid is not None:

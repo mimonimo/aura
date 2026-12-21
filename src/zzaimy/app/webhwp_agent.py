@@ -1634,6 +1634,27 @@ class HwpTools:
         kept = self._kept_guides(f["id"])
         return {k: n for k, v in ctx.items() if (n := needs_of(guide_of(_with_guide(v, kept.get(k, "")))))}
 
+    def missing_diagrams(self) -> list[str]:
+        """작성방법이 도식을 요구하는데 아직 도식이 없는 절 — 글이 든 절만, 문서 차례로. 「빠진 도식 찾아 그려」 요청에서
+        다시 읽기를 14번 되풀이하며 한 개도 못 그렸다(12-22 v4 요청 30) — 다시 읽기 후보로 보인다."""
+        from zzaimy.app import diagram as _dg
+        from zzaimy.app import webhwp_write as ww
+        f = webhwp.get(self.db, self.fid() or 0)
+        if not f:
+            return []
+        need = {k: v for k, v in self.needs_map().items() if "도식" in v}
+        if not need:
+            return []
+        data = Path(f["path"]).read_bytes()
+        meta = webhwp.meta(self.db, f["id"]) or {}
+        ledger = meta.get("diagram_specs") or {}
+        have = {ww.section_before(data, d["sec"], d["start"]) for d in _dg.find(data, ledger)}
+        # 본문 쓰기의 도식 블록(```도식)은 그림이 아니라 표시 문단으로 들어간다 — 쓴 모양 기록(shape)의 도식 수로도 본다
+        shape = meta.get("shape") if isinstance(meta.get("shape"), dict) else {}
+        have |= {k for k, v in shape.items() if isinstance(v, dict) and v.get("diagrams")}
+        return [x["name"] for x in self._fields()
+                if x.get("kind") == "절" and x["name"] in need and x["name"] not in have and str(x.get("text") or "").strip()]
+
     def _kept_guides(self, fid: int) -> dict[str, str]:
         """다 쓴 절에서 뗀 작성방법 안내(webhwp_write.drop_guides) — 고쳐 쓰기·맡기기가 계속 읽는다."""
         g = webhwp.meta(self.db, fid).get("guides")
