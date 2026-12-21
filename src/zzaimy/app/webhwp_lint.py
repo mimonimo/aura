@@ -109,7 +109,9 @@ def issues(data: bytes) -> dict[str, list[str]]:
             for m in _PIC.finditer(t):
                 out["picture_mark"].append(m.group(0))
         if off:                                              # 서식 규격 밖 글자(검정 아닌 색·기울임) — 견본 글 자리의 값·본문
-            for r in re.finditer(r'<hp:run\b[^>/]*\bcharPrIDRef="(\d+)"[^>/]*>(.*?)</hp:run>', flat, flags=re.S):
+            # 안쪽 런만 — 표·글상자를 품은 바깥 런(보이지 않는 붙들이, 빨강일 때가 있다)에서 표 안 첫 글까지 잡아 본문을 「규격 밖」 으로
+            # 잘못 알렸다(12-22 v4 요청 7: 에이전트가 두 걸음 써 절 글꼴까지 바꿈)
+            for r in re.finditer(r'<hp:run\b[^>/]*\bcharPrIDRef="(\d+)"[^>/]*>((?:(?!<hp:run\b).)*?)</hp:run>', flat, flags=re.S):
                 if r.group(1) in off:
                     t = "".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", r.group(2))).strip()
                     if t and not _PLACE.search(t) and not _HEADING.fullmatch(t):   # 짧은 번호 제목(「1. 요약」)은 양식 제목 색일 뿐

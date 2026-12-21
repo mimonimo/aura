@@ -42,3 +42,26 @@ def test_new_issues_ignore_table_renumbering():
     before = {"empty_rows": ["표15(「사업계획서 목차」) 빈 행 2줄 연속"]}
     after = {"empty_rows": ["표13(「사업계획서 목차」) 빈 행 2줄 연속"]}
     assert lint.new_issues(before, after) == {}
+
+
+def test_off_style_judges_innermost_run_not_table_holder():
+    """표를 품은 바깥 런(빨강)의 색을 표 안 첫 글에 씌우지 않는다 — 안쪽 런 제 글자 모양으로만 본다(12-22 v4 요청 7 잘못 알림)."""
+    import io
+    import zipfile
+    from zzaimy.app import webhwp_lint as L
+    from zzaimy.app import webhwp_profile as wp
+    hdr = ('<hh:head><hh:charProperties><hh:charPr id="1" height="1000" textColor="#FF0000"></hh:charPr>'
+           '<hh:charPr id="2" height="1000" textColor="#000000"></hh:charPr></hh:charProperties></hh:head>')
+
+    def doc(inner: str) -> bytes:
+        sec = ('<hs:sec><hp:p id="7" paraPrIDRef="0"><hp:run charPrIDRef="1"><hp:tbl id="1"><hp:tr><hp:tc><hp:subList>'
+               f'<hp:p id="8" paraPrIDRef="0"><hp:run charPrIDRef="{inner}"><hp:t>사업단이 실습 기반을 넓힌다</hp:t></hp:run></hp:p>'
+               '</hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p></hs:sec>')
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("mimetype", "application/hwp+zip")
+            z.writestr("Contents/header.xml", hdr)
+            z.writestr("Contents/section0.xml", sec)
+        return b.getvalue()
+    assert L.issues(doc("2"))["off_style"] == [] and wp.off_profile(doc("2"), ["7"]) == []
+    assert L.issues(doc("1"))["off_style"] and wp.off_profile(doc("1"), ["7"])

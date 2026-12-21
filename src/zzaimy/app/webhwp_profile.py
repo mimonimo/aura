@@ -171,7 +171,7 @@ def off_profile(data: bytes, pids) -> list[str]:
     out = []
     for xml in secs.values():
         for a, b in _blocks(xml, pids):
-            for r in re.finditer(r'<hp:run\b[^>/]*\bcharPrIDRef="(\d+)"[^>/]*>(.*?)</hp:run>', xml[a:b], re.S):
+            for r in re.finditer(r'<hp:run\b[^>/]*\bcharPrIDRef="(\d+)"[^>/]*>((?:(?!<hp:run\b).)*?)</hp:run>', xml[a:b], re.S):   # 안쪽 런만(webhwp_lint 같은 까닭)
                 t = "".join(re.findall(r"<hp:t\b[^>]*>([^<]*)</hp:t>", r.group(2))).strip()
                 if t and r.group(1) in bad:
                     out.append(f"「{t[:20]}」({bad[r.group(1)]})")
