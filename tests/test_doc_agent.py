@@ -431,3 +431,13 @@ def test_unbacked_figures_skips_section_numbers_and_char_counts():
     msg = "2.3.1. 사업 성과관리 체계를 작성했습니다.\n- 2.3.1. 사업 성과관리 체계(2,593자)\n추가 작성(2.3.2 등)이 필요하시면 말씀해 주세요."
     assert doc_agent.unbacked_figures(msg, rv) == []
     assert doc_agent.unbacked_figures("합계 51,600천원을 채웠습니다.", rv)
+
+
+def test_already_done_message_is_not_a_change_claim():
+    """「이미 작성되어 있다」·「앞 요청에서 작성했다」 는 이번에 바꿨다는 말이 아니다 — 사실대로 마친 답을 실패 글로 바꾸지 않는다(12-22 v4 요청 17·18)."""
+    msg17 = ("1.1 정원감축 및 학과 개편 체계 구축·운영은 앞 요청(Ⅱ장 1번 정원 감축)에서 이미 작성 완료했습니다.\n"
+             "말씀하신 범위는 이미 포함되어 있고, 두 번째·세 번째 프로그램까지 작성된 상태입니다.")
+    msg18 = "나머지 프로그램 두 개는 이미 작성되어 있습니다.\n이전 요청에서 1.1 과제1의 전체 프로그램을 한 번에 작성했습니다."
+    assert not doc_agent._claims_change(msg17) and not doc_agent._claims_change(msg18)
+    assert doc_agent._claims_change("2.1 절을 작성했습니다. 표도 채웠습니다.")
+    assert doc_agent._claims_change("앞 절은 이미 있습니다. 이번에 2.2 절을 새로 썼습니다.")

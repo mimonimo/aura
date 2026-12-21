@@ -1350,9 +1350,16 @@ def _hands_off(message: str) -> bool:
     return bool(_HANDOFF.search(message or ""))
 
 
+_EARLIER = re.compile(r"이미|앞\s*요청|이전\s*요청|지난\s*요청|앞서|앞 대화|이전 대화|지난번")
+
+
 def _claims_change(message: str) -> bool:
-    """끝맺음 글이 문서를 바꿨다고 말하는가(과거형 완료 동사)."""
-    return bool(_CLAIM.search(message or ""))
+    """끝맺음 글이 이번에 문서를 바꿨다고 말하는가(과거형 완료 동사). 앞 요청에서 한 일을 알리는 문장(「이미 작성되어 있습니다」·
+    「앞 요청에서 작성했습니다」)은 세지 않는다 — 사실대로 「이미 있다」 고 마친 답이 「반영하지 못했습니다」 로 바뀌었다(12-22 v4 요청 17·18)."""
+    for sent in re.split(r"(?<=[.!?。])\s+|\n+", message or ""):
+        if _CLAIM.search(sent) and not _EARLIER.search(sent):
+            return True
+    return False
 
 
 def _act(on_act, name: str, args: dict, phase: str) -> None:
