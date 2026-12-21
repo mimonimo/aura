@@ -3344,6 +3344,8 @@ class HwpTools:
             return False
         try:
             step = max(round(self.STREAM_CPS * self.STREAM_PACE), -(-len(body) * self.STREAM_PACE // self.STREAM_MAX_S))
+            if not self._watched(fid):
+                step = len(body)                          # 문서를 연 사람이 없으면 천천히 보일 까닭이 없다 — 같은 칸 길로 한 번에(12-22)
             last = 0.0
             for i in range(int(step), len(body), int(step)):
                 st.write(body[:i])
@@ -3359,6 +3361,14 @@ class HwpTools:
         return bool(ok)
 
     PREVIEW_MAX_S = 12.0
+
+    def _watched(self, fid: int) -> bool:
+        """사람이 이 문서를 기안기로 열어 두었나(살아 있는 창 — AURA 자신은 빼고). 확인하지 못하면 연 것으로 본다(예전처럼 흘려 쓰기)."""
+        from zzaimy.app import webhwp_coedit as ce
+        try:
+            return any(w.get("user") != ce.AGENT for w in ce.windows(self.db, fid))
+        except Exception:
+            return True
 
     @staticmethod
     def preview_text(text: str) -> str:
@@ -3385,7 +3395,7 @@ class HwpTools:
             if field not in have or any(ww.is_cont(k) and ww.section_of(k) == field for k in have):
                 return False
             body = ce.norm(self.preview_text(text))
-            if not body:
+            if not body or not self._watched(fid):          # 글 판은 화면에 보이는 것뿐(파일에 쓰지 않는다) — 연 사람이 없으면 건너뛴다(12-22)
                 return False
             # 글 판은 파일에 들어가면 안 된다 — 놓을 때 써 넣기 예약(base)을 하지 않는다. 예약 타이머가 바로 뒤 표째 저장과 엇갈리면
             # 들여쓰기(전각 공백) 든 글 판이 파일의 절 글을 덮었다(11-10, 병렬 시험에서 가끔 실패)

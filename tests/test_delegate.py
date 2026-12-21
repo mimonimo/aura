@@ -368,6 +368,7 @@ def test_table_section_streams_text_preview_then_writes_table(tmp_path, monkeypa
     from zzaimy.app import webhwp_coedit as ce
     app, db, hw, secs = _work(tmp_path, monkeypatch, sid=97)
     monkeypatch.setattr(wa.HwpTools, "STREAM_PACE", 0.001)
+    monkeypatch.setattr(wa.HwpTools, "_watched", lambda self, fid: True)       # 누가 기안기로 열어 둔 때(쓰는 모습을 보인다)
     sent = []
     orig = ce.SectionStream.write
 
@@ -391,6 +392,27 @@ def test_table_section_streams_text_preview_then_writes_table(tmp_path, monkeypa
     xml = "".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.startswith("Contents/section"))
     assert "1학기" in xml and "<hp:tbl" in xml                              # 파일에는 표째 들어갔다
     assert "1학기   2027" not in xml                                           # 흘려 보인 글 판은 파일에 남지 않았다
+
+
+def test_unwatched_document_skips_write_animation(tmp_path, monkeypatch):
+    """문서를 연 사람이 없으면 흘려 쓰기를 하지 않는다 — 글만 든 절은 칸 길로 한 번에, 표 든 절의 글 판은 건너뛴다(12-22). 결과 글은 같다."""
+    from zzaimy.app import webhwp_coedit as ce
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=98)
+    assert hw._watched(hw.fid()) is False
+    sent = []
+    orig = ce.SectionStream.write
+
+    def spy(self, text):
+        sent.append(text)
+        return orig(self, text)
+    monkeypatch.setattr(ce.SectionStream, "write", spy)
+    plain = "지역 기업의 인공지능 활용 수요가 늘어 실무 인재 양성이 필요하다. " * 6
+    assert hw.write({"field": secs[0], "text": plain}).startswith("「")
+    assert len(sent) == 1 and ww.field_values(Path(webhwp.get(db, hw.fid())["path"]).read_bytes())[secs[0]].strip()
+    sent.clear()
+    body = "추진 일정은 다음과 같음\n\n| 구분 | 기간 |\n|---|---|\n| 1학기 | 2027. 3. ~ 2027. 8. |"
+    assert hw.write({"field": secs[1], "text": body}).startswith("「")
+    assert sent == []
 
 
 def test_project_search_includes_this_chats_work_copy(tmp_path, monkeypatch):
