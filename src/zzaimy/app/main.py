@@ -517,6 +517,17 @@ def _add_review_issue(text: str, issue: str) -> str:
     return text + "\n\n" + head + "1. " + issue
 
 
+def _doc_full_text(hw) -> str:
+    """지금 작업본 글 전체(줄이지 않음) — 끝맺음 값 대조용."""
+    from zzaimy.app import doc_review as _dr
+    from zzaimy.app import webhwp as _wh
+    fid = hw.fid()
+    f = _wh.get(hw.db, fid) if fid else None
+    if not f or not Path(f["path"]).exists():
+        return ""
+    return _dr.full_text(Path(f["path"]).read_bytes(), None, cap=None)
+
+
 def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
     """지금 작업본의 다시 읽기 자료(app/doc_review). force: 앞서 읽은 뒤 그대로여도 전체 글로(끝맺음 값 대조용)."""
     from zzaimy.app import doc_review as _dr
@@ -4902,6 +4913,7 @@ def create_app(
                            scope=((lambda: str(hw.fid() or "")) if hw is not None else None),
                            # 문서를 쓴 요청은 마치기 전에 작업본을 다시 읽는다(요청한 절, 짚지 않았으면 전체) — 27B 가 읽고 고친다(doc_review)
                            review=((lambda full=False: _doc_review_text(hw, q, docs=lambda: _fact_docs(None), force=full)) if hw is not None else None),
+                           doc_text=((lambda: _doc_full_text(hw)) if hw is not None else None),
                            **({"max_steps": hw.step_budget(), "step_ceiling": hw.step_ceiling()} if hw is not None else {}))
         if hw is not None and ep.writes:
             if hw.fid():

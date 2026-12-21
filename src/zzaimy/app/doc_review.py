@@ -143,7 +143,7 @@ def _sections(data: bytes) -> list[tuple[str, str]]:
 FULL_MAX = 16000                     # 다시 읽기에 싣는 문서 글 상한(자) — 넘으면 절마다 앞부분만
 
 
-def full_text(data: bytes, only: set[int] | None = None) -> str:
+def full_text(data: bytes, only: set[int] | None = None, cap: int | None = FULL_MAX) -> str:
     """작업본을 사람이 읽는 차례대로 — 절 제목, 문단, 표(마크다운). only: 이 번호의 절만 글까지(나머지는 제목만)."""
     parts = []
     tno = 0
@@ -164,7 +164,7 @@ def full_text(data: bytes, only: set[int] | None = None) -> str:
             pos = m.end()
         parts += [t for t in (_txt(p) for p in _PARA.findall(xml[pos:])) if t]
     out = "\n".join(parts)
-    return out if len(out) <= FULL_MAX else out[:FULL_MAX] + "\n…(뒤는 줄임)"
+    return out if cap is None or len(out) <= cap else out[:cap] + "\n…(뒤는 줄임)"
 
 
 _SEC_ASK = re.compile(r"(?:^|[\s「(])(\d{1,2})\.\s*[가-힣]|(\d{1,2})\s*절")

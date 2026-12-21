@@ -665,6 +665,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         max_steps: int = MAX_STEPS, max_writes: int = MAX_WRITES, on_json: Callable[[dict], None] | None = None,
         system: str | None = None, on_act: Callable[[str, dict, str], None] | None = None,
         scope: Callable[[], str] | None = None, review: Callable[[], str] | None = None,
+        doc_text: Callable[[], str] | None = None,
         on_draft: Callable[[str], None] | None = None, step_ceiling: int | None = None,
         second_look: Callable[[str, list[str]], str] | None = None,
         finish_notes: Callable[[], list[str]] | None = None) -> Episode:
@@ -749,7 +750,17 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                                 and re.search(r"들여|내어|모양|글꼴|글자 크기|정렬|줄 간격|여백|서식", msg) else "")
                              + ". 도구로 정말 못 하는 일만 무엇을 왜 못 하는지 적어 마친다.")
             rv_ = _review_text(review, review_last) if (review is not None and changed) else ""
-            if rv_ and fix_checked < 2 and (_miss := (unbacked_fixes(msg, rv_) or unbacked_figures(msg, rv_))):
+            vals_ = rv_
+            if rv_ and doc_text is not None:
+                # 값 대조는 줄이지 않은 문서 전체로 — 다시 읽기 글은 16000 자에서 잘려, 긴 문서 뒤쪽 과제 표의 「380,000」 을
+                # 「작업본에 없다」 고 두 번 돌려보냈다(12-22 v4 요청 26)
+                try:
+                    dt_ = doc_text()
+                    if dt_:
+                        vals_ = "\n지금 문서 전체:\n" + dt_
+                except Exception:
+                    pass
+            if rv_ and fix_checked < 2 and (_miss := (unbacked_fixes(msg, vals_) or unbacked_figures(msg, vals_))):
                 # 두 번까지 — 12-04 D 35차: 한 번 알린 뒤에도 「강사비 2,400,000원 … 채웠다」 를 그대로 적어 마쳤다(그 칸은 「확인 필요」)
                 fix_checked += 1
                 probs.append("끝맺음에 고쳤다·채웠다고 적은 값 " + ", ".join(f"「{x[:30]}」" for x in _miss[:4]) + " 이(가) 지금 작업본에 없다 — "

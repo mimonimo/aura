@@ -449,3 +449,27 @@ def test_section_range_end_is_not_a_filled_value():
     msg = "과제3의 9개 절을 작성했습니다.\n이어 쓸 절: Ⅱ장 2번의 나머지(2.4~2.6) 등 남은 빈 절 70개"
     assert doc_agent.unbacked_figures(msg, rv) == []
     assert doc_agent.unbacked_figures("합계 51,600천원을 채웠습니다.", rv)
+
+
+def test_finish_value_check_reads_untruncated_doc():
+    """다시 읽기 글이 잘려도 끝맺음 값 대조는 문서 전체로 — 뒤쪽 표의 380,000 을 「없다」 고 돌려보내던 것(12-22 v4 요청 26)."""
+    from zzaimy.app import doc_review
+    rows = "\n".join(f"| 항목{i} | {i * 7},000 |" for i in range(3000))
+    full = rows + "\n| 반도체 환경 고도화 | 380,000 |"
+    cut = doc_review.FULL_MAX
+    assert len(full) > cut
+    msg = "표를 채웠습니다: 반도체 환경 고도화 380,000천원."
+    assert doc_agent.unbacked_figures(msg, "\n지금 문서 전체:\n" + full[:cut] + "\n…(뒤는 줄임)")
+    assert doc_agent.unbacked_figures(msg, "\n지금 문서 전체:\n" + full) == []
+
+
+def test_run_finish_value_check_uses_doc_text_not_cut_review():
+    """run 의 끝맺음 값 대조는 doc_text(줄이지 않은 전체)로 — 잘린 다시 읽기 글만 보고 돌려보내지 않는다(12-22 v4 요청 26)."""
+    tools = [doc_agent.Tool("hwp_write", "쓰기", lambda a: "썼다", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    msg = "과제6 표를 채웠습니다: 반도체 환경 고도화 380,000천원."
+    replies = [_step("hwp_write", field="본문", text="글"), _step("finish", message=msg), _step("finish", message=msg)]
+    cut = "마치기 전에 작업본을 처음부터 다시 읽는다.\n\n지금 문서 전체:\n\n| 항목 | 1,000 |\n…(뒤는 줄임)"
+    ep = doc_agent.run(_client(replies), "과제6 써 줘", lambda: "상태", tools, review=lambda full=False: cut,
+                       doc_text=lambda: "| 항목 | 1,000 |\n| 반도체 환경 고도화 | 380,000 |")
+    assert ep.finished and not any("작업본에 없다" in str(s.get("observation")) for s in ep.steps)
