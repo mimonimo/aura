@@ -4286,6 +4286,14 @@ def form_map(data: bytes, a: dict | None = None) -> str:
     return "\n".join(out[:220]) or "표가 없다."
 
 
+def _num_pat(want: str) -> "re.Pattern":
+    """바꿀 글 찾기 꼴 — 숫자로 시작·끝나는 글은 더 긴 수의 한 토막에 맞지 않게(앞·뒤가 숫자면 건너뜀).
+    「3년」→「2023~2025년」 이 「2023년」 끝의 「3년」 까지 바꿔 「2022023~2025년」 이 됐다(12-22 v4 요청 9)."""
+    # 자릿수 쉼표·소수점 뒤(「13,553원」 의 「553원」, 「1.3년」 의 「3년」)도 같은 수의 토막이다
+    return re.compile(("(?<![0-9])(?<![0-9][,.])" if want[:1].isdigit() else "") + re.escape(want)
+                      + ("(?![0-9])(?![,.][0-9])" if want[-1:].isdigit() else ""))
+
+
 def _replace_across_runs(p: str, want: str, rep: str) -> tuple[str, int]:
     """한 문단 안에서 글자 모양 경계로 쪼개진 글(「1.1. OOO」 + 「(과제명)」 처럼 글 조각 둘에 걸친 것)을 바꾼다 — (새 문단, 바꾼 수).
     바꾼 글은 맞은 자리가 시작하는 조각에 넣고(그 조각의 글자 모양), 뒤 조각들에서는 맞은 글만 뺀다.
@@ -4295,10 +4303,7 @@ def _replace_across_runs(p: str, want: str, rep: str) -> tuple[str, int]:
         return p, 0
     bodies = [m.group(2) for m in runs]
     joined = "".join(bodies)
-    hits, i = [], joined.find(want)
-    while i >= 0 and want:
-        hits.append(i)
-        i = joined.find(want, i + len(want))
+    hits = [m.start() for m in _num_pat(want).finditer(joined)] if want else []
     if not hits:
         return p, 0
     if len(joined) > 20000 or len(hits) > 200:          # 아주 긴 문단·너무 많은 자리는 조각째 바꾸지 않는다(한 번에 도는 양 상한)
@@ -4328,6 +4333,7 @@ _RUN_T = re.compile(r"(<hp:t>)((?:[^<]|<hp:[A-Za-z]+\b[^>]*/>)*)(</hp:t>)")
 def _replace_flat(p: str, want: str, rep: str) -> tuple[str, int]:
     """안에 문단이 없는 문단(또는 안쪽 문단을 가린 바깥 문단) 하나에서 바꾸기 — (새 문단, 바꾼 수). 바뀌면 줄 배치 정보를 지운다."""
     k = [0]
+    pat = _num_pat(want)
 
     def sub(m: re.Match) -> str:
         body = m.group(2)
@@ -4335,10 +4341,8 @@ def _replace_flat(p: str, want: str, rep: str) -> tuple[str, int]:
             return m.group(0)
         bits = re.split(r"(<[^>]+/>)", body)                 # 빈 표시 사이의 글에서만 바꾼다(표시는 그대로)
         for i in range(0, len(bits), 2):
-            c = bits[i].count(want)
-            if c:
-                k[0] += c
-                bits[i] = bits[i].replace(want, rep)
+            bits[i], c = pat.subn(lambda _m: rep, bits[i])
+            k[0] += c
         return m.group(1) + "".join(bits) + m.group(3)
     q = _RUN_T.sub(sub, p)
     if not k[0]:
@@ -4536,6 +4540,11 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                                     f"hwp_table_edit {{table: {t_['no']}, op: set_cells, start: [{hit_[0] + 1}, {hit_[1] + 1}], values: [[칸에 둘 글 전체]]}}.")
                 raise EditError(f"「{find[:30]}」 은 표{t_['no']} {hit_[0] + 1}행 {hit_[1] + 1}열 칸 글에 있다(칸 글: 「{cur_[:60]}」) — 찾아 바꾸기 대신 "
                                 f"hwp_table_edit {{table: {t_['no']}, op: set_cells, start: [{hit_[0] + 1}, {hit_[1] + 1}], values: [[칸에 둘 글 전체]]}} 로 칸을 통째로 바꾼다.")
+        inside_ = (find.strip()[:1].isdigit() or find.strip()[-1:].isdigit()) and find.strip() in "".join(
+            m.group(2) for n in doc.sec_names for m in _RUN_T.finditer(doc.secs[n]))
+        if inside_:
+            raise EditError(f"「{find[:30]}」 은 더 긴 수(「2023년」 의 「3년」 같은)의 토막으로만 있다 — 그 수 전체를 바꾸지 않으려 그대로 뒀다. "
+                            "바꿀 자리를 앞뒤 낱말까지 넣어 다시 찾는다.")
         raise EditError(f"「{find[:30]}」 을 찾지 못했다(0곳)." + (
             " 문서에는 있지만 글자 모양 경계로 쪼개져 있다 — 더 짧은 조각(연도·낱말 하나)으로 나눠 바꾸거나, 기안기가 열려 있으면 "
             "hwp_action AllReplace 로 바꾼다." if split else ""))

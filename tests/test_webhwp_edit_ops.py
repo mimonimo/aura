@@ -1098,3 +1098,15 @@ def test_scattered_cells_match_one_by_one_and_skip_failed_cell():
     assert norm(got) == norm(one)
     assert "3개 가운데 2개" in msg and "9행 9열: 넣지 않았다" in msg
     _ok(got)
+
+
+def test_replace_number_does_not_match_inside_longer_number():
+    """「3년」 을 바꿀 때 「2023년」 끝의 「3년」 은 건드리지 않는다(12-22 v4 요청 9: 「2022023~2025년」)."""
+    rows = [["구분", "내용"], ["충원율", "2023년 100%"], ["기간", "최근 3년 평균"], ["금액", "13,553원"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    d2, msg = eo.replace_text(d, {"find": "3년", "replace": "2023~2025년"})
+    x = _sec(d2)
+    assert "2023년 100%" in x and "최근 2023~2025년 평균" in x and "2022023" not in x, msg
+    with pytest.raises(eo.EditError, match="토막으로만|칸 글에 있다"):
+        eo.replace_text(d, {"find": "553원", "replace": "500원"})       # 「13,553원」 의 토막이 아니라 수 전체로만
+    _ok(d2)
