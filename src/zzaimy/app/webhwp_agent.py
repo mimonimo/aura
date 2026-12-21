@@ -3106,7 +3106,15 @@ class HwpTools:
         if a.get("append") and field.startswith("절:"):      # 앞에 쓴 글 뒤에 덧붙이기 — 절은 통째로 다시 쓰므로 지금 글을 앞에 둔다
             prev = self.current_body(field).strip()
             if prev and not _wb.PLACEHOLDER.fullmatch(prev) and prev not in ("본문 입력",):
-                text = prev + "\n\n" + text
+                # 덧붙일 글이 이 절에 이미 있는 소제목(「1.2.」)으로 시작하면 그 덩이를 바꾼다 — 끝에 또 붙여 1.2 가 셋이 되고 표도 겹쳐
+                # 지우는 데 20걸음을 썼다(12-22 v4 요청 10). 번호가 두 단계 이상인 소제목만(「1.」「가.」 는 다른 뜻일 수 있다)
+                from zzaimy.app import delegate as _dg
+                first_ = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+                num_ = _dg.part_num(first_)
+                if num_ and "." in num_ and any(re.match(rf"\s*{re.escape(num_)}\.?(?:\s|$)", ln) for ln in prev.split("\n")):
+                    text = _dg.merge_part(prev, first_, text)
+                else:
+                    text = prev + "\n\n" + text
         elif field.startswith("절:") and by == "메인":
             # 글이 있는 절을 절반 넘게 줄여 덮어쓰면 한 번 알린다 — hwp_write 는 칸 전체를 바꾼다(12-12 v4 회차 12 요청 19: 1.2.2 본문이
             # 「… — 아래 1) 참조」 한 줄로 덮였다). 같은 호출을 다시 부르면 쓴다

@@ -1005,7 +1005,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 data = before[:700]
                 note = (f"{name} 를 인자만 바꿔 같은 결과를 잇달아 받았다 — 이번 걸음은 하지 않았다. 앞 결과를 위 자료로 다시 보인다 — 이것으로 다음 걸음을 고른다."
                         if circling else
-                        f"같은 도구를 같은 인자로 이미 썼다({at}번째 걸음). 그때 결과를 위 자료로 다시 보인다 — 이것으로 다음 걸음을 고른다.")
+                        f"같은 도구를 같은 인자로 이미 썼다({at}번째 걸음)" + (" — 이번 걸음은 하지 않았다(문서는 그대로)" if tool.writes else "")
+                        + ". 그때 결과를 위 자료로 다시 보인다 — 이것으로 다음 걸음을 고른다.")
             if repeats >= 2:
                 # 쓰기 도구를 앞에 — 읽기만 되풀이하던 걸음(11-18 운영 713: 6곳 지우기에서 읽기 도구만 열네 번)이 읽은 것으로 바로 고치게
                 others = [t.name for t in tools if t.name != name]
@@ -1093,7 +1094,10 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                         noop_run.clear()                               # 무엇이든 바뀌면 처음부터 센다
                         # 문서가 바뀌었으니 앞서 본 결과(표 보기·같은 인자 쓰기의 거절)는 낡았다 — 다시 하면 새로 한다.
                         # 열을 늘린 뒤 같은 값 넣기가 「같은 인자로 이미 썼다」 로 옛 거절(「표 밖으로 나간다」)을 되보여 표를 못 채웠다(11-12 특성화 재현 3차 7단계)
-                        for k_ in [k_ for k_ in first_obs if k_ != key and not _gathers_key(k_, tools)]:
+                        # 자리로 짚는 넣기·지우기(표·행·열 delete_/add_)는 하고 나면 번호가 밀려 같은 인자가 다른 것을 가리킨다 — 제 기록도 지운다.
+                        # 겹친 표 셋을 「표24 지우기」 로 차례로 지우려다 옛 결과(「지웠다」)만 받고 하나가 남았다(12-22 v4 요청 10)
+                        positional_ = str(args.get("op") or "").startswith(("delete_", "add_"))
+                        for k_ in [k_ for k_ in first_obs if (k_ != key or positional_) and not _gathers_key(k_, tools)]:
                             first_obs.pop(k_, None)
                         for k_ in [k_ for k_ in rejected if not _gathers_key(k_, tools)]:
                             rejected.pop(k_, None)

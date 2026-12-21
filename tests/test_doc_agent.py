@@ -56,6 +56,19 @@ def test_repeated_call_is_refused_and_bad_output_ends_loop():
     assert "이미 썼다" in ep.steps[1]["observation"] and not ep.finished and "형식 오류" in ep.steps[-1]["error"]
 
 
+def test_positional_delete_can_repeat_but_same_text_write_cannot():
+    """자리로 짚는 지우기(op delete_…)는 하고 나면 번호가 밀려 같은 인자를 다시 해도 된다 — 글 쓰기 같은 호출은 예전처럼 막고 하지 않았다고 알린다(12-22)."""
+    ran = []
+    tools = [doc_agent.Tool("hwp_table_edit", "표", lambda a: ran.append(a.get("op")) or f"표{a.get('table')} 을 지웠다", writes=True),
+             doc_agent.Tool("hwp_write", "쓰기", lambda a: ran.append("write") or "썼다", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: "", final=True)]
+    replies = [_step("hwp_table_edit", table=24, op="delete_table"), _step("hwp_table_edit", table=24, op="delete_table"),
+               _step("hwp_write", field="1.", text="가"), _step("hwp_write", field="1.", text="가"), _step("finish", message="끝")]
+    ep = doc_agent.run(_client(replies), "겹친 표 지워 줘", lambda: "s", tools)
+    assert ran == ["delete_table", "delete_table", "write"]
+    assert "이번 걸음은 하지 않았다(문서는 그대로)" in ep.steps[3]["observation"]
+
+
 def test_irreversible_tool_needs_user_words_and_observations_are_fenced():
     ran = []
     tools = [doc_agent.Tool("rewrite_section", "다시", lambda a: ran.append(a) or "다시 썼다", writes=True, consent=r"다시|고쳐"),

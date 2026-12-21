@@ -415,6 +415,23 @@ def test_unwatched_document_skips_write_animation(tmp_path, monkeypatch):
     assert sent == []
 
 
+def test_append_with_existing_subheading_replaces_that_block(tmp_path, monkeypatch):
+    """append 글이 절에 이미 있는 소제목(1.2.)으로 시작하면 끝에 또 붙이지 않고 그 덩이를 바꾼다 — 없던 소제목은 뒤에 잇는다(12-22 v4 요청 10)."""
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=99)
+    monkeypatch.setattr(wa.HwpTools, "_watched", lambda self, fid: False)
+    a_ = "지역 산업 인력 수요가 늘어 실무 인재 양성이 시급하다고 분석함."
+    b_ = "충원율이 꾸준히 높게 유지되어 안정적인 모집 기반을 갖춤."
+    c_ = "졸업생 취업률이 전국 평균을 웃돌아 현장 맞춤 교육의 성과를 보여 줌."
+    d_ = "산학 협력 경험을 바탕으로 특성화 분야 교육을 넓혀 나감."
+    assert hw.write({"field": secs[0], "text": f"1.1. 대외 여건\n{a_}\n\n1.2. 대내 여건\n{b_}"}).startswith("「")
+    assert hw.write({"field": secs[0], "append": True, "text": f"1.2. 대내 여건\n{c_}"}).startswith("「")
+    body = hw.current_body(secs[0])
+    assert body.count("1.2. 대내 여건") == 1 and a_ in body and c_ in body and b_ not in body, body
+    assert hw.write({"field": secs[0], "append": True, "text": f"1.3. 종합\n{d_}"}).startswith("「")
+    body = hw.current_body(secs[0])
+    assert body.index(c_) < body.index(d_) and body.count("1.2. 대내 여건") == 1
+
+
 def test_project_search_includes_this_chats_work_copy(tmp_path, monkeypatch):
     # 「이 사업계획서를 바탕으로 공문」 — 방금 쓴 작업본 글이 search source=project 에 나와야 한다(11-09 운영 대화 161: 찾지 못함 되풀이)
     import json as _json
