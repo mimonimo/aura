@@ -210,3 +210,20 @@ def test_bar_line_charts_and_keywordless_diagrams_render():
     assert all(s["kind"] != "column" for s in inf["sections"])                 # 화살표 앞쪽을 늘어놓은 줄은 되풀이라 뺀다
     assert D.parse("- 열: 역할\n- 총괄 | 사업단\n- 운영 | 운영팀")["sections"][0]["kind"] == "column"   # 「- 열:」 도 갈래 줄
     assert D.parse("그냥 문장 한 줄") is None
+
+
+def test_down_arrow_chain_becomes_grouped_columns_and_wrapped_flow():
+    """「↓」 로만 이은 세로 사슬 — 「대내 채널: …」 묶음은 열, 절차 묶음은 접은 흐름, 묶음 없으면 다섯 상자씩 접은 흐름.
+    옛 화살표 칸 표로 상자 15개가 두 쪽을 차지했다(12-22 v4 시각 비교)."""
+    from zzaimy.app import diagram as dg
+    src = ("의견수렴 체계 및 결정 절차: 채널과 결정 흐름\n↓\n- 대내 채널: 구성원 의견수렴\n↓\n- 전체교수회\n↓\n- 대외 채널: 산업체 의견수렴\n↓\n"
+           "- 코어기업 설문\n↓\n- 결정 절차: 5단계\n↓\n- 정원조정위원회 심의\n↓\n- 법인 이사회 의결\n↓\n- 학칙 심의\n↓\n- 공개\n↓\n- 환류\n↓\n- 회의록 공개")
+    sp = dg.parse(src)
+    kinds = [(s["kind"], s["title"]) for s in sp["sections"]]
+    assert sp["title"]["head"] == "의견수렴 체계 및 결정 절차"
+    assert kinds == [("column", "대내 채널"), ("column", "대외 채널"), ("flow", "결정 절차")]
+    flow = sp["sections"][2]
+    assert flow["wrap"] and [len(r) for r in flow["rows"]] == [5, 1] and "5단계" not in str(flow["rows"])
+    plain = dg.parse("업무 흐름\n↓\n신청\n↓\n접수\n↓\n심사\n↓\n선정\n↓\n협약\n↓\n집행\n↓\n정산")
+    assert [len(r) for r in plain["sections"][0]["rows"]] == [5, 2]
+    assert dg.render(plain)[:4] == b"\x89PNG"

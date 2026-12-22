@@ -197,7 +197,7 @@ def _infer(src: str) -> dict | None:
     arrows = [ln for ln in lines if re.search(r"→|->|⇒", ln)]
     pipes = [ln for ln in lines if re.search(r"[|｜]", ln) and ln not in arrows]
     if not arrows and not pipes:
-        return None
+        return _infer_chain(src, lines)
     pairs = [ln for ln in arrows if len(re.split(r"\s*(?:→|->|⇒|=>)\s*", ln.strip())) == 2]
     if not pipes and not (len(arrows) >= 2 and len(pairs) == len(arrows)):
         return None                                    # 「상자 → 상자」 흐름만 있으면 한글에서 고치기 쉬운 옛 표 도식 그대로
@@ -221,6 +221,51 @@ def _infer(src: str) -> dict | None:
         rows = [[_clean(b) for b in re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", ln)) if _clean(b)][:6] for ln in arrows]
         spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "rows": [r for r in rows if r][:8], "items": [],
                                  "map": len(arrows) > 1 and all(len(r) == 2 for r in rows if r)})
+    spec["sections"] = [x for x in spec["sections"] if x["items"] or x["rows"]]
+    return spec if spec["sections"] else None
+
+
+_GROUP_HEAD = re.compile(r"^(?:[-*•·]\s*)?([^:：|→]{2,16}?)\s*[:：]\s*(.*)$")
+_SEQ_WORD = re.compile(r"절차|단계|흐름|과정|순서|일정")
+CHAIN_ROW = 5                                         # 흐름 한 줄에 놓는 상자 수 — 넘으면 다음 줄로 접는다
+
+
+def _infer_chain(src: str, lines: list[str]) -> dict | None:
+    """「↓」 로만 이은 세로 사슬 — 「대내 채널: …」 같은 묶음 머리 줄이 둘 넘으면 묶음마다 열(절차·단계 묶음은 흐름),
+    없으면 다섯 상자씩 접은 흐름. 옛 화살표 칸 표로 상자 15개가 한 줄로 두 쪽을 차지했다(12-22 v4 시각 비교, 의견수렴 도식)."""
+    if not re.search(r"[↓⇓▼]", src):
+        return None
+    body = [re.sub(r"^\s*[-*•·]\s+", "", ln) for ln in lines]
+    if len(body) < 3:
+        return None
+    spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
+    first = body[0]
+    if not _GROUP_HEAD.match(lines[0]) or not lines[0].lstrip().startswith(("-", "*", "•", "·")):
+        m0 = _GROUP_HEAD.match(first)
+        spec["title"] = {"head": _clean(m0.group(1) if m0 else first), "text": _clean(m0.group(2)) if m0 else ""}
+        body, lines = body[1:], lines[1:]
+    heads = [i for i, ln in enumerate(lines) if _GROUP_HEAD.match(ln)]
+    if len(heads) >= 2:
+        for k, i in enumerate(heads):
+            m = _GROUP_HEAD.match(lines[i])
+            title, lead = _clean(m.group(1)), _clean(m.group(2))
+            items = ([lead] if lead and not re.fullmatch(r"\d+\s*단계", lead) else []) + \
+                    [_clean(x) for x in body[i + 1:(heads[k + 1] if k + 1 < len(heads) else len(body))] if _clean(x)]
+            if not items:
+                continue
+            if _SEQ_WORD.search(title) and len(items) >= 3:
+                rows = [items[j:j + CHAIN_ROW] for j in range(0, min(len(items), MAX_ITEMS), CHAIN_ROW)]
+                spec["sections"].append({"kind": "flow", "title": title, "points": [], "note": "", "rows": rows, "items": [], "map": False,
+                                         "wrap": True})
+            else:
+                spec["sections"].append({"kind": "column", "title": title, "points": [], "note": "", "rows": [],
+                                         "items": [{"parts": [x], "points": [], "depth": 0} for x in items[:MAX_ITEMS]]})
+    else:
+        items = [_clean(x) for x in body if _clean(x)][:MAX_ITEMS]
+        if len(items) < 2:
+            return None
+        spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "items": [], "map": False, "wrap": True,
+                                 "rows": [items[j:j + CHAIN_ROW] for j in range(0, len(items), CHAIN_ROW)]})
     spec["sections"] = [x for x in spec["sections"] if x["items"] or x["rows"]]
     return spec if spec["sections"] else None
 
@@ -748,9 +793,12 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
     rows = sec["rows"] or [[_desc(it)[0] for it in sec["items"]]]
     fb = p.f(27, True)
     ag, vg = 40, 34
+    wrap = bool(sec.get("wrap")) and len(rows) > 1          # 접은 사슬 — 줄마다 같은 상자 폭, 앞 줄 끝에서 다음 줄 첫 상자로 잇는다
+    ncol = max(len(r) for r in rows) if wrap else 0
     meas = []
     for r in rows:
-        cw = (w - ag * (len(r) - 1)) / max(len(r), 1)
+        n_ = ncol or len(r)
+        cw = (w - ag * (n_ - 1)) / max(n_, 1)
         meas.append((cw, max(p.text_h(b, fb, cw - 2 * PAD) for b in r) + 2 * 16))
     base = (y - y0) + sum(m[1] for m in meas) + vg * (len(rows) - 1)
     if dry:
@@ -761,14 +809,23 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
         rh += extra
         for j, b in enumerate(r):
             bx = x + j * (cw + ag)
-            p.box(bx, y, cw, rh, p.t["head"] if i == 0 else p.t["box"], r=10)
+            first_ = i == 0 or wrap
+            p.box(bx, y, cw, rh, p.t["head"] if first_ else p.t["box"], r=10)
             th = p.text_h(b, fb, cw - 2 * PAD)
-            p.text(bx + PAD, y + (rh - th) / 2, cw - 2 * PAD, b, fb, p.t["main"] if i == 0 else p.t["ink"])
+            p.text(bx + PAD, y + (rh - th) / 2, cw - 2 * PAD, b, fb, p.t["main"] if first_ else p.t["ink"])
             if j < len(r) - 1:
                 p.arrow(bx + cw + 6, y + rh / 2, bx + cw + ag - 6, y + rh / 2, p.t["main"], 14)
         y += rh
         if i < len(rows) - 1:
-            if not sec.get("map"):                          # 짝 목록(「A → B」 줄들)은 줄 사이에 차례가 없다
+            if wrap:                                        # 끝 상자 밑 → 줄 사이 → 다음 줄 첫 상자 위(꺾은 화살표)
+                ex = x + (len(r) - 1) * (cw + ag) + cw / 2
+                sx = x + cw / 2
+                my = y + vg / 2
+                lw = max(3, 14 // 3)
+                p.d.line([ex, y + 2, ex, my], fill=p.t["main"], width=lw)
+                p.d.line([sx, my, ex, my], fill=p.t["main"], width=lw)
+                p.arrow(sx, my, sx, y + vg - 4, p.t["main"], 14)
+            elif not sec.get("map"):                        # 짝 목록(「A → B」 줄들)은 줄 사이에 차례가 없다
                 p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
             y += vg
     return h
