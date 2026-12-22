@@ -246,10 +246,13 @@ def test_template_only_steps_uses_template_and_title_line():
     src = "틀: 단계\n연계 구조 | P1 → P2\n↓\n- STEP 1 | 설계 | JD 분석 → 모듈 설계\n↓\n- STEP 2 | 운영 | 공동개설·수강 → 이수체계"
     sp = dg.parse(src)
     assert sp["template"] == "단계" and sp["title"]["head"] == "연계 구조"
+    sp2 = dg.parse("틀: 단계\n제목: 정착 전략\n- STEP 1 | 구축 | 위원회 구성\n- STEP 2 | 정례화 | 교육 운영")   # 제목 줄이 있어도 단계가 버려지지 않는다
+    assert sp2["template"] == "단계" and sp2["title"]["head"] == "정착 전략" and len(sp2["sections"][0]["items"]) == 2
     assert [s["kind"] for s in sp["sections"]] == ["roadmap"] and len(sp["sections"][0]["items"]) == 2
     assert ds._todo_split("공동개설·수강 · 이수체계") == ["공동개설·수강", "이수체계"]
     assert ds._todo_split("자율성과지표(코어·파트너기업 성과율, MD 지수) 달성") == ["자율성과지표(코어·파트너기업 성과율, MD 지수) 달성"]
-    assert ds._todo_split("교과 설계·현장 실습") == ["교과 설계", "현장 실습"]
+    assert ds._todo_split("교과 설계, 현장 실습") == ["교과 설계", "현장 실습"]
+    assert ds._todo_split("분과위원회 구성·운영 착수") == ["분과위원회 구성·운영 착수"]
     plain = dg.parse("틀: 단계\n첫 줄\n↓\n둘째 → 셋째")      # 단계 항목이 없으면 틀 줄을 뺀 추론 — 「틀: 단계」 가 제목이 되지 않는다
     assert not plain or (plain.get("title") or {}).get("head") != "틀: 단계"
 

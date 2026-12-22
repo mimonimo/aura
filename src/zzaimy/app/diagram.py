@@ -185,6 +185,11 @@ def parse(text: str) -> dict | None:
     spec["sections"] = [s for s in spec["sections"] if s["items"] or s["rows"] or s["points"]]
     if not seen_kw:
         return _template_only(src, spec) or _with_meta(_infer(_strip_meta(src)), spec)
+    if spec.get("template") and not any(x["items"] or x["rows"] or x["points"] for x in spec["sections"]):
+        # 「틀: 단계 / 제목: … / - STEP …」 — 제목 줄만 갈래로 읽혀 단계 항목이 통째로 버려졌다(12-22 v4 작업본 86쪽)
+        got = _template_only(src, spec)
+        if got:
+            return got
     if not spec["sections"] and not (spec["title"] and spec["title"]["head"]):
         return None
     return spec
@@ -265,6 +270,9 @@ def _template_only(src: str, meta: dict) -> dict | None:
     for ln in src.split("\n"):
         if re.fullmatch(r"\s*[↓⇓▼]+\s*", ln) or not ln.strip():
             continue
+        if _ITEM.match(ln) and not put:
+            out.append(f"{kind_word}:")                  # 갈래 줄은 첫 항목 바로 앞 — 틀 줄 다음에 두면 뒤따르는 「제목:」 줄이 묶음을 끊었다
+            put = True
         if kind_word == "단계" and _ITEM.match(ln):
             ln = re.sub(r"\s*(?:→|->|⇒|=>)\s*", " · ", ln)
         elif not _is_meta(ln) and not _ITEM.match(ln) and not titled and not _KW_RE.match(ln):
@@ -273,9 +281,6 @@ def _template_only(src: str, meta: dict) -> dict | None:
             out.insert(0, "제목: " + " | ".join(hd))
             continue
         out.append(ln)
-        if not put and _is_meta(ln) and re.search(r"틀|template|layout", ln, re.I):
-            out.append(f"{kind_word}:")
-            put = True
     if not put:
         return None
     sp = parse("\n".join(out))
