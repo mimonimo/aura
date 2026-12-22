@@ -1237,3 +1237,24 @@ def test_table_view_sums_checks_subtotals_and_total(tmp_path, monkeypatch):
     got = et.run("hwp_table_view", {"table": no, "sums": True})
     assert "코드가 더한 값" in got and "맞음 2곳" in got
     assert "7행 소계 13 ≠ 위 2행(5~6행) 합 12" in got and "8행 합계 43 = " not in got
+
+
+def test_form_table_with_prefilled_year_still_counts_as_empty(tmp_path, monkeypatch):
+    """서식에 기준년도 「2025」 만 미리 적힌 4칸 표는 빈 서식 표다 — 값 칸만으로 채움을 세야 새 표가 붙지 않는다(12-23 v4 재회차 요청 6)."""
+    from zzaimy.app import webhwp, webhwp_write as ww
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "미리 적힌 서식 표 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["기준년도", "총교육비(A)", "재학생 수(B)", "1인당 교육비"], ["2025", "", "", ""]]})
+    no = int(re.search(r"표(\d+)", out).group(1))
+    data = Path(webhwp.get(db, hw.fid())["path"]).read_bytes()
+    d = eo._Doc(data)
+    t = next(x for x in eo.list_tables(d) if x["no"] == no)
+    sec = ww.section_before(data, t["sec"], t["s"])
+    hit = eo.form_table_for(data, sec, [["기준년도", "총교육비(A)", "재학생 수(B)", "1인당 교육비"], ["2025", "72,786", "5,864", "12,412"]])
+    assert hit and hit["no"] == no

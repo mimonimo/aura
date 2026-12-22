@@ -4253,7 +4253,10 @@ def form_table_for(data: bytes, section: str, rows: list[list[str]]) -> dict | N
         cells = [_text(c) for c in re.findall(r"<hp:tc\b.*?</hp:tc>", re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml, flags=re.S), flags=re.S)]
         have = {_lab(c) for c in cells}
         k = len(labels & have)
-        filled = sum(1 for c in cells if c.strip() and not _hint_cell(c)) / max(len(cells), 1)
+        # 채움은 값 칸으로만 — 새 표와 같은 머리·행 이름(「2025」 처럼 서식에 미리 적힌 기준년도)은 뺀다. 4칸 머리 + 「2025」 + 빈 값 3칸
+        # 서식 표가 62% 로 「채운 표」 가 되어 새 표가 붙고 빈 겹친 표가 남았다(12-23 v4 재회차 요청 6)
+        vals_ = [c for c in cells if _lab(c) not in labels]
+        filled = sum(1 for c in vals_ if c.strip() and not _hint_cell(c)) / max(len(vals_), 1)
         if k >= need and filled < 0.6 and (best is None or k > best["k"]):
             best = {"no": x["no"], "k": k, "fill": round(filled, 2), "head": " | ".join(c[:8] for c in cells[:4] if c.strip())}
     return best
@@ -6586,7 +6589,21 @@ class EditTools:
                 first_ = [_cell_text(tb_, 0, c).strip() for c in range(tb_.nc)]
                 keys_ = [_ukey(x) for x in first_ if _ukey(x)]
                 # 첫 칸과 머리 칸 절반 넘게가 양식 글(값 칸은 채워 바뀌었을 수 있다) — 새 표가 우연히 「날짜」 하나 같은 것은 아니다
-                if st_ and keys_ and keys_[0] in st_ and 2 * sum(k_ in st_ for k_ in keys_) >= len(keys_):
+                def _same_head(data_):
+                    try:
+                        dd = _Doc(data_)
+                        n_ = 0
+                        for x_ in list_tables(dd):
+                            tx_ = _Table(_table_xml(dd, x_))
+                            if [_ukey(_cell_text(tx_, 0, c)) for c in range(tx_.nc)] == [_ukey(x) for x in first_]:
+                                n_ += 1
+                        return n_
+                    except Exception:
+                        return 0
+                sb_ = getattr(self.hw, "start_bytes", None)
+                grew_ = bool(sb_ and sb_[0] == fid and sb_[1] and _same_head(d_.pack() if hasattr(d_, "pack") else Path(webhwp.get(db, fid)["path"]).read_bytes()) > _same_head(sb_[1]))
+                # 이번 요청에서 같은 머리 표가 늘었으면 그 겹친 표는 지울 수 있다 — 새로 만든 표를 서식 표로 보고 막아 빈 표가 남았다(12-23 v4 재회차 요청 6)
+                if st_ and keys_ and keys_[0] in st_ and 2 * sum(k_ in st_ for k_ in keys_) >= len(keys_) and not grew_:
                     return (f"바꾸지 않았다 — 표{t_['no']} 은 양식에 처음부터 있던 서식 표다(머리 「{' | '.join(first_)[:40]}」) — 지우지 않는다. "
                             "칸을 비우려면 set_cells 로 빈 값·「확인 필요」 를 넣는다. " + REBUILD_TIP + ".")
                     # 12-11 v4 11회차 요청 1: 견본 총괄표(「1. OOO」) 지우기가 거절되자 new_table 로 새 표를 붙이고 견본 표가 남았다
