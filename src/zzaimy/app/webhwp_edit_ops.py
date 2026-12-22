@@ -1025,12 +1025,17 @@ class _Table:
                                 "(범위를 [첫 행, 열, 끝 행, 같은 열] 로, 또는 rebuild 의 merge_cols 로 묶음 열을 앞 단계부터). 정말 한 칸으로 합칠 거면 overwrite: true.")
         # 글이 있는 다른 칸의 문단을 첫 칸 뒤에 잇는다(한글의 칸 합치기와 같다)
         extra = []
+        _as = re.search(r"<hp:subList\b[^>]*>(.*)</hp:subList>", anchor["xml"], re.S)
+        seen_txt = {_text(_as.group(1)).strip() if _as else ""}
         for x in sorted(inside, key=lambda x: (x["r"], x["c"])):
             if x is anchor:
                 continue
             sub = re.search(r"<hp:subList\b[^>]*>(.*)</hp:subList>", x["xml"], re.S)
-            if sub and _text(sub.group(1)):
+            t_x = _text(sub.group(1)).strip() if sub else ""
+            if t_x and t_x not in seen_txt and not hf.DITTO.match(t_x) and t_x not in ("↑", "←", "-", "–"):
+                # 같은 글(「합계」 셋)·위와 같음 표시는 한 번만 — 「합계합계합계」「①①〃②②」 로 이어 붙었다(12-22 v4 표166)
                 extra.append(sub.group(1))
+            seen_txt.add(t_x)
         if extra:
             ax = anchor["xml"]
             close = ax.rfind("</hp:subList>")
@@ -2872,11 +2877,83 @@ def _restyle(tb: _Table, tbl: str, op: str, a: dict, doc: _Doc) -> str:
 
 
 @_guarded
+def _numval(v: str):
+    v_ = re.sub(r"[,\s]|(?:%|명|원|천원|백만원|개|건|회|점|곳)$", "", str(v or ""))
+    if v_ in ("-", "–", "—"):
+        return 0.0
+    try:
+        return float(v_)
+    except ValueError:
+        return None
+
+
+def sums_report(tb: "_Table", no) -> str:
+    """표 안 합계·소계를 코드로 셈해 대조한 글 — 열마다 소계 행 값 = 바로 위 묶음 행의 합, 합계 행 값 = 소계 합(소계가 없으면 본문 행 합).
+    「합계 맞는지 확인해 줘」 에 모델이 손셈으로 다른 묶음의 소계(104)까지 더해 「② 영역 6,470 ≠ 6,436 불일치」 를 지어 냈다(12-22 v4 요청 43).
+    이름 없는 소계 행은 위 묶음 합과 꼭 맞는 행으로 알아본다."""
+    H = 0
+    while H < min(tb.nr, 4) and not any(_NUMV.match(_cell_text(tb, H, c).replace(" ", "")) for c in range(tb.nc)):
+        H += 1
+    if not 0 < H < tb.nr:
+        return f"표{no}: 숫자 행을 찾지 못해 셈하지 않았다."
+    def label(r):
+        return " ".join(x for x in (_cell_text(tb, r, c) for c in range(tb.nc)) if x and _numval(x) is None)[:24]
+    def head(c):
+        hs = []
+        for r in range(H):
+            cv = tb.covering(r, c)
+            t_ = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip() if cv else ""
+            if t_ and (not hs or hs[-1] != t_):
+                hs.append(t_)
+        return " › ".join(hs)[:24] or f"{c + 1}열"
+    def kind(r):
+        lab = re.sub(r"\s", "", label(r))
+        return "합계" if re.search(r"합계|총계|총액", lab) else ("소계" if re.search(r"소계|계$", lab) else "")
+    out, bad_n = [], 0
+    for c in range(tb.nc):
+        vals = [(r, _cell_text(tb, r, c)) for r in range(H, tb.nr)]
+        nums = [(r, _numval(v)) for r, v in vals if v]
+        if len([1 for _, x in nums if x is not None]) < 3 or sum(1 for _, x in nums if x is None) > len(nums) / 2:
+            continue
+        run, subs, leaves, notes, ok = [], [], [], [], 0
+        for r, v in nums:
+            if v is None:
+                continue
+            k = kind(r)
+            tot_run = sum(x for _, x in run)
+            if k == "합계":
+                want = sum(subs) if subs else sum(x for _, x in leaves)
+                if abs(v - want) > 0.011 * max(1, abs(want)) / 100 + 1e-6:
+                    notes.append(f"{r + 1}행 합계 {v:,.6g} ≠ " + ("소계 합" if subs else "본문 행 합") + f" {want:,.6g}")
+                else:
+                    ok += 1
+                run, subs = [], []
+            elif k == "소계" or (len(run) >= 2 and v and abs(v - tot_run) < 1e-6):
+                if abs(v - tot_run) > 1e-6:
+                    notes.append(f"{r + 1}행 소계 {v:,.6g} ≠ 위 {len(run)}행({run[0][0] + 1}~{run[-1][0] + 1}행) 합 {tot_run:,.6g}")
+                else:
+                    ok += 1
+                subs.append(v)
+                run = []
+            else:
+                run.append((r, v))
+                leaves.append((r, v))
+        if notes or ok:
+            bad_n += len(notes)
+            out.append(f"- {c + 1}열 「{head(c)}」: " + (f"맞음 {ok}곳" if ok else "") + ("; 틀림: " + "; ".join(notes[:4]) if notes else ""))
+    if not out:
+        return f"표{no}: 합계·소계 행을 찾지 못했다(합계·소계 이름이 없고 위 행 합과 맞는 행도 없음)."
+    return (f"[표{no} 합계 셈 — 코드가 더한 값] " + ("틀린 곳 " + str(bad_n) + "개" if bad_n else "모두 맞음") + "\n" + "\n".join(out[:20])
+            + "\n(이 셈을 그대로 쓴다 — 머리로 다시 더하지 않는다. 표끼리 대조는 각 표의 합계 열·행 값을 이 결과에서 옮겨 견준다.)")
+
+
 def table_view(data: bytes, a: dict) -> str:
     """표 하나의 칸 글 — 행마다 「r행: 칸 | 칸」, 합친 칸은 [합침 r×c] 로. 고칠 행·열 번호를 정하는 데 쓴다."""
     doc = _Doc(data)
     t = _pick_table(doc, a.get("table"))
     tb = _Table(_table_xml(doc, t))
+    if a.get("sums"):
+        return sums_report(tb, t["no"])
     cell = a.get("cell")
     if isinstance(cell, (list, tuple)) and len(cell) == 2:
         # 칸 하나의 글 전체를 문단 번호와 함께 — 표 보기는 칸마다 30자라 긴 글 칸의 「마지막 문단」 을 고칠 원문을 볼 수 없었다(12-03)
@@ -6041,8 +6118,9 @@ TOOLS: list[dict] = [
      "args": {"under": "str"}},
     {"name": "hwp_table_view", "writes": False, "label": "표 보기", "doing": "표 내용 보는 중",
      "desc": "표 하나의 칸 글과 합친 칸을 행마다 보기 — 고칠 행·열 번호를 정할 때. 한 번에 60행, 긴 표의 뒤쪽은 from(행 번호)부터. "
-             "args {table: hwp_tables 번호 | {head: 머리줄 글} | {field: 필드 이름}, from?: 행 번호, cell?: [행, 열] — 그 칸 글 전체를 문단 번호와 함께(긴 글 칸의 문단을 고치기 전에)}",
-     "args": {"table": "any", "from": "int", "cell": "list"}},
+             "args {table: hwp_tables 번호 | {head: 머리줄 글} | {field: 필드 이름}, from?: 행 번호, cell?: [행, 열] — 그 칸 글 전체를 문단 번호와 함께(긴 글 칸의 문단을 고치기 전에), "
+             "sums?: true — 열마다 소계·합계 행을 코드로 셈해 맞는지(합계 확인·표끼리 대조 요청은 손셈 말고 이것으로)}",
+     "args": {"table": "any", "from": "int", "cell": "list", "sums": "bool"}},
     {"name": "hwp_table_edit", "writes": True, "label": "표 고치기", "doing": "표 고치는 중",
      "desc": "표 고치기(행·열 번호는 1부터). args {table, op, …}: add_rows {row, where: above|below, count} · delete_rows {row, count} · "
              "add_cols {col, where: left|right, count} · delete_cols {col, count} · set_paragraph {cell: [행, 열], para, text}(칸 안 문단 하나만) · set_cells {start: [행, 열], values: [[…]]} 또는 떨어진 칸 여럿을 한 번에 {cells: [[행, 열, 값], …]}(값 줄이 표 끝을 넘으면 행을 늘려 넣음. 「〃」 은 위 칸과, 「←」 은 왼쪽 칸과 합침. 빈 값 「」 은 그 칸을 그대로 둔다. 서식 라벨 칸에 온 값은 라벨 오른쪽 값 칸으로 옮겨 넣음) · "

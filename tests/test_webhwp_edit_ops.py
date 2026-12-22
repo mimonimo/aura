@@ -1201,3 +1201,39 @@ def test_vertical_merge_refuses_two_names_and_accepts_wrapped_cells(tmp_path, mo
     assert "다른 이름이 둘" in got and "[2, 1, 3, 1]" in got
     assert "합쳤다" in et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 1]]})
     assert "2행 1열을 나눴다" in et.run("hwp_table_edit", {"table": no, "op": "split", "cells": [[2, 1]]})
+
+
+def test_merge_keeps_same_text_once(tmp_path, monkeypatch):
+    """가로로 합친 「합계 | 합계 | 합계」 는 「합계」 하나로, 위와 같음 표시(〃)는 잇지 않는다(12-22 v4 표166 「합계합계합계」)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "같은 글 합치기 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 3, "cols": 4,
+                                      "values": [["영역", "과제", "프로그램", "금액"], ["① 정원", "〃", "가", "1"], ["합계", "합계", "합계", "1"]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[3, 1, 3, 3]], "overwrite": True})
+    view = et.run("hwp_table_view", {"table": no})
+    assert "합계합계" not in view and "합계" in view
+
+
+def test_table_view_sums_checks_subtotals_and_total(tmp_path, monkeypatch):
+    """hwp_table_view sums — 소계는 바로 위 묶음 합, 합계는 소계 합으로 코드가 셈한다. 이름 없는 소계도 위 묶음 합과 맞으면 소계로 본다.
+    모델 손셈이 다른 묶음 소계까지 더해 없는 불일치를 지어 냈다(12-22 v4 요청 43)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "합계 셈 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 8, "cols": 2,
+                                      "values": [["프로그램", "예산"], ["가", "10"], ["나", "20"], ["①", "30"],
+                                                 ["다", "5"], ["라", "7"], ["② 소계", "13"], ["합계", "43"]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    got = et.run("hwp_table_view", {"table": no, "sums": True})
+    assert "코드가 더한 값" in got and "맞음 2곳" in got
+    assert "7행 소계 13 ≠ 위 2행(5~6행) 합 12" in got and "8행 합계 43 = " not in got
