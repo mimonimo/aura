@@ -294,3 +294,16 @@ def test_spaced_word_is_not_a_unit_and_year_range_count():
     assert N.mask_unsupported("참여 학생 120건", ev, context=True)[1] == ["120건"]                 # 띄어 쓴 「명」 은 단위
     assert N.mask_unsupported("충원율은 2023~2025년 3년 연속 100%임", ev, context=True)[1] == []
     assert N.mask_unsupported("충원율은 2023~2025년 4년 연속 100%임", ev, context=True)[1] == ["4년"]
+
+
+def test_evidence_index_reused_for_same_evidence_and_rebuilt_when_changed():
+    """같은 근거 묶음이면 근거 색인을 다시 만들지 않는다 — 표 칸 48개를 칸마다 대 볼 때 근거(수 MB)를 칸마다 훑어 한 걸음이 217~336초였다
+    (12-22 v4 요청 40). 근거가 바뀌면 새로 만들어 판정이 달라진다."""
+    from zzaimy.verify import numbers as N
+    ev = ["인건비 500 천원, 비율 25.0%", N.given("요청: 표 채워 줘")]
+    N._EV_CACHE.clear()
+    a = N.mask_unsupported("| 인건비 | 500 | 25.0 |", ev, context=True)
+    b = N.mask_unsupported("| 인건비 | 500 | 25.0 |", [e for e in ev if e], context=True)
+    assert a == b and not a[1] and len(N._EV_CACHE) == 1
+    c = N.mask_unsupported("| 인건비 | 500 | 25.0 |", ["인건비 700 천원"], context=True)
+    assert "500" in c[1] and len(N._EV_CACHE) == 2

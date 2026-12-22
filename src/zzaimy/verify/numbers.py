@@ -1129,14 +1129,38 @@ def code_spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
+_EV_CACHE: list[tuple[tuple, dict]] = []                # (근거 글 묶음, 근거에서 뽑은 색인) — 최근 몇 묶음만
+
+
+def _ev_index(evidence_texts: list[str]) -> dict:
+    """근거 글 묶음에서 뽑는 색인(허용 숫자·날짜·절 번호·기간·자리) — 같은 묶음이면 다시 만들지 않는다.
+    표 칸 48개를 칸마다 대 볼 때 근거(대화 글·첨부·장부, 수 MB)를 칸마다 다시 훑어 set_cells 한 걸음의 수치 관문이 217~336초였다
+    (12-22 v4 요청 40). 글이 같은 객체인지(is)로 맞추니 바뀐 근거는 늘 새로 만든다."""
+    key = tuple(evidence_texts)
+    for k, v in _EV_CACHE:
+        if len(k) == len(key) and all(a is b for a, b in zip(k, key)):
+            return v
+    v = {"allowed": _allowed([_SEC_HEAD.sub(r"\1§\3", e or "") for e in evidence_texts])}
+    _EV_CACHE.insert(0, (key, v))
+    del _EV_CACHE[4:]
+    return v
+
+
+def _ev_get(idx: dict, name: str, make):
+    if name not in idx:
+        idx[name] = make()
+    return idx[name]
+
+
 def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, context: bool = False) -> tuple[str, list[str]]:
     # 줄 머리 절 번호(「2.2 분야별 추진 실적」)는 값의 근거가 아니다 — 「달성률 2.2%」 가 절 번호 2.2 로 통과했다(11-23)
-    allowed_surface, allowed_canonical, allowed_money = _allowed([_SEC_HEAD.sub(r"\1§\3", e or "") for e in evidence_texts])
+    idx = _ev_index(evidence_texts)
+    allowed_surface, allowed_canonical, allowed_money = idx["allowed"]
     occ_box: list[dict] = []
 
     def occ() -> dict:                                   # 맥락 대조가 실제로 필요한 숫자가 나올 때만 근거 자리를 모은다(숫자 없는 칸 값은 건너뜀)
         if not occ_box:
-            occ_box.append(_occurrences(evidence_texts) if context else {})
+            occ_box.append(_ev_get(idx, "occ", lambda: _occurrences(evidence_texts)) if context else {})
         return occ_box[0]
     out, masked, last = [], [], 0
     src = text or ""
@@ -1152,10 +1176,10 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     bad_dates = wrong_dates(src) if mark else []         # 틀린 날짜 셈 — 연도라도 표시(대화 답만)
     # 근거(작업본 글 포함)에서 줄 머리 절 번호(「2.2 분야별 추진 실적」) — 본문의 「2.2표」「2.1및」 은 절을 가리키는 말이다(11-23: 관문이
     # 맥락 대조로 막아 「2. 추진 실적」 절이 두 번 거절당했다)
-    ev_dates = evidence_dates(evidence_texts)            # 근거에 있는 날짜를 「11.10.」 처럼 줄여 쓴 것은 날짜다(11-23 21차 B)
-    sec_nos = {m_.group(2) for ev in evidence_texts for m_ in _SEC_HEAD.finditer(ev or "")}
-    months_ok = span_months(evidence_texts)               # 근거 기간의 개월 수(「2026. 3. ~ 2026. 11.」 → 8·9)
-    ev_join = re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)) if context else ""
+    ev_dates = _ev_get(idx, "dates", lambda: evidence_dates(evidence_texts))   # 근거에 있는 날짜를 「11.10.」 처럼 줄여 쓴 것은 날짜다(11-23 21차 B)
+    sec_nos = _ev_get(idx, "secs", lambda: {m_.group(2) for ev in evidence_texts for m_ in _SEC_HEAD.finditer(ev or "")})
+    months_ok = _ev_get(idx, "months", lambda: span_months(evidence_texts))    # 근거 기간의 개월 수(「2026. 3. ~ 2026. 11.」 → 8·9)
+    ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts))) if context else ""
     for m in _NUM_UNIT.finditer(src):
         if any(a <= m.start() < b for a, b in spans):
             continue

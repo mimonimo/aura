@@ -6036,7 +6036,7 @@ LABELS = {t["name"]: t["label"] for t in TOOLS}
 DOING = {t["name"]: t.get("doing") or f"{t['label']} 중" for t in TOOLS}   # 작업 내역 진행 표시(「…하는 중」) — 담당자가 아는 말로(12-07)
 
 
-SCATTER_MAX = 60                    # cells 한 번에 넣는 칸 수 상한
+SCATTER_MAX = 200                   # cells 한 번에 넣는 칸 수 상한 — 근거 색인을 한 번만 만들어 칸 대조가 싸졌다. 60 이면 12×10 표 하나를 세 걸음에 나눠 넣었다(12-22 v4 요청 40)
 
 
 class EditTools:
@@ -6078,6 +6078,28 @@ class EditTools:
                     if d >= k and d % k == 0 and _fmt(d) in money:
                         out.append(f"「{(r[0] or '')[:16]}」 행 「{head[j][:16]}」 의 {b} 는 근거의 원 단위 금액 그대로다 — 이 열은 {m.group(1)} 단위라 「{int(d // k):,}」 로 넣는다")
         return (" [단위 셈 확인: " + "; ".join(dict.fromkeys(out[:4])) + "]") if out else ""
+
+    def _table_grids(self, fid: int, key: str):
+        """표 하나의 (머리, 칸 값, 다른 표 30개 칸 값) — 같은 파일(경로·크기·고친 시각)이면 한 번만 연다.
+        떨어진 칸 여럿을 칸마다 대 볼 때 작업본(수 MB)을 칸마다 다시 열었다(12-22 v4 요청 40)."""
+        path = Path(webhwp.get(self.hw.db, fid)["path"])
+        st = path.stat()
+        sig = (str(path), st.st_size, st.st_mtime_ns, key)
+        hit = getattr(self, "_grids_cache", None)
+        if hit and hit[0] == sig:
+            return hit[1]
+        doc_ = _Doc(path.read_bytes())
+        tabs = list_tables(doc_)
+        t = next((x for x in tabs if str(x.get("no")) == key), None)
+        head = (t or {}).get("head", "").split(" | ") if t else []
+        grid: dict = {}
+        others_: list = []
+        if t:
+            grid = {(c["r"], c["c"]): str(c.get("text") or "") for c in ws._cells(_table_xml(doc_, t))}
+            # 다른 표들 — 같은 이름 행을 묶어 더한 값(월별 표 → 프로그램별 합계 표)을 셈으로 확인하는 데(12-03 30차 F)
+            others_ = [{(c["r"], c["c"]): str(c.get("text") or "") for c in ws._cells(_table_xml(doc_, x))} for x in [x for x in tabs if x is not t][:30]]
+        self._grids_cache = (sig, (head, grid, others_))
+        return head, grid, others_
 
     def _numbers_check(self, fid: int, name: str, a: dict) -> str | None:
         """표 만들기·표 고치기(set_cells)로 넣는 값을 본문과 같은 수치 관문에 대 본다 — 열 머리 단위(「금액(천원)」)도 함께 보도록
@@ -6129,15 +6151,8 @@ class EditTools:
             head: list[str] = []
             grid: dict[tuple[int, int], str] = {}
             try:
-                doc_ = _Doc(Path(webhwp.get(self.hw.db, fid)["path"]).read_bytes())
-                tabs = list_tables(doc_)
-                key = str(a.get("table") or "")
-                t = next((x for x in tabs if str(x.get("no")) == key.lstrip("표")), None)
-                head = (t or {}).get("head", "").split(" | ") if t else []
-                if t:
-                    grid = {(c["r"], c["c"]): str(c.get("text") or "") for c in ws._cells(_table_xml(doc_, t))}
-                    # 다른 표들 — 같은 이름 행을 묶어 더한 값(월별 표 → 프로그램별 합계 표)을 셈으로 확인하는 데(12-03 30차 F)
-                    others_ = [{(c["r"], c["c"]): str(c.get("text") or "") for c in ws._cells(_table_xml(doc_, x))} for x in tabs if x is not t][:30]
+                key = str(a.get("table") or "").lstrip("표")
+                head, grid, others_ = self._table_grids(fid, key)
             except Exception:
                 head, grid = [], {}
             new_vals = [c for r in rows for c in r]
