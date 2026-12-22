@@ -983,7 +983,18 @@ class _Table:
             if not overlap:
                 continue
             if x["r"] < r1 or xr2 > r2 or x["c"] < c1 or xc2 > c2:
-                raise EditError("합칠 범위가 이미 합친 칸에 걸친다 — 범위를 그 칸까지 넓히거나 먼저 나눈다.")
+                # 걸린 칸과 푸는 순서를 짚는다 — 영역 열을 소계 행까지 세로로 합친 뒤 소계 행을 가로로 합치려다 같은 알림을
+                # 받고 세 걸음을 맴돌다 소계 행을 합치지 못하고 마쳤다(12-22 v4 요청 40·41)
+                hint = ""
+                if x["cs"] == 1 and x["rs"] > 1 and x["r"] < r1 <= xr2:
+                    again = (f", {{op: \"merge\", cells: [[{x['r'] + 1}, {x['c'] + 1}, {r1}, {x['c'] + 1}]]}} 로 {r1}행까지만 세로로 다시 합친"
+                             if r1 - x["r"] >= 2 else "")
+                    hint = (f" 걸린 칸: {x['r'] + 1}행 {x['c'] + 1}열(세로 {x['rs']}행 합침, {xr2 + 1}행까지). 이 범위 행을 빼려면 "
+                            f"hwp_table_edit {{op: \"split\", cells: [{x['r'] + 1}, {x['c'] + 1}]}} 로 나누고{again} 뒤 이 범위를 다시 합친다"
+                            "(같은 열의 다른 세로 합침도 같은 꼴이면 함께 고친다).")
+                elif x["rs"] > 1 or x["cs"] > 1:
+                    hint = f" 걸린 칸: {x['r'] + 1}행 {x['c'] + 1}열(합침 {x['rs']}×{x['cs']}) — 먼저 {{op: \"split\", cells: [{x['r'] + 1}, {x['c'] + 1}]}} 로 나눈다."
+                raise EditError("합칠 범위가 이미 합친 칸에 걸친다 — 범위를 그 칸까지 넓히거나 먼저 나눈다." + hint)
             inside.append(x)
         anchor = next((x for x in inside if x["r"] == r1 and x["c"] == c1), None)
         if anchor is None or len(inside) < 2:

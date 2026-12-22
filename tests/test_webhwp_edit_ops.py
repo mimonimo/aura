@@ -1138,3 +1138,23 @@ def test_match_field_accepts_straight_quotes_and_missing_period_parens():
     assert match_field(names, "(2) 1단계('26~'27년) 세부 추진계획#10")[0] == names[0]
     assert match_field(names, "(2) 1단계 세부 추진계획#10")[0] == names[0]
     assert match_field(names, "(2) 1단계 세부 추진계획")[0] is None
+
+
+def test_merge_conflict_names_cell_and_exact_fix(tmp_path, monkeypatch):
+    """세로로 합친 영역 열 끝 행(소계)을 가로로 합치려다 막히면 걸린 칸과 나누고 다시 합칠 인자를 알린다 —
+    같은 알림으로 세 걸음을 맴돌다 소계 행을 못 합쳤다(12-22 v4 요청 40·41). 알린 대로 하면 합쳐진다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "합치기 충돌 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 5, "cols": 3})
+    no = re.search(r"표(\d+)", out).group(1)
+    et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 5, 1]]})
+    got = et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[5, 1, 5, 2]]})
+    assert "걸린 칸: 2행 1열" in got and '"split", cells: [2, 1]' in got and "[[2, 1, 4, 1]]" in got
+    et.run("hwp_table_edit", {"table": no, "op": "split", "cells": [2, 1]})
+    et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 4, 1]]})
+    assert "합쳤다" in et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[5, 1, 5, 2]]})
