@@ -886,6 +886,7 @@ class Delegator:
             job["error"] = f"서브 호출이 실패했다({type(e).__name__}) — 한 번 더 맡기거나 직접 쓴다."
             job["rec"]["error"] = type(e).__name__
             return
+        job["client"], job["msgs"], job["cuts"], job["out_tokens"] = client, messages, cuts, out_tokens   # 쓰기 관문에 막히면 고쳐 쓰기에(_repair)
         body, unknown = parse_sub(raw)
         if self.quality:
             if body.lstrip().startswith("[개요]"):                # [본문] 머리 없이 개요 뒤에 바로 쓴 답 — 개요 문단(첫 빈 줄까지)을 뗀다
@@ -1015,6 +1016,35 @@ class Delegator:
                 rec["kept_why"] = (why or "고친 글이 처음 글의 절반보다 짧음")[:160]
         job["rec"]["check"] = rec
 
+    def _repair(self, job: dict, why: str) -> str:
+        """쓰기 관문의 거절 까닭을 서브에게 주고 고친 절 전체를 받는다(한 번). 못 받거나 본문 관문(check_body)을 못 지나면 빈 글."""
+        from zzaimy.app import webhwp_agent as _wa
+        client, msgs = job.get("client"), job.get("msgs")
+        if client is None or not msgs or not job.get("body"):
+            return ""
+        ask = ("[작업본에 넣다가 막혔다 — 막힌 까닭]\n" + str(why)[:1500]
+               + "\n\n이 까닭만 고쳐 절 전체를 같은 꼴([본문] … [확인 필요] …)로 다시 낸다. 나머지 글·표·수치는 그대로 둔다. "
+                 "다른 곳에 이미 있는 표면 표를 빼고 「(표N 참조)」 처럼 가리키고, 근거에 없는 수치는 「확인 필요」 로, 섞인 외국어 낱말은 한국어로, "
+                 "다른 절과 같은 문장은 이 절 고유 내용으로 바꾼다.")
+        messages = list(msgs) + [{"role": "assistant", "content": "[본문]\n" + job["body"][:12000]}, {"role": "user", "content": ask}]
+        t0 = time.monotonic()
+        try:
+            with llm_budget.label(f"서브 · 막힌 글 고치기 · {job['section'][2:][:30]}"), _stage("서브 · 막힌 글 고치기"):
+                resp = llm_budget.create_fitted(client, messages, job.get("out_tokens") or 2000,
+                                                list(job.get("cuts") or []) + [llm_budget.OUTPUT], floor=300,
+                                                temperature=0.2, extra_body=getattr(client, "_extra", {}))
+            body2, unknown2 = parse_sub(resp.choices[0].message.content or "")
+        except Exception as e:
+            job["rec"]["repair"] = {"error": type(e).__name__}
+            return ""
+        ev_all = (_gate_ev(self.hw) + job.get("raw_ev", [])) if self.hw.evidence is not None else None
+        bad = _wa.check_body(body2, ev_all, self.limit(client)) if body2 else "빈 본문"
+        job["rec"]["repair"] = {"sec": round(time.monotonic() - t0, 1), "why": str(why)[:160], "ok": not bad}
+        if bad:
+            return ""
+        job["unknown"] = list(dict.fromkeys(job.get("unknown", []) + unknown2))[:12]
+        return body2
+
     def _commit(self, job: dict) -> str:
         """관문을 지나 작업본에 쓰고 메인에 짧은 보고를 돌려준다(쓰기는 메인과 같은 길)."""
         section, n, rec = job["section"], job["n"], job["rec"]
@@ -1060,6 +1090,14 @@ class Delegator:
             self.hw.evidence = saved
         wrote = res.startswith("「")
         placed = res.startswith("표 값은")                    # 표는 머리가 같은 서식 표에 들어갔다(글은 뒤에 따로)
+        if not wrote and not placed and not job.get("repaired") and not re.search(r"작업본이 없다|요청 범위 밖|저장 중|잠겨", res):
+            # 쓰기 관문에 막힌 서브 글은 버리지 않고 막힌 까닭을 주어 한 번 고쳐 쓰게 한다 — 겹친 표·평가자 말·외국어 낱말·겹친 문장·단위 셈
+            # 하나로 5~10분 쓴 글이 통째로 버려지고 메인이 처음부터 다시 맡겼다(12-22 v4 요청 21~34, 거의 매 요청)
+            fixed = self._repair(job, res)
+            if fixed:
+                job.update(body=fixed, repaired=True)
+                rec["repaired"] = str(res)[:160]
+                return self._commit(job)
         rec.update(written=wrote or placed, result=res[:200])
         self._note(rec)
         if placed:

@@ -703,3 +703,26 @@ def test_missing_diagrams_lists_written_sections_without_required_diagram(tmp_pa
     assert field in hw.missing_diagrams()
     hw.write({"field": field, "text": "1) 추진 체계를 적음(출처: 기본계획)\n| 구분 | 내용 |\n|---|---|\n| 가 | 나 |\n```도식\n총장\n사업단 → 위원회\n```"})
     assert field not in hw.missing_diagrams()
+
+
+def test_gate_rejected_sub_draft_is_repaired_once_not_discarded(tmp_path, monkeypatch):
+    """쓰기 관문에 막힌 서브 글은 막힌 까닭을 주어 한 번 고쳐 쓰게 하고 고친 글을 넣는다 — 통째로 버리지 않는다(12-22 v4 요청 21~34)."""
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=97)
+    client = FakeClient(["[본문]\n1) 추진 목표를 정함\n| 지표 | 목표 |\n|---|---|\n| 취업률 | 90% |\n[확인 필요]\n- 없음",
+                         "[본문]\n1) 추진 목표를 정함(표5 참조)\n[확인 필요]\n- 없음"])
+    hw.client, hw.delegating = client, True
+    real = hw.write
+    calls = []
+
+    def gate(a, by="메인"):
+        calls.append(a.get("text", ""))
+        if "| 취업률 |" in a.get("text", ""):
+            return "쓰지 않았다 — 머리·행 이름이 같은 표가 이미 표5(「문서 앞부분」)에 채워져 있다."
+        return real(a, by=by)
+    monkeypatch.setattr(hw, "write", gate)
+    out = delegate.Delegator(client, db, hw.sid, hw, "써 줘", quality=False).run({"section": secs[0], "gist": "목표"})
+    assert "막혔다" not in out and len(calls) == 2
+    assert "막힌 까닭" in client.sent[-1][-1]["content"] and "표5" in client.sent[-1][-1]["content"]
+    got = {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
+    assert "표5 참조" in got
+    assert delegate.load_log(db, hw.sid)[-1].get("repaired")
