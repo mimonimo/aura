@@ -336,6 +336,30 @@ def _hub(spec: dict, th: dict, width: int) -> str | None:
 
 
 # ── 틀: 단계(STEP 머리 상자 + 할 일) ─────────────────────────────────────
+def _todo_split(text: str) -> list[str]:
+    """할 일 나열 나누기 — 띄어 쓴 「 · 」 가 있으면 그것으로만, 없으면 괄호 밖 「·」「,」 로 나누되 조각이 두 글자 이하면 나누지 않는다.
+    「공동개설·수강」「(코어·파트너기업 성과율, MD …)」 가 낱말 가운데서 잘려 할 일 줄이 됐다(12-22 v4 쪽 그림 비교)."""
+    out = []
+    for line in str(text or "").split("\n"):
+        if re.search(r"\s·\s", line):
+            parts = re.split(r"\s+·\s+", line)
+        else:
+            parts, depth, cur = [], 0, ""
+            for ch in line:
+                depth += ch in "([{（【" and 1 or 0
+                depth -= ch in ")]}）】" and 1 or 0
+                if ch in "·," and depth <= 0:
+                    parts.append(cur)
+                    cur = ""
+                else:
+                    cur += ch
+            parts.append(cur)
+            if any(len(re.sub(r"\s", "", x)) <= 2 for x in parts if x.strip()):
+                parts = [line]
+        out += [x.strip() for x in parts if x.strip()]
+    return out
+
+
 def _steps(spec: dict, th: dict, width: int) -> str | None:
     sec = next((x for x in spec.get("sections") or [] if x["kind"] in ("roadmap", "column", "flow") and x.get("items")), None)
     if not sec or len(sec["items"]) < 2:
@@ -355,7 +379,7 @@ def _steps(spec: dict, th: dict, width: int) -> str | None:
         lab = p[0] if re.search(r"\d|단계|step", p[0], re.I) and len(p) > 1 else f"STEP {i + 1}"
         rest = p[1:] if lab == p[0] else p
         title = rest[0] if rest else ""
-        todo = [x for x in re.split(r"\s*[·,]\s*|\n", " · ".join(rest[1:] + list(it.get("points") or []))) if x.strip()]
+        todo = _todo_split(" · ".join(rest[1:] + list(it.get("points") or [])))
         rows.append((lab, title, todo))
     lab_h = 44
     tt_h = max(_Svg.h(t, 25, bw - 20, True) for _, t, _ in rows) + 18

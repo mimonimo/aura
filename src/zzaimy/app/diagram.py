@@ -184,7 +184,7 @@ def parse(text: str) -> dict | None:
         sec["points"] = sec["points"][:6]
     spec["sections"] = [s for s in spec["sections"] if s["items"] or s["rows"] or s["points"]]
     if not seen_kw:
-        return _infer(src)
+        return _template_only(src, spec) or _with_meta(_infer(_strip_meta(src)), spec)
     if not spec["sections"] and not (spec["title"] and spec["title"]["head"]):
         return None
     return spec
@@ -233,6 +233,57 @@ _SEQ_WORD = re.compile(r"절차|단계|흐름|과정|순서|일정")
 CHAIN_ROW = 5                                         # 흐름 한 줄에 놓는 상자 수 — 넘으면 다음 줄로 접는다
 
 
+_TPL_KIND = {"steps": "단계", "org": "위계", "beforeafter": "열", "hub": "열"}
+
+
+def _is_meta(line: str) -> bool:
+    m = _KW_RE.match(re.sub(r"^\s*#+\s*", "", line)) or _KW_BARE.match(line)
+    return bool(m) and _KW[m.group(1).lower()] in ("template", "color", "size")
+
+
+def _strip_meta(src: str) -> str:
+    """틀·색·글자 줄을 뺀 도식 글 — 갈래 낱말 없이 쓴 도식에서 「틀: 단계」 가 제목 띠 글로 찍혔다(12-22 v4 쪽 그림 비교)."""
+    return "\n".join(ln for ln in src.split("\n") if not _is_meta(ln))
+
+
+def _with_meta(spec_: dict | None, meta: dict) -> dict | None:
+    if spec_:
+        spec_["color"] = meta.get("color") or spec_.get("color") or []
+        spec_["size"] = meta.get("size") or spec_.get("size") or 1.0
+    return spec_
+
+
+def _template_only(src: str, meta: dict) -> dict | None:
+    """「틀: 단계」 처럼 틀만 적고 갈래 줄(단계·위계·열)이 없는 도식 — 틀이 받는 갈래 줄을 틀 줄 다음에 넣어 다시 읽는다.
+    틀 줄은 갈래로 세지 않아 틀 안내(GUIDE)대로 쓴 「틀: 단계 / - STEP 1 | 제목 | 할 일」 이 틀 그림이 되지 못하고
+    옛 화살표 칸 표나 「틀: 단계」 제목 그림이 됐다(12-22 v4: 같은 꼴 도식 4개). 단계 줄의 「가 → 나」 는 할 일 나열로 읽는다."""
+    from zzaimy.app import diagram_svg as _ds
+    kind_word = _TPL_KIND.get(_ds.template_of(meta.get("template") or "") or "")
+    if not kind_word:
+        return None
+    out, put, titled = [], False, False
+    for ln in src.split("\n"):
+        if re.fullmatch(r"\s*[↓⇓▼]+\s*", ln) or not ln.strip():
+            continue
+        if kind_word == "단계" and _ITEM.match(ln):
+            ln = re.sub(r"\s*(?:→|->|⇒|=>)\s*", " · ", ln)
+        elif not _is_meta(ln) and not _ITEM.match(ln) and not titled and not _KW_RE.match(ln):
+            titled = True                                # 항목 기호 없는 머리 줄은 제목 띠(「연계 구조 | P1 → P2」 가 첫 단계가 됐다)
+            hd = _parts(re.sub(r"[:：]\s*", " | ", ln, count=1))
+            out.insert(0, "제목: " + " | ".join(hd))
+            continue
+        out.append(ln)
+        if not put and _is_meta(ln) and re.search(r"틀|template|layout", ln, re.I):
+            out.append(f"{kind_word}:")
+            put = True
+    if not put:
+        return None
+    sp = parse("\n".join(out))
+    if not sp or not any(sec.get("items") for sec in sp.get("sections") or []):
+        return None
+    return sp
+
+
 def _infer_steps(lines: list[str], arrows: list[str]) -> dict | None:
     """「STEP 1 | 이름 | 가 → 나 → 다」 줄들 — 줄마다 왼쪽 단계 상자(「|」 앞 조각들) + 오른쪽 흐름 상자, 줄 사이는 아래 화살표.
     갈래 낱말 없이 이렇게 쓰면 옛 화살표 칸 표로 남아 단계 이름이 좁은 칸에 세로로 한 글자씩 접혔다(12-22 v4 쪽 그림 비교)."""
@@ -255,6 +306,11 @@ def _infer_steps(lines: list[str], arrows: list[str]) -> dict | None:
     return spec
 
 
+def _peers(line: str) -> list[str]:
+    """띄어 쓴 「 · 」 로 나란히 적은 이름들(층 하나) — 띄어 쓰지 않은 「·」 는 낱말 안(「입학·학생처」)이라 나누지 않는다."""
+    return [_clean(x) for x in re.split(r"\s+·\s+", line) if _clean(x)]
+
+
 def _infer_chain(src: str, lines: list[str]) -> dict | None:
     """「↓」 로만 이은 세로 사슬 — 「대내 채널: …」 같은 묶음 머리 줄이 둘 넘으면 묶음마다 열(절차·단계 묶음은 흐름),
     없으면 다섯 상자씩 접은 흐름. 옛 화살표 칸 표로 상자 15개가 한 줄로 두 쪽을 차지했다(12-22 v4 시각 비교, 의견수렴 도식)."""
@@ -265,7 +321,10 @@ def _infer_chain(src: str, lines: list[str]) -> dict | None:
         return None
     spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
     first = body[0]
-    if not _GROUP_HEAD.match(lines[0]) or not lines[0].lstrip().startswith(("-", "*", "•", "·")):
+    layered = sum(1 for x in body if len(_peers(x)) >= 2) >= 1 and not any(_GROUP_HEAD.match(ln) for ln in lines)
+    if layered:
+        pass                                             # 층 도식은 첫 줄(맨 위 기관)도 층이다
+    elif not _GROUP_HEAD.match(lines[0]) or not lines[0].lstrip().startswith(("-", "*", "•", "·")):
         m0 = _GROUP_HEAD.match(first)
         spec["title"] = {"head": _clean(m0.group(1) if m0 else first), "text": _clean(m0.group(2)) if m0 else ""}
         body, lines = body[1:], lines[1:]
@@ -285,6 +344,11 @@ def _infer_chain(src: str, lines: list[str]) -> dict | None:
             else:
                 spec["sections"].append({"kind": "column", "title": title, "points": [], "note": "", "rows": [],
                                          "items": [{"parts": [x], "points": [], "depth": 0} for x in items[:MAX_ITEMS]]})
+    elif sum(1 for x in body if len(_peers(x)) >= 2) >= 1 and len(body) <= 8:
+        # 「총장 ↓ 위원회 · 사업단 · 기획처 ↓ …」 — 「·」 로 나란히 적은 줄은 같은 층(조직·위계). 한 줄 흐름으로 뭉개졌다(12-22 v4 표28)
+        rows = [_peers(x)[:8] for x in body if _clean(x)]
+        spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "items": [], "map": False, "layers": True,
+                                 "rows": rows})
     else:
         items = [_clean(x) for x in body if _clean(x)][:MAX_ITEMS]
         if len(items) < 2:
@@ -820,6 +884,8 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
     ag, vg = 40, 34
     if sec.get("lead"):
         return _sec_steps(p, sec, x, y, w, h, dry, y0)
+    if sec.get("layers"):
+        return _sec_layers(p, sec, x, y, w, h, dry, y0)
     wrap = bool(sec.get("wrap")) and len(rows) > 1          # 접은 사슬 — 줄마다 같은 상자 폭, 앞 줄 끝에서 다음 줄 첫 상자로 잇는다
     ncol = max(len(r) for r in rows) if wrap else 0
     meas = []
@@ -854,6 +920,34 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
                 p.arrow(sx, my, sx, y + vg - 4, p.t["main"], 14)
             elif not sec.get("map"):                        # 짝 목록(「A → B」 줄들)은 줄 사이에 차례가 없다
                 p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
+            y += vg
+    return h
+
+
+def _sec_layers(p: _Pen, sec, x, y, w, h, dry, y0) -> int:
+    """층 도식 — 줄마다 나란한 상자(가운데 맞춤, 상자 폭은 층마다 같게), 층 사이 아래 화살표. 맨 위 층은 진한 색."""
+    rows = sec["rows"]
+    fb = p.f(25, True)
+    ag, vg = 24, 30
+    nmax = max(len(r) for r in rows)
+    cw = min((w - ag * (nmax - 1)) / max(nmax, 1), w / 3)
+    meas = [max(p.text_h(b, fb, cw - 2 * PAD) for b in r) + 2 * 16 for r in rows]
+    base = (y - y0) + sum(meas) + vg * (len(rows) - 1)
+    if dry:
+        return base
+    y += max(0, h - base) / 2
+    for i, (r, rh) in enumerate(zip(rows, meas)):
+        tw = len(r) * cw + ag * (len(r) - 1)
+        bx0 = x + (w - tw) / 2
+        for j, b in enumerate(r):
+            bx = bx0 + j * (cw + ag)
+            top = i == 0
+            p.box(bx, y, cw, rh, p.t["main"] if top else (p.t["head"] if i == 1 else p.t["box"]), r=10)
+            th = p.text_h(b, fb, cw - 2 * PAD)
+            p.text(bx + PAD, y + (rh - th) / 2, cw - 2 * PAD, b, fb, (255, 255, 255) if top else (p.t["main"] if i == 1 else p.t["ink"]))
+        y += rh
+        if i < len(rows) - 1:
+            p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
             y += vg
     return h
 

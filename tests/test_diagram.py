@@ -237,3 +237,27 @@ def test_step_rows_with_pipe_label_and_arrows_become_step_flow():
     assert sp["title"]["head"] == "운영 단계" and sec["lead"]
     assert sec["rows"][0] == ["STEP 1 · 설계", "JD 분석", "모듈 설계", "모델 개발"] and sec["rows"][1] == ["STEP 2 · 운영", "편성", "이수체계"]
     assert dg.render(sp)[:4] == b"\x89PNG"
+
+
+def test_template_only_steps_uses_template_and_title_line():
+    """「틀: 단계」 만 적고 갈래 줄이 없는 도식 — 틀 그림(단계)으로, 기호 없는 머리 줄은 제목 띠, 「가 → 나」 는 할 일 나열.
+    틀 줄을 갈래로 세지 않아 「틀: 단계」 가 제목으로 찍히거나 옛 표로 남았다(12-22 v4)."""
+    from zzaimy.app import diagram as dg, diagram_svg as ds
+    src = "틀: 단계\n연계 구조 | P1 → P2\n↓\n- STEP 1 | 설계 | JD 분석 → 모듈 설계\n↓\n- STEP 2 | 운영 | 공동개설·수강 → 이수체계"
+    sp = dg.parse(src)
+    assert sp["template"] == "단계" and sp["title"]["head"] == "연계 구조"
+    assert [s["kind"] for s in sp["sections"]] == ["roadmap"] and len(sp["sections"][0]["items"]) == 2
+    assert ds._todo_split("공동개설·수강 · 이수체계") == ["공동개설·수강", "이수체계"]
+    assert ds._todo_split("자율성과지표(코어·파트너기업 성과율, MD 지수) 달성") == ["자율성과지표(코어·파트너기업 성과율, MD 지수) 달성"]
+    assert ds._todo_split("교과 설계·현장 실습") == ["교과 설계", "현장 실습"]
+    plain = dg.parse("틀: 단계\n첫 줄\n↓\n둘째 → 셋째")      # 단계 항목이 없으면 틀 줄을 뺀 추론 — 「틀: 단계」 가 제목이 되지 않는다
+    assert not plain or (plain.get("title") or {}).get("head") != "틀: 단계"
+
+
+def test_peer_chain_becomes_layers():
+    """「총장 ↓ 위원회 · 사업단 ↓ …」 — 띄어 쓴 「 · 」 로 나란한 줄은 같은 층, 이름은 하나도 버리지 않는다(12-22 v4 표28)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("총장\n↓\n위원회 · 사업단 · 기획처\n↓\n가처 · 나처 · 다처 · 라처 · 마처 · 바처 · 사처\n↓\n참여학과")
+    sec = sp["sections"][0]
+    assert sec["layers"] and sec["rows"][0] == ["총장"] and len(sec["rows"][2]) == 7 and sp["title"] is None
+    assert dg.render(sp)[:4] == b"\x89PNG"
