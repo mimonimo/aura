@@ -536,3 +536,22 @@ def test_strip_eval_talk_keeps_rest_of_sub_draft():
     assert "배점" not in got and "평가위원" not in got and "1) 우수 교원 확보 계획의 적정성을 갖춤" in got and "3) JA교원 12명" in got
     assert wa.check_body(got, None, 4000) is None
     assert wa.strip_eval_talk(text, "기본계획: 배점 30점 평가위원이 본다") == text
+
+
+def test_parent_section_text_with_child_heading_is_rejected(monkeypatch, tmp_path):
+    """상위 절 본문에 따로 칸이 있는 하위 절 제목(「1.2.2 …」)이 들면 쓰지 않고 그 칸을 알려 준다 — 같은 내용이 두 번, 차례가 뒤집혔다
+    (12-22 v4 쪽 그림 비교). 칸이 없는 소제목(「아래 항목」)은 그대로 쓴다."""
+    from zzaimy.app import webhwp, webhwp_agent as wa, webhwp_write as ww
+    f = tmp_path / "w.hwpx"
+    f.write_bytes(b"x")
+    chap = {"절:1.2. 구성원 의견수렴": "Ⅱ", "절:1.2.1. 추진배경 및 목표": "Ⅱ", "절:1.2.2 프로그램별 추진계획": "Ⅱ",
+            "절:1.3. 다른 과제": "Ⅱ", "절:1.2. 다른 장 절": "Ⅲ", "절:1.2.3. 다른 장 하위": "Ⅲ"}
+    monkeypatch.setattr(ww, "field_chapters", lambda data: chap)
+    monkeypatch.setattr(webhwp, "get", lambda db, fid: {"path": str(f), "id": 1})
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    monkeypatch.setattr(hw, "fid", lambda: 1, raising=False)
+    hw.db = None
+    got = hw.child_heads("절:1.2. 구성원 의견수렴", "가. 전환 구조\n1.2.2 프로그램별 추진계획\n1) 의견 수렴 체계")
+    assert [k["field"] for k in got] == ["절:1.2.2 프로그램별 추진계획"]
+    assert hw.child_heads("절:1.2. 구성원 의견수렴", "가. 전환 구조\n1.2.3. 소제목(칸 없음)\n- 내용") == []
+    assert hw.child_heads("절:1.2.1. 추진배경 및 목표", "1.2.2 프로그램별 추진계획") == []

@@ -1519,7 +1519,41 @@ class HwpTools:
         if b is not None and n > b:
             return (f"「{field}」 은(는) 폭 약 {r['cell_mm']}mm 의 짧은 값 칸이다 — {b}자 안쪽의 짧은 값(낱말·숫자)만 넣는다(지금 {n}자). "
                     "설명 글은 본문 절에 쓰고, 이 칸 값을 모르면 비워 둔다.")
+        kids = self.child_heads(field, text)
+        if kids:
+            k0 = kids[0]
+            return (f"쓰지 않았다 — 「{field.split(':', 1)[-1][:30]}」 본문에 하위 절 제목 " + ", ".join(f"「{k['line'][:30]}」" for k in kids[:3])
+                    + " 이(가) 들어 있다. 이 하위 절은 문서에 따로 칸이 있어 여기 쓰면 같은 내용이 두 번 들어가고 차례가 뒤집힌다. "
+                    f"하위 절 내용은 그 칸에 쓴다(바로 부르기: hwp_write field 「{k0['field'][2:]}」 또는 delegate_section section 「{k0['field'][2:]}」). "
+                    "이 칸에는 이 절 머리 내용(개요·전환 구조 등)만 남겨 다시 쓴다.")
         return ""
+
+    def child_heads(self, field: str, text: str) -> list[dict]:
+        """본문 줄 가운데 이 절 아래 하위 절 칸(같은 장, 번호가 이 절 번호로 시작)의 번호 제목 — [{line, field}].
+        상위 절 1.2 에 「1.2.2 프로그램별 추진계획」 과 내용을 함께 써 1.2.1 앞에 나오고 1.2.2 칸 글과 겹쳤다(12-22 v4 쪽 그림 비교)."""
+        if not field.startswith("절:"):
+            return []
+        num = _sec_num(field)
+        if not num:
+            return []
+        try:
+            from zzaimy.app import webhwp_write as ww
+            f = webhwp.get(self.db, self.fid() or 0)
+            chap = ww.field_chapters(Path(f["path"]).read_bytes()) if f else {}
+        except Exception:
+            return []
+        kids = {}
+        for n_ in chap:
+            if n_ != field and chap.get(n_) == chap.get(field):
+                k = _sec_num(n_)
+                if k and k.startswith(num + ".") and k not in kids:
+                    kids[k] = n_
+        out = []
+        for ln in (text or "").splitlines():
+            m = re.match(r"^\s*#*\s*(\d+(?:\.\d+)+)\.?\s+\S", ln)
+            if m and m.group(1) in kids:
+                out.append({"line": ln.strip(), "field": kids[m.group(1)]})
+        return out
 
     def state_lines(self) -> list[str]:
         fid = self.fid()
