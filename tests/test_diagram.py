@@ -227,3 +227,13 @@ def test_down_arrow_chain_becomes_grouped_columns_and_wrapped_flow():
     plain = dg.parse("업무 흐름\n↓\n신청\n↓\n접수\n↓\n심사\n↓\n선정\n↓\n협약\n↓\n집행\n↓\n정산")
     assert [len(r) for r in plain["sections"][0]["rows"]] == [5, 2]
     assert dg.render(plain)[:4] == b"\x89PNG"
+
+
+def test_step_rows_with_pipe_label_and_arrows_become_step_flow():
+    """「STEP 1 | 이름 | 가 → 나」 줄들은 단계 상자 + 흐름 상자 그림 — 옛 화살표 칸 표로 남아 단계 이름이 세로로 접혔다(12-22 v4)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("운영 단계\n↓\n- STEP 1 | 설계 | JD 분석 → 모듈 설계 → 모델 개발\n↓\n- STEP 2 | 운영 | 편성 → 이수체계\n↓\n- STEP 3 | 환류 | 재구성 → 정착")
+    sec = sp["sections"][0]
+    assert sp["title"]["head"] == "운영 단계" and sec["lead"]
+    assert sec["rows"][0] == ["STEP 1 · 설계", "JD 분석", "모듈 설계", "모델 개발"] and sec["rows"][1] == ["STEP 2 · 운영", "편성", "이수체계"]
+    assert dg.render(sp)[:4] == b"\x89PNG"

@@ -198,6 +198,9 @@ def _infer(src: str) -> dict | None:
     pipes = [ln for ln in lines if re.search(r"[|｜]", ln) and ln not in arrows]
     if not arrows and not pipes:
         return _infer_chain(src, lines)
+    piped = [ln for ln in arrows if re.search(r"[|｜]", re.split(r"→|->|⇒|=>", ln)[0])]
+    if len(arrows) >= 2 and len(piped) * 2 >= len(arrows):
+        return _infer_steps(lines, arrows)
     pairs = [ln for ln in arrows if len(re.split(r"\s*(?:→|->|⇒|=>)\s*", ln.strip())) == 2]
     if not pipes and not (len(arrows) >= 2 and len(pairs) == len(arrows)):
         return None                                    # 「상자 → 상자」 흐름만 있으면 한글에서 고치기 쉬운 옛 표 도식 그대로
@@ -228,6 +231,28 @@ def _infer(src: str) -> dict | None:
 _GROUP_HEAD = re.compile(r"^(?:[-*•·]\s*)?([^:：|→]{2,16}?)\s*[:：]\s*(.*)$")
 _SEQ_WORD = re.compile(r"절차|단계|흐름|과정|순서|일정")
 CHAIN_ROW = 5                                         # 흐름 한 줄에 놓는 상자 수 — 넘으면 다음 줄로 접는다
+
+
+def _infer_steps(lines: list[str], arrows: list[str]) -> dict | None:
+    """「STEP 1 | 이름 | 가 → 나 → 다」 줄들 — 줄마다 왼쪽 단계 상자(「|」 앞 조각들) + 오른쪽 흐름 상자, 줄 사이는 아래 화살표.
+    갈래 낱말 없이 이렇게 쓰면 옛 화살표 칸 표로 남아 단계 이름이 좁은 칸에 세로로 한 글자씩 접혔다(12-22 v4 쪽 그림 비교)."""
+    spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
+    if lines and lines[0] not in arrows and not re.search(r"[|｜]", lines[0]):
+        spec["title"] = {"head": _clean(lines[0].rstrip(":：")), "text": ""}
+    rows = []
+    for ln in arrows[:MAX_ITEMS]:
+        ln = re.sub(r"^\s*[-*•·]\s+", "", ln)
+        segs = [x for x in re.split(r"\s*(?:→|->|⇒|=>)\s*", ln)]
+        head_parts = _parts(segs[0]) if re.search(r"[|｜]", segs[0]) else [segs[0]]
+        lead = " · ".join(_clean(x) for x in head_parts[:-1] if _clean(x)) if len(head_parts) > 1 else ""
+        boxes = [_clean(b) for b in [head_parts[-1], *segs[1:]] if _clean(b)][:5]
+        if boxes:
+            rows.append([lead, *boxes])
+    if len(rows) < 2:
+        return None
+    spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "items": [], "map": False, "lead": True,
+                             "rows": rows})
+    return spec
 
 
 def _infer_chain(src: str, lines: list[str]) -> dict | None:
@@ -793,6 +818,8 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
     rows = sec["rows"] or [[_desc(it)[0] for it in sec["items"]]]
     fb = p.f(27, True)
     ag, vg = 40, 34
+    if sec.get("lead"):
+        return _sec_steps(p, sec, x, y, w, h, dry, y0)
     wrap = bool(sec.get("wrap")) and len(rows) > 1          # 접은 사슬 — 줄마다 같은 상자 폭, 앞 줄 끝에서 다음 줄 첫 상자로 잇는다
     ncol = max(len(r) for r in rows) if wrap else 0
     meas = []
@@ -827,6 +854,48 @@ def _sec_flow(p: _Pen, sec, x, y, w, h, dry) -> int:
                 p.arrow(sx, my, sx, y + vg - 4, p.t["main"], 14)
             elif not sec.get("map"):                        # 짝 목록(「A → B」 줄들)은 줄 사이에 차례가 없다
                 p.arrow(x + w / 2, y + 4, x + w / 2, y + vg - 4, p.t["main"], 14)
+            y += vg
+    return h
+
+
+def _sec_steps(p: _Pen, sec, x, y, w, h, dry, y0) -> int:
+    """단계 줄 — 왼쪽 단계 상자(진한 색) + 오른쪽 흐름 상자(같은 폭 칸에 맞춤), 줄 사이 아래 화살표(단계 상자 밑)."""
+    rows = sec["rows"]
+    fb, fl = p.f(25, True), p.f(25)
+    ag, vg = 34, 30
+    lead_w = int(w * 0.22) if any(r[0] for r in rows) else 0
+    ncol = max(len(r) - 1 for r in rows)
+    rest_w = w - lead_w - (ag if lead_w else 0)
+    cw = (rest_w - ag * (ncol - 1)) / max(ncol, 1)
+    meas = []
+    for r in rows:
+        hh = max([p.text_h(b, fl, cw - 2 * PAD) for b in r[1:]] + ([p.text_h(r[0], fb, lead_w - 2 * PAD)] if lead_w else []))
+        meas.append(hh + 2 * 16)
+    base = (y - y0) + sum(meas) + vg * (len(rows) - 1)
+    if dry:
+        return base
+    y += max(0, h - base) / 2
+    for i, (r, rh) in enumerate(zip(rows, meas)):
+        if lead_w:
+            p.box(x, y, lead_w, rh, p.t["main"], r=10)
+            th = p.text_h(r[0], fb, lead_w - 2 * PAD)
+            p.text(x + PAD, y + (rh - th) / 2, lead_w - 2 * PAD, r[0], fb, (255, 255, 255))
+            p.arrow(x + lead_w + 6, y + rh / 2, x + lead_w + ag - 6, y + rh / 2, p.t["main"], 14)
+        bx0 = x + lead_w + (ag if lead_w else 0)
+        boxes = r[1:]
+        bw = (rest_w - ag * (len(boxes) - 1)) / max(len(boxes), 1)    # 상자가 적은 줄은 그 줄 폭을 나눠 쓴다(빈 자리 없이)
+        for j, b in enumerate(boxes):
+            bx = bx0 + j * (bw + ag)
+            last = j == len(boxes) - 1
+            p.box(bx, y, bw, rh, p.t["head"] if last else p.t["box"], r=10)
+            th = p.text_h(b, fl, bw - 2 * PAD)
+            p.text(bx + PAD, y + (rh - th) / 2, bw - 2 * PAD, b, fl, p.t["main"] if last else p.t["ink"])
+            if not last:
+                p.arrow(bx + bw + 6, y + rh / 2, bx + bw + ag - 6, y + rh / 2, p.t["main"], 14)
+        y += rh
+        if i < len(rows) - 1:
+            ax = x + (lead_w / 2 if lead_w else w / 2)
+            p.arrow(ax, y + 4, ax, y + vg - 4, p.t["main"], 14)
             y += vg
     return h
 
