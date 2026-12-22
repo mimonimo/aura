@@ -3114,6 +3114,64 @@ def twin_note(doc, t, evidence: str = "") -> str:
             f"{ec + 1}열(「{tw[1]}」)의 값은 자료에 있는 값이니 그대로 둔다")
 
 
+_NUMV = re.compile(r"^[△▲-]?\d[\d,]*(?:\.\d+)?\s*(?:%|명|원|천원|백만원|개|건|회|점|곳|개사)?$")
+_COL_KIND = (("비율", re.compile(r"(?:비율|비중|점유율)(?:\s*\(%\))?$|^%$|\(%\)$")),
+             ("인원", re.compile(r"(?:인원|정원|학생\s*수|건수|횟수)(?:\s*\(명\))?$|\(명\)$")),
+             ("이름", re.compile(r"(?:학과|과정|기관|사업|프로그램|업체|기업|과제)\s*명$|명칭")),
+             ("학제", re.compile(r"^학제$")))
+
+
+def _fits(kind: str, v: str) -> bool:
+    v_ = v.replace(" ", "")
+    num = bool(_NUMV.match(v_))
+    if kind == "비율":
+        return num and float(re.sub(r"[^\d.]", "", v_.replace(",", "")) or 0) <= 100
+    if kind == "인원":
+        return num and not re.search(r"\d\.\d", v_)
+    if kind == "학제":
+        return bool(re.fullmatch(r"[1-6](?:년제?)?", v_))
+    return not num and bool(re.search(r"[가-힣A-Za-z]", v_))
+
+
+def shift_note(doc, t) -> str:
+    """머리 뜻과 값 꼴이 어긋난 열 — 「학제」 열에 학과 이름, 「비율」 열에 138, 「인원」 열에 6.4. 둘 넘으면 값이 한 칸씩 밀려 들어간 꼴이라 한 줄로 알린다.
+    12-22 v4 쪽 그림 비교: 머리는 「학과명」 2칸인데 본문을 분야·대학·학과 3칸으로 다시 짜 학제·인원·비율이 모두 한 칸씩 밀렸다(표33). 판단은 에이전트."""
+    try:
+        tb = _Table(_table_xml(doc, t))
+    except Exception:
+        return ""
+    H = 0
+    while H < min(tb.nr, 4) and not any(_NUMV.match(_cell_text(tb, H, c).replace(" ", "")) for c in range(tb.nc)):
+        H += 1
+    if not 0 < H < tb.nr:
+        return ""
+    bad = []
+    for c in range(tb.nc):
+        lab = ""
+        for r in range(H - 1, -1, -1):
+            cv = tb.covering(r, c)
+            if cv is not None:
+                lab = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip()
+                if lab:
+                    break
+        kind = next((k for k, rx in _COL_KIND if rx.search(lab)), None) if len(lab) <= 12 else None
+        if not kind:
+            continue
+        vals = [v for r in range(H, tb.nr) for v in [_cell_text(tb, r, c)]
+                if v and not re.search(r"합계|소계|^계$|확인 필요", v)
+                and not re.fullmatch(r"[↑↓〃\-–—·.]+|\(?(?:명|%|원|천원|백만원|개|건|회|점|학과|년)\)?|\d{1,2}[.)]|[①-⑳]|[가-하][.)]", v.strip())]   # 단위 줄·자리표·번호 머리는 값이 아니다
+        if len(vals) < 3:
+            continue
+        miss = [v for v in vals if not _fits(kind, v)]
+        if len(miss) >= max(3, int(len(vals) * 0.6)):
+            bad.append(f"「{lab[:12]}」({c + 1}열)에 「{miss[0][:14]}」")
+    if len(bad) < 2:
+        return ""
+    return (f"표{t['no']} 머리와 값 꼴이 맞지 않는 열 {len(bad)}개: " + ", ".join(bad[:4])
+            + " — 값이 한 칸씩 밀려 들어간 꼴이다. 머리 칸 수(합친 머리 포함)와 행마다 넣은 값의 칸 수를 맞춰 다시 넣는다"
+            "(이름 단계가 머리보다 많으면 한 칸에 「대학 › 학과」 로 합치거나 머리를 늘린다).")
+
+
 def table_check_text(data: bytes, no) -> str:
     """표 하나를 검사한 결과 한 줄 — 문제가 없으면 빈 글(webhwp_lint.table_problems)."""
     from zzaimy.app import webhwp_lint as _lint
@@ -3124,6 +3182,9 @@ def table_check_text(data: bytes, no) -> str:
         tw_ = twin_note(doc, t)
         if tw_:
             probs.append(tw_)
+        sh_ = shift_note(doc, t)
+        if sh_:
+            probs.append(sh_)
     except Exception:
         return ""
     return (f" [표{t['no']} 보기 검사] " + " / ".join(probs)) if probs else f" [표{t['no']} 보기 검사] 문제 없음."

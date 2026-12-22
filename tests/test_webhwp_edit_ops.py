@@ -1158,3 +1158,27 @@ def test_merge_conflict_names_cell_and_exact_fix(tmp_path, monkeypatch):
     et.run("hwp_table_edit", {"table": no, "op": "split", "cells": [2, 1]})
     et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 4, 1]]})
     assert "합쳤다" in et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[5, 1, 5, 2]]})
+
+
+def test_shift_note_flags_values_shifted_one_column():
+    """머리 「학과명」 2칸인데 본문을 3단계로 넣어 학제·인원·비율 열에 이름·비율·인원이 들어간 표는 알린다(12-22 v4 쪽 그림 비교, 표33).
+    단위 붙은 값(138명)·번호 머리(①)·단위 줄(명)은 맞는 값으로 본다."""
+    def tbl(rows):
+        cells = "".join(f'<hp:tr>' + "".join(
+            f'<hp:tc><hp:subList><hp:p><hp:run><hp:t>{v}</hp:t></hp:run></hp:p></hp:subList>'
+            f'<hp:cellAddr colAddr="{c}" rowAddr="{r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="1000" height="100"/></hp:tc>'
+            for c, v in enumerate(row)) + '</hp:tr>' for r, row in enumerate(rows))
+        return f'<hp:tbl rowCnt="{len(rows)}" colCnt="{len(rows[0])}">{cells}</hp:tbl>'
+    good = [["학과명", "학제", "인원", "비율"], ["", "", "명", "%"], ["기계과", "2", "138명", "6.4"], ["전자과", "3", "80", "3.7"], ["소재과", "2", "70", "3.2"]]
+    bad = [["학과명", "학제", "인원", "비율"], ["대학", "기계과", "2", "138"], ["대학", "전자과", "2", "140"], ["대학", "소재과", "3", "104"]]
+    for rows, want in ((good, False), (bad, True)):
+        doc = type("D", (), {})()
+        orig = eo._table_xml
+        try:
+            eo._table_xml = lambda d, t, _x=tbl(rows): _x
+            got = eo.shift_note(doc, {"no": 9})
+        finally:
+            eo._table_xml = orig
+        assert bool(got) is want, got
+        if want:
+            assert "「학제」(2열)" in got and "「비율」(4열)" in got
