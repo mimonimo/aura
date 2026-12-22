@@ -999,6 +999,20 @@ class _Table:
         anchor = next((x for x in inside if x["r"] == r1 and x["c"] == c1), None)
         if anchor is None or len(inside) < 2:
             raise EditError("합칠 칸이 둘 이상이어야 한다.")
+        if c1 == c2 and r2 > r1 and not mix_ok:
+            # 한 열 세로 합치기에 서로 다른 이름이 둘 넘게 들면 한 칸에 섞인다 — 영역 열을 한 행 넘게 잡아 「③ … 소계」 와 「④ …」 가
+            # 한 칸에 섞이고 그걸 푸느라 20걸음 넘게 맴돌았다(12-22 v4 요청 42)
+            named = []
+            for x in sorted(inside, key=lambda x: x["r"]):
+                t_ = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)).strip()
+                if t_ and not hf.DITTO.match(t_) and t_ not in ("↑", "-") and all(t_ != n_ for _, n_ in named):
+                    named.append((x["r"], t_))
+            if len(named) >= 2:
+                r_b = named[1][0]
+                fix = (f"[{r1 + 1}, {c1 + 1}, {r_b}, {c1 + 1}]" if r_b - r1 >= 2 else "그 행은 합치지 않고")
+                raise EditError(f"합칠 범위({r1 + 1}~{r2 + 1}행 {c1 + 1}열)에 다른 이름이 둘 든다 — {named[0][0] + 1}행 「{named[0][1][:20]}」, "
+                                f"{r_b + 1}행 「{named[1][1][:20]}」. 합치면 한 칸에 섞인다. 같은 묶음 행까지만 합친다(예: {fix}). "
+                                "정말 한 칸으로 합칠 거면 overwrite: true.")
         if c2 > c1 and r2 > r1 and not mix_ok and not (c1 == 0 and c2 == self.nc - 1):   # 가로 전체(제목 줄 합치기)는 그대로
             # 여러 행·여러 열을 한 칸으로 — 열마다 다른 글(과제 명칭·과제 예산)이 한 칸에 섞인다(12-12 v4 11회차 요청 41: 3,2~5,3)
             cols_txt = {}
@@ -1652,6 +1666,8 @@ def _range(a: dict, tb: _Table) -> dict | None:
     """범위 인자(cells: [첫 행, 첫 열, 끝 행, 끝 열] | row | col, 1부터) → 0부터 범위. 없으면 None(표 전체)."""
     if a.get("cells"):
         v = a["cells"]
+        if isinstance(v, list) and len(v) == 1 and isinstance(v[0], list):
+            v = v[0]                                       # 한 겹 더 싼 [[28, 1]] — 같은 뜻인데 거절해 두 걸음을 버렸다(12-22 v4 요청 42)
         if not isinstance(v, list) or len(v) not in (2, 4):
             raise EditError("cells 는 [행, 열] 또는 [첫 행, 첫 열, 끝 행, 끝 열](1부터)이다.")
         r1, c1 = _idx(v[0], "행"), _idx(v[1], "열")

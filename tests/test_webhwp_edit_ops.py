@@ -1182,3 +1182,22 @@ def test_shift_note_flags_values_shifted_one_column():
         assert bool(got) is want, got
         if want:
             assert "「학제」(2열)" in got and "「비율」(4열)" in got
+
+
+def test_vertical_merge_refuses_two_names_and_accepts_wrapped_cells(tmp_path, monkeypatch):
+    """한 열 세로 합치기에 다른 이름이 둘 들면 막고 같은 묶음 범위를 알린다(12-22 v4 요청 42: 「③ … 소계」·「④ …」 가 한 칸에 섞임).
+    split cells 를 [[행, 열]] 로 한 겹 더 싸도 받는다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "세로 합치기 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 5, "cols": 2,
+                                      "values": [["영역", "값"], ["③ 진로", "1"], ["", "2"], ["④ 운영", "3"], ["", "4"]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    got = et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 5, 1]]})
+    assert "다른 이름이 둘" in got and "[2, 1, 3, 1]" in got
+    assert "합쳤다" in et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 3, 1]]})
+    assert "2행 1열을 나눴다" in et.run("hwp_table_edit", {"table": no, "op": "split", "cells": [[2, 1]]})
