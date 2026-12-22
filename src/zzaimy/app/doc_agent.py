@@ -1295,7 +1295,11 @@ def unbacked_fixes(message: str, review_txt: str) -> list[str]:
     out = []
     message = _FORMAT_NUM.sub("", message or "")      # 들여쓰기 5.6mm 같은 모양 값은 글에 없다(12-05 57차 G: 「첫 줄 들여쓰기(5.6mm)를 반영」 을 없는 값으로 돌려보냄)
     for m in _FIXED_TO.finditer((message or "")[:3000]):
-        for v in re.findall(r"\d[\d,.]*", m.group(1)):
+        g1 = m.group(1)
+        for vm in re.finditer(r"\d[\d,.]*", g1):
+            v = vm.group(0)
+            if _section_ref(v.rstrip("."), g1[vm.start() + len(v.rstrip(".")):]):
+                continue                                    # 「4.1 1차년도 세부 산출내역 표를 채웠다」 의 4.1 은 절 번호(12-22 v4 요청 41)
             key = re.sub(r"[,\s]", "", v).rstrip(".")
             if key and key not in have:
                 out.append(m.group(1).strip())
@@ -1320,7 +1324,8 @@ def _section_ref(v: str, after: str) -> bool:
     rest = re.sub(r"^(?:\.\d+)*\.?", "", after)       # 「2.3.1.」 을 「2.3」+「.1.」 로 읽어 절 번호가 아니라고 봤다(12-13 v4 회차 12 요청 36)
     if _UNIT_AFTER.match(rest):
         return False
-    return bool(re.match(r"\s*(?:~|∼|-\s*\d|[「\"'(]?[가-힣A-Za-zⅠ-Ⅻ]|\||$)", rest))
+    # 「4.1 1차년도 세부 산출내역」 — 절 이름이 차례 낱말(1차년도·2단계)로 시작해도 절 번호다(12-22 v4 요청 41)
+    return bool(re.match(r"\s*(?:~|∼|-\s*\d|[「\"'(]?[가-힣A-Za-zⅠ-Ⅻ]|\||$)|\s+\d{1,2}\s*(?:차년도|차|단계|학년|분기)", rest))
 
 
 def unbacked_figures(message: str, review_txt: str) -> list[str]:

@@ -487,3 +487,14 @@ def test_scope_allows_front_matter_when_request_names_summary():
     from zzaimy.app import webhwp_agent as wa
     assert wa._FRONT_ASK.search("성과지표 목표값이 Ⅱ장 총괄표, 요약본에 쓴 거랑 맞는지 확인해 줘")
     assert not wa._FRONT_ASK.search("2.3.1 사업 성과관리 체계 써 줘")
+
+
+def test_unbacked_fixes_ignores_section_number_in_claim():
+    """「4.1 1차년도 세부 산출내역 표(표168)를 자료 그대로 채웠습니다」 의 4.1 은 절 번호 — 채운 값으로 보지 않는다(12-22 v4 요청 41).
+    채웠다고 한 금액이 작업본에 없으면 여전히 잡는다."""
+    from zzaimy.app import doc_agent as da
+    rv = "\n이번에 쓴 절의 글:\n| 영역 | 합계 |\n| ① | 2,000 |"
+    msg = "4.1 1차년도 세부 산출내역 표(표168)를 자료 그대로 채웠습니다."
+    assert da.unbacked_fixes(msg, rv) == [] and da.unbacked_figures(msg, rv) == []
+    assert da.unbacked_fixes("4.1 1차년도 합계를 3,500으로 고쳤습니다.", rv)
+    assert da.unbacked_figures("합계 3,500을 채웠습니다.", rv)
