@@ -1340,6 +1340,8 @@ def unbacked_figures(message: str, review_txt: str) -> list[str]:
             v = vm.group(0)
             if _section_ref(v, seg[vm.end():]):
                 continue
+            if re.match(r"\s*(?:[%점명원]|천원|백만원)?\s*(?:→|->|⇒|에서\s)", seg[vm.end():]) or re.search(r"[❌✗✘×]\s*$|(?:옛|이전|기존|잘못된)\s*값?\s*:?\s*$", seg[:vm.start()]):
+                continue                                    # 바꾸기 전 값(「74.0 → 72.9」 의 74.0, 「❌ 74.0」)은 문서에 없는 것이 맞다(12-22 v4 요청 35)
             pre_ = re.search(r"(\d+(?:\.\d+)+)\s*[~∼]\s*$", seg[:vm.start()])
             if pre_ and _section_ref(pre_.group(1), seg[pre_.end(1):]):
                 continue                                    # 범위 끝 「2.4~2.6)」 의 2.6 도 절 번호(12-22 v4 요청 22: 남은 절 안내가 채운 값으로 읽힘)

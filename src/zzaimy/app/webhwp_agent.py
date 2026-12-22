@@ -1018,7 +1018,14 @@ def asked_sections(data: bytes, request: str) -> set[str] | None:
         hit |= title_hits(req[:cms[0].start()], list(chap), floor=0.15)   # 범위는 넓게 — 여러 제목에 든 낱말(「자율성과지표」 다섯 곳)도
     if not hit:
         return None
-    return with_children(hit, chap)
+    out = with_children(hit, chap)
+    if _FRONT_ASK.search(req):
+        # 요약본·표지·요약서는 첫 절 앞 자리(None) — 「요약본에 쓴 거랑 맞는지 확인해 고쳐 줘」 에 요약본 표 고치기가 세 번 범위 밖으로 막혔다(12-22 v4 요청 35)
+        out = set(out) | {None}
+    return out
+
+
+_FRONT_ASK = re.compile(r"요약\s*본|요약서|요약\s*표|표지|앞\s*부분|첫\s*쪽|사업\s*개요서")
 
 
 def _ref_label(x: dict, chap_names: dict[str, str]) -> str:

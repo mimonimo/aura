@@ -473,3 +473,17 @@ def test_run_finish_value_check_uses_doc_text_not_cut_review():
     ep = doc_agent.run(_client(replies), "과제6 써 줘", lambda: "상태", tools, review=lambda full=False: cut,
                        doc_text=lambda: "| 항목 | 1,000 |\n| 반도체 환경 고도화 | 380,000 |")
     assert ep.finished and not any("작업본에 없다" in str(s.get("observation")) for s in ep.steps)
+
+
+def test_old_value_in_change_report_is_not_a_filled_value():
+    """「기준값: 74.0 → 72.9」·「❌ 74.0」 의 74.0 은 바꾸기 전 값이다 — 문서에 없어도 돌려보내지 않는다(12-22 v4 요청 35)."""
+    rv = "\n지금 문서 전체:\n| 자체 취업률 | 72.9 | 78.0 |"
+    msg = "목표값을 비교해 고쳤습니다.\n- 자율④ 자체 취업률 기준값: 74.0 → 72.9\n| 요약본 | 기준값 | ❌ 74.0 |"
+    assert doc_agent.unbacked_figures(msg, rv) == []
+    assert doc_agent.unbacked_figures("취업률 75.5%를 채웠습니다.", rv)          # 바뀐 뒤 값이 없으면 여전히 짚는다
+
+
+def test_scope_allows_front_matter_when_request_names_summary():
+    from zzaimy.app import webhwp_agent as wa
+    assert wa._FRONT_ASK.search("성과지표 목표값이 Ⅱ장 총괄표, 요약본에 쓴 거랑 맞는지 확인해 줘")
+    assert not wa._FRONT_ASK.search("2.3.1 사업 성과관리 체계 써 줘")
