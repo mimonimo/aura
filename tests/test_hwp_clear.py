@@ -347,3 +347,17 @@ def test_form_leftovers_only_changed_tables():
     assert ch == {2}
     got = eo.form_leftovers(after, only=ch)
     assert got and all(x.startswith("표2") for x in got)
+
+
+def test_field_cell_has_text_when_cell_holds_value_outside_field():
+    """필드가 비어도 칸에 「-」 같은 글이 있으면 빈 칸이 아니다 — 단위 칸의 「-」 를 빈 칸으로 짚어 기준값을 넣게 했다(12-22 v4 요청 32)."""
+    def doc_with(val):
+        xml = _table([["구분", "지표명", "단위"], ["핵심", "집중도", val or "XEMPTYX"]], 100)
+        fld = ('<hp:ctrl><hp:fieldBegin id="9" type="CLICK_HERE" name="칸:집중도" editable="1" dirty="0" zorder="-1" fieldid="9"/></hp:ctrl>'
+               '<hp:ctrl><hp:fieldEnd beginIDRef="9" fieldid="9"/></hp:ctrl>')
+        tag = f"<hp:t>{val or 'XEMPTYX'}</hp:t>"
+        i = xml.index(tag)
+        xml = xml[:i] + fld + (tag if val else "<hp:t></hp:t>") + xml[i + len(tag):]
+        return _hwpx(_p("2.1 핵심성과지표", 2) + xml)
+    assert eo.field_cell_has_text(doc_with("-"), "칸:집중도")
+    assert not eo.field_cell_has_text(doc_with(""), "칸:집중도")

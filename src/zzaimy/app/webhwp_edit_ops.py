@@ -1175,6 +1175,17 @@ def field_cell_pos(data: bytes, name: str) -> dict | None:
     return None
 
 
+def field_cell_has_text(data: bytes, name: str) -> bool:
+    """필드는 비었지만 그 표 칸에 필드 밖 글(「-」 같은 값)이 있는가 — 칸은 빈 칸이 아니다. 「단위」 칸의 「-」 를 빈 칸으로 짚자
+    모델이 그 칸에 기준값 23.7 을 넣었다(12-22 v4 요청 32)."""
+    pos = field_cell_pos(data, name)
+    if not pos or pos["c"] >= len(pos["row"]):
+        return False
+    t = str(pos["row"][pos["c"]] or "").strip()
+    # 홀로 든 줄표(「-」)는 「해당 없음」 값일 수 있다 — 채울지는 다시 읽기의 글머리표 후보가 따로 묻는다
+    return bool(t) and (t in ("-", "–", "―", "—") or not _hint_cell(t))
+
+
 def field_cell_where(data: bytes, name: str) -> str:
     """표 칸 필드가 표의 어느 행·열에 있는지와 그 행의 지금 값 — 「표4 2행 「목표」 열 · 지금 행: 교육 이수 인원 | 264 | 264 | 88.0」.
     11-23 3차 녹화 11: 칸 「교육 이수 인원(명)」 이 목표 열에 있었는데 실적 값을 넣어 목표·실적이 같아졌다 — 채운 칸이 어느 열인지

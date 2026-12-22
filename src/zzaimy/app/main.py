@@ -4535,6 +4535,8 @@ def create_app(
                         raw_g = Path(_webhwp.get(db, hw.fid())["path"]).read_bytes()
                         left_g = [x["name"] for x in hw._fields() if x.get("kind") != "절" and not x.get("text")][:60]
                         left_g = [n_ for n_ in left_g if _ww_g.section_of_field(raw_g, n_) in new_secs][:12]
+                        from zzaimy.app import webhwp_edit_ops as _eo_g
+                        left_g = [n_ for n_ in left_g if not _eo_g.field_cell_has_text(raw_g, n_)]
                         if left_g:
                             gap_checked["done"] = True
                             # 「요청 글에 있으면」 만 말하니 자료에 값이 있는 요약표 칸(성과지표 목표값·연차별 사업비)을 「범위 밖」 이라며 비웠다(12-07 v4 4번)
