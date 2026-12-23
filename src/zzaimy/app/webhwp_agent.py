@@ -3412,6 +3412,8 @@ class HwpTools:
             others = [v for k, v in have.items() if ww.section_of(k) != field]
             items, look = webhwp_dress.dress_items(ww.parse_body(text), others)   # 참고 상자(> 줄)·표 제목(<표> 줄)은 꾸밈 스타일로
             with _stage("쓰기 · 채우기"):
+                from zzaimy.app import webhwp_style as _wst
+                _wst.diagram_fails_reset()
                 data, put = ww.write_section(raw, field, items, written)
             from zzaimy.app import webhwp_profile as _wp2
             with _stage("쓰기 · 서식 손질"):
@@ -3643,10 +3645,11 @@ class HwpTools:
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
         try:
             from zzaimy.app import webhwp_style as _wst
-            if _wst.DIAGRAM_FAILS:
-                msg += (" 도식을 그림으로 못 그려 글 상자로 넣었다: " + "; ".join(_wst.DIAGRAM_FAILS[:3])
+            fails_ = _wst.diagram_fails()
+            if fails_:
+                msg += (" 도식을 그림으로 못 그려 글 상자로 넣었다: " + "; ".join(fails_[:3])
                         + " — 갈래 줄·항목 꼴을 고쳐 hwp_diagram 으로 다시 넣는다.")
-                _wst.DIAGRAM_FAILS.clear()
+            _wst.diagram_fails_reset()
         except Exception:
             pass
         note_ = getattr(self, "_col_note", "")

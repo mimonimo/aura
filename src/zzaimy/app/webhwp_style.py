@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import contextvars
 import io
 import re
 import zipfile
@@ -762,7 +763,17 @@ def diagram_table(lines: list[list[str]], hdr: _Header, pp: str, cp: str, width:
             f'<hp:run charPrIDRef="{cp}">{tbl}</hp:run><hp:run charPrIDRef="{cp}"><hp:t/></hp:run></hp:p>')
 
 
-DIAGRAM_FAILS: list[str] = []          # 마지막 place_diagrams 에서 그림으로 못 그려 글 상자로 넣은 도식(쓰기 결과에 알림)
+# 이 실행 맥락(요청 스레드)의 마지막 place_diagrams 에서 그림으로 못 그려 글 상자로 넣은 도식 — 쓰기 결과에 알린다.
+# 모듈 전역 목록이면 동시에 쓰는 다른 사용자의 결과에 도식 글이 섞인다 — 맥락마다 따로, 쓰기 시작 때 비운다(diagram_fails_reset)
+_DIAGRAM_FAILS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("diagram_fails", default=())
+
+
+def diagram_fails_reset() -> None:
+    _DIAGRAM_FAILS.set(())
+
+
+def diagram_fails() -> tuple[str, ...]:
+    return _DIAGRAM_FAILS.get()
 
 
 def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
@@ -771,7 +782,7 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
     줄마다 「상자 → 상자」 뿐인 옛 꼴은 표 칸 도식. 그림을 못 그리면 표 칸 도식으로 떨어진다."""
     from zzaimy.app import diagram as _dg
     pngs: dict[str, bytes] = {}
-    DIAGRAM_FAILS.clear()
+    fails: list[str] = []
     for i, t in enumerate(diagrams):
         try:
             if _dg.parse(t):
@@ -781,7 +792,8 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
             # 갈래 줄이 있는데 못 그렸다 — 글 상자로 떨어진 것을 쓰기 결과에 알린다(12-23 v4 재회차 요청 16: 막대 도식이 KeyError 로
             # 조용히 글로 남아 모델도 몰랐다)
             if re.search(r"(?m)^\s*(?:제목|열|순환|단계|위계|흐름|막대|선|틀)\s*[:：]", t):
-                DIAGRAM_FAILS.append(f"{(t.strip().splitlines() or [''])[0][:40]} — {type(e).__name__}: {str(e)[:80]}")
+                fails.append(f"{(t.strip().splitlines() or [''])[0][:40]} — {type(e).__name__}: {str(e)[:80]}")
+    _DIAGRAM_FAILS.set(tuple(fails))
     centers: dict[str, str] = {}
 
     def fn(xml: str, hdr: _Header, _n: str) -> str:

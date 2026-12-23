@@ -280,3 +280,16 @@ def test_unfenced_diagram_label_title_keeps_only_gist():
     t = "도식: 연도별 정원 감축 차트\n막대: 입학정원\n- '26년 | 2,161\n- '27년 | 2,140"
     out = wa.tidy_lines(t)
     assert "제목: 연도별 정원 감축 차트" in out and "제목: 도식" not in out
+
+
+def test_diagram_fail_notes_stay_in_own_context():
+    """못 그린 도식 알림은 실행 맥락마다 따로 — 다른 사용자의 쓰기 결과에 섞이지 않는다."""
+    import threading
+    from zzaimy.app import webhwp_style as ws
+    ws._DIAGRAM_FAILS.set(("남의 도식 — 오류",))
+    seen = []
+    th = threading.Thread(target=lambda: seen.append(ws.diagram_fails()))
+    th.start(); th.join()
+    assert seen == [()] and ws.diagram_fails() == ("남의 도식 — 오류",)
+    ws.diagram_fails_reset()
+    assert ws.diagram_fails() == ()
