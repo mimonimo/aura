@@ -348,3 +348,12 @@ def test_difference_needs_supported_operands_same_unit_and_real_mark():
     assert n.mask_unsupported("특성화 비율은 26.7%에서 99.0%로 72.3%p 증가함", ev, context=True)[1] == ["99.0", "72.3"]
     assert n.mask_unsupported("정원 576명, 비율 30.3%, 차이 545.7명 증가", ev, context=True)[1] == ["545.7"]
     assert n.mask_unsupported("- 576명 - 627명 - 51명", ev, context=True)[1] == ["51"]
+
+
+def test_arrow_chain_shares_trailing_unit():
+    """「현장연수 2→5→8→12→15명」 의 가운데 8 은 8명 — 단위 없는 수로 읽혀 근거의 다른 「8건」 과 다르다며 막혔다(12-23 v4 재회차 요청 24)."""
+    from zzaimy.verify import numbers as n
+    ev = ["P2 목표(누적): 현장연수 2→5→8→12→15명, AI 특강 3→7→10→12→14건\nJA 비교과 참여 8건"]
+    assert n.mask_unsupported("| 기대효과(정량) | 현장연수 8명/AI특강 10건 |", ev, context=True)[1] == []
+    assert n.mask_unsupported("AI 특강 8명 운영", ev, context=True)[1] == ["8명"]
+    assert n.mask_unsupported("현장연수 9명", ev, context=True)[1] == ["9명"]
