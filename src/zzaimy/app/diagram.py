@@ -177,6 +177,13 @@ def parse(text: str) -> dict | None:
     if fp:
         spec["footer"] = fp[1]
     for sec in spec["sections"]:
+        if not (sec["items"] or sec["points"] or sec["rows"]) and sec["kind"] in ("column", "cycle", "roadmap") and "|" in sec["title"]:
+            # 「열: S(반도체) | 코어기업 … 」 처럼 갈래 줄 하나에 제목과 내용을 함께 쓰고 항목 줄이 없는 묶음 — 빈 묶음으로 버려져
+            # 열 넷이 사라지고 제목 띠만 남았다(12-23 v4 재회차 2.1 트랙 도식). 앞은 묶음 제목, 뒤는 상자 하나로
+            p_ = _parts(sec["title"])
+            sec["title"] = p_[0] if p_ else ""
+            if len(p_) > 1:
+                sec["items"] = [{"parts": p_[1:], "points": [], "depth": 0}]
         if not sec["items"] and sec["points"] and sec["kind"] in ("column", "cycle", "roadmap"):
             sec["items"] = [{"parts": _parts(p), "points": [], "depth": 0} for p in sec["points"]]     # 머리표만 쓴 묶음 — 그 줄들이 상자
             sec["points"] = []
@@ -1043,9 +1050,35 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
             p.text(lx + 28, y + 2, 240, name, fl, p.t["ink"], align="left")
             lx += 28 + p.d.textlength(name, font=fl) + 30
     p.d.line([left, bottom, right, bottom], fill=(170, 176, 186), width=2)
+    # 막대 계열끼리 크기가 열 배 넘게 다르면(입학정원 2,161 명과 특성화 비율 26.7 %) 작은 계열은 바닥에 눌려 안 보였다
+    # (12-23 v4 재회차 정원 감축 차트). 작은 계열은 제 눈금의 꺾은선으로 겹쳐 그린다 — 계획서의 막대+꺾은선 꼴
+    smax = [max((vals[k] for _, vals in rows if k < len(vals) and vals[k] is not None), default=0) for k in range(nser)]
+    side = ({k for k in range(nser) if smax[k] > 0 and max(smax) >= smax[k] * 10}
+            if sec["kind"] == "bar" and nser > 1 else set())
+    if side:
+        main_v = [v for _, vals in rows for k, v in enumerate(vals) if v is not None and k not in side]
+        vmax, vmin = max(main_v, default=1) or 1, min(0.0, min(main_v, default=0))
     span = (vmax - vmin) or 1
-    yv = lambda v: bottom - (v - vmin) / span * (plot_h - 30)
+    bar_h = (plot_h - 30) * (0.5 if side else 1.0)                     # 꺾은선을 겹칠 때 막대는 아래 절반
+    yv = lambda v: bottom - (v - vmin) / span * bar_h
     slot = (right - left) / len(rows)
+    nbar = nser - len(side)
+    for k in sorted(side):
+        sv = [vals[k] for _, vals in rows if k < len(vals) and vals[k] is not None]
+        lo, hi = min(sv), max(sv)
+        pad_ = max((hi - lo) * 0.35, hi * 0.02)
+        s_lo, s_hi = max(0.0, lo - pad_), hi + pad_ * 0.6
+        band_top, band_h = top + p.lh(fv) + 10, (plot_h - 30) * 0.32     # 막대 위쪽 띠에 선을 — 막대 값 글자와 겹치지 않게
+        yk = lambda v, a=s_lo, b=s_hi: band_top + band_h - (v - a) / ((b - a) or 1) * band_h
+        pts = [(left + slot * (i + 0.5), yk(vals[k]), vals[k]) for i, (_, vals) in enumerate(rows)
+               if k < len(vals) and vals[k] is not None]
+        col = palette[k % 4]
+        if len(pts) > 1:
+            p.d.line([(a, b) for a, b, _ in pts], fill=col, width=5)
+        for px, py, v in pts:
+            p.d.ellipse([px - 9, py - 9, px + 9, py + 9], fill=col, outline=(255, 255, 255), width=3)
+            txt = f"{v:,.1f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v):,}"
+            p.text(px - slot / 2, py - p.lh(fv) - 12, slot, txt, fv, col)
     if sec["kind"] == "line":
         for k in range(nser):
             pts = [(left + slot * (i + 0.5), yv(vals[k])) for i, (_, vals) in enumerate(rows) if k < len(vals) and vals[k] is not None]
@@ -1056,11 +1089,11 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
     for i, (lab, vals) in enumerate(rows):
         cx = left + slot * i
         if sec["kind"] == "bar":
-            bw = slot * 0.7 / max(nser, 1)
-            for k, v in enumerate(vals):
+            bw = slot * (0.5 if side else 0.7) / max(nbar, 1)
+            for k, v in enumerate([v for k_, v in enumerate(vals) if k_ not in side]):
                 if v is None:
                     continue
-                bx = cx + slot * 0.15 + k * bw
+                bx = cx + slot * (0.25 if side else 0.15) + k * bw
                 p.box(bx, yv(v), bw - 6, bottom - yv(v), palette[k % 4], r=4)
                 txt = f"{v:,.1f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v):,}"
                 p.text(bx - 20, yv(v) - p.lh(fv) - 2, bw + 34, txt, fv, p.t["ink"])
@@ -1139,6 +1172,8 @@ def render(text_or_spec, width: int = W) -> bytes:
             return 0
         fh, ft = dry_pen.f(38, True), dry_pen.f(32)
         hw = min(max(dry_pen.d.textlength(t["head"], font=fh) + 2 * 30, 200), inner * 0.34)
+        if not t.get("text"):
+            hw = inner                                   # 요지 없는 제목 — 머리 상자를 띠 전체로(오른쪽이 빈 띠로 남았다, 12-23)
         head_lines = dry_pen.wrap(t["head"], fh, hw - 40)
         tw = inner - hw - 40 - 30
         hh = max(len(head_lines) * dry_pen.lh(fh), dry_pen.text_h(t["text"], ft, tw)) + 2 * 22
@@ -1146,7 +1181,8 @@ def render(text_or_spec, width: int = W) -> bytes:
             d = dry_pen.d
             d.rectangle([M, y, M + inner, y + hh], fill=th["band"])
             d.rectangle([M, y, M + hw, y + hh], fill=th["main"])
-            d.polygon([(M + hw, y + hh / 2 - 14), (M + hw + 14, y + hh / 2), (M + hw, y + hh / 2 + 14)], fill=th["main"])
+            if hw < inner:
+                d.polygon([(M + hw, y + hh / 2 - 14), (M + hw + 14, y + hh / 2), (M + hw, y + hh / 2 + 14)], fill=th["main"])
             dry_pen.text(M + 20, y + (hh - len(head_lines) * dry_pen.lh(fh)) / 2, hw - 40, t["head"], fh, (255, 255, 255))
             if t["text"]:
                 th_ = dry_pen.text_h(t["text"], ft, tw)

@@ -293,3 +293,32 @@ def test_diagram_fail_notes_stay_in_own_context():
     assert seen == [()] and ws.diagram_fails() == ("남의 도식 — 오류",)
     ws.diagram_fails_reset()
     assert ws.diagram_fails() == ()
+
+
+def test_column_lines_with_pipe_and_no_items_become_columns_and_fence():
+    """「열: S(반도체) | 코어기업…」 갈래 줄만 넷 — 빈 묶음으로 버려지고 울타리도 안 쳐져 글로 남았다(12-23 v4 재회차 2.1 트랙 도식)."""
+    from zzaimy.app import webhwp_agent as wa
+    src = ("제목: 채용직결 교육모델\n열: S(반도체) | 코어 A·B\n열: R(AI제조로봇) | 코어 C\n"
+           "열: M(미래모빌리티) | 코어 D\n열: D(산업AI) | 코어 E")
+    sp = dg.parse(src)
+    assert [s["title"] for s in sp["sections"]] == ["S(반도체)", "R(AI제조로봇)", "M(미래모빌리티)", "D(산업AI)"]
+    assert sp["sections"][0]["items"][0]["parts"] == ["코어 A·B"]
+    out = wa.tidy_lines("나) 트랙 구성\n" + src + "\n다) 다음 줄")
+    assert "```도식\n제목: 채용직결 교육모델\n열: S(반도체)" in out and out.rstrip().endswith("다) 다음 줄")
+
+
+def test_bar_series_ten_times_smaller_draws_as_line_not_flat_bar():
+    """입학정원(2,161)과 비율(26.7)을 한 눈금 막대로 그려 비율이 바닥에 눌렸다(12-23 v4 재회차) — 작은 계열은 꺾은선.
+    꺾은선 계열 색은 그림에 있고, 그 값 높이의 막대(바닥에 붙은 납작한 상자)는 없어야 한다."""
+    from io import BytesIO
+    from PIL import Image
+    src = ("막대: 정원과 비율\n- 구분 | 정원 | 비율\n- '26 | 2,161 | 26.7\n- '27 | 2,140 | 28.4\n- '28 | 2,070 | 30.3")
+    im = Image.open(BytesIO(dg.render(src))).convert("RGB")
+    w, h = im.size
+    accent = (230, 140, 60)
+    near = lambda c: sum(abs(a - b) for a, b in zip(c, accent)) < 40
+    rows = [y for y in range(h) for x in range(0, w, 3) if near(im.getpixel((x, y)))]
+    assert rows, "비율 계열이 안 그려졌다"
+    ys = sorted(set(rows))
+    assert ys[len(ys) // 2] < h * 0.6, "비율 계열이 바닥 막대로 눌렸다"
+    assert not [y for y in ys if y > h * 0.7], "바닥 쪽에 비율 막대가 남았다"

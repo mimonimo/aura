@@ -83,9 +83,13 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
         while j > i and not lines[j - 1].strip():
             j -= 1
         items = sum(1 for x in lines[i:j] if _DIAG_ITEM.match(x) and not _DIAG_KW.match(x))
-        if items >= 2 and (kws >= 2 or piped >= 2):
+        # 항목 줄 없이 「열: 제목 | 내용」 갈래 줄만 셋 넘게 이은 도식도(12-23 v4 재회차 2.1 트랙 도식이 글로 남음)
+        kw_piped = sum(1 for x in lines[i:j] if _DIAG_KW.match(x) and "|" in x)
+        if (items >= 2 and (kws >= 2 or piped >= 2)) or kw_piped >= 3:
             title = []
-            if out and re.match(r"^(?!(?:\d{1,2}|[가-하])[.)]|[-·•|<>])\S.{1,40}[:：]\s*\S.{0,60}$", out[-1].strip()) and not out[-1].rstrip().endswith(("다.", "함", "임", "음")):
+            if out and re.match(r"^\s*제목\s*[:：]", out[-1]):
+                title = [out.pop().strip()]                   # 이미 「제목: …」 줄 — 그대로 도식 안으로
+            elif out and re.match(r"^(?!(?:\d{1,2}|[가-하])[.)]|[-·•|<>])\S.{1,40}[:：]\s*\S.{0,60}$", out[-1].strip()) and not out[-1].rstrip().endswith(("다.", "함", "임", "음")):
                 head_, rest_ = re.split(r"[:：]", out.pop().strip(), maxsplit=1)
                 # 「로드맵: 3단계 × 3대 축」 → 제목 띠(머리 | 요지). 「도식: 연도별 … 차트」 의 「도식」 은 이름표라 요지만 제목으로(12-23 요청 16)
                 title = ([f"제목: {rest_.strip()}"] if head_.strip() in ("도식", "그림", "도표", "차트", "다이어그램")
