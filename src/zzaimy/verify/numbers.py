@@ -1260,6 +1260,10 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (x_, y_)):
             spans.append((a_, b_))
     spans = spans + code_spans(src)                      # 코드(``` 블록·`글`)의 숫자는 수치가 아니다 — 「range(1, 101(근거 확인 필요))」(11-28)
+    # 「(표81 참조)」「<표 3>」「그림 2」「[증빙 1]」 — 문서 안 표·그림·증빙을 가리키는 번호는 수치가 아니다. 겹친 표를 코드가 「(표81 참조)」 로
+    # 바꿔 넣자 81 이 근거에 없는 수치로 막혀 서브 글이 버려졌다(12-24 v4 회차 요청 24). 「표 3개」「그림 2장」 처럼 세는 말이 붙으면 수치 그대로
+    spans = spans + [(m_.start(1), m_.end(1)) for m_ in
+                     re.finditer(r"(?<![가-힣])(?:표|그림|도식|도표|증빙|붙임|별첨|서식)\s*(\d{1,4}(?:[-.]\d{1,3})?)(?![\d,.])(?!\s*(?:개|장|건|종|가지|곳|매|부))", src)]
     allowed_canonical = allowed_canonical | derived
     if derived:
         # 셈한 값을 다음 식에 다시 쓴 이어진 금액(「2억 2,500만 원 + …」)은 합친 값으로 본다 — 「2억」「2,500만」 을 따로 보면 근거 없음이 된다
