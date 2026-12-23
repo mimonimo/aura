@@ -507,3 +507,28 @@ def test_titled_docs_points_to_project_material_by_title():
     docs = [(1, "메모 Ⅱ 1.2. [과제2] 구성원 의견수렴 및 학내 합의·참여유도"), (2, "자료 Ⅱ 2.2. 산업체 공동운영형"), (3, "회의록 구성원")]
     got = da.titled_docs("과제2 구성원 의견수렴 프로그램", docs, nouns)
     assert [g[1] for g in got] == [1]
+
+
+def test_titled_docs_uses_section_number_and_numbered_name():
+    """절 번호·「지표-2」 는 명사 뽑기에서 빠져도 자료 제목을 가린다(12-23 v4 재회차 요청 1). 「2.2」 는 「2.2.2」 에 붙지 않는다."""
+    from zzaimy.app import doc_agent as da
+    nouns = lambda q: [w for w in q.split() if len(w) >= 2 and not any(c.isdigit() for c in w)]
+    docs = [(1, "자료 Ⅲ 2.2. 자율성과지표(총괄표)"), (2, "자료 Ⅲ 2.2.2. 자율성과지표-2  마이크로디그리 교육운영 지수"),
+            (3, "자료 Ⅲ 2.2.3. 자율성과지표-3  특성화 직무역량인증 지수"), (4, "메모 Ⅱ 2.2. 산업체")]
+    got = da.titled_docs("자료 Ⅲ 2.2.2 자율성과지표", docs, nouns)
+    assert got[0][1] == 2 and got[0][0] > max(g[0] for g in got[1:])
+    got = da.titled_docs("자율성과지표-3 지표명", docs, nouns)
+    assert got[0][1] == 3
+    got = da.titled_docs("Ⅲ 2.2 자율성과지표 총괄표", docs, nouns)
+    assert got[0][1] == 1
+
+
+def test_title_name_mismatch_flags_wrong_indicator_name():
+    """절 제목 이름이 같은 번호 자료 제목 이름과 다르면 알린다(12-23 v4 재회차 요청 1·34). 같으면 조용하다."""
+    from zzaimy.app import doc_agent as da
+    titles = ["자료 Ⅲ 2.2.2. 자율성과지표-2  마이크로디그리 교육운영 지수"]
+    w = da.title_name_mismatch("절:2.2.2. 자율성과지표-2 : 기업 지정률", titles)
+    assert w and "마이크로디그리 교육운영 지수" in w and "기업 지정률" in w
+    assert da.title_name_mismatch("2.2.2. 자율성과지표-2 : 마이크로디그리 교육운영 지수", titles) is None
+    assert da.title_name_mismatch("2.2.3. 자율성과지표-3 : 듀얼패스웨이 취업률", titles) is None      # 번호가 다른 자료
+    assert da.title_name_mismatch("2.2. 자율성과지표", titles) is None                                  # 이름 없는 절

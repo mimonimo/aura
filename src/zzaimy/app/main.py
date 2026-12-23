@@ -4892,6 +4892,13 @@ def create_app(
                             + ". read_found 로 읽고 그 수치·항목을 살려 다시 쓰거나, delegate_section 으로 맡긴다(자료 전체가 함께 간다). "
                               "기준 문서(공고·기본계획)는 배경일 뿐, 우리 대학 내용은 이 자료에서 온다.")
                 out_ = fn_(a_)
+                try:
+                    if named_ and str(out_).startswith("「"):
+                        warn_ = doc_agent.title_name_mismatch(str((a_ or {}).get("field") or ""), [d_["title"] for d_ in named_])
+                        if warn_:
+                            out_ = str(out_) + " " + warn_
+                except Exception:
+                    pass
                 # 자료에 도식 요청 줄(「도식: 수급 전망 인포그래픽 — 새로 작성」)이 있는데 쓴 글에 도식이 없으면 알린다 — 12-07 v4 3회차 1.1:
                 # 메모의 수치·표는 다 살렸는데 도식은 그리지 않았다(메모 39개 중 25개에 도식 요청). 그릴지·어떻게 그릴지는 에이전트가 정한다
                 try:

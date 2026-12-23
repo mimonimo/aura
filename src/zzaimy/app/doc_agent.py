@@ -198,13 +198,40 @@ def titled_docs(query: str, docs: list[tuple[int, str]], nouns) -> list[tuple[in
     """검색어 명사 둘 이상이 제목에 든 문서 — (맞은 낱말 수, 문서 번호, 제목), 많이 맞은 차례.
     기준 문서만 찾던 걸음에 제목이 맞는 프로젝트 자료를 알리는 데 쓴다(12-23 v4 재회차 요청 15·19)."""
     qw = {re.sub(r"\s+", "", w) for w in (nouns(query) or ()) if len(w) >= 2}
+    # 절 번호(「2.2.2」)·차례 붙은 이름(「자율성과지표-2」)은 명사 뽑기에서 빠지는데 자료 제목을 가리는 가장 센 실마리다 —
+    # 12-23 v4 재회차 요청 1: 「자료 Ⅲ 2.2.2 자율성과지표 2.2.3」 을 여섯 번 찾고도 그 번호의 자료를 못 봐 지표 이름을 메모의 부분 항목으로 지어 넣었다
+    marks = {m_ for m_ in re.findall(r"(?<![\d.])\d+(?:\.\d+)+(?!\.?\d)|[가-힣A-Za-z]+-\d+(?!\d)", query or "")}
     out = []
     for id_, t_ in docs:
         k_ = re.sub(r"\s+", "", t_ or "")
         n_ = sum(1 for w in qw if w and w in k_)
+        n_ += sum(2 for m_ in marks if re.search((r"(?<![\d.])" if m_[0].isdigit() else "") + re.escape(m_) + r"(?!\.?\d)", k_))
         if n_ >= 2:
             out.append((n_, int(id_), t_))
     return sorted(out, key=lambda x: -x[0])
+
+
+def title_name_mismatch(field: str, titles: list[str]) -> str | None:
+    """절 제목 「2.2.2. 자율성과지표-2 : 기업 지정률」 의 이름(콜론 뒤)이 같은 번호 자료 제목의 이름과 다르면 알릴 글.
+    12-23 v4 재회차 요청 1: 틀만 잡을 때 지표 이름을 메모의 부분 항목(기업 지정률)으로 지어 넣었고, 요청 34 는 그 절에
+    자료(마이크로디그리 교육운영 지수) 내용을 쓰면서 제목은 그대로 두었다. 고칠지는 에이전트가 정한다(코드는 짚기만)."""
+    f_ = re.sub(r"^(?:절|칸):", "", str(field or "")).strip()
+    m_ = re.match(r"\s*(\d+(?:\.\d+)+)\.?\s*(.+?)\s*[:：]\s*(.+)$", f_)
+    if not m_:
+        return None
+    no_, head_, name_ = m_.group(1), _squash(m_.group(2)), _squash(m_.group(3))
+    if len(name_) < 2 or not head_:
+        return None
+    for t_ in titles or []:
+        k_ = _squash(t_)
+        hit_ = re.search(r"(?<![\d.])" + re.escape(no_) + r"\.?(?!\d)", k_)
+        if not hit_ or head_ not in k_ or name_ in k_:
+            continue
+        rest_ = re.split(r"\s{0,3}" + re.escape(m_.group(2).strip()) + r"\s*[:：]?\s*", str(t_), maxsplit=1)
+        other_ = rest_[1].strip() if len(rest_) == 2 and rest_[1].strip() else str(t_)
+        return (f"절 제목의 이름 「{m_.group(3).strip()}」 이 같은 번호 자료 《{t_}》 의 이름 「{other_}」 과 다르다 — "
+                "자료가 맞으면 절 제목을 hwp_replace 로 자료 이름대로 고친다(문서 안 다른 곳의 같은 이름도 함께).")
+    return None
 
 
 READ_CHARS = OBS_CHARS - 300       # 이어 읽기 한 번에 건넬 본문 — 머리·다음 위치 줄이 관찰 한도 안에 들어가게
