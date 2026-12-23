@@ -3775,7 +3775,19 @@ def create_app(
             m_ = re.fullmatch(r"\s*(?:문서\s*)?(\d+)\s*", want or "")
             if m_:
                 did_ = int(m_.group(1))
-                return (did_, "") if did_ in found_docs else (None, f"문서 {did_} 은(는) 이번 search 결과에 없다 — 결과에 나온 문서만 읽는다: {names}")
+                if did_ in found_docs:
+                    return did_, ""
+                # 이 프로젝트에 올린 검토 끝난 문서는 번호로 짚어도 읽는다 — 제목 짚기와 같은 범위. 쓰기 관문이 「《자료 Ⅰ 2.4 …》(문서 55310)
+                # 을 읽고 쓴다」 고 알렸는데 번호로 읽으려다 두 번 막혔다(12-24 v4 회차 요청 14)
+                try:
+                    pd_n = [d for d in mats().past_docs(forms=True) if int(d["id"]) == did_
+                            and (db.get_document(did_) or {}).get("status") == "reviewed"]
+                except Exception:
+                    pd_n = []
+                if pd_n:
+                    found_docs.setdefault(did_, {"title": storage.title_of(pd_n[0].get("filename") or ""), "chunks": [], "src": "project"})
+                    return did_, ""
+                return None, f"문서 {did_} 은(는) 이번 search 결과에 없다 — 결과에 나온 문서만 읽는다: {names}"
             w = norm(want)
             if not w:
                 return None, f"document 가 비었다 — 이번 search 결과의 《제목》이나 문서 번호: {names}"

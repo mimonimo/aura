@@ -669,3 +669,24 @@ def test_bare_markdown_table_gets_separator_and_passes_gate():
     assert "평문이 된다" in (wa.check_body(bad, [bad], 5000, numbers=False) or "")
     fenced = "```도식\n열:\n| 가 | 나 |\n| 다 | 라 |\n```"
     assert wa.tidy_lines(fenced) == fenced
+
+
+def test_append_gate_checks_only_the_new_text(tmp_path, monkeypatch):
+    """덧붙이기는 새 글만 관문을 지난다 — 절에 이미 있는 「- STEP 1 | … | …」 줄로 덧붙이기가 다섯 번 막혔다(12-24 v4 회차 요청 14)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 82, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "예산 변경 신청서"})
+    fid = wa.bound(db, 82)
+    name = "절:1. 변경 사유"
+    f = webhwp.get(db, fid)
+    edited, _ = ww.set_fields(Path(f["path"]).read_bytes(), {name: "가) 단가 상승.\n- STEP 1 | 여건 분석 | 수요 확인\n- STEP 2 | 의견수렴 | 설문"})
+    Path(f["path"]).write_bytes(edited)
+    assert "썼다" in hw.write({"field": name, "text": "나) 분기마다 알림.", "append": True})
+    assert "평문이 된다" in hw.write({"field": name, "text": "다) 단계 | 내용 | 비고", "append": True})
+    src = (Path(wa.__file__).parent / "main.py").read_text(encoding="utf-8")
+    pick = src[src.index("        def pick_found(want: str)"):]
+    pick = pick[:pick.index("\n        def ", 10)]
+    assert "pd_n = [d for d in mats().past_docs(forms=True) if int(d[\"id\"]) == did_" in pick

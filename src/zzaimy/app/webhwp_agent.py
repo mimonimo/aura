@@ -3417,6 +3417,8 @@ class HwpTools:
                                     "서식 표와 다른 새 표가 꼭 필요하면 new_table: true 로 다시 쓴다.")
             except Exception:
                 pass
+        new_part = None                                      # 덧붙일 때 관문은 새 글만 본다 — 절에 이미 있는 글(도식을 글로 읽은 「- STEP 1 | … | …」 등)로
+                                                             # 덧붙이기가 다섯 번 막히고 앞 소제목의 줄을 지웠다(12-24 v4 회차 요청 14)
         if a.get("append") and field.startswith("절:"):      # 앞에 쓴 글 뒤에 덧붙이기 — 절은 통째로 다시 쓰므로 지금 글을 앞에 둔다
             prev = self.current_body(field).strip()
             if prev and not _wb.PLACEHOLDER.fullmatch(prev) and prev not in ("본문 입력",):
@@ -3425,6 +3427,7 @@ class HwpTools:
                 from zzaimy.app import delegate as _dg
                 first_ = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
                 num_ = _dg.part_num(first_)
+                new_part = text
                 if num_ and "." in num_ and any(re.match(rf"\s*{re.escape(num_)}\.?(?:\s|$)", ln) for ln in prev.split("\n")):
                     text = _dg.merge_part(prev, first_, text)
                 else:
@@ -3467,7 +3470,10 @@ class HwpTools:
         if not text:
             return "text 가 생각 글뿐이었다 — 문서에 넣을 본문만 다시 쓴다."
         with _stage("쓰기 · 관문"):
-            why = self.room_problem(field, text) or self.gate(text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
+            gate_text = text
+            if new_part is not None:
+                gate_text = tidy_lines(strip_reasoning(new_part).strip()) or text
+            why = self.room_problem(field, text) or self.gate(gate_text, by=by)   # 자리(안내 상자·짧은 값 칸) 먼저, 그다음 본문 관문. by 는 코드가 정한다
         if why and why.startswith("근거에 없는 수치") and by in ("메인", "서브"):   # 시연·MCP 는 제 고쳐 쓰기·막힌 까닭을 그대로
             # 서브가 쓴 글(절 맡기기)은 메인이 직접 고칠 수 없어 처음 막힐 때 바로 — 메인 글은 한 번은 스스로 고칠 기회를 준다
             text2, masked = self._mask_after_repeat(field, text, why, first=(by == "서브"))
