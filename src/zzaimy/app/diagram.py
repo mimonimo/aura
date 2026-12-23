@@ -366,7 +366,8 @@ def _infer_chain(src: str, lines: list[str]) -> dict | None:
 
 def describe(spec: dict) -> str:
     """도식 한 줄 설명 — 「제목 띠 + 열 3칸 + 순환 4단계」."""
-    names = {"column": "열", "cycle": "순환", "roadmap": "단계", "tree": "위계", "flow": "흐름"}
+    # 갈래 이름은 _KINDS 첫 낱말에서 — 막대·선이 빠져 「제목」 + 「막대」 도식이 KeyError 로 죽고 도식 글이 본문에 글로 남았다(12-23 v4 재회차 요청 16)
+    names = {k: v[0] for k, v in _KINDS.items()}
     bits = []
     if spec.get("title") and spec["title"].get("head"):
         bits.append(f"제목 띠 「{spec['title']['head']}」")
@@ -1186,7 +1187,8 @@ def render(text_or_spec, width: int = W) -> bytes:
 
 def _unparse(spec: dict) -> str:
     """spec → 도식 글(spec 으로 그렸을 때 담을 원문)."""
-    names = {"column": "열", "cycle": "순환", "roadmap": "단계", "tree": "위계", "flow": "흐름"}
+    # 갈래 이름은 _KINDS 첫 낱말에서 — 막대·선이 빠져 「제목」 + 「막대」 도식이 KeyError 로 죽고 도식 글이 본문에 글로 남았다(12-23 v4 재회차 요청 16)
+    names = {k: v[0] for k, v in _KINDS.items()}
     out = [f"틀: {spec['template']}"] if spec.get("template") else []
     if spec.get("title"):
         out.append(f"제목: {spec['title'].get('head', '')}" + (f" | {spec['title']['text']}" if spec["title"].get("text") else ""))

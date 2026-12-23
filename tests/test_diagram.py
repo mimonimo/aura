@@ -264,3 +264,19 @@ def test_peer_chain_becomes_layers():
     sec = sp["sections"][0]
     assert sec["layers"] and sec["rows"][0] == ["총장"] and len(sec["rows"][2]) == 7 and sp["title"] is None
     assert dg.render(sp)[:4] == b"\x89PNG"
+
+
+def test_titled_bar_chart_renders_and_keeps_source():
+    """제목 + 막대 도식이 원문 되살리기(_unparse)에서 KeyError 로 죽어 도식 글이 본문에 남았다(12-23 v4 재회차 요청 16)."""
+    src = "제목: 연도별 정원 감축 | 추진 차트\n막대: 연도별 입학정원\n- '26년 | 2,161 | 26.7\n- '27년 | 2,140 | 28.4"
+    png = dg.render(dg.parse(src))
+    assert png.startswith(b"\x89PNG")
+    sp = dg.parse(src)
+    assert "막대:" in dg._unparse(sp)
+
+
+def test_unfenced_diagram_label_title_keeps_only_gist():
+    from zzaimy.app import webhwp_agent as wa
+    t = "도식: 연도별 정원 감축 차트\n막대: 입학정원\n- '26년 | 2,161\n- '27년 | 2,140"
+    out = wa.tidy_lines(t)
+    assert "제목: 연도별 정원 감축 차트" in out and "제목: 도식" not in out

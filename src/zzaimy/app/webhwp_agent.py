@@ -87,7 +87,9 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
             title = []
             if out and re.match(r"^(?!(?:\d{1,2}|[가-하])[.)]|[-·•|<>])\S.{1,40}[:：]\s*\S.{0,60}$", out[-1].strip()) and not out[-1].rstrip().endswith(("다.", "함", "임", "음")):
                 head_, rest_ = re.split(r"[:：]", out.pop().strip(), maxsplit=1)
-                title = [f"제목: {head_.strip()} | {rest_.strip()}"]    # 「로드맵: 3단계 × 3대 축」 → 제목 띠(머리 | 요지)
+                # 「로드맵: 3단계 × 3대 축」 → 제목 띠(머리 | 요지). 「도식: 연도별 … 차트」 의 「도식」 은 이름표라 요지만 제목으로(12-23 요청 16)
+                title = ([f"제목: {rest_.strip()}"] if head_.strip() in ("도식", "그림", "도표", "차트", "다이어그램")
+                         else [f"제목: {head_.strip()} | {rest_.strip()}"])
             body_ = [re.sub(r"^(\s*)[-·•]\s*(?=(?:열|순환|단계|위계|흐름|막대|선)\s*[:：])", r"\1", x) for x in lines[i:j]]
             body_ = [re.sub(r"^(\s*)-\s+-\s+", r"\1  - ", x) for x in body_]          # 「- - 항목」 → 한 단 아래 항목
             out += ["```도식", *title, *body_, "```"]
@@ -3639,6 +3641,14 @@ class HwpTools:
         self._note_last(fid, field)                          # 요청 번호에 장이 없을 때의 맥락(last_chapter)
         self.writes += 1
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
+        try:
+            from zzaimy.app import webhwp_style as _wst
+            if _wst.DIAGRAM_FAILS:
+                msg += (" 도식을 그림으로 못 그려 글 상자로 넣었다: " + "; ".join(_wst.DIAGRAM_FAILS[:3])
+                        + " — 갈래 줄·항목 꼴을 고쳐 hwp_diagram 으로 다시 넣는다.")
+                _wst.DIAGRAM_FAILS.clear()
+        except Exception:
+            pass
         note_ = getattr(self, "_col_note", "")
         if note_:
             msg += note_
