@@ -389,3 +389,6 @@ def test_table_and_figure_reference_numbers_are_not_values():
     assert mask_unsupported("[증빙 3] 참조, <표 45> 참고, 그림 2-1 참조", ev, context=True)[1] == []
     assert mask_unsupported("표 81개를 만들었다", ev, context=True)[1]
     assert mask_unsupported("JA교원 15명 확보(표81 참조)", ev, context=True)[1]
+    assert mask_unsupported("표81과 같이 운영한다", ev, context=True)[1] == []
+    for bad in ("증빙 500명 확보", "도표 95% 달성", "그림 300만 원", "증빙\n500명", "표 81 명"):
+        assert mask_unsupported(bad, ev, context=True)[1], bad        # 단위가 붙거나 줄을 넘으면 수치
