@@ -306,3 +306,10 @@ def test_ref_note_titled_materials_beat_last_chapter():
     note = wa.ref_note(DATA, "2.2 중장기 발전계획이랑 연계성 써 줘", II221, "Ⅱ", titles)
     assert note.startswith("쓰지 않았다(자리 확인)") and "Ⅰ장" in note
     assert wa.ref_note(DATA, "2.2 중장기 발전계획이랑 연계성 써 줘", I2, "Ⅱ", titles) == ""
+
+
+def test_place_where_it_fits_is_whole_document():
+    """「원래 있는 그림은 맞는 자리에 넣고」 — 자리를 찾으라는 요청은 범위를 좁히지 않는다(12-24 v4 회차 요청 2: 예시 낱말로 한 절에 좁혀 두 번 막음)."""
+    assert wa.asked_sections(DATA, "사진이나 교육인프라 그림처럼 원래 있는 그림은 맞는 자리에 넣어 줘") is None
+    assert wa.asked_sections(DATA, "그림을 알맞은 곳에 넣어 줘") is None
+    assert wa.asked_sections(DATA, "교육인프라 구축 부분 써 줘") == {II22, II221}   # 자리 말이 없으면 그대로
