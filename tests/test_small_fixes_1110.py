@@ -236,3 +236,13 @@ def test_paragraph_holding_nested_table_is_not_deleted():
     src = (__import__("pathlib").Path(eo.__file__)).read_text(encoding="utf-8")
     assert 'bool(re.search(r"\\x00T\\d+\\x00", p_))' in src and "칸 안에 든 표 자리다" in src
     assert "[칸 안에 든 표 — 글 문단 아님]" in src
+
+
+def test_whole_doc_nudge_skips_requests_that_name_a_section():
+    """「4-4 써 줘」(번호)·「과제3 인재육성 제도 혁신 써 줘」(제목 낱말)는 일부 요청 — 빈 절 되짚기를 하지 않는다(12-24 v4 회차 요청 7·18·22)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    blk = src[src.index("if touched_ and not whole_checked"):]
+    blk = blk[:blk.index("raise doc_agent.Retry(f\"끝내기 전에: 절 {len(secs_w)}개")]
+    assert "asked_sections(hw._doc_bytes()" in blk and "w in str(x.get(\"name\") or \"\")) >= 2 for x in secs_w" in blk
+    assert "and not part_w:" in blk
