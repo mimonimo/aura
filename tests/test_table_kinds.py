@@ -315,3 +315,30 @@ def test_column_alignment_is_uniform_when_column_has_long_value():
     tbl, hdr = _last_table(ws.apply(data, [no], {"kind": "none"}))       # 갈래 디자인 없이 — 칸 값 길이 규칙만 도는 길
     col = {_align_of(tbl, hdr, t) for t in ("Qwen3.8-27B", "QLoRA", "HNSW")}
     assert len(col) == 1
+
+
+def test_text_style_broad_scope_keeps_heading_and_cells_shape():
+    """갈래 없이 절 넓이로 크기·굵기·정렬을 입히면 본문만 — 제목·표 칸·표 제목은 그대로(12-23 v4 재회차 요청 20)."""
+    import re as _r
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_write as ww
+    from zzaimy.app import webhwp_templates as wt
+    data = wt.build(wt.GRANT["budget_change"])
+    body = "가. 소제목\n1) 본문 줄입니다\n<표 1> 비목별 예산\n| 비목 | 금액 |\n|---|---|\n| 인건비 | 24000 |"
+    data, _ = ww.write_section(data, "절:1. 변경 사유", ww.parse_body(body))
+    def refs(d):
+        sec = zipfile.ZipFile(io.BytesIO(d)).read("Contents/section0.xml").decode()
+        out = {}
+        for p in _r.findall(r"<hp:p\b.*?</hp:p>", sec, flags=_r.S):
+            t = _r.sub(r"<[^>]+>", "", p)
+            for key in ("가. 소제목", "비목", "<표 1>".replace("<", "&lt;").replace(">", "&gt;"), "1) 본문"):
+                if key in t and key not in out:
+                    out[key] = (_r.search(r'charPrIDRef="(\d+)"', p).group(1), _r.search(r'paraPrIDRef="(\d+)"', p).group(1))
+        return out
+    before = refs(data)
+    data, _ = eo.text_style(data, {"scope": {"text": "가. 소제목"}, "bold": True})       # 제목 줄은 굵게 — 굵은 제목만 지킨다
+    before = refs(data)
+    out, msg = eo.text_style(data, {"scope": {"field": "절:1. 변경 사유"}, "pt": 13, "bold": False, "align": "양쪽", "tables": True})
+    after = refs(out)
+    assert after["가. 소제목"] == before["가. 소제목"] and after["비목"] == before["비목"]
+    assert after["1) 본문"] != before["1) 본문"] and "role" in msg

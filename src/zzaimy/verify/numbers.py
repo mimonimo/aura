@@ -394,7 +394,8 @@ def _line_bounds(text: str, pos: int, memo: dict | None = None) -> tuple[int, in
 
 
 _SPACED_COUNTERS = {"명", "개", "건", "회", "곳", "개소", "개사", "대", "점", "년", "개월", "월", "일", "주", "시간", "분", "학점", "과목", "팀", "권",
-                    "편", "종", "학과", "단계", "차", "배", "%"}
+                    "편", "종", "학과", "단계", "차", "배", "%", "학년", "기관", "박", "학급", "회차", "가구", "세", "차시", "강좌", "개교", "개팀",
+                    "인", "쪽", "면", "개국", "개기관", "개학과", "개과정", "과정", "트랙", "모듈"}
 
 
 def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
@@ -615,10 +616,15 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
         return None
     surface = m.group(1).replace(",", "")
     unit = _counter_at(src, m.end())
-    if unit and src[m.end(1):m.end(1) + 1].isspace() and unit not in _SPACED_COUNTERS:
-        # 근거 색인(_occ_one)과 같은 규칙 — 숫자와 띄어 쓴 다음 낱말은 셈 단위가 아니다. 본문 쪽만 「인재육성」 을 단위로 읽어
-        # 자료에 글자 그대로 있는 「과제3 인재육성」 이 막히고, 서브가 7분 쓴 과제1 전체가 버려졌다(12-23 v4 재회차 요청 20)
-        unit = ""
+    if (unit and src[m.end(1):m.end(1) + 1].isspace() and unit not in _SPACED_COUNTERS
+            and _COUNTER_RUN.match(src, m.end())):
+        # 숫자와 띄어 쓴 다음 낱말(표 머리 단위 말고 글에 이어진 낱말)이 셈 단위 목록 밖이면 — 「과제3」 처럼 앞 이름에 붙은 번호이거나,
+        # 근거에도 같은 수 뒤에 같은 낱말이 있을 때만 통과(12-23 v4 재회차 요청 20: 자료에 글자 그대로 있는 「과제3 인재육성」 이 막혀
+        # 서브가 7분 쓴 과제1 전체가 버려짐). 그 밖은 단위로 보고 그대로 견준다 — 띄어 쓰기만으로 관문을 빠져나가지 않게(보안 검토)
+        label_ = m.start(1) > 0 and bool(re.match(r"[가-힣A-Za-z]", src[m.start(1) - 1]))
+        same_ = any(not o.unit and unit in o.words for o in occ.get(surface, []))
+        if label_ or same_:
+            return None
     if not unit or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
         return None
     label = m.group(1) + unit

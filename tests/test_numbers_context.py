@@ -316,3 +316,12 @@ def test_spaced_word_after_number_is_not_counter_in_draft_either():
     assert nm.mask_unsupported("과제3 인재육성 제도와 연계한다", ev, context=True)[1] == []
     assert nm.mask_unsupported("2학년 대상 운영", ev, context=True)[1] == ["2학년"]
     assert nm.mask_unsupported("참여 학생 29명", ev, context=True)[1] == ["29"]
+
+
+def test_spaced_real_counter_still_checked_and_header_units_kept():
+    """보안 검토 — 띄어 쓴 진짜 단위(「2 학년」)는 그대로 견주고, 이름 번호(「과제3」)·근거에 같은 낱말이 뒤따른 수만 통과."""
+    from zzaimy.verify import numbers as nm
+    ev = ["3학년 대상 운영, 참여 2 기관", "과제3 인재육성 제도"]
+    assert nm.mask_unsupported("2 학년 대상 운영", ev, context=True)[1] != []
+    assert nm.mask_unsupported("3 인재육성 축으로 운영", ["3학년 대상 운영"], context=True)[1] != []
+    assert nm.mask_unsupported("과제3 인재육성과 잇는다", ev, context=True)[1] == []

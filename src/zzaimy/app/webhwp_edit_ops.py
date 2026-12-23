@@ -3580,6 +3580,13 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
                 break
         if not has_body:
             tables = big_only = True
+    # 갈래(role)를 주지 않고 절·문서 넓이로 크기·굵기·정렬을 입히면 제목의 굵고 큰 글씨, 표 머리 굵기, 가운데 맞춘 표 칸·표 제목까지
+    # 본문 꼴로 눌렸다(12-23 v4 재회차 요청 20: 「서식 밖 글자」 알림에 절 여덟 곳·문단 400여 개에 「11pt·굵게 끔·양쪽」). 넓은 범위에서는
+    # 크기·굵기는 본문 갈래에만, 정렬은 표 칸·표 제목 밖에만 — 글꼴은 그대로 모두. 좁게 집은 범위(문단 글·칸 필드)는 그대로 다
+    narrow = (isinstance(sc_, dict) and bool(sc_.get("text") or str(sc_.get("field") or "").startswith(("칸:", "표")))) \
+        or (isinstance(sc_, str) and sc_.startswith(("칸:", "표")))
+    keep_shape = not role and not narrow
+    kept = 0
     changed = seen = 0
     for n, s, e in _scope_spans(doc, a):
         xml = doc.secs[n]
@@ -3604,12 +3611,23 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
             p = xml[ps:pe]
             q = p
             seen += 1
-            if face or pt or bold is not None:
+            r_ = text_role(xml, ps, pe, in_cell_as_text=big_only) if keep_shape else ""
+            if r_ == "heading" and not any("<hh:bold/>" in ws._char_body(doc.hdr, c_)
+                                           for c_ in re.findall(r'<hp:run\b[^>]*\bcharPrIDRef="(\d+)"', xml[ps:pe])):
+                r_ = "body"                                   # 굵지 않은 짧은 번호 줄(「1) …」 개조식)은 본문 — 굵게 쓴 제목 줄만 지킨다
+            pt_, bold_, al_ = pt, bold, al
+            if keep_shape and r_ not in ("body", "note", "box"):
+                if pt is not None or bold is not None or (al and r_ in ("cell", "caption")):
+                    kept += 1
+                pt_, bold_ = None, None
+                if r_ in ("cell", "caption"):
+                    al_ = ""
+            if face or pt_ or bold_ is not None:
                 q = re.sub(r'(<hp:run\b[^>]*\bcharPrIDRef=")(\d+)(")',
-                           lambda m: f"{m.group(1)}{doc.hdr.char_ex(m.group(2), pt=pt, face=face, bold=bold)}{m.group(3)}", q)
-            if line or al or left is not None or indent is not None:
+                           lambda m: f"{m.group(1)}{doc.hdr.char_ex(m.group(2), pt=pt_, face=face, bold=bold_)}{m.group(3)}", q)
+            if line or al_ or left is not None or indent is not None:
                 q = re.sub(r'(<hp:p\b[^>]*\bparaPrIDRef=")(\d+)(")',
-                           lambda m: f"{m.group(1)}{doc.hdr.para_ex(m.group(2), align=al, line=line, left=left, indent=indent)}{m.group(3)}",
+                           lambda m: f"{m.group(1)}{doc.hdr.para_ex(m.group(2), align=al_, line=line, left=left, indent=indent)}{m.group(3)}",
                            q, count=1)
             if q != p:
                 out.append(xml[pos:ps])
@@ -3629,6 +3647,9 @@ def text_style(data: bytes, a: dict) -> tuple[bytes, str]:
     if isinstance(a.get("scope"), dict) and a["scope"].get("text") and changed <= 2 and (indent is not None or line or left is not None):
         # 12-04 G 37차: 「문단은 들여쓰기 해서」 를 문단 글 범위로 하나씩 부르다 넷에서 멈추고 「나머지는 기안기에서 직접」 으로 넘겼다
         tip = " (본문 문단 모두에 입히려면 문단마다 부르지 않고 scope: \"all\" 한 번 — 표 칸 하나가 본문인 양식도 그 칸 문단까지 닿는다.)"
+    if kept:
+        tip += (f" 제목·표 칸·표 제목 문단 {kept}개는 크기·굵기·정렬을 두었다(본문 꼴로 누르지 않게) — 그것까지 바꾸려면 role(제목|표 칸|표 제목)로 따로 부른다."
+                " 서식 밖 글자(파랑·기울임) 알림은 그 글을 같은 글로 다시 쓰면 본문 꼴이 된다.")
     return doc.pack(), f"문단 {changed}개에 {', '.join(what)} 을 입혔다." + tip
 
 
