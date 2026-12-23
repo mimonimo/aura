@@ -582,13 +582,16 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
         # 아무 글도 내지 않았는데(빈 조각만 와 읽기 제한 시간도 안 걸림) 에이전트는 그냥 기다렸다
         stall_s = float(os.environ.get("ZZAIMY_STREAM_STALL_S", "240"))
         got_at = time.monotonic()
+        gap_max = 0.0
         tail, seen, checked = "", 0, 0                          # 되풀이 감시 — 글·생각 글 합친 끝부분
         for chunk in stream:
             for ch in getattr(chunk, "choices", None) or []:
                 piece = getattr(getattr(ch, "delta", None), "content", None)
                 think = getattr(getattr(ch, "delta", None), "reasoning_content", None)
                 if piece or think:
-                    got_at = time.monotonic()
+                    _now = time.monotonic()
+                    gap_max = max(gap_max, _now - got_at)        # 조각 사이 가장 긴 틈 — 첫 글은 빨리 왔는데 걸음이 5분 걸린 까닭(서버 멈춤인지)을 보게(12-23)
+                    got_at = _now
                     if first is None:
                         first = got_at - t_req
                     add = (piece or "") + (think or "")
@@ -625,6 +628,7 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                         pass
         raw = "".join(parts)
         _STEP_IO.first_s, _STEP_IO.out_chars = (round(first, 2) if first is not None else None), seen
+        _STEP_IO.gap_s = round(gap_max, 1)
         if raw:
             return _NS(choices=[_NS(message=_NS(content=raw, tool_calls=None), finish_reason=finish)])
     except (llm_budget.ContextOverflow, StreamStalled):
@@ -890,7 +894,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         step = None
         extra: list[dict] = []
         t_decide = time.monotonic()                                    # 걸음 기록에 시간을 남긴다 — 고르기(27B)와 도구 실행을 따로
-        _STEP_IO.first_s = _STEP_IO.out_chars = None
+        _STEP_IO.first_s = _STEP_IO.out_chars = _STEP_IO.gap_s = None
         out_tokens = step_tokens(client)
         looped = False
         # 다시 청한 까닭과 걸린 시간 — 12-23 v4 재회차 요청 15: 마치기 걸음 하나가 630초인데 기록엔 마지막 답 6천 자만 남아 원인을 못 가렸다
@@ -979,6 +983,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 pass
         decide_s = round(time.monotonic() - t_decide, 1)
         io_first, io_chars = getattr(_STEP_IO, "first_s", None), getattr(_STEP_IO, "out_chars", None)
+        io_gap = getattr(_STEP_IO, "gap_s", None)
         run_s = 0.0
         stages: dict[str, float] = {}
         name, args = step["action"], step.get("args") if isinstance(step.get("args"), dict) else {}
@@ -1172,7 +1177,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         obs = "\n".join(x for x in (note, data) if x)                # 기록용(episodes) — 모델에는 아래처럼 나눠 건넨다
         ep.steps.append({"thought": str(step.get("thought") or "")[:500], "action": name, "args": args, "observation": obs[:OBS_CHARS],
                          "decide_s": decide_s, "run_s": run_s, **({"stages": stages} if stages else {}), **({"tries": tries} if tries else {}),
-                         **({"first_s": io_first, "out_chars": io_chars} if io_first is not None else {}),
+                         **({"first_s": io_first, "out_chars": io_chars, "gap_s": io_gap} if io_first is not None else {}),
                          **({"changed": True} if len(changed) > n_changed else {})})
         outcome = ("같은 걸음 — 거절" if duplicate else "막음 — 잇달아 바꾼 것 없음" if blocked else _summary(data) if done
                    else "실패" if name in [f_["action"] for f_ in ep.failures[-1:]] and data else "하지 않음")
