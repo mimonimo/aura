@@ -1187,8 +1187,27 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None, 
                     f"(그 절 안 소제목 「{top['num']}」 만 맡김) 또는 hwp_write field 「{top['name'][2:]}」 · append: true 로 「{top['num']}. 제목」 소제목을 달아 잇기.")
         elif top.get("name", "").startswith("절:"):
             call = f" 바로 부르기: field 를 「{top['name'][2:]}」 로."
-        return (f"번호 확인 — 요청의 {nums} 가 가리킬 수 있는 자리: {listing}. 「{field.split(':', 1)[-1][:30]}」{here} 는 그 가운데 없다."
-                + call + _titled_hint(cands, titles) + " 이 자리가 맞다고 판단하면 같은 호출을 그대로 다시 낸다.")
+        # 「…는 그 가운데 없다」 를 모델이 「필드를 찾지 못했다」 로 읽고 under 만 바꿔 열한 번 다시 냈다(12-23 v4 재회차 요청 12) —
+        # 필드는 있고 자리가 요청과 다르다는 것을 앞에 두고, 자료 제목에서 그 번호의 소제목 이름과 요청 낱말이 어디에 맞는지 함께 보인다
+        cur = field.split(':', 1)[-1]
+        subs = []
+        for c in cands:
+            for t in titles or []:
+                m_ = re.search(rf"{re.escape(c.get('chapter') or '')}\s*{re.escape(c['num'])}\.?\s+(.+)$", t) if c.get("chapter") else None
+                if m_ and m_.group(1).strip() not in subs:
+                    subs.append(m_.group(1).strip())
+        words = [w for w in re.findall(r"[가-힣A-Za-z]{2,}", req) if len(w) >= 2]
+        def _hit(text):
+            return [w for w in dict.fromkeys(words) if w in text or (len(w) > 2 and w[:-1] in text)]
+        sub_line = ""
+        if subs:
+            in_sub, in_cur = _hit(" ".join(subs)), _hit(cur)
+            sub_line = (f" 그 소제목은 자료 제목으로 「{top['num']}. {subs[0][:40]}」 이다"
+                        + (f" — 요청 낱말 {'·'.join(f'「{w}」' for w in in_sub[:4])} 이 이 제목에 있다" if in_sub else "")
+                        + ((f"(쓰려던 「{cur[:30]}」 에는 {'·'.join(f'「{w}」' for w in in_cur[:4])} 만)" if in_cur else f"(쓰려던 「{cur[:30]}」 에는 하나도 없다)")
+                           if in_sub and len(in_cur) < len(in_sub) else "") + ".")
+        return (f"쓰지 않았다(자리 확인) — 필드 「{cur[:30]}」 는 있다. 다만 그 자리{here}는 요청의 {nums} 가 아니다. 요청의 {nums} 는 {listing}."
+                + sub_line + call + _titled_hint(cands, titles) + " 요청이 정말 지금 고른 자리를 뜻한다고 판단하면 같은 호출을 그대로 다시 낸다.")
     if len({c["chapter"] for c in cands}) > 1 and not settled:
         return (f"번호 확인 — 요청의 {nums} 가 장마다 있다: {listing}." + _titled_hint(cands, titles) + " 요청과 앞 대화로 어느 장인지 정해지지 않으면 "
                 "ask_user 로 담당자에게 묻는다. 이 자리가 맞다고 확신하면 같은 호출을 그대로 다시 낸다.")

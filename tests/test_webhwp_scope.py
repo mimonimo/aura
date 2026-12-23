@@ -83,7 +83,7 @@ def test_ref_note_uses_chapter_context_and_asks_when_unsettled():
     req = "2.2 중장기 발전계획 써 줘"
     # 앞서 Ⅰ장을 쓰던 대화 — Ⅱ장 2.2.1 은 후보가 아니다
     note = wa.ref_note(DATA, req, II221, "Ⅰ")
-    assert note.startswith("번호 확인") and "Ⅰ장" in note and "특성화 계획" in note and "아래 항목" in note
+    assert note.startswith("쓰지 않았다(자리 확인)") and "Ⅰ장" in note and "특성화 계획" in note and "아래 항목" in note
     assert wa.ref_note(DATA, req, I2, "Ⅰ") == ""
     # 맥락이 없고 장마다 있으면 담당자에게 묻게
     assert "ask_user" in wa.ref_note(DATA, req, II22, None)
@@ -268,7 +268,7 @@ def test_ref_note_settles_on_chapter_most_titles_match(monkeypatch):
     monkeypatch.setattr(wa, "title_hits", lambda req, names: {"절:1. 대학 현황", "절:2. 대학 기구표", "절:3. 특성화분야 현황", "절:2. 특성화 계획"})
     q = "현황 1~3번, 대학 현황이랑 기구표, 특성화분야 현황 채워 줘"
     assert wa.ref_note(b"", q, "절:3. 특성화분야 현황", None) == ""
-    assert wa.ref_note(b"", q, "절:3. 진로 지원", None).startswith("번호 확인")
+    assert wa.ref_note(b"", q, "절:3. 진로 지원", None).startswith("쓰지 않았다(자리 확인)")
 
 
 def test_title_word_matches_end_of_longer_title_word():
@@ -288,4 +288,13 @@ def test_ref_note_dash_range_counts_numbers_inside(monkeypatch):
     monkeypatch.setattr(ww, "ref_targets", lambda data, req: every)
     monkeypatch.setattr(ww, "field_chapters", lambda data: {c["name"]: c["chapter"] for c in every})
     assert wa.ref_note(b"", "4-1~4-3 교육 여건 표 채워 줘", "절:4-2. 취업률", None) == ""
-    assert wa.ref_note(b"", "4-1~4-3 교육 여건 표 채워 줘", "절:4.2. 2차년도", None).startswith("번호 확인")
+    assert wa.ref_note(b"", "4-1~4-3 교육 여건 표 채워 줘", "절:4.2. 2차년도", None).startswith("쓰지 않았다(자리 확인)")
+
+
+def test_ref_note_says_field_exists_and_names_subheading_from_titles():
+    """「…는 그 가운데 없다」 를 「필드를 못 찾았다」 로 읽고 열한 번 다시 냈다 — 필드는 있고 자리가 다르다는 것, 자료 제목의 소제목 이름과
+    요청 낱말이 어디에 맞는지를 함께(12-23 v4 재회차 요청 12)."""
+    req = "2.2 중장기 발전계획 써 줘"
+    note = wa.ref_note(DATA, req, II221, "Ⅰ", ["메모 Ⅰ 2.2. 중장기 발전계획 연계", "자료 Ⅱ 3.1 지표"])
+    assert "는 있다" in note and "요청의 「2.2」 가 아니다" in note
+    assert "「2.2. 중장기 발전계획 연계」" in note and "「중장기」" in note
