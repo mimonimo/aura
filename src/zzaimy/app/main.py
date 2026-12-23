@@ -4502,7 +4502,14 @@ def create_app(
                 except Exception:
                     secs_w = []
                 empty_w = [x["name"][2:] for x in secs_w if not str(x.get("text") or "").strip()]
-                if len(secs_w) >= 4 and len(empty_w) * 2 > len(secs_w):
+                try:
+                    # 요청이 짚은 절이 있으면(「4-4 기타 교육 여건 써 줘」) 일부 요청이다 — 범위 알림과 같은 판정(asked_sections). 12-24 v4 회차
+                    # 요청 7: 번호 꼴 「4-4」 가 위 정규식에 걸리지 않아 「115개가 비었다」 로 끝맺음을 한 번 더 썼다
+                    from zzaimy.app import webhwp_agent as _wa_w
+                    part_w = _wa_w.asked_sections(hw._doc_bytes() or b"", q) is not None
+                except Exception:
+                    part_w = False
+                if len(secs_w) >= 4 and len(empty_w) * 2 > len(secs_w) and not part_w:
                     # 요청이 문서 전체인지는 에이전트가 판단한다 — 정규식이 「사업계획 요약본 써 줘」 도 전체 요청으로 보고 단정해 걸음을 썼다(12-07 v4 4번)
                     raise doc_agent.Retry(f"끝내기 전에: 절 {len(secs_w)}개 가운데 {len(empty_w)}개가 비었다. 담당자 요청이 문서 전체를 쓰라는 것이었다면 "
                                           "자료로 쓸 수 있는 빈 절은 delegate_section(여러 절을 한 번에)이나 hwp_write 로 채우고, 자료가 정말 없는 절만 비워 둔 채 "
