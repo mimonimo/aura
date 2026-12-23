@@ -2875,10 +2875,19 @@ class HwpTools:
             return ""
         num = tg[0]["num"]
         first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
-        if re.match(rf"{re.escape(num)}(?:\.|\s|$)", first) or not re.match(r"(?:\d{1,2}\)|\(\d{1,2}\)|[가-하][.)]|[①-⑳]|\d{1,2}\.(?!\d))\s*\S", first):
+        # 요청 번호로 시작하는 줄이 글 어디에도 없으면 — 첫 줄이 다른 꼴 머리(「1) …」)이든 표·본문(「<표> …」)이든 소제목이 빠진다
+        # (12-24 v4 회차 요청 8: 「Ⅰ장 1.1 대외 여건 분석」 을 절 「1.」 에 표부터 써 「1.1.」 소제목이 없었다)
+        head_ = re.compile(rf"\s*{re.escape(num)}(?:\.|\s|$)")
+        if any(head_.match(ln) for ln in text.splitlines()):
+            return ""
+        try:                                                    # 이미 그 소제목이 있는 절에 이어 쓰는 글(「… 이어서 써 줘」)은 그대로
+            have_ = str(ww.field_values(data).get(field) or "")
+        except Exception:
+            have_ = ""
+        if any(head_.match(ln) for ln in have_.splitlines()):
             return ""
         told.add(field)
-        return (f"쓰지 않았다(소제목 번호) — 요청의 「{num}」 은 이 절 「{field[2:40]}」 안의 소제목이다. 본문 첫 줄을 「{num}. 소제목」 으로 바꿔 다시 쓴다"
+        return (f"쓰지 않았다(소제목 번호) — 요청의 「{num}」 은 이 절 「{field[2:40]}」 안의 소제목이다. 본문 첫 줄을 「{num}. 소제목」 으로 써서 다시 쓴다"
                 f"(지금 첫 줄 「{first[:30]}」). 같은 절의 다른 소제목도 같은 꼴(「{num.rsplit('.', 1)[0]}.N.」)이어야 문서 차례가 맞는다. 소제목 이름은 자료 제목에 있으면 그 글 그대로.")
 
     def _doc_titles(self) -> list[str]:

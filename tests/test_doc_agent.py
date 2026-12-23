@@ -597,6 +597,8 @@ def test_main_write_of_sub_number_needs_matching_head_once():
     hw2._doc_bytes = lambda: d
     hw2.request = "2.2 목표 대비 세부 성과 써 줘."
     assert hw2._part_head_note(f, "2.2. 세부 성과\n본문") == ""       # 맞는 머리
-    assert hw2._part_head_note(f, "학과별 성과는 다음과 같다.") == ""  # 머리 없는 글은 그대로
+    assert "「2.2. 소제목」" in hw2._part_head_note(f, "<표> 학과별 성과\n| a | b |")   # 소제목 없이 표부터(12-24 요청 8)
+    hw2._part_told = set()
+    assert hw2._part_head_note(f, "<표> 표\n\n2.2. 세부 성과\n본문") == ""           # 요청 번호 줄이 있으면 그대로
     hw2.request = "2. 목표 대비 성과 써 줘."
     assert hw2._part_head_note(f, "1) 세부 성과") == ""              # 절 번호 그대로 짚은 요청
