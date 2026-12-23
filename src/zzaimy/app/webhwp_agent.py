@@ -3364,6 +3364,8 @@ class HwpTools:
                     if kind_ == "table" and isinstance(val_, list) and val_:
                         hit_ = _eo3.form_table_for(raw_, field, [[str(c) for c in r] for r in val_])
                         dup_ = None if hit_ else _eo3.same_table_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
+                        if hit_ and hit_.get("same"):
+                            dup_, hit_ = {"no": hit_["no"], "section": field}, None   # 이 절에 이미 채운 같은 표 — 되풀이(아래 겹친 표 처리)
                         emp_ = None if hit_ or dup_ else _eo3.empty_form_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
                         col_ = None if hit_ or dup_ or emp_ else _eo3.columns_form_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
                         if col_:

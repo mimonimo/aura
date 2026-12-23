@@ -4309,7 +4309,14 @@ def form_table_for(data: bytes, section: str, rows: list[list[str]]) -> dict | N
         # 서식 표가 62% 로 「채운 표」 가 되어 새 표가 붙고 빈 겹친 표가 남았다(12-23 v4 재회차 요청 6)
         vals_ = [c for c in cells if _lab(c) not in labels]
         filled = sum(1 for c in vals_ if c.strip() and not _hint_cell(c)) / max(len(vals_), 1)
-        if k >= need and filled < 0.6 and (best is None or k > best["k"]):
+        # 새 표의 값 칸이 이미 이 표에 그대로 다 들어 있으면 빈 서식 표가 아니라 같은 표를 되풀이한 것 — 12-24 v4 회차 요청 9·11: 1.2 에서
+        # 채운 재정지원사업 표를 서브가 1.3 에 다시 적자, 값이 「머리·첫 행」 낱말로 빠져 「빈 서식 표」 로 보이고 맡긴 글 전체가 두 번 막혔다
+        new_vals = {_lab(c) for r in rows[1:] for c in r if str(c).strip()}
+        if k >= need and new_vals and len(new_vals) >= 3 and new_vals <= have:
+            if best is None or not best.get("same"):
+                best = {"no": x["no"], "k": k, "fill": 1.0, "head": " | ".join(c[:8] for c in cells[:4] if c.strip()), "same": True}
+            continue
+        if k >= need and filled < 0.6 and (best is None or (not best.get("same") and k > best["k"])):
             best = {"no": x["no"], "k": k, "fill": round(filled, 2), "head": " | ".join(c[:8] for c in cells[:4] if c.strip())}
     return best
 

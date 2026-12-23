@@ -1260,6 +1260,29 @@ def test_form_table_with_prefilled_year_still_counts_as_empty(tmp_path, monkeypa
     assert hit and hit["no"] == no
 
 
+def test_same_filled_table_again_is_a_repeat_not_an_empty_form(tmp_path, monkeypatch):
+    """이미 채운 표와 값까지 같은 표를 같은 절에 다시 쓰면 빈 서식 표가 아니라 되풀이다(12-24 v4 회차 요청 11)."""
+    from zzaimy.app import webhwp, webhwp_write as ww
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "되풀이 표 시험"})
+    rows = [["구분", "2025년", "2026년", "연계 방향"], ["혁신지원사업", "13,394원", "7,247원", "-"],
+            ["앵커 사업", "4,126원", "5,306원", "현장직무교육 확장"], ["합계", "17,520원", "12,553원", "-"]]
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True, "values": rows})
+    no = int(re.search(r"표(\d+)", out).group(1))
+    data = Path(webhwp.get(db, hw.fid())["path"]).read_bytes()
+    t = next(x for x in eo.list_tables(eo._Doc(data)) if x["no"] == no)
+    sec = ww.section_before(data, t["sec"], t["s"])
+    hit = eo.form_table_for(data, sec, rows)
+    assert hit and hit["no"] == no and hit.get("same")
+    other = eo.form_table_for(data, sec, [rows[0], ["혁신지원사업", "1", "2", "x"], ["앵커 사업", "3", "4", "y"]])
+    assert not (other or {}).get("same")
+
+
 def test_replace_refuses_same_text_and_unclosed_bracket():
     """같은 글로 바꾸기·닫는 괄호 없는 바꿀 글은 거절, 짝을 맞추는 고침은 통과(12-23 v4 재회차 요청 10)."""
     d, _ = eo.table_insert(_doc(), {"values": [["취업률", "72.7%"]], "at": {"after_text": "변경 사유"}})
