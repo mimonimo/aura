@@ -339,3 +339,12 @@ def test_difference_with_change_mark_counts_as_calculated():
         assert n.mask_unsupported(d, ev, context=True)[1] == [], d
     assert n.mask_unsupported("특성화 비율은 26.7%에서 30.3%로 3.6% 수준임", ev, context=True)[1] == ["3.6"]
     assert n.mask_unsupported("특성화 비율은 26.7%에서 30.3%로 4.6%p 증가함", ev, context=True)[1] == ["4.6"]
+
+
+def test_difference_needs_supported_operands_same_unit_and_real_mark():
+    """보안 검토(12-23): 근거 없는 피연산자로 만든 차·단위가 다른 수의 차·목록 「-」 는 셈으로 받지 않는다."""
+    from zzaimy.verify import numbers as n
+    ev = ["특성화 정원 576명(26.7%)에서 627명(30.3%)으로 확대."]
+    assert n.mask_unsupported("특성화 비율은 26.7%에서 99.0%로 72.3%p 증가함", ev, context=True)[1] == ["99.0", "72.3"]
+    assert n.mask_unsupported("정원 576명, 비율 30.3%, 차이 545.7명 증가", ev, context=True)[1] == ["545.7"]
+    assert n.mask_unsupported("- 576명 - 627명 - 51명", ev, context=True)[1] == ["51"]

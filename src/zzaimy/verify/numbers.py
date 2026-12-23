@@ -901,42 +901,55 @@ def _column_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
 
 
 _DIFF_NUM = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|(?<![\d.,])\d+(?:\.\d+)?(?![\d,])")
-_DIFF_SIGN = re.compile(r"(?:[+＋\-−–△▲▼↑↓]\s*)$")
-_DIFF_AFTER = re.compile(r"^\s*(?:%\s*p|%p|pp|p\b|%?\s*포인트|[가-힣%]{0,3}\s*(?:증가|감소|늘|줄|증감|확대|축소|차이|상승|하락|향상))")
+_DIFF_SIGN = re.compile(r"(?:[+＋△▲▼↑↓]\s*|(?<=[(（|\s])[\-−–])$")      # 빼기표는 「(」「|」·빈칸 바로 뒤에 수와 붙은 것만(목록·범위 「-」 제외)
+_DIFF_AFTER = re.compile(r"^\s*(?:%\s*p|pp|포인트|[가-힣%]{0,3}\s*(?:증가|감소|증감|확대|축소|차이|상승|하락|향상))")
 _DIFF_BEFORE = re.compile(r"(?:증가|감소|증감|확대|축소|차이|상승|하락|향상|순증|순감)\s*[:：]?\s*$")
+_DIFF_UNIT = re.compile(r"\s*(%\s*p|pp|포인트|%|[가-힣]{1,2})")
 
 
-def _differences(src: str) -> tuple[list[tuple[int, int]], set[str]]:
-    """증감 값 — 「26.7%→30.3%(+3.6%p)」「576명 | 627명 | +51명」 처럼 늘고 준 폭을 적은 수가 같은 줄의 다른 두 수의 차와
-    보인 자릿수까지 맞으면 셈한 값으로 본다. 셈 결과를 근거 없는 수로 보고 「확인 필요」 로 바꾸던 것(12-23 v4 재회차 정원 감축 1.1.1).
-    부호(+·−·△·▲)나 「%p·증가·감소」 같은 증감 표시가 붙은 수만 — 아무 수나 두 수의 차로 맞춰 통과하지 않게. 두 수 자체는 따로 대조된다."""
-    spans: list[tuple[int, int]] = []
-    vals: set[str] = set()
+def _diff_unit(line: str, end: int) -> str:
+    """수 뒤 단위 — %p·포인트는 % 와 같은 갈래로 본다. 단위 없으면 빈 글."""
+    u = _DIFF_UNIT.match(line, end)
+    if not u:
+        return ""
+    w = re.sub(r"\s+", "", u.group(1))
+    return "%" if w in ("%p", "pp", "포인트", "%") else (w if re.fullmatch(r"명|개|원|건|과|회|년|억|만|천|팀|곳|개소|학과|과목", w) else w[:1])
+
+
+def _differences(src: str) -> list[tuple[int, int, str, str]]:
+    """증감 값 — 「26.7%→30.3%(+3.6%p)」「576명 | 627명 | +51명」 처럼 늘고 준 폭을 적은 수가 앞선 같은 단위 두 수의 차와
+    보인 자릿수까지 맞는 자리 (시작, 끝, 피연산자1, 피연산자2). 셈 결과를 근거 없는 수로 보고 「확인 필요」 로 바꾸던 것(12-23 v4 재회차).
+    부호·「%p·증가·감소」 표시가 붙은 수만, 피연산자는 같은 줄 앞쪽의 같은 단위 수 가운데 가까운 셋 안의 짝(증감 표시가 붙은 수·연도는 빼고),
+    받는 쪽(_rewrite_unsupported)이 두 피연산자가 근거에 있을 때만 그 자리 하나를 셈으로 본다(값을 전역으로 허용하지 않는다, 보안 검토 12-23)."""
+    out: list[tuple[int, int, str, str]] = []
     pos = 0
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         ms = list(_DIFF_NUM.finditer(line))
         if len(ms) < 3 or len(ms) > 60:                     # 수가 아주 많은 줄은 짝 셈이 커진다 — 그런 줄은 증감 셈을 받지 않는다
             continue
-        nums = []
+        info = []
         for m in ms:
             try:
-                nums.append((m, Decimal(m.group(0).replace(",", ""))))
+                v = Decimal(m.group(0).replace(",", ""))
             except Exception:
-                pass
-        for m, v in nums:
-            before, after = line[max(0, m.start() - 8):m.start()], line[m.end():m.end() + 10]
-            if not (_DIFF_SIGN.search(before) or _DIFF_AFTER.match(after) or _DIFF_BEFORE.search(before)):
                 continue
-            if v == 0:
+            before, after = line[max(0, m.start() - 8):m.start()], line[m.end():m.end() + 10]
+            marked = bool(_DIFF_SIGN.search(before) or _DIFF_AFTER.match(after) or _DIFF_BEFORE.search(before))
+            year = bool(re.fullmatch(r"(?:19|20)\d{2}", m.group(0))) or bool(re.match(r"\s*년", after))
+            info.append((m, v, marked, year, _diff_unit(line, m.end())))
+        for k, (m, v, marked, _, unit) in enumerate(info):
+            if not marked or v == 0:
                 continue
             q = Decimal(1).scaleb(-len(m.group(0).partition(".")[2])) if "." in m.group(0) else Decimal(0)
-            others = [d for mm, d in nums if mm is not m]
-            if any(a != b and abs(abs(a - b) - v) <= q / 2 + (Decimal("0.0001") if q else 0)
-                   for i, a in enumerate(others) for b in others[i + 1:]):
-                spans.append((ls + m.start(), ls + m.end()))
-                vals.add(_fmt(v))
-    return spans, vals
+            ops = [(mm, d) for mm, d, mk, yr, u in info[:k] if not mk and not yr and u == unit][-3:]
+            for i, (ma, a) in enumerate(ops):
+                hit = next(((ma, mb) for mb, b in ops[i + 1:]
+                            if a != b and abs(abs(a - b) - v) <= q / 2 + (Decimal("0.0001") if q else 0)), None)
+                if hit:
+                    out.append((ls + m.start(), ls + m.end(), hit[0].group(0).replace(",", ""), hit[1].group(0).replace(",", "")))
+                    break
+    return out
 
 
 _YEAR_RANGE_N = re.compile(r"((?:19|20)\d{2})\s*(?:년)?\s*[~∼〜\-–]\s*((?:19|20)?\d{2})\s*년?[^\d\n]{0,12}?(\d{1,2})\s*(?:년|개년)")
@@ -961,9 +974,6 @@ def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
     spans += sp_
     vals |= va_
     sp_, va_ = _column_totals(src)
-    spans += sp_
-    vals |= va_
-    sp_, va_ = _differences(src)
     spans += sp_
     vals |= va_
     for m in _YEAR_RANGE_N.finditer(src):
@@ -1217,6 +1227,9 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     out, masked, last = [], [], 0
     src = text or ""
     spans, derived = derived_spans(src)                  # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
+    for a_, b_, x_, y_ in _differences(src):             # 증감 폭 — 두 피연산자가 근거에 있을 때만 그 자리 하나
+        if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (x_, y_)):
+            spans.append((a_, b_))
     spans = spans + code_spans(src)                      # 코드(``` 블록·`글`)의 숫자는 수치가 아니다 — 「range(1, 101(근거 확인 필요))」(11-28)
     allowed_canonical = allowed_canonical | derived
     if derived:
