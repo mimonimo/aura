@@ -49,3 +49,17 @@ def test_twin_header_tables_flags_form_table_left_beside_new_copy():
     assert len(got) == 1 and "표28 과 표29" in got[0] and "많은 표28" in got[0]
     assert dr.twin_header_tables([("가", 28, form), ("나", 29, new)]) == []       # 다른 절의 같은 꼴 표는 그대로
     assert dr._PH.search("1. OOO") and not dr._PH.search("GOOGLE") and not dr._PH.search("BOOK")
+
+
+def test_review_table_numbers_match_table_tools():
+    """다시 읽기의 표 번호는 표 도구 번호와 같다 — 칸 안에 표를 품은 바깥 표는 도구가 맨 뒤에 세어, 따로 세면 뒤 표 번호가 밀렸다(12-23 v4 재회차 요청 15)."""
+    from zzaimy.app import webhwp_edit_ops as eo, doc_review as dr
+    from test_webhwp_edit_ops import _doc
+    d, _ = eo.table_insert(_doc(), {"values": [["가", "나"], ["1", "2"]], "at": {"after_text": "변경 사유"}})
+    nos = dr.tool_numbers(d)
+    doc = eo._Doc(d)
+    tl = eo.list_tables(doc)
+    assert sorted(nos) == [t["no"] for t in tl]
+    ft = dr.full_text(d, cap=None)
+    t = next(x for x in tl if x["head"].startswith("가"))
+    assert f"[표{t['no']}]\n| 가 | 나 |" in ft

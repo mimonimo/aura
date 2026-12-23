@@ -140,23 +140,53 @@ def _sections(data: bytes) -> list[tuple[str, str]]:
     return out
 
 
+def tool_numbers(data: bytes) -> list[int]:
+    """_sections 차례로 센 표마다 표 도구(hwp_tables·hwp_table_view) 번호 — 도구는 구역 파일 차례로 안쪽 표를 세고 바깥 표(칸 안에 표를
+    품은 표)를 맨 뒤에 잇는다. 다시 읽기가 따로 세어 목차 표·바깥 표만큼 번호가 밀렸고, 「절별 모습」 의 표32 와 도구의 표32 가 다른
+    표라 모델이 어느 절 표인지 헷갈렸다(12-23 v4 재회차 요청 15). 같은 글 표는 차례대로, 못 맞춘 표는 남은 번호를 차례대로."""
+    rv = [m.group(0) for _n, xml in _sections(data) for m in _TBL.finditer(xml)]
+    try:
+        from zzaimy.app import webhwp_edit_ops as eo
+        d = eo._Doc(data)
+        tl = eo.list_tables(d)
+    except Exception:
+        return list(range(1, len(rv) + 1))
+    pool: dict[str, list[int]] = {}
+    for t in tl:
+        if not t.get("outer"):
+            pool.setdefault(d.secs[t["sec"]][t["s"]:t["e"]], []).append(t["no"])
+    out: list[int | None] = [pool[x].pop(0) if pool.get(x) else None for x in rv]
+    left = [t["no"] for t in tl if t["no"] not in set(o for o in out if o)]
+    nxt = max([t["no"] for t in tl] + [0])
+    res = []
+    for o in out:
+        if o is None:
+            if left:
+                o = left.pop(0)
+            else:
+                nxt += 1
+                o = nxt
+        res.append(o)
+    return res
+
+
 FULL_MAX = 16000                     # 다시 읽기에 싣는 문서 글 상한(자) — 넘으면 절마다 앞부분만
 
 
 def full_text(data: bytes, only: set[int] | None = None, cap: int | None = FULL_MAX) -> str:
     """작업본을 사람이 읽는 차례대로 — 절 제목, 문단, 표(마크다운). only: 이 번호의 절만 글까지(나머지는 제목만)."""
     parts = []
-    tno = 0
+    nos, k = tool_numbers(data), 0
     for name, xml in _sections(data):
         parts.append(f"## {name.split(':', 1)[-1]}" if name != "머리" else "## (표지·요약)")
         m0 = re.match(r"절:(\d{1,2})\.", name)
         if only and not (m0 and int(m0.group(1)) in only):
-            tno += len(_TBL.findall(xml))
+            k += len(_TBL.findall(xml))
             continue
         pos = 0
         for m in _TBL.finditer(xml):
             parts += [t for t in (_txt(p) for p in _PARA.findall(xml[pos:m.start()])) if t]
-            tno += 1
+            tno, k = nos[k], k + 1
             rows = _rows(m.group(0))
             if rows:
                 parts.append(f"[표{tno}]")
@@ -215,10 +245,10 @@ def unknown_names(rows: list[list[str]], known: set[str]) -> list[str]:
 
 def gap_tables(data: bytes) -> list[tuple[int, list[str], list[str], str]]:
     """작업본에서 빈 수 칸이 남은 표 — (표 번호, 행 이름들, 빈 열 머리들, 첫 열 머리)."""
-    out, tno = [], 0
+    out, nos, k = [], tool_numbers(data), 0
     for _, xml in _sections(data):
         for tb in _TBL.findall(xml):
-            tno += 1
+            tno, k = nos[k], k + 1
             rows = _rows(tb)
             gap = gap_cols(rows) if rows else []
             if gap:
@@ -562,10 +592,10 @@ def total_mismatches(tables: list[tuple[str, int, list[list[str]]]], recs: list[
 def table_total_issues(data: bytes, tno: int, recs: list[dict] | None = None, start=None) -> list[str]:
     """방금 쓴 표 tno 의 수 열 합이 머리 이름이 같은 다른 표 합과 다르면 그 후보(total_mismatches)만 — 쓴 자리에서 바로 보인다.
     11-29 46차 B 기본·짧게: 끝 다시 읽기의 「과제별 300 · 분기별 315」 후보를 받고도 다른 일로 넘어갔다 — 분기 표를 쓰는 걸음에는 몰랐다."""
-    tables, n = [], 0
+    tables, nos, k = [], tool_numbers(data), 0
     for name, xml in _sections(data):
         for tb in _TBL.findall(xml):
-            n += 1
+            n, k = nos[k], k + 1
             rows = _rows(tb)
             if rows:
                 tables.append((name.split(":", 1)[-1], n, rows))
@@ -676,7 +706,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     ledger(행 이름들, 열 머리들, 첫 열 머리) → 글: 빈·「확인 필요」 칸이 남은 표를 실적 장부로 묶어 본 결과(fact_ledger.for_table) — 후보에 붙인다."""
     only = asked_sections(request)
     outline, issues = [], []
-    tno = 0
+    nos, k = tool_numbers(data), 0
     all_tables: list[tuple[str, int, list[list[str]]]] = []
     sec_paras: dict[str, list[str]] = {}
     for name, xml in _sections(data):
@@ -687,7 +717,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         sec_paras[label] = paras
         heads = []
         for tb in tables:
-            tno += 1
+            tno, k = nos[k], k + 1
             rows = _rows(tb)
             if not rows:
                 continue
