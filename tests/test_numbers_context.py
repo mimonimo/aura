@@ -307,3 +307,12 @@ def test_evidence_index_reused_for_same_evidence_and_rebuilt_when_changed():
     assert a == b and not a[1] and len(N._EV_CACHE) == 1
     c = N.mask_unsupported("| 인건비 | 500 | 25.0 |", ["인건비 700 천원"], context=True)
     assert "500" in c[1] and len(N._EV_CACHE) == 2
+
+
+def test_spaced_word_after_number_is_not_counter_in_draft_either():
+    """근거 색인과 같은 규칙 — 「과제3 인재육성」 의 띄어 쓴 낱말은 셈 단위가 아니다(12-23 v4 재회차 요청 20: 과제1 전체가 막혀 버려짐)."""
+    from zzaimy.verify import numbers as nm
+    ev = ["과제3 인재육성 제도 — 회의 메모", "참여 학생 28명", "3학년 대상 운영"]
+    assert nm.mask_unsupported("과제3 인재육성 제도와 연계한다", ev, context=True)[1] == []
+    assert nm.mask_unsupported("2학년 대상 운영", ev, context=True)[1] == ["2학년"]
+    assert nm.mask_unsupported("참여 학생 29명", ev, context=True)[1] == ["29"]

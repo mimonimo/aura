@@ -615,6 +615,10 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
         return None
     surface = m.group(1).replace(",", "")
     unit = _counter_at(src, m.end())
+    if unit and src[m.end(1):m.end(1) + 1].isspace() and unit not in _SPACED_COUNTERS:
+        # 근거 색인(_occ_one)과 같은 규칙 — 숫자와 띄어 쓴 다음 낱말은 셈 단위가 아니다. 본문 쪽만 「인재육성」 을 단위로 읽어
+        # 자료에 글자 그대로 있는 「과제3 인재육성」 이 막히고, 서브가 7분 쓴 과제1 전체가 버려졌다(12-23 v4 재회차 요청 20)
+        unit = ""
     if not unit or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
         return None
     label = m.group(1) + unit
