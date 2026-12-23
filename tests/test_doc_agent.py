@@ -568,3 +568,14 @@ def test_read_then_write_then_finish_with_second_look_and_notes():
     ep = doc_agent.run(_client(replies), "써 줘", lambda: "상태", tools,
                        second_look=lambda *a: seen.append("look") or "다시 읽는다", finish_notes=lambda: seen.append("notes") or ["알림"])
     assert ep.finished and seen.count("look") <= 1 and seen.count("notes") <= 1
+
+
+def test_titled_chapter_reads_underscored_file_titles():
+    """「메모_Ⅰ 2.2. …」 처럼 밑줄로 붙인 자료 이름도 장 표시로 읽는다 — \\w 는 밑줄을 낱자로 봐 놓쳤다(12-23 v4 재회차 요청 13 다시 보기)."""
+    from zzaimy.app import webhwp_agent as wa
+    cands = [{"name": "절:2. 특성화 계획 및 사업수행 의지", "chapter": "Ⅰ", "num": "2.2", "how": "아래 항목"},
+             {"name": "절:2.2. 산업체 공동운영형 지산학협력 체계", "chapter": "Ⅱ", "num": "2.2", "how": "같은 번호"}]
+    titles = ["메모_Ⅰ 2.2. 대학 중장기 발전계획과 연계한 특성화 계획의 일관성 및 연계", "자료_Ⅱ 2.2. [과제 2] 산업체 공동운영형 지산학협력 체계 구축"]
+    assert wa.titled_chapter(cands, titles, "2.2 중장기 발전계획이랑 연계성 부분 써 줘.") == "Ⅰ"
+    assert "메모_Ⅰ 2.2." in wa._titled_hint(cands, titles)
+    assert wa.titled_chapter(cands, ["메모Ⅰ2.2 대학 중장기"], "2.2 중장기 발전계획") is None   # 낱자에 붙은 Ⅰ 는 장 표시로 보지 않는 것은 그대로

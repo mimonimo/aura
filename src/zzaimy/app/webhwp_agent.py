@@ -1185,7 +1185,7 @@ def _titled_hint(cands: list[dict], titles: list[str] | None) -> str:
         ch = c.get("chapter") or ""
         if not ch:
             continue
-        pat = re.compile(rf"(?<![ⅠⅡⅢⅣⅤⅥ\w]){re.escape(ch)}(?:장)?\s*[-.]?\s*{re.escape(c['num'])}(?![\d])")
+        pat = re.compile(rf"(?<![ⅠⅡⅢⅣⅤⅥ가-힣A-Za-z0-9]){re.escape(ch)}(?:장)?\s*[-.]?\s*{re.escape(c['num'])}(?![\d])")   # 「메모_Ⅰ」 밑줄 이름도
         for t in titles or []:
             if pat.search(t) and t not in hits:
                 hits.append(t)
@@ -1201,7 +1201,8 @@ def _titled_subs(cands: list[dict], titles: list[str] | None) -> dict[str, str]:
         ch = c.get("chapter") or ""
         if not ch:
             continue
-        pat = re.compile(rf"(?<![ⅠⅡⅢⅣⅤⅥ\w]){re.escape(ch)}(?:장)?\s*[-.]?\s*{re.escape(c['num'])}\.?\s+(.+)$")
+        # 「메모_Ⅰ 2.2. …」 처럼 밑줄로 붙인 파일 이름도 — \w 는 밑줄을 낱자로 봐 장 표시를 놓쳤다(12-23 v4 재회차 요청 13 다시 보기)
+        pat = re.compile(rf"(?<![ⅠⅡⅢⅣⅤⅥ가-힣A-Za-z0-9]){re.escape(ch)}(?:장)?\s*[-.]?\s*{re.escape(c['num'])}\.?\s+(.+)$")
         for t in titles or []:
             m = pat.search(t)
             if m:
