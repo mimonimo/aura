@@ -1298,3 +1298,13 @@ def test_numval_ignores_trailing_note_in_parentheses():
     assert eo._numval("20,000(컨설턴트 인건비 타예산)") == 20000.0
     assert eo._numval("15명 (예정)") == 15.0
     assert eo._numval("(가)") is None and eo._numval("2026(예정)년") is None
+
+
+def test_find_spots_names_section_and_table():
+    """세기만 하면 자리를 몰라 자료 찾기를 되풀이한다(12-23 v4 재회차 요청 44) — 표 안 글은 표 번호, 앞뒤 글과 함께."""
+    d = _doc()
+    spots = eo.find_spots(d, "당초(천원)")
+    assert len(spots) == eo.count_text(d, "당초(천원)") >= 1
+    assert re.search(r"표\d+ — ….*당초\(천원\)", spots[0])
+    assert eo.find_spots(d, "없는 글자열") == [] and eo.find_spots(d, "") == []
+    assert len(eo.find_spots(d, "【작성방법】", limit=2)) == 2

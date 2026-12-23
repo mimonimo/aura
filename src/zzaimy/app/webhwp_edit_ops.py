@@ -4916,6 +4916,33 @@ def count_text(data: bytes, find: str) -> int:
     return sum(m.group(1).count(want) for n in doc.sec_names for m in re.finditer(r"<hp:t>([^<]*)</hp:t>", doc.secs[n])) if find else 0
 
 
+def find_spots(data: bytes, find: str, limit: int = 12) -> list[str]:
+    """찾는 글이 든 자리 — 「절 이름 · 표N」 과 앞뒤 글. 세기(count_text)만 돌려주자 「OOO 5곳」 의 자리를 몰라 자료 찾기를
+    다섯 번 되풀이하고 끝냈다(12-23 v4 재회차 요청 44). 자리를 알면 hwp_table_edit·hwp_replace 로 바로 간다."""
+    if not find:
+        return []
+    import html as _html
+    from zzaimy.app import webhwp_write as ww
+    doc = _Doc(data)
+    want = escape(find)
+    tables = [t for t in list_tables(doc) if not t.get("outer")]
+    out: list[str] = []
+    for n in doc.sec_names:
+        for m in re.finditer(r"<hp:t>([^<]*)</hp:t>", doc.secs[n]):
+            t_ = m.group(1)
+            i = t_.find(want)
+            while i >= 0 and len(out) < limit:
+                at = m.start(1) + i
+                tb = min((t for t in tables if t["sec"] == n and t["s"] <= at < t["e"]), key=lambda t: t["e"] - t["s"], default=None)
+                sec_ = re.sub(r"^절:", "", ww.section_before(data, n, at) or "(장 밖·표지)")[:40]
+                near = _html.unescape(t_[max(0, i - 25):i + len(want) + 25]).strip()
+                out.append(f"「{sec_}」" + (f" 표{tb['no']}" if tb else "") + f" — …{near}…")
+                i = t_.find(want, i + len(want))
+            if len(out) >= limit:
+                return out
+    return out
+
+
 # ── 저장(판 남기기 · 점검 · 되돌리기) ──
 UNDO_KEEP = 10
 
@@ -6717,7 +6744,12 @@ class EditTools:
                 k = count_text(Path(webhwp.get(db, fid)["path"]).read_bytes(), str(a.get("find") or ""))
             except EditError as e:
                 return str(e)
-            return f"「{str(a.get('find') or '')[:30]}」 {k}곳(글 조각 안에서 센 수)."
+            try:
+                spots_ = find_spots(Path(webhwp.get(db, fid)["path"]).read_bytes(), str(a.get("find") or "")) if k else []
+            except Exception:
+                spots_ = []
+            return (f"「{str(a.get('find') or '')[:30]}」 {k}곳(글 조각 안에서 센 수)."
+                    + ("\n자리(작업본):\n" + "\n".join(f"- {x}" for x in spots_) + ("\n- …" if k > len(spots_) else "") if spots_ else ""))
         if name == "hwp_replace" and (why_g := guide_box_body(a)):
             return why_g
         ops["hwp_replace"] = replace_text
