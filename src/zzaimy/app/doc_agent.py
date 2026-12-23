@@ -755,7 +755,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     review_last: dict = {}                               # 이번 실행에서 받은 마지막 다시 읽기 전체 글(_review_text) — 실행마다 새로
     handoff_checked = False                              # 끝맺음이 문서 손질을 담당자에게 넘길 때 한 번 돌려보냄(12-04 G 37차)
     after_write_told = False                             # 고친 뒤 답하기 도구로 끝맺으려 할 때 한 번 알림
-    looked = False                                       # 이번 요청에서 읽기 걸음을 했는가(답하기 도구는 그 결과를 모른다)
+    read_only_seen = False                               # 이번 요청에서 읽기 걸음을 했는가(답하기 도구는 그 결과를 모른다)
     reviewed = False                                     # 마치기 전 다시 읽기는 요청마다 한 번(review)
     empty_asked = set()                                # 빈 끝맺음·빈 답을 되물은 도구 — 도구마다 한 번(11-10 gpt-oss: 끝냈는데 남길 글이 비었다)
     repeats = 0                                        # 잇달아 거절한 같은 걸음 수
@@ -1091,7 +1091,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             tried = ", ".join(f"「{x[:30]}」" for x in dict.fromkeys(noop_args.get(name, [])) if x)[:200]
             note = (f"{name} 가 잇달아 {noop_run[name]}번 아무것도 바꾸지 못했다{(' (' + tried + ')') if tried else ''} — 이번 요청에서는 더 하지 않는다. "
                     "찾던 글이 이 작업본에 없으면 다른 작업본에 있는지 결과 안내를 보고 hwp_switch 하거나, finish 로 무엇을 찾지 못했는지 담당자에게 알린다.")
-        elif (tool.final and tool.needs_evidence and not tool.writes and name != "finish" and looked and not searched and not changed
+        elif (tool.final and tool.needs_evidence and not tool.writes and name != "finish" and read_only_seen and not searched and not changed
               and "finish" in reg and not after_write_told and not last):
             # 작업본을 읽어 본 결과로 답하려는데 답하기 도구는 그 걸음 결과를 모른다 — 12-23 v4 재회차 요청 43: 표 합계 셈이 표168 에
             # 「틀린 곳 3개」 를 보였는데 answer_question 이 「코드 검증 통과」 라 답하고 수치마다 「근거 확인 필요」 를 붙였다
@@ -1191,7 +1191,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 if tool.gathers:
                     searched = True
                 elif not tool.final and not tool.writes:
-                    looked = True                                      # 작업본·자료를 읽기만 한 걸음(표 보기·합계 셈 등)
+                    read_only_seen = True                              # 작업본·자료를 읽기만 한 걸음(표 보기·합계 셈 등)
             except Hold as e:                                          # 한 번 확인 — 거절 기록에 넣지 않아 같은 호출을 다시 내면 도구가 한다
                 _act(on_act, name, args, "fail")
                 note = str(e)

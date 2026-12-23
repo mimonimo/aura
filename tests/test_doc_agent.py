@@ -291,6 +291,10 @@ def test_answer_after_document_reads_only_is_redirected_to_finish_once():
     ep = doc_agent.run(_client(replies), "사업비 표 합계 맞는지 확인해 줘", lambda: "상태", tools)
     assert not asked and ep.final_message == "표168 합계 틀린 곳 3개"
     assert "finish 의 message" in ep.steps[1]["observation"]
+    # 읽기 없이 바로 답하기는 이 돌림이 아니라 찾기 먼저 안내
+    asked.clear()
+    ep = doc_agent.run(_client([_step("answer_question", question="몇 명?"), _step("finish", message="끝")]), "몇 명이야?", lambda: "상태", tools)
+    assert not asked and ep.steps[0]["observation"].startswith(doc_agent.SEARCH_FIRST[:20])
     # 찾기를 한 질문 답은 그대로
     asked.clear()
     replies = [_step("hwp_table_view", table=1), _step("search", query="참여"), _step("answer_question", question="몇 명?")]
@@ -551,3 +555,16 @@ def test_title_name_mismatch_flags_wrong_indicator_name():
     assert da.title_name_mismatch("2.2.2. 자율성과지표-2 : 마이크로디그리 교육운영 지수", titles) is None
     assert da.title_name_mismatch("2.2.3. 자율성과지표-3 : 듀얼패스웨이 취업률", titles) is None      # 번호가 다른 자료
     assert da.title_name_mismatch("2.2. 자율성과지표", titles) is None                                  # 이름 없는 절
+
+
+def test_read_then_write_then_finish_with_second_look_and_notes():
+    # 읽기 걸음 표시(read_only_seen)가 마무리 검수 횟수(looked)와 섞이지 않는다 — 읽기 → 쓰기 → 끝맺음에서 검수·알림이 한 번씩
+    seen = []
+    tools = [doc_agent.Tool("hwp_table_view", "표 보기", lambda a: "표3 보기"),
+             doc_agent.Tool("hwp_write", "쓰기", lambda a: "썼다", writes=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    replies = [_step("hwp_table_view", table=3), _step("hwp_write", field="본문", text="글"),
+               _step("finish", message="썼습니다"), _step("finish", message="썼습니다"), _step("finish", message="썼습니다")]
+    ep = doc_agent.run(_client(replies), "써 줘", lambda: "상태", tools,
+                       second_look=lambda *a: seen.append("look") or "다시 읽는다", finish_notes=lambda: seen.append("notes") or ["알림"])
+    assert ep.finished and seen.count("look") <= 1 and seen.count("notes") <= 1
