@@ -1768,6 +1768,18 @@ class HwpTools:
         # 본문 쓰기의 도식 블록(```도식)은 그림이 아니라 표시 문단으로 들어간다 — 쓴 모양 기록(shape)의 도식 수로도 본다
         shape = meta.get("shape") if isinstance(meta.get("shape"), dict) else {}
         have |= {k for k, v in shape.items() if isinstance(v, dict) and v.get("diagrams")}
+        # 장·상위 절의 작성방법(「과제별 추진체계를 도식으로」)은 아래 절의 도식으로 채워진다 — 「Ⅱ. 사업추진 계획」 자리에 도식이 없다는
+        # 알림이 2.1·2.3 에 도식이 있는데도 요청 22~26 내내 나와 모델이 매번 흘려보냄(12-23 v4 재회차). 도식이 든 절의 위 제목들도 갖춘 것으로
+        try:
+            from zzaimy.app import webhwp_blocks as _wb
+            paths = _wb.field_paths(data)
+            strip_ = lambda n: re.sub(r"^(?:절|칸|입력):", "", str(n or "")).strip()
+            for h in list(have):
+                for anc in paths.get(h) or paths.get("절:" + strip_(h)) or []:
+                    have.add(anc)
+                    have.add("절:" + anc)
+        except Exception:
+            pass
         return [x["name"] for x in self._fields()
                 if x.get("kind") == "절" and x["name"] in need and x["name"] not in have and str(x.get("text") or "").strip()]
 
