@@ -4640,6 +4640,14 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     if len(find) > 200:
         raise EditError("찾을 글은 200자까지다.")
     rep = str(a.get("replace") if a.get("replace") is not None else "")[:2000]
+    if rep == find:
+        # 찾을 글과 바꿀 글이 같은데 「4곳을 바꿨다」 고 답하고 끝냈다(12-23 v4 재회차 요청 10) — 바뀐 것이 없다고 알린다
+        raise EditError("바꾸지 않았다 — 찾을 글과 바꿀 글이 같다. 고치려던 글을 hwp_read 로 다시 보고 다른 글로 바꾼다.")
+    def _open(t):
+        return sum(t.count(o) - t.count(c) for o, c in ("()", "（）", "[]", "「」", "『』", "《》", "〈〉"))
+    if abs(_open(rep)) > abs(_open(find)):                  # 짝을 맞추는 고침(「(상회」→「(상회)」)은 통과
+        # 바꿀 글에 짝 없는 괄호 — 「72.7%」 → 「72.7%(전국평균 72.4% 대비 상회」 를 4곳에 넣어 닫는 괄호 없는 문장이 남았다(12-23 v4 재회차 요청 10)
+        raise EditError(f"바꾸지 않았다 — 바꿀 글 「{rep[:40]}」 의 괄호 짝이 찾을 글과 다르다(여는·닫는 괄호 수). 괄호를 닫거나, 괄호 안 글까지 찾을 글에 넣어 바꾼다.")
     if len(find.strip()) == 1 and not str(a.get("all") or "") and len(re.findall(re.escape(find.strip()), "".join(m.group(2) for n in doc.sec_names for m in _RUN_T.finditer(doc.secs[n])))) > 1:
         # 한 글자 찾기는 다른 낱말 속 같은 글자까지 바꾼다 — 71차 G 2단계: 표 칸 「토」 를 비운다며 본문 「9월 13일(토)」 의 「토」 까지 지움
         ids_ = _whole_cell_ids(doc, find)

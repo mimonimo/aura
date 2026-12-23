@@ -1258,3 +1258,14 @@ def test_form_table_with_prefilled_year_still_counts_as_empty(tmp_path, monkeypa
     sec = ww.section_before(data, t["sec"], t["s"])
     hit = eo.form_table_for(data, sec, [["기준년도", "총교육비(A)", "재학생 수(B)", "1인당 교육비"], ["2025", "72,786", "5,864", "12,412"]])
     assert hit and hit["no"] == no
+
+
+def test_replace_refuses_same_text_and_unclosed_bracket():
+    """같은 글로 바꾸기·닫는 괄호 없는 바꿀 글은 거절, 짝을 맞추는 고침은 통과(12-23 v4 재회차 요청 10)."""
+    d, _ = eo.table_insert(_doc(), {"values": [["취업률", "72.7%"]], "at": {"after_text": "변경 사유"}})
+    with pytest.raises(eo.EditError, match="같다"):
+        eo.replace_text(d, {"find": "72.7%", "replace": "72.7%"})
+    with pytest.raises(eo.EditError, match="괄호 짝"):
+        eo.replace_text(d, {"find": "72.7%", "replace": "72.7%(전국평균 72.4% 대비 상회"})
+    d2, _ = eo.replace_text(d, {"find": "72.7%", "replace": "72.7%(전국평균 72.4% 대비 상회)"})
+    assert "상회)" in eo._text(" ".join(eo._Doc(d2).secs.values()))
