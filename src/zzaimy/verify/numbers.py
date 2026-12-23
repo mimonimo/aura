@@ -398,16 +398,27 @@ _SPACED_COUNTERS = {"명", "개", "건", "회", "곳", "개소", "개사", "대"
                     "인", "쪽", "면", "개국", "개기관", "개학과", "개과정", "과정", "트랙", "모듈"}
 
 
-_ARROW_CHAIN = re.compile(r"(?:\s*(?:→|->|⇒)\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?|\s*(?:→|->|⇒)\s*\d+(?:\.\d+)?)+(?=[가-힣%])")
+_ARROW_STEP = re.compile(r"[ \t]*(?:→|->|⇒)[ \t]*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")   # 한 걸음만 — 반복은 아래 고리(보안 검토: 겹친 반복 정규식)
+
+
+def _arrow_chain_end(text: str, end: int) -> int | None:
+    """「2→5→8→12→15명」 의 이어진 화살표 수 끝 자리 — 끝에 한글·% 단위가 붙을 때만, 걸음은 30 까지."""
+    pos, n = end, 0
+    while n < 30:
+        m = _ARROW_STEP.match(text, pos)
+        if not m:
+            break
+        pos, n = m.end(), n + 1
+    return pos if n and re.match(r"[가-힣%]", text[pos:pos + 1]) else None
 
 
 def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
     """숫자 바로 뒤에 붙은 셈 단위 — 띄어 쓰지 않은 한글 덩이에서 조사를 뗀 것(「학년을」→학년). 없으면 표 열 머리의 「(명)」 단위."""
-    ch = _ARROW_CHAIN.match(text, end)
-    if ch:
+    ch = _arrow_chain_end(text, end)
+    if ch is not None:
         # 「현장연수 2→5→8→12→15명」 — 화살표로 이은 수들은 끝의 단위를 함께 쓴다. 가운데 8 이 단위 없는 수로 읽혀 근거의 다른 「8건」 과
         # 단위가 다르다며 막혀 표 칸이 「현장연수 확인 필요」 가 됐다(12-23 v4 재회차 요청 24)
-        end = ch.end()
+        end = ch
     m = _COUNTER_RUN.match(text, end)
     if m:
         # 개조식·서술 끝말(「112시간임」「28명이었음」「112시간이었으며」「45명입니다」)은 단위가 아니다 — 12-04 G 43차: 「시간임」,

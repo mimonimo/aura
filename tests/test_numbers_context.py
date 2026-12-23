@@ -357,3 +357,13 @@ def test_arrow_chain_shares_trailing_unit():
     assert n.mask_unsupported("| 기대효과(정량) | 현장연수 8명/AI특강 10건 |", ev, context=True)[1] == []
     assert n.mask_unsupported("AI 특강 8명 운영", ev, context=True)[1] == ["8명"]
     assert n.mask_unsupported("현장연수 9명", ev, context=True)[1] == ["9명"]
+
+
+def test_arrow_chain_long_unitless_is_fast():
+    """보안 검토(12-23): 단위 없는 긴 화살표 줄이 정규식 되돌이로 멈추지 않는다."""
+    import time
+    from zzaimy.verify import numbers as n
+    s = "→".join("1" * 200) + "\n"
+    t = time.time()
+    n.mask_unsupported(s, ["1"], context=True)
+    assert time.time() - t < 2
