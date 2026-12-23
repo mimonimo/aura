@@ -161,7 +161,48 @@ def tidy_lines(text: str) -> str:
             continue                                  # 바로 겹친 같은 줄(제목이 두 번) — 표 줄은 그대로
         lines.append(ln)
         prev = key or prev
-    return "\n".join(_fence_diagrams(_circled_items(lines)))
+    return "\n".join(_fence_diagrams(_circled_items(_table_sep(lines))))
+
+
+_BAR_ROW = re.compile(r"^\s*\|(.*)\|\s*$")
+_SEP_ROW = re.compile(r"^\s*\|?\s*:?-{3,}")
+
+
+def _bar_cells(ln: str) -> int:
+    m = _BAR_ROW.match(ln)
+    return len(m.group(1).split("|")) if m else 0
+
+
+def bare_table(block: list[str]) -> bool:
+    """구분 줄(|---|)만 빠진 마크다운 표인가 — 두 줄 넘게, 줄마다 「|」 로 열고 닫으며 칸 수(둘 넘게)가 같다."""
+    n = {_bar_cells(x) for x in block}
+    return len(block) >= 2 and len(n) == 1 and min(n) >= 2 and not any(_SEP_ROW.match(x) for x in block)
+
+
+def _table_sep(lines: list[str]) -> list[str]:
+    """구분 줄이 빠진 마크다운 표에 머리줄 다음 구분 줄을 넣는다(도식 블록 안은 그대로).
+    12-23 v4 재회차 요청 37: 서브가 「| 대상 그룹 | 공유 내용 | 주요 수단 | 책임 조직 |」 표를 구분 줄 없이 써 관문에서
+    「표로 들어가지 않는다」 로 막혀 절 하나를 다시 맡겼다(260초). 표 모양이 분명하면 고쳐 넣는다."""
+    out: list[str] = []
+    i, fence = 0, False
+    while i < len(lines):
+        ln = lines[i]
+        if ln.strip().startswith("```"):
+            fence = not fence
+        if fence or not _bar_cells(ln):
+            out.append(ln)
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and (_bar_cells(lines[j]) or _SEP_ROW.match(lines[j])) and not lines[j].strip().startswith("```"):
+            j += 1
+        blk = lines[i:j]
+        out.extend(blk[:1])
+        if bare_table(blk):
+            out.append("|" + "|".join(["---"] * _bar_cells(blk[0])) + "|")
+        out.extend(blk[1:])
+        i = j
+    return out
 
 
 _CIRCLED = re.compile(r"^(\s*)([①-⑳])\s*(.*)$")
@@ -1339,7 +1380,7 @@ def _pipe_lines(text: str) -> list[str]:
     out, blk = [], []
 
     def flush():
-        if blk and not any(re.match(r"\s*\|?\s*:?-{3,}", x) for x in blk):
+        if blk and not any(re.match(r"\s*\|?\s*:?-{3,}", x) for x in blk) and not bare_table(blk):   # 구분 줄만 빠진 표는 쓰기가 고쳐 넣는다
             out.extend(x.strip() for x in blk if not x.strip().startswith("```"))
         blk.clear()
     for x in str(text or "").split("\n"):

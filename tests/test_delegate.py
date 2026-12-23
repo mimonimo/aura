@@ -726,3 +726,16 @@ def test_gate_rejected_sub_draft_is_repaired_once_not_discarded(tmp_path, monkey
     got = {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
     assert "표5 참조" in got
     assert delegate.load_log(db, hw.sid)[-1].get("repaired")
+
+
+def test_result_notes_planned_diagram_missing(tmp_path, monkeypatch):
+    """자료에 「도식:」 계획 줄이 있는데 서브 글에 도식이 없으면 맡긴 결과에 알린다(12-23 v4 재회차 요청 36)."""
+    monkeypatch.delenv("ZZAIMY_RERANK_URL", raising=False)
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=97)
+    client = FakeClient(["[본문]\n1) 월 1회 이행점검을 운영함\n2) 반기 성과분석을 함\n"])
+    ev = "점검 리듬: 월별 / 수시 / 반기\n도식: 조직 운영도, 평가 환류도 — 새로 작성"
+    hw.client, hw.evidence, hw.delegating = client, (lambda: [ev]), True
+    dlg = delegate.Delegator(client, db, hw.sid, hw, "성과관리 체계 써 줘",
+                             search=lambda q: [{"title": "메모 성과관리 체계", "text": ev}], quality=False)
+    out = dlg.run({"section": secs[1], "gist": "성과관리 체계", "form": "번호 문단", "length": "500자"})
+    assert "맡겨 썼다" in out and "[도식 계획]" in out and "평가 환류도" not in out.split("[도식 계획]")[1][:200]

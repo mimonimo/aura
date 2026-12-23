@@ -322,3 +322,13 @@ def test_bar_series_ten_times_smaller_draws_as_line_not_flat_bar():
     ys = sorted(set(rows))
     assert ys[len(ys) // 2] < h * 0.6, "비율 계열이 바닥 막대로 눌렸다"
     assert not [y for y in ys if y > h * 0.7], "바닥 쪽에 비율 막대가 남았다"
+
+
+def test_column_single_arrow_line_splits_into_boxes():
+    """「열:」 아래 한 줄을 「→」 로 이어 쓰면 화살표마다 상자(12-23 v4 재회차 요청 38). 화살표 없는 한 줄은 상자 하나 그대로."""
+    from zzaimy.app import diagram as d
+    sp = d.parse("제목: 영역별 예산 투자 비중\n열:\n정원 감축 1.04% → 교육혁신 64.36% → 진로·취업 9.44% → 운영·관리 25.16%")
+    items = sp["sections"][0]["items"]
+    assert len(items) == 4 and items[1]["parts"][0].startswith("교육혁신")
+    one = d.parse("열:\n정원 감축 1.04%\n교육혁신 64.36%")
+    assert len(one["sections"][0]["items"]) == 2

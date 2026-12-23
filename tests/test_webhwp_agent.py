@@ -656,3 +656,16 @@ def test_check_body_reference_caption_is_not_orphan_caption():
     assert "만 있고 표가 없다" not in (wa.check_body(ok, [ok], 5000, numbers=False) or "")
     bad = "1) 선정 배경\n<표> 핵심성과지표 총괄표\n가) 지표 두 개를 정함"
     assert "만 있고 표가 없다" in (wa.check_body(bad, [bad], 5000, numbers=False) or "")
+
+
+def test_bare_markdown_table_gets_separator_and_passes_gate():
+    """구분 줄만 빠진 마크다운 표는 막지 않고 쓰기 손질이 구분 줄을 넣는다(12-23 v4 재회차 요청 37). 칸 수가 다른 세로줄 줄은 그대로 막는다."""
+    from zzaimy.app import webhwp_agent as wa
+    t = "1) 대상별 공유\n| 대상 그룹 | 주요 수단 |\n| 구성원 | 성과공유회 |\n| 산업체 | 포럼 |\n가) 끝"
+    assert "평문이 된다" not in (wa.check_body(t, [t], 5000, numbers=False) or "")
+    out = wa.tidy_lines(t).split("\n")
+    assert out[1] == "| 대상 그룹 | 주요 수단 |" and out[2] == "|---|---|" and out[3] == "| 구성원 | 성과공유회 |"
+    bad = "1) 단계\n- 1단계 | 구축 | 검증\n- 2단계 | 확산\n"
+    assert "평문이 된다" in (wa.check_body(bad, [bad], 5000, numbers=False) or "")
+    fenced = "```도식\n열:\n| 가 | 나 |\n| 다 | 라 |\n```"
+    assert wa.tidy_lines(fenced) == fenced

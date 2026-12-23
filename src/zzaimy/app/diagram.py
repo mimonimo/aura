@@ -184,6 +184,12 @@ def parse(text: str) -> dict | None:
             sec["title"] = p_[0] if p_ else ""
             if len(p_) > 1:
                 sec["items"] = [{"parts": p_[1:], "points": [], "depth": 0}]
+        if (len(sec["items"]) == 1 and sec["kind"] in ("column", "cycle", "roadmap") and len(sec["items"][0]["parts"]) == 1
+                and not sec["items"][0]["points"]):
+            # 「열:」 아래 상자 넷을 한 줄에 「→」 로 이어 써 상자 하나가 됐다(12-23 v4 재회차 요청 38 영역별 예산 비중) — 화살표마다 상자로
+            segs_ = [x.strip() for x in re.split(r"\s*(?:→|->|⇒)\s*", sec["items"][0]["parts"][0]) if x.strip()]
+            if len(segs_) >= 2:
+                sec["items"] = [{"parts": _parts(x), "points": [], "depth": 0} for x in segs_]
         if not sec["items"] and sec["points"] and sec["kind"] in ("column", "cycle", "roadmap"):
             sec["items"] = [{"parts": _parts(p), "points": [], "depth": 0} for p in sec["points"]]     # 머리표만 쓴 묶음 — 그 줄들이 상자
             sec["points"] = []

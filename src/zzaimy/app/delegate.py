@@ -1138,7 +1138,13 @@ class Delegator:
             except Exception:
                 pass
         self.written[section[2:]] = body
-        return (f"「{section[2:]}」 을 맡겨 썼다({len(body)}자, 요청 분량 약 {want}자{short}).\n"
+        # 자료에 도식 계획 줄이 있는데 서브 글에 도식이 없으면 메인에 알린다 — 12-23 v4 재회차 요청 36: 메모의 「도식: 조직 운영도,
+        # 평가 환류도」 를 서브가 그리지 않았고 메인은 몰라 도식 0개로 끝냈다(hwp_write 쪽 알림은 맡긴 쓰기에 닿지 않았다)
+        plan_ = diagram_asks(job.get("ev") or "")
+        no_dia_ = bool(plan_) and "```도식" not in body and "```diagram" not in body
+        return (f"「{section[2:]}」 을 맡겨 썼다({len(body)}자" + (f", 요청 분량 약 {want}자" if want else "") + f"{short}).\n"
+                + (f"[도식 계획] 이 절 자료에 도식 계획 줄 {len(plan_)}개가 있는데 쓴 글에 도식이 없다 — 계획이 이 절에 맞으면 "
+                   "자료를 read_found 로 보고 hwp_diagram 으로 그린다(칸 내용은 근거로).\n" if no_dia_ else "")
                 + (f"근거에 없는 수치 {masked_} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다.\n" if masked_ else "")
                 + (f"범위: 소제목 「{job['part']}」 만 — 같은 절의 다른 소제목은 쓰지 않았다(담당자가 따로 요청한다)"
                    + (", 절에 있던 글 뒤에 이었다" if rec.get("merged") else "") + ".\n" if job.get("part") else "")
