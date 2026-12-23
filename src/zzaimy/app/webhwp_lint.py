@@ -173,6 +173,18 @@ def _body_box(xml: str) -> tuple[int, int]:
     return max(w, 0), max(h, 0)
 
 
+def _house_colors() -> set[str]:
+    try:
+        from zzaimy.export import house_style as hs
+        return {str(v).upper() for v in hs.PALETTE.values() if str(v).startswith("#")} | \
+            {str(t["color"]).upper() for t in hs.TYPE.values() if t.get("color")}
+    except Exception:
+        return set()
+
+
+_HOUSE_COLORS = _house_colors()
+
+
 def _off_chars(data: bytes) -> set[str]:
     """검정이 아닌 색이거나 기울인 글자 모양 id."""
     try:
@@ -182,6 +194,10 @@ def _off_chars(data: bytes) -> set[str]:
     out = set()
     for m in re.finditer(r'<hh:charPr\b[^>]*\bid="(\d+)"[^>]*>(?:(?!</hh:charPr>).)*</hh:charPr>', hdr, flags=re.S):
         col = re.search(r'\btextColor="#([0-9A-Fa-f]{6})"', m.group(0))
+        # 우리 글 체계의 색(남색 제목·안내 글, 진회색 작성방법 글)은 견본 꼴이 아니다 — 「자료에서 확인되지 않음」 안내 글(남색·연남 음영)을
+        # 규격 밖으로 알려 에이전트가 절 여덟 곳 문단 400여 개에 본문 꼴을 덮어씀(12-23 v4 재회차 요청 24)
+        if col and "#" + col.group(1).upper() in _HOUSE_COLORS and "<hh:italic" not in m.group(0):
+            continue
         if (col and col.group(1).upper() != "000000") or "<hh:italic" in m.group(0):
             out.add(m.group(1))
     return out
