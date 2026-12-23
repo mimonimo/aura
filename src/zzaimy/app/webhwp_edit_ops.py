@@ -5977,12 +5977,19 @@ def kept_form_values(data: bytes, start: list[str] | None) -> list[str]:
         lt = (left or {}).get("text", "")
         if not lt or len(lt) > 14 or re.search(r"\d", lt) or _ukey(lt) not in st:
             continue
+        if not re.search(r"[가-힣A-Za-z]", lt):
+            # 왼쪽 칸도 번호·기호뿐(총괄표 「관련 지표 | 핵심 ① | 자율 ①」)이면 라벨이 아니다 — 지표 번호 「①」 을 글머리표만 남은 빈 칸으로
+            # 알렸다(12-23 v4 재회차 요청 30)
+            continue
         # 목록표 머리줄(「결과물명 | 형태 | 활용처」)의 칸 이름은 값이 아니다 — 12-05 58차 F: 「형태」 를 「결과물명」 의 양식 예시값으로 짚어 두 번 돌려보냄.
         # 그 줄의 칸이 셋 넘게 모두 짧은 수 없는 글이고, 라벨 칸 바로 아래가 다른 라벨(「성명 | 홍길동」 아래 「학과 | …」 꼴 머리 표)이 아니면 머리줄로 본다
         row_ = [by[k_].get("text", "") for k_ in by if re.fullmatch(rf"표{m.group(1)}:{m.group(2)},\d+", k_)]
         lc_ = re.search(r",(\d+)$", (left or {}).get("id", "") or "")
         below_l = (by.get(f"표{m.group(1)}:{int(m.group(2)) + 1},{lc_.group(1)}") or {}).get("text", "").strip() if lc_ else ""
-        if (len(row_) >= 3 and all(x.strip() and len(x.strip()) <= 10 and not re.search(r"\d", x) for x in row_)
+        # 머리 칸의 괄호 속 날짜·단위(「기준값 (’26.4.)」「연차별 달성 목표값」)는 머리 글이다 — 숫자가 있다고 자료 행으로 보아 「단위」 를
+        # 「지표명」 의 양식 값으로 알렸다(12-23 v4 재회차 요청 30, 성과지표 표 여러 개)
+        _hd = lambda x: re.sub(r"\d+\s*(?:차년도|차|년도|년)", "", re.sub(r"[(（][^()（）]*[)）]", "", x)).strip()   # 「1차년도」「2026년」 도 머리 글
+        if (len(row_) >= 3 and all(x.strip() and len(_hd(x) or x.strip()) <= 12 and not re.search(r"\d", _hd(x)) for x in row_)
                 and not (below_l and _FORM_LABEL.match(below_l))):
             continue
         if _BULLETS_ONLY.fullmatch(u["text"]):
