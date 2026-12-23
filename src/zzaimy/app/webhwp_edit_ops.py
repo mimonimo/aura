@@ -503,6 +503,12 @@ def match_field(names: list[str], name: str, ok=lambda n: True) -> tuple[str | N
         return (hits[0] if len(hits) == 1 else None), hits
     loose = lambda n: re.sub(r"\([^()]*\d[^()]*년[^()]*\)", "", key(n))
     hits = [n for n in names if loose(n) == loose(name) and loose(n) != key(n) and ok(n)]
+    if hits:
+        return (hits[0] if len(hits) == 1 else None), hits
+    # 「(2) 1단계('26~'27) 세부 추진계획#9」 ← 실제 「(2) 1단계(’26~’27년) …」: 연도 뒤 「년」 만 빠진 이름 — 못 찾아 표 지도가
+    # 「표가 없다」 로 답하고 에이전트가 이미 있는 표를 한 번 더 넣었다(12-23 v4 재회차 요청 25)
+    yr = lambda n: re.sub(r"(?<=\d)년", "", key(n))
+    hits = [n for n in names if yr(n) == yr(name) and ok(n)]
     return (hits[0] if len(hits) == 1 else None), hits
 
 
@@ -4492,13 +4498,14 @@ def form_map(data: bytes, a: dict | None = None) -> str:
         nm = sec[2:] if sec.startswith("절:") else sec
         ch = (paths.get(sec) or [""])[0] if sec in paths else ""
         return (ch.split(".")[0] + " › " if ch and ch[0] in "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ" else "") + nm
-    under = re.sub(r"\s+", "", str((a or {}).get("under") or ""))
+    _nk = lambda t: re.sub(r"(?<=\d)년", "", re.sub(r"[’‘`´]", "'", re.sub(r"\s+", "", t)))   # 따옴표 꼴·연도 뒤 「년」 은 같게
+    under = _nk(str((a or {}).get("under") or ""))
     out = []
     for sec in order:
         lines_ = rows[sec]
-        if under and under not in re.sub(r"\s+", "", _label(sec)):
+        if under and under not in _nk(_label(sec)):
             # 절 이름에 없으면 표 안 글 전체에서 찾는다 — 표지·요약본처럼 절 필드가 없는 자리(11-13 6·8차: 「요약본」 아래 표가 없다)
-            hit_ = [k for k, ln in enumerate(lines_) if under in ln[1]]
+            hit_ = [k for k, ln in enumerate(lines_) if under in _nk(ln[1])]
             # 찾은 표와 바로 다음 표 — 제목 상자(「… 사업계획 요약본」) 다음이 그 자리의 본 표인 서식이 많다
             lines_ = [lines_[k] for k in sorted({j for k in hit_ for j in (k, k + 1) if j < len(lines_)})]
             if not lines_:
@@ -4507,6 +4514,10 @@ def form_map(data: bytes, a: dict | None = None) -> str:
         out.extend(ln[0] for ln in lines_[:12])
         if len(rows[sec]) > 12:
             out.append(f"  … 표 {len(rows[sec]) - 12}개 더")
+    if not out and under and order:
+        # 짚은 절 이름이 어느 절에도 맞지 않았다 — 「표가 없다」 로 답하면 있는 표를 다시 넣는다(12-23 v4 재회차 요청 25)
+        return (f"「{(a or {}).get('under')}」 에 맞는 절·표를 찾지 못했다(문서에는 표가 {sum(len(v) for v in rows.values())}개 있다) — "
+                "hwp_fields 로 절 이름을 그대로 확인해 다시 짚는다. 표가 없다고 보고 새 표를 넣지 않는다.")
     return "\n".join(out[:220]) or "표가 없다."
 
 

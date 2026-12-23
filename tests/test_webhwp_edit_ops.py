@@ -1269,3 +1269,13 @@ def test_replace_refuses_same_text_and_unclosed_bracket():
         eo.replace_text(d, {"find": "72.7%", "replace": "72.7%(전국평균 72.4% 대비 상회"})
     d2, _ = eo.replace_text(d, {"find": "72.7%", "replace": "72.7%(전국평균 72.4% 대비 상회)"})
     assert "상회)" in eo._text(" ".join(eo._Doc(d2).secs.values()))
+
+
+def test_field_name_without_year_mark_and_straight_quotes_matches():
+    """「(2) 1단계('26~'27) 세부 추진계획#9」 ← 실제 「(2) 1단계(’26~’27년) …#9」 — 못 찾아 표 지도가 「표가 없다」 로 답하고
+    있는 표를 한 번 더 넣었다(12-23 v4 재회차 요청 25). 짚은 절이 없으면 표 지도는 「표가 없다」 대신 찾지 못했다고 답한다."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    names = ["(2) 1단계(’26~’27년) 세부 추진계획#9", "(2) 1단계(’26~’27년) 세부 추진계획#15"]
+    assert eo.match_field(names, "(2) 1단계('26~'27) 세부 추진계획#9")[0] == names[0]
+    out = eo.form_map(_doc(), {"under": "없는 절 이름 가나다"})
+    assert "표가 없다." != out.strip()
