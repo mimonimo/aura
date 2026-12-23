@@ -639,3 +639,11 @@ def test_circled_sentence_items_under_circled_heads_become_dots():
     assert out[1].startswith("· 세부프로그램은") and out[3].startswith("· 본 프로그램의")
     only = "① 첫째 항목은 이렇게 운영함\n② 둘째 항목은 저렇게 운영함"
     assert wa.tidy_lines(only) == only
+
+
+def test_drop_md_table_removes_caption_across_blank_line():
+    """겹친 표를 뺄 때 빈 줄 너머 제목 줄도 뺀다 — 제목만 남아 서브 글 전체가 막혔다(12-23 v4 재회차 요청 29)."""
+    from zzaimy.app import webhwp_agent as wa
+    t = "가) 정량 목표\n〈표〉 채용직결 매칭 정량 목표\n\n| 지표 | 목표 |\n|---|---|\n| 취업률 | 90% |\n나) 다음"
+    out = wa.drop_md_table(t, [["지표", "목표"]], "(표69 참조)")
+    assert "정량 목표\n(표69 참조)\n나) 다음" in out and "〈표〉" not in out

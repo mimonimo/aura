@@ -1115,8 +1115,13 @@ def drop_md_table(text: str, rows: list[list[str]], ref: str) -> str:
                 j += 1
             head = [c.strip() for c in lines[i].strip().strip("|").split("|")]
             if want and head == want:
-                if out and re.match(r"\s*<\s*표", out[-1]):
-                    out.pop()
+                # 제목 줄과 표 사이에 빈 줄이 있어도 그 제목까지 뺀다 — 빈 줄 하나에 제목만 남아 「표 제목만 있고 표가 없다」 로
+                # 서브 글 전체가 막히고 다시 쓰는 데 10분(12-23 v4 재회차 요청 29). 〈표〉·＜표＞ 꼴도
+                k = len(out)
+                while k and (not out[k - 1].strip() or re.fullmatch(r"\s*[(（]\s*단위\s*[:：][^)）]*[)）]\s*", out[k - 1])):
+                    k -= 1                                     # 빈 줄·「(단위: 명)」 줄은 건너 제목을 본다
+                if k and re.match(r"\s*[<〈＜]\s*표", out[k - 1]):
+                    del out[k - 1:]
                 out.append(ref)
                 done = True
                 i = j
