@@ -298,3 +298,11 @@ def test_ref_note_says_field_exists_and_names_subheading_from_titles():
     note = wa.ref_note(DATA, req, II221, "Ⅰ", ["메모 Ⅰ 2.2. 중장기 발전계획 연계", "자료 Ⅱ 3.1 지표"])
     assert "는 있다" in note and "요청의 「2.2」 가 아니다" in note
     assert "「2.2. 중장기 발전계획 연계」" in note and "「중장기」" in note
+
+
+def test_ref_note_titled_materials_beat_last_chapter():
+    """앞 요청에서 Ⅱ장에 잘못 썼어도, 요청 낱말이 「메모 Ⅰ 2.2. …」 소제목에만 맞으면 Ⅰ장으로 본다(12-23 v4 재회차 요청 13)."""
+    titles = ["메모 Ⅰ 2.2. 대학 중장기 발전계획과 연계한 특성화 계획", "자료 Ⅱ 2.2. [과제 2] 교육인프라 구축"]
+    note = wa.ref_note(DATA, "2.2 중장기 발전계획이랑 연계성 써 줘", II221, "Ⅱ", titles)
+    assert note.startswith("쓰지 않았다(자리 확인)") and "Ⅰ장" in note
+    assert wa.ref_note(DATA, "2.2 중장기 발전계획이랑 연계성 써 줘", I2, "Ⅱ", titles) == ""

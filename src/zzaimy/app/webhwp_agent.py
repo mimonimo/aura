@@ -1120,6 +1120,33 @@ def _titled_hint(cands: list[dict], titles: list[str] | None) -> str:
     return " 프로젝트 자료 제목이 이 번호를 단 장: " + ", ".join(f"《{t[:50]}》" for t in hits[:3]) + "."
 
 
+def _titled_subs(cands: list[dict], titles: list[str] | None) -> dict[str, str]:
+    """후보마다 장+번호를 단 자료 제목의 소제목 — {소제목: 장}. 「메모 Ⅰ 2.2. 대학 중장기 발전계획과 연계한…」 → 「대학 중장기 발전계획과 연계한…」: Ⅰ."""
+    out: dict[str, str] = {}
+    for c in cands:
+        ch = c.get("chapter") or ""
+        if not ch:
+            continue
+        pat = re.compile(rf"(?<![ⅠⅡⅢⅣⅤⅥ\w]){re.escape(ch)}(?:장)?\s*[-.]?\s*{re.escape(c['num'])}\.?\s+(.+)$")
+        for t in titles or []:
+            m = pat.search(t)
+            if m:
+                out.setdefault(m.group(1).strip(), ch)
+    return out
+
+
+def titled_chapter(cands: list[dict], titles: list[str] | None, request: str) -> str | None:
+    """요청 낱말이 맞는 자료 소제목이 한 장에만 있으면 그 장 — 담당자가 자료를 장 번호로 묶어 올렸다.
+    「2.2 중장기 발전계획 연계」 가 앞 요청에서 잘못 쓴 Ⅱ장을 맥락으로 삼아 알림 없이 Ⅱ장 2.2.1 에 쓰였다(12-23 v4 재회차 요청 13)
+    — 마지막에 쓴 장보다 이 근거를 먼저 본다."""
+    subs = _titled_subs(cands, titles)
+    if not subs:
+        return None
+    hit = title_hits(request, list(subs))
+    chs = {subs[x] for x in hit}
+    return next(iter(chs)) if len(chs) == 1 else None
+
+
 def ref_note(data: bytes, request: str, field: str, chapter: str | None = None, titles: list[str] | None = None) -> str:
     """요청의 번호(「2.2」)가 가리킬 수 있는 절과 쓰려는 필드가 맞는가 — 맞으면 빈 글, 아니면 후보를 적은 안내.
     후보 고르기: 요청에 장(「Ⅱ장」)이 있으면 그 장, 제목 낱말이 맞는 후보가 있으면 그것, 아니면 chapter(이 대화에서 마지막으로 쓴 절의 장).
@@ -1144,8 +1171,11 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None, 
         top = sorted(by_ch.items(), key=lambda kv: -kv[1])
         # 제목이 맞은 절이 한 장에 몰리면(둘째 장의 두 배 넘게) 그 장 — 「현황 1~3번, 대학 현황이랑 기구표, 특성화분야 현황」 에서 낱말
         # 「특성화」 로 Ⅰ장 「2. 특성화 계획 …」 하나가 덤으로 맞아 장이 갈린다고 번호 확인이 일곱 번 막았다(12-11 v4 11회차 요청 5)
+        tch = None if top else titled_chapter(every, titles, req)
         if top and (len(top) == 1 or top[0][1] > 2 * top[1][1]):
             cands, settled = [c for c in every if c["name"] in named and c["chapter"] == top[0][0]], True
+        elif tch and any(c["chapter"] == tch for c in every):
+            cands, settled = [c for c in every if c["chapter"] == tch], True
         elif chapter is not None:                            # 「」 도 맥락이다 — 장 앞 현황 쪽(「4-1」)을 쓰던 대화
             got = [c for c in every if c["chapter"] == chapter]
             if got:
@@ -1198,7 +1228,7 @@ def ref_note(data: bytes, request: str, field: str, chapter: str | None = None, 
                     subs.append(m_.group(1).strip())
         words = [w for w in re.findall(r"[가-힣A-Za-z]{2,}", req) if len(w) >= 2]
         def _hit(text):
-            return [w for w in dict.fromkeys(words) if w in text or (len(w) > 2 and w[:-1] in text)]
+            return [w for w in dict.fromkeys(words) if any(w[:k] in text for k in range(len(w), 1, -1))]   # 「비전이랑」 → 「비전」
         sub_line = ""
         if subs:
             in_sub, in_cur = _hit(" ".join(subs)), _hit(cur)
