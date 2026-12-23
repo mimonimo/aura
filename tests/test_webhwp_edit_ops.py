@@ -1291,3 +1291,10 @@ def test_name_cell_beside_unit_column_is_rewritten_not_shifted():
     view = eo.table_view(_ok(d), {"table": tb})
     assert "마이크로디그리 지수 | 점 | 40" in view.replace("  ", " "), view
     assert "라벨이라" not in msg
+
+
+def test_numval_ignores_trailing_note_in_parentheses():
+    """값 뒤 괄호 덧말 「20,000(컨설턴트 인건비 타예산)」 은 20000 으로 센다(12-23 v4 재회차 표138)."""
+    assert eo._numval("20,000(컨설턴트 인건비 타예산)") == 20000.0
+    assert eo._numval("15명 (예정)") == 15.0
+    assert eo._numval("(가)") is None and eo._numval("2026(예정)년") is None

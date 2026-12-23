@@ -3528,6 +3528,7 @@ def create_app(
         except Exception:
             lead_start = {"fid": None, "writes": 0}
         lint_checked = {"done": False}                          # 끝내기 전 품질 점검(webhwp_lint) — 요청마다 한 번, 이번에 새로 생긴 것만
+        sums_checked = {"done": False, "tables": set()}         # 이번 요청에서 고친 표의 합계 셈 — 끝내기 전 한 번(12-23 v4 재회차 요청 40)
 
         def _lint_now() -> dict:
             from zzaimy.app import webhwp_lint as _lint
@@ -4538,6 +4539,25 @@ def create_app(
                                       "칸이면 hwp_fill, 칸 밖 글이면 hwp_replace 로 바꾼 뒤 finish 한다. □ 체크 칸은 " + _eo_lt.LEFTOVER_TIP + ". "
                                       "모르는 값의 자리표시만 남기고 답에 무엇이 남았는지 알린다.",
                                       data="\n".join(left_))
+            if touched_ and not sums_checked["done"] and sums_checked["tables"] and hw is not None and hw.fid():
+                # 이번에 고친 표의 합계가 본문 행 합과 다르면 한 번 되짚는다 — 12-23 v4 재회차 요청 40: 비목별 표를 옮겨 적다 4차년도 비율 칸 둘을
+                # 빠뜨려 뒤 칸이 한 칸씩 밀렸고(합계 셈이 「틀린 곳 3개」 를 보였다) 그대로 끝냈다. 고칠지는 에이전트가 정한다
+                sums_checked["done"] = True
+                bad_s = []
+                try:
+                    from zzaimy.app import webhwp_edit_ops as _eo_s
+                    raw_s = Path(_webhwp.get(db, hw.fid())["path"]).read_bytes()
+                    for no_s in sorted(sums_checked["tables"])[:6]:
+                        v_s = _eo_s.table_view(raw_s, {"table": no_s, "sums": True})
+                        wrong_s = [ln.strip() for ln in v_s.splitlines() if "틀림:" in ln]
+                        if wrong_s:
+                            bad_s.append(f"표{no_s}: " + " / ".join(wrong_s[:4]))
+                except Exception:
+                    bad_s = []
+                if bad_s:
+                    raise doc_agent.Retry("끝내기 전에: 이번에 고친 표의 합계 행·열이 본문 칸을 더한 값과 다르다 — 자료 표를 다시 보고 칸 차례대로 대 본다"
+                                          "(빠진 칸이 있으면 그 뒤 값이 한 칸씩 밀린다). 밀린 칸은 hwp_table_edit set_cells 로 바로잡는다. 자료 값 그대로인데 "
+                                          "맞지 않으면(자료의 반올림 등) 그대로 두고 끝내는 말에 적는다.", data="\n".join(bad_s))
             if touched_ and not lint_checked["done"] and hw is not None and hw.fid() and hw.fid() == lead_start.get("fid") \
                     and lead_start.get("lint") is not None:
                 # 품질 점검 — 이번 요청에서 새로 생긴 지저분한 곳(「〃」 칸·빈 행·좁은 열·견본 글·그림 자리 표시)을 한 번 되짚는다(11-12 사용자 「항상 원본 수준」).
@@ -4878,6 +4898,23 @@ def create_app(
                 return out_
             return w_
 
+        def _note_table(fn_):
+            """값을 넣은 표 번호를 적어 둔다 — 끝내기 전 합계 셈(sums_checked)이 볼 표."""
+            def w_(a_):
+                out_ = fn_(a_)
+                try:
+                    if str((a_ or {}).get("op") or "set_cells") in ("set_cells", "rebuild") and not str(out_).startswith(("바꾸지 않았다", "쓰지 않았다")):
+                        t_arg = str((a_ or {}).get("table") or "").lstrip("표").strip()
+                        m_ = re.search(r"표(\d+)", str(out_)[:300])
+                        if t_arg.isdigit():
+                            sums_checked["tables"].add(int(t_arg))
+                        elif m_:
+                            sums_checked["tables"].add(int(m_.group(1)))
+                except Exception:
+                    pass
+                return out_
+            return w_
+
         def _gate_write(fn_):
             def w_(a_):
                 try:
@@ -4924,6 +4961,8 @@ def create_app(
                 tools[i_] = dataclasses.replace(t_, run=_watch(t_.run))
             elif t_.name == "hwp_write":
                 tools[i_] = dataclasses.replace(t_, run=_gate_write(t_.run))
+            elif t_.name in ("hwp_table_edit", "hwp_table_insert"):
+                tools[i_] = dataclasses.replace(t_, run=_note_table(t_.run))
 
         def on_json(step_: dict) -> None:                       # 걸음 JSON 에 덧붙인 받지 못한 값의 갈래(한 번)
             if isinstance(step_.get("ask_kinds"), dict):
