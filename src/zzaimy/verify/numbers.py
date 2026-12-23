@@ -629,6 +629,10 @@ def _occ_one(text: str, is_given: bool) -> tuple:
     return tuple((v, tuple(o)) for v, o in idx.items())
 
 
+# 흔한 셈 단위 — 사람·횟수·날짜처럼 여러 사실에 두루 쓰여, 근거에 한 번만 나와도 다른 맥락의 값일 수 있다(맥락 대조를 그대로 한다)
+_COMMON_COUNTERS = frozenset("명 회 건 개 곳 일 주 시간 개월 년 월 차 번 개사 팀 학점 과목 점 배 분 세 살 쪽 장 권 대 종 학년 학기 기 반 층 호".split())
+
+
 def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool) -> str | None:
     """맥락이 맞지 않으면 그 수치의 글(「2학년」), 맞으면 None. 금액·%·큰 단위가 붙은 수는 보지 않는다(예전 판정)."""
     if m.group(2):
@@ -665,6 +669,12 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
                     return None
             if not o.unit and (o.cell or o.given) and (words & o.words):   # 단위 없는 표 칸·집계 줄은 행·열·항목 이름이 겹칠 때만
                 return None
+        # 근거에서 이 단위가 늘 이 수와만 쓰였으면(「4트랙」 뿐) 다른 맥락의 값과 헷갈릴 일이 없다 — 12-24 v4 회차 요청 4: 키워드만 늘어놓은
+        # 메모 「…코어기업 JD, 4트랙 12MD…」 에 둘레 낱말이 겹치지 않아 「4트랙」 을 두 번 막았다. 「명」 처럼 여러 수와 쓰인 단위는 그대로 견준다
+        same_unit = [(k, o) for k, os_ in occ.items() for o in os_ if o.unit and _same_counter(o.unit, unit)]
+        if (unit not in _COMMON_COUNTERS and same_unit and all(k == surface for k, _ in same_unit)
+                and any(o.unit == unit for _, o in same_unit)):
+            return None
         return label
     if not found or any(not o.unit or _same_counter(o.unit, unit) for o in found):
         return None                                                  # 단위 환산으로 맞은 값(근거 쪽 맨숫자 없음)·단위 없는 근거 값은 예전처럼

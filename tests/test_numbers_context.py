@@ -367,3 +367,15 @@ def test_arrow_chain_long_unitless_is_fast():
     t = time.time()
     n.mask_unsupported(s, ["1"], context=True)
     assert time.time() - t < 2
+
+
+def test_unique_uncommon_counter_passes_without_shared_words():
+    """근거에서 「트랙」 이 늘 4 와만 쓰였으면 둘레 낱말이 달라도 「4트랙」 은 근거 있는 값(12-24 v4 회차 요청 4: 키워드 나열 메모에 막힘).
+    다른 수(「5트랙」)와 흔한 단위(「명」)의 다른 날짜 값은 그대로 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["키워드: 메카트로닉스 58년, 메가프로젝트, 코어기업 JD, 4트랙 12MD, 듀얼패스웨이"]
+    assert mask_unsupported("- 4트랙 12마이크로디그리(MD) 설계", ev, context=True)[1] == []
+    assert mask_unsupported("- 5트랙 설계", ev, context=True)[1] == ["5트랙"]
+    ev2 = ["A반 4트랙 운영, B반 2트랙 운영"]
+    assert mask_unsupported("교육과정 2트랙 설계", ev2, context=True)[1] == ["2트랙"]   # 단위가 여러 수와 쓰이면 맥락 대조
+    assert "9명" in mask_unsupported("9월 13일 행사 9명 참석", ["10월 11일 봉사활동 참여 9명"], context=True)[1]
