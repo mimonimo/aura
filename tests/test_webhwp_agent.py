@@ -647,3 +647,12 @@ def test_drop_md_table_removes_caption_across_blank_line():
     t = "가) 정량 목표\n〈표〉 채용직결 매칭 정량 목표\n\n| 지표 | 목표 |\n|---|---|\n| 취업률 | 90% |\n나) 다음"
     out = wa.drop_md_table(t, [["지표", "목표"]], "(표69 참조)")
     assert "정량 목표\n(표69 참조)\n나) 다음" in out and "〈표〉" not in out
+
+
+def test_check_body_reference_caption_is_not_orphan_caption():
+    """「<표> 핵심성과지표 총괄표(표144 참조)」 는 있는 표를 가리키는 줄 — 제목만 있다며 막지 않는다(12-23 v4 재회차 요청 32). 제목만 있는 줄은 그대로 막는다."""
+    from zzaimy.app import webhwp_agent as wa
+    ok = "1) 핵심성과지표 선정 배경\n<표> 핵심성과지표 총괄표(표144 참조)\n가) 지표 두 개를 정함"
+    assert "만 있고 표가 없다" not in (wa.check_body(ok, [ok], 5000, numbers=False) or "")
+    bad = "1) 선정 배경\n<표> 핵심성과지표 총괄표\n가) 지표 두 개를 정함"
+    assert "만 있고 표가 없다" in (wa.check_body(bad, [bad], 5000, numbers=False) or "")

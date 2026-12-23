@@ -513,7 +513,9 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
     meta_ = _EVAL_TALK.search(body_)
     if meta_ and not _EVAL_TALK.search(ev_):
         return (f"평가자에게 하는 말(「{meta_.group(0)}」)은 계획서 본문에 쓰지 않는다 — 본교가 무엇을 어떻게 하는지만 쓴다.")
-    cap_ = re.search(r"(?m)^\s*[<〈＜]\s*표\s*[\dA-Za-z\-]*\s*[>〉＞][^\n]*", body_)
+    # 「<표> 핵심성과지표 총괄표(표144 참조)」 처럼 이미 있는 표를 가리키는 줄은 제목이 아니다 — 막혀 세 번 고쳐 씀(12-23 v4 재회차 요청 32)
+    cap_ = next((m_ for m_ in re.finditer(r"(?m)^\s*[<〈＜]\s*표\s*[\dA-Za-z\-]*\s*[>〉＞][^\n]*", body_)
+                 if not re.search(r"표\s*\d+\s*(?:참조|참고)", m_.group(0))), None)
     if cap_ and not re.search(r"(?m)^\s*\|?\s*:?-{3,}", body_):
         # 표 제목만 쓰고 표가 없다(12-13 회차 12 요청 31·38 검수 「<표 105> 제목만 있고 본문이 없다」)
         return (f"표 제목 「{cap_.group(0).strip()[:40]}」 만 있고 표가 없다 — 표를 마크다운 표로 함께 쓰거나, 양식에 표 자리가 있으면 "
