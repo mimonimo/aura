@@ -498,3 +498,12 @@ def test_unbacked_fixes_ignores_section_number_in_claim():
     assert da.unbacked_fixes(msg, rv) == [] and da.unbacked_figures(msg, rv) == []
     assert da.unbacked_fixes("4.1 1차년도 합계를 3,500으로 고쳤습니다.", rv)
     assert da.unbacked_figures("합계 3,500을 채웠습니다.", rv)
+
+
+def test_titled_docs_points_to_project_material_by_title():
+    """기준 문서만 열여섯 번 찾던 걸음(12-23 v4 재회차 요청 19) — 제목이 검색어와 맞는 프로젝트 자료를 고른다."""
+    from zzaimy.app import doc_agent as da
+    nouns = lambda q: [w for w in q.split() if len(w) >= 2]
+    docs = [(1, "메모 Ⅱ 1.2. [과제2] 구성원 의견수렴 및 학내 합의·참여유도"), (2, "자료 Ⅱ 2.2. 산업체 공동운영형"), (3, "회의록 구성원")]
+    got = da.titled_docs("과제2 구성원 의견수렴 프로그램", docs, nouns)
+    assert [g[1] for g in got] == [1]

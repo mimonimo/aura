@@ -3675,6 +3675,21 @@ def create_app(
                                 seen_c.add(h_.get("chunk_id"))
                                 more_.append(h_)
                         hits += more_[:4]
+            proj_note = ""
+            if src == "criteria" and project and (mats().scope or {}).get("role") != "student":   # search_project 와 같은 열람 범위
+                # 기준 문서(기본계획)만 열여섯 번 찾고 제목이 맞는 프로젝트 자료(「메모 Ⅱ 1.2. [과제2] 구성원 의견수렴…」)는 한 번도 열지 않았다
+                # (12-23 v4 재회차 요청 15·19) — 검색어 낱말 둘 이상이 제목에 든 프로젝트 문서를 함께 알린다(이어 읽을 수 있게 등록)
+                try:
+                    cand_ = doc_agent.titled_docs(query, [(int(d_["id"]), storage.title_of(d_.get("filename") or ""))
+                                                          for d_ in mats().past_docs(forms=True)], extract_nouns)
+                    if cand_:
+                        for _n, id_, t_ in cand_[:3]:
+                            found_docs.setdefault(id_, {"title": t_, "chunks": [], "src": "project"})
+                        proj_note = ("이 프로젝트에 올린 자료 가운데 제목이 검색어와 맞는 문서가 있다: "
+                                     + ", ".join(f"《{t_[:50]}》(문서 {id_})" for _n, id_, t_ in cand_[:3])
+                                     + " — 이 사업의 사실은 그 자료에 있다. read_found {document: 문서 번호} 로 읽거나 source: project 로 찾는다.")
+                except Exception:
+                    proj_note = ""
             def _missed() -> None:
                 for x in targets:
                     if _asks.norm_kind(x.get("kind")) != _asks.DECISION:
@@ -3685,7 +3700,8 @@ def create_app(
                 _missed()
                 if src == "criteria":
                     return (f"「{query}」(criteria) — 찾지 못함. 이 프로젝트의 기준 문서에서 맞는 글이 없다"
-                            + ("" if crit_ids else "(이어진 기준 문서가 없다)") + " — 공고·지침이 프로젝트 문서로 올라와 있으면 source=project 로 찾는다.")
+                            + ("" if crit_ids else "(이어진 기준 문서가 없다)") + " — 공고·지침이 프로젝트 문서로 올라와 있으면 source=project 로 찾는다."
+                            + (" " + proj_note if proj_note else ""))
                 if src == "project" and project:
                     note_ = _read_failed_note([d_ for d_ in db.list_documents(project["sector"], project_id=int(project["id"])) if _viewer_sees(session_id, d_)])   # 대화 주인이 볼 수 있는 문서만(보안 검토 11-09)
                     if note_:
@@ -3727,6 +3743,8 @@ def create_app(
                                   "chunk_id": h.get("chunk_id")} for h in hits[:4])   # 모델에게 보인 글 그대로
             if any(len(h["text"]) > 500 for h in hits[:4] if h.get("doc_id") is not None):
                 hint = (hint + "\n" if hint else "") + "잘린 결과가 있다 — 필요한 부분이 잘렸으면 read_found 로 그 문서를 이어 읽는다."
+            if proj_note:
+                hint = (hint + "\n" if hint else "") + proj_note
             if outside_note:
                 hint = outside_note + ("\n" + hint if hint else "")
             return (hint + "\n" + shown) if hint else shown        # 관찰은 길이 상한에서 잘리므로 일치 단서를 앞에 둔다

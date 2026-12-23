@@ -194,6 +194,19 @@ def match_hint(query: str, texts: list[str], nouns) -> str:
     return line
 
 
+def titled_docs(query: str, docs: list[tuple[int, str]], nouns) -> list[tuple[int, int, str]]:
+    """검색어 명사 둘 이상이 제목에 든 문서 — (맞은 낱말 수, 문서 번호, 제목), 많이 맞은 차례.
+    기준 문서만 찾던 걸음에 제목이 맞는 프로젝트 자료를 알리는 데 쓴다(12-23 v4 재회차 요청 15·19)."""
+    qw = {re.sub(r"\s+", "", w) for w in (nouns(query) or ()) if len(w) >= 2}
+    out = []
+    for id_, t_ in docs:
+        k_ = re.sub(r"\s+", "", t_ or "")
+        n_ = sum(1 for w in qw if w and w in k_)
+        if n_ >= 2:
+            out.append((n_, int(id_), t_))
+    return sorted(out, key=lambda x: -x[0])
+
+
 READ_CHARS = OBS_CHARS - 300       # 이어 읽기 한 번에 건넬 본문 — 머리·다음 위치 줄이 관찰 한도 안에 들어가게
 
 
