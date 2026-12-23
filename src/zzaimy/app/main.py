@@ -193,6 +193,8 @@ def finish_claims(msg: str) -> list[int]:
         before = msg[max(0, m.start() - 12):m.start()] + m.group(0)
         if re.search(r"남은|빈\s*절|남아|비어|못\s*쓴|미작성", before):
             continue
+        if re.match(r"\s*(?:가운데|중에서|중\b|중\s)", msg[m.end():m.end() + 6]):
+            continue                                  # 「절 127개 가운데 22개를 썼다」 의 127 은 전체 수 — 쓴 수로 셌다(12-24 v4 회차 요청 23)
         around = msg[max(0, m.start() - 20):m.end() + 20]
         if not re.search(r"완료|작성했|채웠|썼|마쳤|작성\s*완|모두\s*작성", around):
             continue

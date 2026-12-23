@@ -114,6 +114,8 @@ def test_finish_claims_counts_only_completion_claims():
     assert finish_claims("10개 절을 모두 작성했습니다.") == [10]
     assert finish_claims("남은 빈 절은 3개이고, 다음은 「2. 추진 경과」") == []
     assert finish_claims("표 2개를 채웠습니다") == []
+    assert 127 not in finish_claims("절 127개 가운데 22개를 썼습니다.")      # 전체 수(12-24 v4 회차 요청 23)
+    assert 127 not in finish_claims("절 127개 중 22개 작성 완료")
 
 
 def test_finish_overlaps_keeps_first_message_only_when_new_one_is_a_fragment():
