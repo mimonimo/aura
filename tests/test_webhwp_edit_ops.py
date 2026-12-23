@@ -1279,3 +1279,15 @@ def test_field_name_without_year_mark_and_straight_quotes_matches():
     assert eo.match_field(names, "(2) 1단계('26~'27) 세부 추진계획#9")[0] == names[0]
     out = eo.form_map(_doc(), {"under": "없는 절 이름 가나다"})
     assert "표가 없다." != out.strip()
+
+
+def test_name_cell_beside_unit_column_is_rewritten_not_shifted():
+    """머리줄 있는 지표 표에서 이름 칸을 고치면 이름 칸에 들어간다 — 옆 단위 열로 밀지 않는다(12-23 v4 재회차 요청 35)."""
+    d, msg = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"},
+                                      "values": [["번호", "지표명", "단위", "기준값"], ["①", "성과율", "%", "15"],
+                                                 ["②", "교육운영 지수", "점", "40"], ["③", "인증 지수", "점", "20"]]})
+    tb = int(re.search(r"표(\d+)", msg).group(1))
+    d, msg = eo.table_edit(_ok(d), {"table": tb, "op": "set_cells", "cells": [[3, 2, "마이크로디그리 지수"]], "overwrite": True})
+    view = eo.table_view(_ok(d), {"table": tb})
+    assert "마이크로디그리 지수 | 점 | 40" in view.replace("  ", " "), view
+    assert "라벨이라" not in msg

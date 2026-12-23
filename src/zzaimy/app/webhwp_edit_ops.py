@@ -2262,6 +2262,27 @@ def _label_old(cell: dict | None, v, fills: set) -> str:
     return old
 
 
+def _unit_column(tb: "_Table", r: int, c: int, nc: int) -> bool:
+    """(r, nc) 가 머리줄 아래 단위 열의 한 칸인가 — 위나 아래 칸도 단위만 들었고, 첫 행에 c·nc 열 머리 글이 따로 있다.
+    12-23 v4 재회차 요청 35: 지표 총괄표(번호|지표명|단위|…)에서 지표 이름을 고치자 이름 칸을 라벨로 보고 값을 옆 단위 칸
+    「점」 에 넣어 표가 한 칸씩 밀렸다. 라벨 옆 단위 칸(「계열 수 | 개」)은 머리줄 아래 단위 열이 아니다."""
+    if r < 1:
+        return False
+    hc, hn = tb.covering(0, c), tb.covering(0, nc)
+    if hc is None or hn is None or hc is hn:
+        return False
+    tc = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", hc["xml"], flags=re.S)).strip()
+    tn = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", hn["xml"], flags=re.S)).strip()
+    if not tc or not tn or _UNIT_ONLY.match(tn):
+        return False
+    for rr in (r - 1, r + 1):
+        if 1 <= rr < tb.nr:
+            nb = tb.covering(rr, nc)
+            if nb is not None and _UNIT_ONLY.match(_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", nb["xml"], flags=re.S)).strip()):
+                return True
+    return False
+
+
 def _head_row_down(tb: "_Table", plan: dict, fills: set) -> list:
     """한 행에 넣을 값이 모두 바탕색 서식 머리 칸을 덮고, 칸마다 바로 아래에 같은 꼴의 바탕색 없는 빈 칸이 있으면 값을 그 아래 행으로 옮긴다.
     옮긴 알림 목록을 돌려준다. 12-07 캡스톤(대화 947): 참여구성원 묶음 가운데의 머리 행 「산업체인사 | 산업체명/직위(급)」 에
@@ -2382,6 +2403,8 @@ def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False, fills: set 
             del plan[(r, c)]                                # 같은 값이 이미 라벨 오른쪽 값 칸에 있다 — 거듭 보낸 값이 라벨을 덮지 않게
             moved.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」 은 라벨이고 값 「{v.strip()[:16]}」 은 이미 오른쪽 칸에 있음")
             continue
+        if not owned and _UNIT_ONLY.match(rt) and _unit_column(tb, r, c, nc):
+            continue                                        # 머리줄 아래 단위 열 옆의 이름 칸 — 라벨이 아니라 행 값이다(그대로 고쳐 쓴다)
         if owned or _UNIT_ONLY.match(rt):
             w = v.strip()
             if _UNIT_ONLY.match(rt) and re.search(r"\d$", w):
