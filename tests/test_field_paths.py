@@ -555,3 +555,22 @@ def test_parent_section_text_with_child_heading_is_rejected(monkeypatch, tmp_pat
     assert [k["field"] for k in got] == ["절:1.2.2 프로그램별 추진계획"]
     assert hw.child_heads("절:1.2. 구성원 의견수렴", "가. 전환 구조\n1.2.3. 소제목(칸 없음)\n- 내용") == []
     assert hw.child_heads("절:1.2.1. 추진배경 및 목표", "1.2.2 프로그램별 추진계획") == []
+
+
+def test_sub_writer_parent_text_drops_child_part(monkeypatch, tmp_path):
+    """서브가 상위 절 개요에 하위 절 제목부터 함께 쓰면 그 앞 머리 내용만 남긴다 — 통째로 버려 메인이 다시 썼다(12-24 v4 회차 요청 26)."""
+    from zzaimy.app import webhwp, webhwp_agent as wa, webhwp_write as ww
+    f = tmp_path / "w.hwpx"
+    f.write_bytes(b"x")
+    chap = {"절:2.6. 교육인프라 구축": "Ⅱ", "절:2.6.1. 추진배경 및 목표": "Ⅱ", "절:2.6.2 프로그램별 추진계획": "Ⅱ"}
+    monkeypatch.setattr(ww, "field_chapters", lambda data: chap)
+    monkeypatch.setattr(webhwp, "get", lambda db, fid: {"path": str(f), "id": 1})
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    monkeypatch.setattr(hw, "fid", lambda: 1, raising=False)
+    hw.db = None
+    head = "1) 과제 개요\n가. 목적: 반도체와 피지컬AI 분야 산업 등가 교육인프라를 구축하고 개방형 공동 활용 체계를 갖춘다.\n나. 구성: 교육·실습 공간 혁신과 실험·실습 기자재 확충의 두 프로그램으로 운영한다."
+    text = head + "\n2.6.1. 추진배경 및 목표\n1) 추진배경\n- 내용"
+    got, note = hw.cut_child_part("절:2.6. 교육인프라 구축", text)
+    assert got == head and "하위 절 뗌" in note and "2.6.1" in note
+    assert hw.cut_child_part("절:2.6. 교육인프라 구축", "짧은 머리\n2.6.1. 추진배경 및 목표\n- 내용")[1] == ""   # 머리가 짧으면 그대로(관문이 막는다)
+    assert hw.cut_child_part("절:2.6. 교육인프라 구축", head)[1] == ""

@@ -1654,6 +1654,22 @@ class HwpTools:
                     "이 칸에는 이 절 머리 내용(개요·전환 구조 등)만 남겨 다시 쓴다.")
         return ""
 
+    def cut_child_part(self, field: str, text: str) -> tuple[str, str]:
+        """상위 절 글에서 첫 하위 절(칸이 따로 있는) 제목 줄부터를 뗀 (글, 알림). 앞 머리 내용이 짧거나 뗄 것이 없으면 (원래 글, "")."""
+        try:
+            kids_ = self.child_heads(field, text)
+        except Exception:
+            return text, ""
+        if not kids_:
+            return text, ""
+        lines_ = text.split("\n")
+        at_ = next((i for i, ln in enumerate(lines_) if ln.strip() and ln.strip() == kids_[0]["line"].strip()), None)
+        head_ = "\n".join(lines_[:at_]).strip() if at_ else ""
+        if len(re.sub(r"\s+", "", head_)) < 80 or self.child_heads(field, head_):
+            return text, ""
+        return head_, (f" [하위 절 뗌] 글에 하위 절 「{kids_[0]['field'][2:40]}」 제목부터의 내용이 함께 있어 그 앞(이 절 머리 내용)만 넣었다 — "
+                       "하위 절은 제 칸에 따로 쓴다.")
+
     def child_heads(self, field: str, text: str) -> list[dict]:
         """본문 줄 가운데 이 절 아래 하위 절 칸(같은 장, 번호가 이 절 번호로 시작)의 번호 제목 — [{line, field}].
         상위 절 1.2 에 「1.2.2 프로그램별 추진계획」 과 내용을 함께 써 1.2.1 앞에 나오고 1.2.2 칸 글과 겹쳤다(12-22 v4 쪽 그림 비교)."""
@@ -3469,6 +3485,11 @@ class HwpTools:
         text = tidy_lines(text)
         if not text:
             return "text 가 생각 글뿐이었다 — 문서에 넣을 본문만 다시 쓴다."
+        self.__dict__["_kid_cut_note"] = ""
+        if by == "서브" and field.startswith("절:"):
+            # 서브는 거절을 받아 고쳐 쓸 수 없다 — 상위 절 개요에 하위 절(칸이 따로 있음) 제목부터 내용을 함께 쓰면 글 전체(9분 작성)가
+            # 버려지고 메인이 다시 썼다(12-24 v4 회차 요청 26). 첫 하위 절 제목 줄부터는 떼고 머리 내용만 넣는다(하위 절은 제 칸에서 따로 쓴다)
+            text, self.__dict__["_kid_cut_note"] = self.cut_child_part(field, text)
         with _stage("쓰기 · 관문"):
             gate_text = text
             if new_part is not None:
@@ -3771,7 +3792,7 @@ class HwpTools:
         self.db.set_setting(f"webhwp_meta:{fid}", json.dumps(m, ensure_ascii=False))
         self._note_last(fid, field)                          # 요청 번호에 장이 없을 때의 맥락(last_chapter)
         self.writes += 1
-        msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)."
+        msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)." + self.__dict__.pop("_kid_cut_note", "")
         try:
             from zzaimy.app import webhwp_style as _wst
             fails_ = _wst.diagram_fails()
