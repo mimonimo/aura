@@ -880,6 +880,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         _STEP_IO.first_s = _STEP_IO.out_chars = None
         out_tokens = step_tokens(client)
         looped = False
+        # 다시 청한 까닭과 걸린 시간 — 12-23 v4 재회차 요청 15: 마치기 걸음 하나가 630초인데 기록엔 마지막 답 6천 자만 남아 원인을 못 가렸다
+        tries: list[str] = []
+        t_try = time.monotonic()
         for _try in range(3):                                  # 형식 오류는 꼴 예시를 붙여 두 번까지 다시 청한다
             messages = [{"role": "system", "content": system}, {"role": "user", "content": f"[담당자 요청]\n{request}"}]
             for call, res in turns:
@@ -917,6 +920,8 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                 # 24000자째 되풀이로 끊겨 「서버에 닿지 못함」 으로 요청째 끝났다(쓰던 표가 반쯤 남음). 글이 안 오는 멈춤은 그대로 끝낸다
                 if not looped and "되풀이" in str(e):
                     looped = True
+                    tries.append(f"되풀이 끊김 {time.monotonic() - t_try:.0f}초")
+                    t_try = time.monotonic()
                     extra = [{"role": "user", "content": LOOP_RETRY}]
                     continue
                 ep.steps.append({"error": f"{type(e).__name__}: {str(e)[:120]}"})
@@ -929,6 +934,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             step = _parse(raw)
             if step and (step.get("action") in allowed or (last and step.get("action") == "stop")):
                 break
+            tries.append(f"{'출력 한도 잘림' if cut_ else '뺀 도구 고집' if banned and step and step.get('action') == banned else '형식 오류'} "
+                         f"{time.monotonic() - t_try:.0f}초 {len(raw)}자")
+            t_try = time.monotonic()
             if cut_:                       # 출력 한도에 잘렸다 — 생각 모드가 켜진 모델·긴 절 본문. 다음 청은 한도를 두 배로(문맥의 1/4 까지)
                 try:
                     out_tokens = min(out_tokens * 2, max(out_tokens, llm_budget.work_len(client) // 4))
@@ -1150,7 +1158,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             repeats = 0
         obs = "\n".join(x for x in (note, data) if x)                # 기록용(episodes) — 모델에는 아래처럼 나눠 건넨다
         ep.steps.append({"thought": str(step.get("thought") or "")[:500], "action": name, "args": args, "observation": obs[:OBS_CHARS],
-                         "decide_s": decide_s, "run_s": run_s, **({"stages": stages} if stages else {}),
+                         "decide_s": decide_s, "run_s": run_s, **({"stages": stages} if stages else {}), **({"tries": tries} if tries else {}),
                          **({"first_s": io_first, "out_chars": io_chars} if io_first is not None else {}),
                          **({"changed": True} if len(changed) > n_changed else {})})
         outcome = ("같은 걸음 — 거절" if duplicate else "막음 — 잇달아 바꾼 것 없음" if blocked else _summary(data) if done
