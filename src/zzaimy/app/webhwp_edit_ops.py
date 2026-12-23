@@ -2806,6 +2806,16 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                     + (f" — 다음 칸은 {nxt_c + 1}열(「{nxt_t[:16]}」), 그 칸에 넣으려면 start: [{kk[0] + 1}, {nxt_c + 1}]" if nxt_c < tb.nc else ""))
         if changed_:
             msg += " · 바꾼 칸: " + "; ".join(changed_) + " — 고치려던 행이 맞는지 본다"
+        same_ = []
+        for (r, c), old_ in before.items():
+            if old_.strip() and old_ == _cell_text(tb, r, c):
+                hd_ = next((h for h in (_cell_text(tb, r2, c) for r2 in range(r - 1, -1, -1)) if h.strip() and _numval(h) is None), "")
+                same_.append(f"{r + 1}행 {c + 1}열" + (f"(「{hd_[:14]}」 열)" if hd_ else "") + f" 「{old_[:16]}」")
+        if same_ and not changed_:
+            # 칸 값이 이미 같아 바뀐 것이 없다 — 합친 머리 칸 때문에 열 번호를 하나 잘못 세어 같은 칸(2029학년도)에 같은 값을 다섯 번 넣고
+            # 옆 칸(2030학년도 「명」)은 끝까지 비었다(12-24 v4 회차 요청 16). 바뀐 것이 없음을 알리고 어느 열인지 보인다
+            msg += (" · 바뀐 칸 없음 — 넣은 값이 이미 그 칸에 있었다: " + "; ".join(same_[:4])
+                    + " — 다른 칸을 고치려던 것이면 열 번호를 다시 센다(합친 칸 「[합침 1×N]」 은 N열을 차지한다)")
         if moved:
             msg += " · " + "; ".join(moved[:4])
         msg += realigned
@@ -2947,10 +2957,16 @@ def sums_report(tb: "_Table", no) -> str:
         if len([1 for _, x in nums if x is not None]) < 3 or sum(1 for _, x in nums if x is None) > len(nums) / 2:
             continue
         run, subs, leaves, notes, ok = [], [], [], [], 0
-        for r, v in nums:
+        for i_, (r, v) in enumerate(nums):
             if v is None:
                 continue
             k = kind(r)
+            if k == "합계" and sum(1 for r2, v2 in nums[i_ + 1:] if v2 is not None and not kind(r2)) >= 2:
+                # 뒤에 보통 행이 둘 넘게 이어지면 합계 행이 아니라 이름에 「합계」 가 든 항목이다 — 「감축 인원 합계」 아래 「감축 인정 인원」
+                # 「필수 감축 인원」 이 오는 정원 감축 표를 위 행(입학정원 2,161…)과 더해 틀림 둘로 알려 걸음 열 개를 썼다(12-24 v4 회차 요청 16)
+                run.append((r, v))
+                leaves.append((r, v))
+                continue
             tot_run = sum(x for _, x in run)
             if k == "합계":
                 want = sum(subs) if subs else sum(x for _, x in leaves)

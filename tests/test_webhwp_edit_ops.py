@@ -1331,3 +1331,18 @@ def test_find_spots_names_section_and_table():
     assert re.search(r"표\d+ — ….*당초\(천원\)", spots[0])
     assert eo.find_spots(d, "없는 글자열") == [] and eo.find_spots(d, "") == []
     assert len(eo.find_spots(d, "【작성방법】", limit=2)) == 2
+
+
+def test_total_named_metric_row_is_not_a_totals_row_and_same_value_is_reported():
+    """「감축 인원 합계」 아래 보통 행이 이어지면 합계 행이 아니다 · 이미 같은 값을 넣으면 바뀐 칸 없음과 그 열 머리를 알린다(12-24 v4 회차 요청 16)."""
+    rows = [["구분", "2027학년도", "2028학년도"], ["입학정원", "2,140명", "2,070명"], ["전년 대비 감축 인원", "21명", "0명"],
+            ["감축 인원 합계", "70명", "70명"], ["감축 인정 인원", "70명", "70명"], ["필수 감축 인원", "65명", "65명"]]
+    d, out = eo.table_insert(_doc(), {"values": rows, "at": {"after_text": "변경 사유"}})
+    no = re.search(r"표(\d+)", out).group(1)
+    assert "틀림" not in eo.table_view(d, {"table": no, "sums": True})
+    _, msg = eo.table_edit(d, {"table": no, "op": "set_cells", "cells": [[2, 3, "2,070명"]]})
+    assert "바뀐 칸 없음" in msg and "「2028학년도」 열" in msg
+    rows2 = [["비목", "금액"], ["인건비", "10"], ["운영비", "20"], ["재료비", "5"], ["합계", "36"]]
+    d2, out2 = eo.table_insert(_doc(), {"values": rows2, "at": {"after_text": "변경 사유"}})
+    no2 = re.search(r"표(\d+)", out2).group(1)
+    assert "합계 36 ≠" in eo.table_view(d2, {"table": no2, "sums": True})       # 끝의 진짜 합계는 그대로 셈한다
