@@ -12,6 +12,7 @@ import re
 from zzaimy.app import llm_budget
 from zzaimy.app.llm_budget import purpose as _llm_purpose
 from zzaimy.app.metrics import elapsed_text as _elapsed
+from zzaimy.generate.client import delta_thought as _delta_thought
 from zzaimy.app.db import Database
 from zzaimy.app.regulations import compose_review_context
 
@@ -670,9 +671,9 @@ class AgentResponder:
             if getattr(chunk, "usage", None):
                 usage = chunk.usage
             for ch in getattr(chunk, "choices", None) or []:
-                if getattr(getattr(ch, "delta", None), "reasoning_content", None):
+                if _delta_thought(getattr(ch, "delta", None)):
                     thought = True
-                if on_progress is not None and getattr(getattr(ch, "delta", None), "reasoning_content", None):
+                if on_progress is not None and _delta_thought(getattr(ch, "delta", None)):
                     # 생각 글은 화면에 내지 않지만 생각하는 중임은 보인다 — 11-25 운영: 생각 5,128토큰(227초) 동안 「답변 작성 중」 만 떠 있었다
                     now_ = _time.monotonic()
                     if now_ - think_tick >= 2.0:

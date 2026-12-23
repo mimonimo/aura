@@ -202,6 +202,14 @@ def _no_think_retry_args(cli, kw: dict) -> dict | None:
     return dict(kw, extra_body=eb)
 
 
+def delta_thought(delta) -> str | None:
+    """조각 응답 한 조각의 생각 글 — 서버마다 칸 이름이 다르다(옛 vLLM·DeepSeek 꼴 reasoning_content, 새 vLLM 은 reasoning).
+    12-23 확인: 토르 vLLM 은 delta.reasoning 으로 보내 reasoning_content 만 읽던 곳이 생각 글을 놓쳤다(되풀이·멈춤 감시와 「생각하는 중」 표시가 못 봄)."""
+    if delta is None:
+        return None
+    return getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None) or None
+
+
 def _with_effort_thinking(cli, kw: dict) -> dict:
     """답변 깊이 「꼼꼼하게」(app/effort)일 때 이 호출의 생각을 켠다 — 켜는 인자는 연결 설정(cli.think_extra), 모델 이름은 보지 않는다.
     호출부가 이미 켰으면(답 쓰기의 answer_gen_options) 그대로 둔다. 출력 한도가 있으면 생각 몫(think_tokens)을 문맥 한도 안에서
