@@ -325,3 +325,17 @@ def test_spaced_real_counter_still_checked_and_header_units_kept():
     assert nm.mask_unsupported("2 학년 대상 운영", ev, context=True)[1] != []
     assert nm.mask_unsupported("3 인재육성 축으로 운영", ["3학년 대상 운영"], context=True)[1] != []
     assert nm.mask_unsupported("과제3 인재육성과 잇는다", ev, context=True)[1] == []
+
+
+def test_difference_with_change_mark_counts_as_calculated():
+    """「26.7%→30.3%(+3.6%p)」 같은 증감 폭이 「확인 필요」 로 바뀌던 것(12-23 v4 재회차 정원 감축 1.1.1).
+    증감 표시가 붙고 같은 줄 두 수의 차와 맞을 때만 — 표시 없는 수·틀린 차·딴 셈 단위는 그대로 막힌다."""
+    from zzaimy.verify import numbers as n
+    ev = ["특성화 정원 576명(26.7%)에서 627명(30.3%)으로 확대. 전체 2,161명→2,070명"]
+    ok = ["| 특성화 정원 | 576명(26.7%) | 627명(30.3%) | +51명(+3.6%p) |",
+          "특성화 비율은 26.7%에서 30.3%로 3.6%p 증가함",
+          "전체 정원은 2,161명에서 2,070명으로 91명 감소함"]
+    for d in ok:
+        assert n.mask_unsupported(d, ev, context=True)[1] == [], d
+    assert n.mask_unsupported("특성화 비율은 26.7%에서 30.3%로 3.6% 수준임", ev, context=True)[1] == ["3.6"]
+    assert n.mask_unsupported("특성화 비율은 26.7%에서 30.3%로 4.6%p 증가함", ev, context=True)[1] == ["4.6"]
