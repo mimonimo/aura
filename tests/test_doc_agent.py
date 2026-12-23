@@ -579,3 +579,24 @@ def test_titled_chapter_reads_underscored_file_titles():
     assert wa.titled_chapter(cands, titles, "2.2 중장기 발전계획이랑 연계성 부분 써 줘.") == "Ⅰ"
     assert "메모_Ⅰ 2.2." in wa._titled_hint(cands, titles)
     assert wa.titled_chapter(cands, ["메모Ⅰ2.2 대학 중장기"], "2.2 중장기 발전계획") is None   # 낱자에 붙은 Ⅰ 는 장 표시로 보지 않는 것은 그대로
+
+
+def test_main_write_of_sub_number_needs_matching_head_once():
+    """요청 「1.2 …」 가 절 「1. …」 안의 소제목이면 메인이 바로 쓴 글 첫 줄도 「1.2.」 꼴 — 「1) …」 로 들어가 같은 절 소제목 꼴이 갈렸다(12-23 v4 재회차 요청 38)."""
+    from zzaimy.app import webhwp_agent as wa
+    from zzaimy.app import webhwp_templates as wt
+    d = wt.build(wt.GRANT["self_review"])
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    hw._doc_bytes = lambda: d
+    hw.request = "2.2 목표 대비 세부 성과 써 줘."
+    f = "절:2. 목표 대비 성과"
+    note = hw._part_head_note(f, "1) 세부 성과\n본문")
+    assert "「2.2. 소제목」" in note
+    assert hw._part_head_note(f, "1) 세부 성과\n본문") == ""          # 한 번만
+    hw2 = wa.HwpTools.__new__(wa.HwpTools)
+    hw2._doc_bytes = lambda: d
+    hw2.request = "2.2 목표 대비 세부 성과 써 줘."
+    assert hw2._part_head_note(f, "2.2. 세부 성과\n본문") == ""       # 맞는 머리
+    assert hw2._part_head_note(f, "학과별 성과는 다음과 같다.") == ""  # 머리 없는 글은 그대로
+    hw2.request = "2. 목표 대비 성과 써 줘."
+    assert hw2._part_head_note(f, "1) 세부 성과") == ""              # 절 번호 그대로 짚은 요청

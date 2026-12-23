@@ -2857,6 +2857,28 @@ class HwpTools:
             raise doc_agent.Hold(note)
         return ""
 
+    def _part_head_note(self, field: str, text: str) -> str:
+        """요청 번호(「Ⅳ장 1.1」)가 이 절 안의 소제목(아래 항목)인데 쓸 글 첫 줄이 다른 꼴의 머리(「1) …」)면 한 번 알린다 — 맡기기는 소제목
+        범위(scope_line)로 「1.2.」「1.3.」 머리를 달았는데 메인이 바로 쓴 1.1 만 「1) …」 로 들어가 같은 절 소제목 꼴이 갈렸다(12-23 v4 재회차 요청 38)."""
+        told = self.__dict__.setdefault("_part_told", set())
+        if field in told or not field.startswith("절:") or not text.strip():
+            return ""
+        from zzaimy.app import webhwp_write as ww
+        try:
+            data = self._doc_bytes()
+            tg = [x for x in ww.ref_targets(data, self.request or "") if x.get("how") == "아래 항목" and x.get("name") == field] if data else []
+        except Exception:
+            return ""
+        if len(tg) != 1:
+            return ""
+        num = tg[0]["num"]
+        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        if re.match(rf"{re.escape(num)}(?:\.|\s|$)", first) or not re.match(r"(?:\d{1,2}\)|\(\d{1,2}\)|[가-하][.)]|[①-⑳]|\d{1,2}\.(?!\d))\s*\S", first):
+            return ""
+        told.add(field)
+        return (f"쓰지 않았다(소제목 번호) — 요청의 「{num}」 은 이 절 「{field[2:40]}」 안의 소제목이다. 본문 첫 줄을 「{num}. 소제목」 으로 바꿔 다시 쓴다"
+                f"(지금 첫 줄 「{first[:30]}」). 같은 절의 다른 소제목도 같은 꼴(「{num.rsplit('.', 1)[0]}.N.」)이어야 문서 차례가 맞는다. 소제목 이름은 자료 제목에 있으면 그 글 그대로.")
+
     def _doc_titles(self) -> list[str]:
         try:
             return [storage.title_of(d.get("filename") or "") for d in self.project_docs() or []]
@@ -2879,6 +2901,9 @@ class HwpTools:
             if field:
                 tail = self.scope_gate("hwp_write", a, lambda: self._field_targets([field]),
                                        fields=[field] if field.startswith(("절:", "칸:")) else [])
+                note_ = self._part_head_note(field, str(a.get("text") or ""))
+                if note_:
+                    raise doc_agent.Retry(note_)
         with self._gated():
             out = self._write(a, by=by)
         masked = self.__dict__.pop("_num_masked", None)
