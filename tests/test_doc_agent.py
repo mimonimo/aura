@@ -279,6 +279,25 @@ def test_after_editing_the_answer_tool_is_redirected_to_finish_once():
     assert "finish 의 message" in ep.steps[2]["observation"]
 
 
+def test_answer_after_document_reads_only_is_redirected_to_finish_once():
+    # 작업본을 읽기만 하고 답하기 도구로 끝맺으면 그 도구는 읽은 결과를 모른다(12-23 v4 재회차 요청 43: 「틀린 곳 3개」 를 「검증 통과」 로 답함)
+    asked = []
+    tools = [doc_agent.Tool("search", "찾기", lambda a: "결과", gathers=True),
+             doc_agent.Tool("hwp_table_view", "표 보기", lambda a: "[표168 합계 셈] 틀린 곳 3개"),
+             doc_agent.Tool("answer_question", "답하기", lambda a: asked.append(1) or "검증 통과", final=True, needs_evidence=True),
+             doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    replies = [_step("hwp_table_view", table=168, sums=True), _step("answer_question", question="합계 맞나?"),
+               _step("finish", message="표168 합계 틀린 곳 3개")]
+    ep = doc_agent.run(_client(replies), "사업비 표 합계 맞는지 확인해 줘", lambda: "상태", tools)
+    assert not asked and ep.final_message == "표168 합계 틀린 곳 3개"
+    assert "finish 의 message" in ep.steps[1]["observation"]
+    # 찾기를 한 질문 답은 그대로
+    asked.clear()
+    replies = [_step("hwp_table_view", table=1), _step("search", query="참여"), _step("answer_question", question="몇 명?")]
+    ep = doc_agent.run(_client(replies), "참여 인원 몇 명이야?", lambda: "상태", tools)
+    assert asked
+
+
 def test_ask_user_after_editing_is_not_redirected():
     # 고친 뒤에도 담당자에게 묻기(ask_user)는 그대로 — 끝맺음 돌림은 답을 지어 내는 답하기 도구에만(11-23 4차 녹화 01: 묻기가 막힘)
     asked = []
