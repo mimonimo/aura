@@ -626,3 +626,16 @@ def test_fence_diagram_with_bulleted_kind_lines():
          "- 열: 비교과 축\n- - 생성형 AI 교육 | 실습 중심\n- - 특강 | 현장 경험")
     out = tidy_lines(t)
     assert "```도식" in out and "\n단계: 3단계 교육 흐름" in out and "- - " not in out
+
+
+def test_circled_sentence_items_under_circled_heads_become_dots():
+    """① 을 소제목과 문장 항목에 함께 써 번호가 겹친 것 — 문장 항목만 「·」(12-23 v4 재회차 과제5). 문장 항목만 있으면 그대로."""
+    from zzaimy.app import webhwp_agent as wa
+    t = ("② 1단계 추진일정 및 학과구조 개편 연계\n"
+         "① 세부프로그램은 학연산 JA교원 확보, MD과정 전담교원 배치의 3개로 구성하며, 전 분기 운영함\n"
+         "③ 내·외부 재원 활용계획\n① 본 프로그램의 1단계 예산은 교육혁신 영역 내 1,484백만원임")
+    out = wa.tidy_lines(t).split("\n")
+    assert out[0].startswith("② 1단계") and out[2].startswith("③ 내·외부")
+    assert out[1].startswith("· 세부프로그램은") and out[3].startswith("· 본 프로그램의")
+    only = "① 첫째 항목은 이렇게 운영함\n② 둘째 항목은 저렇게 운영함"
+    assert wa.tidy_lines(only) == only

@@ -161,7 +161,27 @@ def tidy_lines(text: str) -> str:
             continue                                  # 바로 겹친 같은 줄(제목이 두 번) — 표 줄은 그대로
         lines.append(ln)
         prev = key or prev
-    return "\n".join(_fence_diagrams(lines))
+    return "\n".join(_fence_diagrams(_circled_items(lines)))
+
+
+_CIRCLED = re.compile(r"^(\s*)([①-⑳])\s*(.*)$")
+_SENT_END = re.compile(r"(?:[다함임음됨]|[다함임음됨]\s*[.。])\s*$|[.。]\s*$")
+
+
+def _circled_items(lines: list[str]) -> list[str]:
+    """①②③ 을 짧은 소제목(「① 1단계 목표」)과 문장 항목(「① 세부프로그램은 … 운영함」)에 함께 써 번호가 겹친 것 — 문장 항목은 「·」 로.
+    정답 꼴은 ① 을 소제목에만 쓰고 내용은 「·」 로 적는다. 12-23 v4 재회차 과제5: 「① 1단계 목표 / ① 정량 목표 / ② 1단계 추진일정 / ① …함 / ③ …함 / ③ 내·외부 재원」
+    처럼 무엇이 무엇 아래인지 읽히지 않았다. 문장 항목만 있거나 소제목만 있으면 그대로 둔다."""
+    marks = [(i, m) for i, ln in enumerate(lines) for m in [_CIRCLED.match(ln)] if m and m.group(3)]
+    heads = [i for i, m in marks if len(m.group(3)) <= 30 and not _SENT_END.search(m.group(3))]
+    sents = [i for i, m in marks if _SENT_END.search(m.group(3)) and len(m.group(3)) > 20]
+    if not heads or not sents:
+        return lines
+    out = list(lines)
+    for i, m in marks:
+        if i in sents:
+            out[i] = f"{m.group(1)}· {m.group(3)}"
+    return out
 
 def unit_column_move(pos: dict | None, value: str) -> dict | None:
     """칸 필드에 넣은 값의 셈 단위(「24명」 의 명)가 들어간 열 머리에 없고, 같은 행의 빈 칸 열 머리 괄호에 그 단위가 있으면(「참여 인원(명)」)
