@@ -3676,12 +3676,19 @@ def create_app(
                                 more_.append(h_)
                         hits += more_[:4]
             proj_note = ""
-            if src == "criteria" and project and (mats().scope or {}).get("role") != "student":   # search_project 와 같은 열람 범위
+            if src in ("criteria", "project") and project and (mats().scope or {}).get("role") != "student":   # search_project 와 같은 열람 범위
                 # 기준 문서(기본계획)만 열여섯 번 찾고 제목이 맞는 프로젝트 자료(「메모 Ⅱ 1.2. [과제2] 구성원 의견수렴…」)는 한 번도 열지 않았다
                 # (12-23 v4 재회차 요청 15·19) — 검색어 낱말 둘 이상이 제목에 든 프로젝트 문서를 함께 알린다(이어 읽을 수 있게 등록)
                 try:
                     cand_ = doc_agent.titled_docs(query, [(int(d_["id"]), storage.title_of(d_.get("filename") or ""))
                                                           for d_ in mats().past_docs(forms=True)], extract_nouns)
+                    if src == "project":
+                        # 프로젝트 찾기도 조각 점수로는 제목이 맞는 자료를 놓친다 — 「위원회 구성」 검색에 《자료 Ⅳ 1.2 사업비 집행》 이 먼저 나오고
+                        # 《자료 Ⅲ 1.2. 전담 조직(사업추진위원회…) 구성 및 역할》 은 끝내 안 읽어 1.2 절이 「자료가 모자라」 짧았다(12-23 v4 재회차 요청 31).
+                        # 결과에 이미 든 문서는 빼고, 결과 문서보다 제목이 더 맞는 것만
+                        got_ = {int(h_["doc_id"]) for h_ in hits[:4] if h_.get("doc_id") is not None}
+                        best_ = max((n_ for n_, id_, _t in cand_ if id_ in got_), default=0)
+                        cand_ = [c_ for c_ in cand_ if c_[1] not in got_ and c_[0] > best_]
                     if cand_:
                         for _n, id_, t_ in cand_[:3]:
                             found_docs.setdefault(id_, {"title": t_, "chunks": [], "src": "project"})
