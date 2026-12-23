@@ -35,6 +35,19 @@ def test_xlsx_sheet_is_one_table(tmp_path):
     assert "예산" in r.pages[0].text and "300" in r.pages[0].text
 
 
+def test_xlsx_row_keeps_blank_cells_in_place(tmp_path):
+    """행 가운데 빈 칸은 빈 자리로 — 빼면 뒤 값이 앞 열로 당겨진다(12-24 v4 회차 요청 5: 교원 수 합계가 졸업이수 학점 열로)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["구분", "정원", "교양", "전공", "전임", "비전임"])
+    ws.append(["합계", "576명", None, None, "42명", "74명", None])
+    p = tmp_path / "c.xlsx"
+    wb.save(p)
+    lines = office.parse_xlsx(p).pages[0].text.splitlines()
+    assert lines[-1] == "합계 | 576명 |  |  | 42명 | 74명"           # 끝 빈 칸만 뗀다
+    assert lines[-1].split(" | ")[4] == "42명"
+
+
 def test_pptx_text_and_table(tmp_path):
     prs = pptx.Presentation()
     s = prs.slides.add_slide(prs.slide_layouts[5])

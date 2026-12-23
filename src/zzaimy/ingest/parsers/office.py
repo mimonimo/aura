@@ -20,6 +20,16 @@ def _table(page_no: int, rows: list[list[str]]) -> ParsedTable | None:
     return ParsedTable(page_no=page_no, n_rows=n_rows, n_cols=n_cols, cells=cells)
 
 
+def _row_line(r: list[str]) -> str:
+    """표 한 행을 「a | b | c」 로 — 행 가운데 빈 칸은 빈 자리로 남긴다(끝의 빈 칸만 뗀다). 빈 칸을 빼고 이으면 뒤 값이 앞 열로 당겨진다:
+    합계 행 「576명 | (빈) | (빈) | (빈) | 42명 | 74명 | 116명」 이 「576명 | 42명 | 74명 | 116명」 으로 읽혀 교원 수 합계가
+    졸업이수 학점 열에 들어갔다(12-24 v4 회차 요청 5). 이어 붙은 칸(셀 병합으로 같은 값이 되풀이된 칸)은 그대로 둔다."""
+    cells = [str(x or "").strip() for x in r]
+    while cells and not cells[-1]:
+        cells.pop()
+    return " | ".join(cells)
+
+
 def _entry(page_no: int, kind: str, text: str = "", ref: int = -1) -> ParsedEntry:
     return ParsedEntry(page_no=page_no, kind=kind, text=text, ref=ref)
 
@@ -73,7 +83,7 @@ def parse_xlsx(path: Path) -> ParseResult:
         if t:
             entries += [_entry(i, "heading", ws.title), _entry(i, "table", ref=len(tables))]
             tables.append(t)
-        pages.append(ParsedPage(page_no=i, text=ws.title + "\n" + "\n".join(" | ".join(x for x in r if x.strip()) for r in rows)))
+        pages.append(ParsedPage(page_no=i, text=ws.title + "\n" + "\n".join(_row_line(r) for r in rows)))
     return ParseResult(parser="openpyxl", elapsed_s=time.time() - t0, pages=pages, tables=tables, entries=entries)
 
 
