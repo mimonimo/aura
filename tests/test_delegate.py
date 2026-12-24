@@ -813,3 +813,13 @@ def test_foreign_word_block_repairs_only_those_lines(tmp_path, monkeypatch):
     assert "olarak" in ask and "위원회가 환류함" not in ask                    # 고칠 줄만 보냈다
     got = {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
     assert "사업단이 월별 점검을 맡음" in got and "위원회가 환류함" in got and "olarak" not in got
+
+
+def test_named_in_skips_same_number_in_other_chapter():
+    """Ⅲ 1.1 을 쓰는데 「Ⅱ 1.1. [과제1] … 체계 구축·운영」 자료를 읽으라 했다 — 장 번호가 다르면 짚지 않는다(12-25 v4 1224b 요청 31)."""
+    from zzaimy.app import drafting
+    m = drafting.Materials.__new__(drafting.Materials)
+    m.past_docs = lambda forms=False: [{"id": 1, "filename": "자료_Ⅱ 1.1. [과제1] 정원감축 및 학과 개편 체계 구축·운영.docx"},
+                                       {"id": 2, "filename": "메모_Ⅲ 1.1. 전담조직 구축.docx"}]
+    got = m.named_in("Ⅲ장 1.1 전담조직 써 줘 1. 사업추진체계 구축 및 운영 계획 Ⅲ. 성과관리 계획 › 1. 사업추진체계 구축 및 운영 계획")
+    assert [d["doc_id"] for d in got] == [2]

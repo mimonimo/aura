@@ -263,6 +263,7 @@ class Materials:
         if not nums:
             return []
         words = set(re.findall(r"[가-힣A-Za-z]{2,}", text or ""))
+        romans = set(re.findall(r"[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+", text or ""))
         out = []
         for d in self.past_docs(forms=True):
             title = _st.title_of(d.get("filename") or "")
@@ -270,6 +271,9 @@ class Materials:
             tn = set(re.findall(r"(?<![\d.])\d+(?:\.\d+)+", core))
             if not (tn & nums):
                 continue
+            tr = set(re.findall(r"[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+", core))
+            if romans and tr and not (tr & romans):
+                continue                                     # 다른 장의 같은 번호(Ⅲ 1.1 을 쓰는데 「Ⅱ 1.1」 자료를 읽으라 함, 12-25 v4 1224b 요청 31)
             tw = set(re.findall(r"[가-힣A-Za-z]{2,}", core))
             if len(tw & words) >= 2:
                 out.append({"doc_id": int(d["id"]), "title": title})
