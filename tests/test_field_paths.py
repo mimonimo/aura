@@ -574,3 +574,16 @@ def test_sub_writer_parent_text_drops_child_part(monkeypatch, tmp_path):
     assert got == head and "하위 절 뗌" in note and "2.6.1" in note
     assert hw.cut_child_part("절:2.6. 교육인프라 구축", "짧은 머리\n2.6.1. 추진배경 및 목표\n- 내용")[1] == ""   # 머리가 짧으면 그대로(관문이 막는다)
     assert hw.cut_child_part("절:2.6. 교육인프라 구축", head)[1] == ""
+
+
+def test_number_hint_lists_same_name_sections_with_parents(monkeypatch):
+    """같은 이름 절의 #번호를 지어내면(없는 「#22」) 그 이름의 실제 필드를 위 절과 함께 보인다(12-24 v4 회차 요청 29)."""
+    from zzaimy.app import webhwp_agent as wa, webhwp_blocks as wb, webhwp_write as ww
+    vals = {"절:3.2.2 프로그램별 추진계획": "", "절:(1) 5개년 추진계획#18": "", "절:(1) 5개년 추진계획#21": "", "절:다른 절": ""}
+    paths = {"절:(1) 5개년 추진계획#18": ["3.2.2 프로그램별 추진계획", "1) 채용수요 DB 구축"],
+             "절:(1) 5개년 추진계획#21": ["3.2.2 프로그램별 추진계획", "2) 채용직결 매칭"]}
+    monkeypatch.setattr(ww, "field_values", lambda data: vals)
+    monkeypatch.setattr(wb, "field_paths", lambda data: paths)
+    got = wa.number_hint(b"x", "(1) 5개년 추진계획#22")
+    assert "「(1) 5개년 추진계획#21」(3.2.2 프로그램별 추진계획 › 2) 채용직결 매칭)" in got and "#18" in got
+    assert wa.number_hint(b"x", "다른 절#2") == ""                         # 같은 이름이 하나뿐이면 예전 그대로

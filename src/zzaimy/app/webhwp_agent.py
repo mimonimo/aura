@@ -914,6 +914,24 @@ def amount_lines(text: str) -> list[str]:
 def number_hint(data: bytes | None, name: str, request: str = "", chapter: str | None = None) -> str:
     """서식에 없는 절 이름(「2.3.1 사업 성과관리 체계」)의 번호가 가리킬 수 있는 절 필드 — 「그런 절 필드가 없다」 앞에 붙일 글, 없으면 빈 글.
     12-11 v4 10회차 요청 36: 절 맡기기가 「그런 절 필드가 없다」 와 앞 30개 절만 돌려줘, 같은 장 뒤쪽의 「2.3.」 절을 못 보고 「2.」 절에 썼다."""
+    base_ = re.sub(r"#\d+\s*$", "", _nfc(name or "").removeprefix("절:")).strip()
+    if data and base_:
+        # 같은 이름이 여러 번 나오는 절(「(1) 5개년 추진계획(’26~’30년)#21」)은 #번호를 지어내기 쉽다 — 그 이름의 실제 필드를 위 절(프로그램)과
+        # 함께 보인다. 12-24 v4 회차 요청 29: 없는 「#22」 를 짚어 「그런 절 필드가 없다」 와 문서 앞 30개 절만 받았다
+        try:
+            from zzaimy.app import webhwp_blocks as _wb, webhwp_write as _ww2
+            names_ = [k for k in _ww2.field_values(data) if k.startswith("절:")
+                      and re.sub(r"#\d+\s*$", "", k[2:]).strip() == base_]
+            if len(names_) >= 2:
+                paths_ = _wb.field_paths(data)
+                strip_ = lambda t: re.sub(r"^(?:절|칸|입력):", "", str(t or "")).strip()
+                def up_(n):
+                    chain = [strip_(t) for t in (paths_.get(n) or paths_.get(n[2:]) or [])]
+                    return " › ".join(c[:24] for c in chain[-2:])
+                return ("같은 이름의 절이 여럿이다 — 위 절을 보고 그대로 짚는다: "
+                        + "; ".join(f"「{n[2:]}」({up_(n)})" for n in names_[:24]) + ". ")
+        except Exception:
+            pass
     if not data or not re.search(r"\d+\.\d", name or ""):
         return ""
     from zzaimy.app import webhwp_write as ww
