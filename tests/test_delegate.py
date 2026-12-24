@@ -705,6 +705,29 @@ def test_missing_diagrams_lists_written_sections_without_required_diagram(tmp_pa
     assert field not in hw.missing_diagrams()
 
 
+def test_missing_diagrams_counts_inserted_pictures(tmp_path, monkeypatch):
+    """절에 넣은 그림(사진)도 「그림·도표 활용」 요구를 채운다 — 4-4 에 사진 셋을 넣고도 「도식 없음」 이 매 요청 나왔다(12-24 v4 회차)."""
+    from zzaimy.app import webhwp, webhwp_write as ww
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 98, "kim", "기획처", {"id": 1, "name": "AI 사업"}, lambda: [])
+    tid = next(line.split()[0] for line in hw.forms({"query": "사업계획서"}).splitlines()
+               if line.startswith("tpl:") and "사업계획서" in line)
+    hw.start({"form": tid, "title": "계획서"})
+    field = next(k for k, v in hw.needs_map().items() if "도식" in v and k.startswith("절:"))
+    hw.write({"field": field, "text": "1) 실습실 사진을 붙임(출처: 기본계획)\n| 구분 | 내용 |\n|---|---|\n| 가 | 나 |"})
+    assert field in hw.missing_diagrams()
+    f = webhwp.get(db, hw.fid())
+    data = Path(f["path"]).read_bytes()
+    zin, secs = ww._open(data)
+    n = next(k for k, x in secs.items() if "실습실 사진을 붙임" in x)
+    i = secs[n].index("실습실 사진을 붙임")
+    secs[n] = secs[n][:i] + "<hp:pic id=\"1\"></hp:pic>" + secs[n][i:]
+    Path(f["path"]).write_bytes(ww._pack(zin, {n: secs[n]}))
+    assert field not in hw.missing_diagrams()
+
+
 def test_gate_rejected_sub_draft_is_repaired_once_not_discarded(tmp_path, monkeypatch):
     """쓰기 관문에 막힌 서브 글은 막힌 까닭을 주어 한 번 고쳐 쓰게 하고 고친 글을 넣는다 — 통째로 버리지 않는다(12-22 v4 요청 21~34)."""
     app, db, hw, secs = _work(tmp_path, monkeypatch, sid=97)

@@ -1835,6 +1835,18 @@ class HwpTools:
         # 본문 쓰기의 도식 블록(```도식)은 그림이 아니라 표시 문단으로 들어간다 — 쓴 모양 기록(shape)의 도식 수로도 본다
         shape = meta.get("shape") if isinstance(meta.get("shape"), dict) else {}
         have |= {k for k, v in shape.items() if isinstance(v, dict) and v.get("diagrams")}
+        # 넣은 그림(사진·이미지, hp:pic)도 「그림·도표 활용」 요구를 채운다 — 4-4 에 사진 셋을 넣었는데 「도식 없음」 이 요청 8~29 내내
+        # 끝맺음 점검에 나왔다(12-24 v4 회차). 도식 요구 낱말에 「그림」 이 들어 있다(_NEEDS)
+        try:
+            from zzaimy.app import webhwp_write as _ww_p
+            _, secs_p = _ww_p._open(data)
+            for sn_, sx_ in secs_p.items():
+                for pm_ in re.finditer(r"<hp:pic\b", sx_):
+                    owner_ = ww.section_before(data, sn_, pm_.start())
+                    if owner_:
+                        have.add(owner_)
+        except Exception:
+            pass
         # 장·상위 절의 작성방법(「과제별 추진체계를 도식으로」)은 아래 절의 도식으로 채워진다 — 「Ⅱ. 사업추진 계획」 자리에 도식이 없다는
         # 알림이 2.1·2.3 에 도식이 있는데도 요청 22~26 내내 나와 모델이 매번 흘려보냄(12-23 v4 재회차). 도식이 든 절의 위 제목들도 갖춘 것으로
         try:
