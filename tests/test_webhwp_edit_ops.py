@@ -1396,3 +1396,26 @@ def test_table_edit_in_requested_section_drops_revert_hint(tmp_path, monkeypatch
     hw.request = "2. 다른 곳 고쳐 줘"
     out = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "start": [2, 2], "values": [["4"]], "overwrite": True})
     assert out.startswith("넣지 않았다") or "되돌리고" in out, out          # 요청 밖 절이면 막거나 되돌리라는 안내 그대로
+
+
+def test_form_table_grid_is_not_split_without_request(tmp_path, monkeypatch):
+    """양식 서식 표의 합친 칸·열은 담당자가 나누라고 할 때만 바꾼다(12-25 v4 1224b 요청 16: 누계 합친 칸을 해마다 나누고 열을 지워 머리까지 잃음).
+    AURA 가 새로 만든 표는 그대로 나눌 수 있다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 56, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "짜임 시험"})
+    hw.request = "총괄표 채워 줘"
+    form_no = re.search(r"표(\d+)", hw.tables({})).group(1)          # 양식에 처음부터 있던 표
+    out = et.run("hwp_table_edit", {"table": form_no, "op": "delete_cols", "col": 1, "count": 1})
+    assert out.startswith("바꾸지 않았다 — 양식에 처음부터 있던 서식 표")
+    hw.request = "표 1열을 지워 줘"
+    assert not et.run("hwp_table_edit", {"table": form_no, "op": "delete_cols", "col": 1, "count": 1}).startswith("바꾸지 않았다 — 양식")
+    hw.request = "총괄표 채워 줘"
+    new_ = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 3, "cols": 2})
+    no = re.search(r"표(\d+)", new_).group(1)
+    et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [1, 1, 1, 2]})
+    assert "나눴다" in et.run("hwp_table_edit", {"table": no, "op": "split", "cells": [1, 1]})

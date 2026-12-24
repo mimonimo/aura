@@ -2385,6 +2385,7 @@ def _head_row_down(tb: "_Table", plan: dict, fills: set) -> list:
 
 
 DELETE_CONSENT = r"지워|지우|지운|삭제|빼\s*줘|빼\s*주|빼고|빼라|없애|제거|줄여"
+STRUCT_CONSENT = DELETE_CONSENT + r"|나눠|나누|쪼개|분리|칸\s*(?:을|를)?\s*늘"
 
 
 def orphaned_head(data: bytes, table, row, count=1) -> str:
@@ -6881,6 +6882,23 @@ class EditTools:
                 if head_ and not _da.consented(DELETE_CONSENT, str(getattr(self.hw, "request", "") or "")):
                     return (f"바꾸지 않았다 — {a.get('row')}행은 서식 머리 행(「{head_}」) 아래 하나뿐인 값 행이다. 담당자가 지우라고 하지 않은 양식 행은 "
                             "지우지 않는다 — 해당 없는 값이면 set_cells 로 그 행 칸을 빈 값으로 두고, 머리 칸이 값으로 덮였으면 양식 글로 되돌린다.")
+            except Exception:
+                pass
+        if name == "hwp_table_edit" and str(a.get("op") or "") in ("split", "delete_cols"):
+            # 양식 표의 칸 짜임(합친 칸·열)은 양식이 정한 자리다 — 담당자가 나누거나 지우라고 할 때만 바꾼다. 12-25 v4 1224b 요청 16:
+            # 정원 감축 총괄표의 「2028~2030 누계」 합친 칸(값 하나)을 해마다 나누고 열을 지워 머리(미충원·결손·모수 열)까지 잃었다
+            try:
+                from zzaimy.app import doc_agent as _da
+                st_ = {str(x) for x in ((webhwp.meta(db, fid) or {}).get("start_texts") or []) if str(x)}
+                d_ = _Doc(Path(webhwp.get(db, fid)["path"]).read_bytes())
+                tb_ = _Table(_table_xml(d_, _pick_table(d_, a.get("table"))))
+                keys_ = [_ukey(_cell_text(tb_, 0, c).strip()) for c in range(tb_.nc)]
+                keys_ = [k_ for k_ in dict.fromkeys(keys_) if k_]
+                form_ = bool(st_ and keys_ and keys_[0] in st_ and 2 * sum(k_ in st_ for k_ in keys_) >= len(keys_))
+                if form_ and not _da.consented(STRUCT_CONSENT, str(getattr(self.hw, "request", "") or "")):
+                    return ("바꾸지 않았다 — 양식에 처음부터 있던 서식 표의 칸 짜임(합친 칸·열)은 양식이 정한 값 자리다. 여러 열에 걸친 합친 칸은 "
+                            "그 열들을 묶은 값 하나(누계·합계·공통 값)를 넣는 자리이니 나누지 말고 값 하나를 set_cells 로 넣는다. "
+                            "자료에 열마다 값이 따로 있어도 양식 자리대로 넣고, 짜임을 바꿔야 하면 담당자에게 묻는다.")
             except Exception:
                 pass
         if name == "hwp_table_view" and self._stale is not None:
