@@ -25,3 +25,13 @@ def test_distinct_counts_per_column_and_group():
     assert nm.mask_unsupported("2개 영역·5개 과제·7개 프로그램 체계\n- 정원 감축(2과제·3프로그램)\n- 교육 혁신(3과제·4프로그램)", ev, context=True)[1] == []
     assert nm.mask_unsupported("2개 영역·12개 과제 체계", ev, context=True)[1] == ["12"]      # 작은 수(10 이하)는 원래 맥락만 본다
     assert "4프로그램" in nm.mask_unsupported("- 정원 감축(2과제·4프로그램)", ev, context=True)[1]
+
+
+def test_inline_slash_list_is_summed():
+    """한 줄에 「/」 로 늘어놓은 값의 합(12-25 v4 1224b 요청 11: 세 분야 인력 수요 합 173,600명이 막힘). 틀린 합은 그대로 막힌다."""
+    memo = "전국 인력 수요 참고치: 반도체 +127,000 / 피지컬AI +15,000 / AI데이터센터 +31,600"
+    d = derive([memo])
+    assert "127000+15000+31600=173,600" in d
+    assert nm.mask_unsupported("인력 수요 합계 173,600명", [memo, d], context=True)[1] == []
+    assert nm.mask_unsupported("인력 수요 합계 175,000명", [memo, d], context=True)[1] == ["175,000"]
+    assert derive(["분야: 반도체 / 피지컬AI / AI데이터센터"]) == ""                 # 값 없는 나열은 셈하지 않는다

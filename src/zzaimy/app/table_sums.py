@@ -77,6 +77,35 @@ _PAIR = re.compile(r"(?:([가-힣]{1,6})\s*:?\s*)?(\d[\d,]*(?:\.\d+)?)\s*([가-�
 _ORDER_UNITS = ("월", "일", "년", "차", "회차", "시", "분", "학년", "호", "층", "번")
 
 
+_INLINE_ITEM = re.compile(r"^\s*([가-힣A-Za-z][^\d+/|]{0,24}?)\s*\+?\s*(\d[\d,]*(?:\.\d+)?)\s*([가-힣%]{0,2})\s*$")
+
+
+def _inline_sum(line: str) -> list[str]:
+    """한 줄에 「이름 값」 을 「/」 로 늘어놓은 목록(「반도체 +127,000 / 피지컬AI +15,000 / AI데이터센터 +31,600」)의 합 — 단위가 같을 때만.
+    12-25 v4 1224b 요청 11: 메모의 세 분야 인력 수요를 더한 173,600명이 근거에 없는 수치로 막혔다."""
+    head, _, rest = line.partition(":") if re.search(r"[:：]", line) else ("", "", line)
+    rest = rest if rest else line
+    items = [x for x in re.split(r"\s+/\s+|\s*\|\s*", rest) if x.strip()]
+    if len(items) < 3:
+        return []
+    got = []
+    for it in items:
+        m = _INLINE_ITEM.match(it)
+        if not m:
+            return []
+        try:
+            got.append((m.group(1).strip(), float(m.group(2).replace(",", "")), m.group(3)))
+        except ValueError:
+            return []
+    units = {u for _, _, u in got}
+    if len(units) != 1 or next(iter(units)) in _ORDER_UNITS:
+        return []
+    unit = next(iter(units))
+    tot = sum(v for _, v, _ in got)
+    names = "·".join(n for n, _, _ in got)
+    return [f"{head.strip()} 합계({names}) " + "+".join(_fmt(v)[-1] for _, v, _ in got) + "=" + " ".join(f"{x}{unit}" for x in _fmt(tot))]
+
+
 def _list_sums(text: str) -> list[str]:
     """목록 줄 덩어리(「- 9월 13일 … 참여 12명, 봉사 24시간」 처럼 같은 이름·단위의 수가 줄마다 되풀이)에서 이름·단위마다 더한 값.
     12-04 시나리오 G 34차: PDF 활동 기록의 날짜별 줄을 표로 옮기며 넣은 합계 45명이 「근거에 없는 수치」 로 막혔다(표 꼴만 셈했다)."""
@@ -102,6 +131,7 @@ def _list_sums(text: str) -> list[str]:
         bullets[0] = 0
 
     for ln in (text or "").splitlines():
+        out.extend(_inline_sum(ln))
         if re.match(r"\s*[-·•*]?\s*(?:총|합\s*계|소\s*계|누\s*계|계\s*[:：])", ln):
             flush()                                      # 합계 줄은 더할 값이 아니다
             continue
