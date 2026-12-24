@@ -1495,6 +1495,19 @@ def _han_words(data: bytes) -> set[str]:
                 out.update(re.findall(r"[\u4e00-\u9fff]{2,}", t))
     return out
 
+
+def pics_in_section(data: bytes, field: str) -> int:
+    """절 하나에 든 그림(도식 그림 포함) 수."""
+    from zzaimy.app import webhwp_write as ww
+    _, secs = ww._open(data)
+    n = 0
+    for sn, x in secs.items():
+        for m in re.finditer(r"<hp:pic\b", x):
+            if ww.section_before(data, sn, m.start()) == field:
+                n += 1
+    return n
+
+
 class HwpTools:
     def __init__(self, db, base: Path, session_id: int, owner: str, dept: str, project: dict | None, project_docs):
         self.db, self.base, self.sid, self.owner = db, Path(base), int(session_id), owner
@@ -3471,7 +3484,7 @@ class HwpTools:
                 raw_ = Path(f["path"]).read_bytes()
                 for kind_, val_ in ww.parse_body(text):
                     if kind_ == "table" and isinstance(val_, list) and val_:
-                        hit_ = _eo3.form_table_for(raw_, field, [[str(c) for c in r] for r in val_])
+                        hit_ = _eo3.form_table_for(raw_, field, [[str(c) for c in r] for r in val_], part=_eo3.part_no_of(text))
                         dup_ = None if hit_ else _eo3.same_table_elsewhere(raw_, field, [[str(c) for c in r] for r in val_])
                         if hit_ and hit_.get("same"):
                             dup_, hit_ = {"no": hit_["no"], "section": field}, None   # 이 절에 이미 채운 같은 표 — 되풀이(아래 겹친 표 처리)
@@ -3647,6 +3660,7 @@ class HwpTools:
         if not written.get(field):                          # 표·상자 든 절 — 글을 먼저 칸 길로 흘려 보이고, 아래에서 표째 다시 넣는다(11-09)
             with _stage("쓰기 · 흘려 보기"):
                 self._stream_preview(fid, field, text)
+        lost_pics = 0
         try:
             raw = Path(f["path"]).read_bytes()
             have = ww.field_values(raw)
@@ -3662,6 +3676,10 @@ class HwpTools:
                 from zzaimy.app import webhwp_style as _wst
                 _wst.diagram_fails_reset()
                 data, put = ww.write_section(raw, field, items, written)
+            try:
+                lost_pics = max(0, pics_in_section(raw, field) - pics_in_section(data, field))
+            except Exception:
+                lost_pics = 0
             from zzaimy.app import webhwp_profile as _wp2
             with _stage("쓰기 · 서식 손질"):
                 data = _wp2.plain_runs(data, put, [field])              # 서식 규격: 쓴 글은 본문 꼴(검정·기울임 없음) — 견본 글 꼴을 물려받지 않게
@@ -3686,7 +3704,13 @@ class HwpTools:
         ce.forget(self.db, fid, [k for k in ce.state(self.db, fid, with_text=False)
                                  if ww.is_cont(k) and ww.section_of(k) == field and k not in vals])
         with _stage("쓰기 · 뒷점검"):
-            return self._after_write(fid, field, text, written, put, by, data)
+            res_w = self._after_write(fid, field, text, written, put, by, data)
+        if lost_pics and not re.search(r"(?:그림|도식|사진)[^.\n]{0,12}(?:빼|지워|없애|삭제)", getattr(self, "request", "") or ""):
+            # 절을 통째로 다시 쓰면 그 절에 있던 그림·도식도 바뀐다 — 새 글에 없으면 사라진다. 12-25 v4 1224b 요청 10: 1.2 를 보완하며
+            # 요청 9 에 넣은 1.2 도식이 조용히 빠졌다. 막지 않고 알린다(지우려던 것일 수 있다)
+            res_w += (f" [그림 빠짐] 이 쓰기로 이 절에 있던 그림·도식 {lost_pics}개가 빠졌다 — 남겨야 하면 hwp_diagram(```도식 내용은 근거로)이나 "
+                      "hwp_picture 로 다시 넣는다(통째로 되돌리려면 hwp_undo).")
+        return res_w
 
     def cross_fill(self) -> str:
         """표 사이 같은 값 맞추기(table_consistency) — 절을 나눠 쓴 뒤 한 표에만 「확인 필요」로 남은 같은 행·열 칸을 문서 안 값으로.

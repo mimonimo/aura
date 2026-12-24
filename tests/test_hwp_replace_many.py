@@ -208,3 +208,18 @@ def test_deleting_check_markers_inside_sentences_is_refused():
     d2 = _plain_doc_with(" 충원율은 연속 100%임(근거: 공시).")
     out, msg = eo.replace_text(d2, {"find": "(근거: 공시)", "replace": ""})
     assert "1곳을 바꿨다" in msg
+
+
+def test_rewriting_own_part_table_is_not_a_duplicate():
+    """소제목을 다시 쓰며 그 소제목에 든 표를 함께 넣으면 되풀이가 아니다 — 다른 소제목에 같은 표를 다시 적을 때만 되풀이(12-25 v4 1224b 요청 10)."""
+    p = lambda t: f'<hp:p id="1"><hp:run><hp:t>{t}</hp:t></hp:run></hp:p>'
+    d = _doc()
+    tid = None
+    x = _sec(d)
+    parts = p("1.2. 대내 여건") + p("본문")
+    x = x.replace("</hs:sec>", parts + "</hs:sec>")
+    d = _put(d, x)
+    from zzaimy.app import webhwp_edit_ops as eo2
+    assert eo2.part_no_of("### 1.2 대내 여건\n본문") == "1.2" and eo2.part_no_of("1.3. 선정\n본문") == "1.3" and eo2.part_no_of("본문만") == ""
+    sec = _sec(d)
+    assert eo2._part_before(sec, len(sec)) == "1.2"

@@ -263,3 +263,22 @@ def test_after_write_table_check_skips_untouched_form_tables():
     body = src[src.index("def _after_write("):]
     body = body[:body.index("\n    def ", 10)]
     assert "mine_ = [c.strip() for ln in text.splitlines()" in body and "if mine_ and not any(" in body
+
+
+def test_pics_in_section_counts_section_pictures(tmp_path):
+    """절을 다시 써서 그 절 그림·도식이 빠지면 알리는 데 쓰는 셈(12-25 v4 1224b 요청 10: 1.2 도식이 조용히 빠짐)."""
+    import io, zipfile
+    from zzaimy.app import webhwp_agent as wa
+    fp = lambda n, i: (f'<hp:p id="2"><hp:run><hp:ctrl><hp:fieldBegin id="{i}" type="CLICK_HERE" name="{n}" editable="1"><hp:parameters/></hp:fieldBegin></hp:ctrl>'
+                       f'<hp:t>글</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{i}" fieldid="{i}"/></hp:ctrl></hp:run></hp:p>')
+    pic = '<hp:p id="3"><hp:run><hp:pic id="9"><hc:img binaryItemIDRef="image1"/></hp:pic></hp:run></hp:p>'
+    xml = '<hs:sec xmlns:hs="s" xmlns:hp="p" xmlns:hc="c">' + fp("절:1. 가", 1) + pic + pic + fp("절:2. 나", 2) + pic + "</hs:sec>"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/hwp+zip")
+        z.writestr("Contents/section0.xml", xml)
+    d = buf.getvalue()
+    assert wa.pics_in_section(d, "절:1. 가") == 2 and wa.pics_in_section(d, "절:2. 나") == 1
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
+    assert "[그림 빠짐]" in src and "lost_pics = max(0, pics_in_section(raw, field) - pics_in_section(data, field))" in src

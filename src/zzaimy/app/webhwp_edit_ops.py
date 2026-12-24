@@ -4381,7 +4381,27 @@ def _check_table_choice(doc: "_Doc", t: dict, values) -> None:
                         "이 표에 늘려 둔 빈 행이 있으면 delete_rows 로 지운다.")
 
 
-def form_table_for(data: bytes, section: str, rows: list[list[str]]) -> dict | None:
+_PART_NO = re.compile(r"^\s*(?:#+\s*)?(\d+(?:\.\d+)+)\.?\s")
+
+
+def part_no_of(text: str) -> str:
+    """글 첫 줄의 소제목 번호(「1.2. 대학의…」「### 1.2 대내 여건」 → 「1.2」) — 없으면 빈 글(절 전체를 다시 쓰는 글)."""
+    first = next((ln for ln in (text or "").splitlines() if ln.strip()), "")
+    m = _PART_NO.match(first)
+    return m.group(1) if m else ""
+
+
+def _part_before(sec_xml: str, pos: int) -> str:
+    """표 자리 앞의 가장 가까운 소제목 번호(「1.2.」 로 시작하는 문단)."""
+    for m in reversed(list(re.finditer(r"<hp:p\b.*?</hp:p>", sec_xml[max(0, pos - 60000):pos], re.S))):
+        t = _text(m.group(0)).strip()
+        mm = _PART_NO.match(t)
+        if mm:
+            return mm.group(1)
+    return ""
+
+
+def form_table_for(data: bytes, section: str, rows: list[list[str]], part: str | None = None) -> dict | None:
     """이 절 아래에 머리(라벨)가 새 표와 많이 겹치고 아직 거의 빈 서식 표가 있으면 그 표 — {no, head, fill}. 없으면 None.
     본문 쓰기(hwp_write)가 표를 새로 붙여 서식 표가 빈 채 남던 것(11-13 6차 3-1·3-3)을 막는 데 쓴다."""
     from zzaimy.app import webhwp_write as ww
@@ -4409,6 +4429,10 @@ def form_table_for(data: bytes, section: str, rows: list[list[str]]) -> dict | N
         # 채운 재정지원사업 표를 서브가 1.3 에 다시 적자, 값이 「머리·첫 행」 낱말로 빠져 「빈 서식 표」 로 보이고 맡긴 글 전체가 두 번 막혔다
         new_vals = {_lab(c) for r in rows[1:] for c in r if str(c).strip()}
         if k >= need and new_vals and len(new_vals) >= 3 and new_vals <= have:
+            # 다시 쓰는 글이 그 표가 든 소제목(또는 절 전체)이면 되풀이가 아니라 그 표를 고쳐 쓰는 것 — 12-25 v4 1224b 요청 10: 1.2 를
+            # 보완하자 1.2 안의 표22 와 「같은 표」 라며 두 번 막혀(8분) hwp_write 로 다시 쓰다 1.2 도식을 잃었다
+            if part is not None and (not part or _part_before(doc.secs[x["sec"]], x["s"]) == part):
+                continue
             if best is None or not best.get("same"):
                 best = {"no": x["no"], "k": k, "fill": 1.0, "head": " | ".join(c[:8] for c in cells[:4] if c.strip()), "same": True}
             continue
