@@ -196,3 +196,15 @@ def test_scoped_replace_reaches_section_heading_and_renames_only_that_section():
     assert "2개 가운데 2곳" in msg or "2곳 가운데 2곳" in msg, msg
     assert "2.2.1. 자율성과지표-1 : 코어기업 성과율</hp:t>" in x and "2.2.2. 자율성과지표-2 : 교육운영 지수</hp:t>" in x
     assert 'name="절:2.2.1. 자율성과지표-1 : 코어기업 성과율"' in x and 'name="절:2.2.2. 자율성과지표-2 : 교육운영 지수"' in x
+
+
+def test_deleting_check_markers_inside_sentences_is_refused():
+    """문장 속 「[확인 필요]」 를 빈 글로 지우면 값 자리에 구멍이 남는다(「충원율은  연속 100%」「합계  원에서」) — 막고 값으로 바꾸거나
+    문장을 고쳐 쓰게 한다(12-25 v4 1224b 요청 9: 7곳을 한 번에 지움). 구멍이 생기지 않는 지우기는 그대로 된다."""
+    d = _plain_doc_with(" 충원율은 [확인 필요] 연속 100%이며, 2025년 합계 [확인 필요] 원에서 줄었다.")
+    with pytest.raises(eo.EditError) as ex:
+        eo.replace_text(d, {"find": "[확인 필요]", "replace": ""})
+    assert "구멍" in str(ex.value) and "값으로 바꾸" in str(ex.value)
+    d2 = _plain_doc_with(" 충원율은 연속 100%임(근거: 공시).")
+    out, msg = eo.replace_text(d2, {"find": "(근거: 공시)", "replace": ""})
+    assert "1곳을 바꿨다" in msg

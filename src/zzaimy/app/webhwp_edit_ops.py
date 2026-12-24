@@ -4938,7 +4938,9 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
         raise EditError(f"바꾸지 않았다 — 「{find[:30]}」 지우기는 {total}곳에 걸려 문장이 깨지는 곳이 생긴다: "
                         + " / ".join(f"「…{x}…」" for x in dict.fromkeys(broke_[:4]))
                         + (f". 그 글뿐인 표 칸을 비우려는 것이면 hwp_clear {json.dumps({'ids': ids_[:12]}, ensure_ascii=False)} 로 그 칸만 비운다."
-                           if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다."))
+                           if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다.")
+                        + (" 「확인 필요」 는 값이 빠진 자리라 지우면 문장에 구멍이 남는다 — 근거에서 값을 찾아 자리마다 그 값으로 바꾸거나"
+                           "(앞뒤 낱말을 붙여 find), 값을 모르면 그 문장을 값 없이 고쳐 쓴다(hwp_write)." if "확인" in find else ""))
     only_ = ""
     if a.get("_head"):
         sc2 = _norm_scope(a.get("scope") or "all")
@@ -5009,11 +5011,17 @@ def _broken_by_delete(old_p: str, new_p: str) -> list[str]:
     flat = lambda x: _text(re.sub(r"</hp:p>|</hp:tc>", " ", x))
     o, n = flat(old_p), flat(new_p)
     out = []
-    for rx in (_EMPTY_PAREN, _LONE_JOSA):
+    for rx in (_EMPTY_PAREN, _LONE_JOSA, _GAP_HOLE):
         if len(rx.findall(n)) > len(rx.findall(o)):
             for m in rx.finditer(n):
                 out.append(n[max(0, m.start() - 14):m.end() + 10].strip())
     return out[:4]
+
+
+# 지운 자리에 남은 구멍 — 낱말 사이 빈칸 둘(「정원  이상의」), 쉼표·마침표 앞 빈칸(「스마트융합기계 , 반도체」), 단위만 남은 자리
+# (「합계  원에서」). 12-25 v4 1224b 요청 9: 「[확인 필요]」 7곳을 빈 글로 지워 문장마다 값 자리가 비었다
+_GAP_HOLE = re.compile(r"(?<=[가-힣A-Za-z0-9])[ \t]{2,}(?=[가-힣A-Za-z0-9])|(?<=[가-힣A-Za-z0-9]) +[,.](?=\s|$)|"
+                       r"(?<=[가-힣])\s+(?:원|명|%|개|배|건|회)(?=[에으이을를은는과와,.\s)]|$)")
 
 
 def _whole_cell_ids(doc: "_Doc", find: str) -> list[str]:
