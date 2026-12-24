@@ -4055,9 +4055,22 @@ class HwpTools:
             before_p, now_p = _doc_paras(st[1]), _doc_paras(now)
             seen_ = set(before_p)
             fresh = [x for x in now_p if x not in seen_]
-            for a_, b_ in name_spacing_variants(now_p, fresh):
+            pairs_ = name_spacing_variants(now_p, fresh)
+            moved_: dict[str, str] = {}
+            if pairs_:
+                # 고칠 자리는 이번 요청에서 바뀐 절로 — 「scope: all」 을 권했더니 요청 범위 밖(다른 장)에 걸려 막히고 한 걸음을 더 썼다(12-24 v4 회차 요청 31)
+                from zzaimy.app import webhwp_write as _ww_n
+                try:
+                    old_v = _ww_n.field_values(st[1])
+                    moved_ = {k: v for k, v in _ww_n.field_values(now).items() if k.startswith("절:") and old_v.get(k) != v}
+                except Exception:
+                    moved_ = {}
+            for a_, b_ in pairs_:
+                at_ = [k for k, v in moved_.items() if b_ in str(v or "")]
+                calls_ = " / ".join(f'hwp_replace {{"find": "{b_}", "replace": "{a_}", "scope": {{"field": "{k[2:]}"}}}}' for k in at_[:3]) \
+                    or f'hwp_replace {{"find": "{b_}", "replace": "{a_}", "scope": "all"}}'
                 notes.append(f"같은 이름이 띄어쓰기만 다르게 섞였다: 「{a_}」·「{b_}」 — 문서에 더 많이 쓰인 「{a_}」 하나로 맞춘다"
-                             f"(hwp_replace {{\"find\": \"{b_}\", \"replace\": \"{a_}\", \"scope\": \"all\"}}). 서로 다른 조직이면 그대로 둔다.")
+                             f"({calls_}). 서로 다른 조직이면 그대로 둔다.")
             for t_ in total_mismatches(fresh):
                 notes.append(f"총수와 괄호 안 내역의 합이 다르다: 「{t_}」 — 근거 자료로 총수나 내역을 맞추고, 근거가 없으면 내역을 빼거나 「확인 필요」 로 둔다.")
         except Exception:

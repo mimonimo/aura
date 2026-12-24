@@ -690,3 +690,21 @@ def test_append_gate_checks_only_the_new_text(tmp_path, monkeypatch):
     pick = src[src.index("        def pick_found(want: str)"):]
     pick = pick[:pick.index("\n        def ", 10)]
     assert "pd_n = [d for d in mats().past_docs(forms=True) if int(d[\"id\"]) == did_" in pick
+
+
+def test_name_spacing_note_scopes_fix_to_changed_section(monkeypatch):
+    """띄어쓰기 맞추기 제안은 이번에 바뀐 절로 — 「scope: all」 이 요청 범위 밖에 걸려 막혔다(12-24 v4 회차 요청 31)."""
+    from zzaimy.app import webhwp_agent as wa, webhwp_write as ww
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    hw.fid = lambda: 1
+    hw.start_bytes = (1, b"old")
+    hw._doc_bytes = lambda: b"new"
+    paras = {b"old": ["특성화 사업추진위원회 운영", "특성화 사업추진위원회 보고"],
+             b"new": ["특성화 사업추진위원회 운영", "특성화 사업추진위원회 보고", "특성화사업추진위원회가 심의한다."]}
+    monkeypatch.setattr(wa, "_doc_paras", lambda b: paras[b])
+    monkeypatch.setattr(wa, "_han_words", lambda b: set())
+    vals = {b"old": {"절:1. 추진체계": "", "절:2. 계획": "특성화 사업추진위원회 운영"},
+            b"new": {"절:1. 추진체계": "특성화사업추진위원회가 심의한다.", "절:2. 계획": "특성화 사업추진위원회 운영"}}
+    monkeypatch.setattr(ww, "field_values", lambda b: vals[b])
+    got = " ".join(hw.finish_notes())
+    assert '"scope": {"field": "1. 추진체계"}' in got and '"scope": "all"' not in got
