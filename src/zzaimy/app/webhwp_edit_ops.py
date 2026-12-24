@@ -4384,11 +4384,20 @@ def _check_table_choice(doc: "_Doc", t: dict, values) -> None:
 _PART_NO = re.compile(r"^\s*(?:#+\s*)?(\d+(?:\.\d+)+)\.?\s")
 
 
-def part_no_of(text: str) -> str:
-    """글 첫 줄의 소제목 번호(「1.2. 대학의…」「### 1.2 대내 여건」 → 「1.2」) — 없으면 빈 글(절 전체를 다시 쓰는 글)."""
-    first = next((ln for ln in (text or "").splitlines() if ln.strip()), "")
-    m = _PART_NO.match(first)
-    return m.group(1) if m else ""
+def table_parts(blocks) -> list[str]:
+    """글 덩이(parse_body 결과)의 표마다 그 표 위 가장 가까운 소제목 번호(「1.2. 대학의…」「### 1.2 대내 여건」 → 「1.2」), 없으면 빈 글.
+    소제목 하나를 맡겨 이은 글은 앞 소제목 글·표를 그대로 싣는다 — 글 첫 줄 번호로 보면 제 자리 표를 되풀이로 빼
+    2.1 목표 표가 사라졌다(12-25 v4 1224b 요청 13)."""
+    out, cur = [], ""
+    for kind, val in blocks:
+        if isinstance(val, str):
+            for ln in val.splitlines():
+                m = _PART_NO.match(ln)
+                if m:
+                    cur = m.group(1)
+        if kind == "table":
+            out.append(cur)
+    return out
 
 
 def _part_before(sec_xml: str, pos: int) -> str:

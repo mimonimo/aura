@@ -220,6 +220,10 @@ def test_rewriting_own_part_table_is_not_a_duplicate():
     x = x.replace("</hs:sec>", parts + "</hs:sec>")
     d = _put(d, x)
     from zzaimy.app import webhwp_edit_ops as eo2
-    assert eo2.part_no_of("### 1.2 대내 여건\n본문") == "1.2" and eo2.part_no_of("1.3. 선정\n본문") == "1.3" and eo2.part_no_of("본문만") == ""
+    from zzaimy.app import webhwp_write as ww2
+    merged = "2.1. 비전 및 목표\n본문\n\n| 구분 | 현재치 |\n|---|---|\n| 충원율 | 100% |\n\n2.2. 연계\n| 가 | 나 |\n|---|---|\n| 1 | 2 |\n"
+    assert eo2.table_parts(ww2.parse_body(merged)) == ["2.1", "2.2"]          # 이은 글의 표마다 제 소제목(12-25 1224b 요청 13)
+    assert eo2.table_parts(ww2.parse_body("### 1.2 대내 여건\n| a | b |\n|---|---|\n| 1 | 2 |")) == ["1.2"]
+    assert eo2.table_parts(ww2.parse_body("본문만\n\n| a | b |\n|---|---|\n| 1 | 2 |")) == [""]
     sec = _sec(d)
     assert eo2._part_before(sec, len(sec)) == "1.2"

@@ -279,6 +279,7 @@ def test_pics_in_section_counts_section_pictures(tmp_path):
         z.writestr("Contents/section0.xml", xml)
     d = buf.getvalue()
     assert wa.pics_in_section(d, "절:1. 가") == 2 and wa.pics_in_section(d, "절:2. 나") == 1
+    assert wa.pics_in_section(d, "절:1. 가", "tbl") == 0
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
-    assert "[그림 빠짐]" in src and "lost_pics = max(0, pics_in_section(raw, field) - pics_in_section(data, field))" in src
+    assert "[그림 빠짐]" in src and "[표 빠짐]" in src and "lost_pics = max(0, pics_in_section(raw, field) - pics_in_section(data, field))" in src
