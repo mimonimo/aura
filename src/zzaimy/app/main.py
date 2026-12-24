@@ -4980,7 +4980,15 @@ def create_app(
         def _gate_write(fn_):
             def w_(a_):
                 try:
-                    named_ = mats().named_in(q + " " + str((a_ or {}).get("field") or "")) if project else []
+                    fld_ = str((a_ or {}).get("field") or "")
+                    up_ = ""
+                    if fld_ and hw is not None:
+                        # 위 제목 사슬도 함께 — 「2) 비특성화 학과 지원」 같은 프로그램 칸은 번호가 없어 「Ⅱ 1.1. [과제1]」 자료를 짚지 못했고,
+                        # 과제 자료를 한 번도 읽지 않은 채 6문단짜리 얇은 글을 썼다(12-25 v4 1224b 요청 18)
+                        from zzaimy.app import webhwp_blocks as _wb_g
+                        name_g = (hw.resolve(fld_) if hasattr(hw, "resolve") else None) or fld_
+                        up_ = _wb_g.path_text(hw._paths().get(name_g, []), 999)
+                    named_ = mats().named_in(q + " " + fld_ + " " + up_) if project else []
                 except Exception:
                     named_ = []
                 miss_ = [d_ for d_ in named_ if d_["doc_id"] not in _seen_docs and d_["doc_id"] not in _gate_said]

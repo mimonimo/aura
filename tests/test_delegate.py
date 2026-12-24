@@ -790,6 +790,8 @@ def test_planned_diagrams_lists_written_sections_whose_material_plans_a_diagram(
     assert [f for f, _ in got] == ["절:1.1.1. 추진배경 및 목표"]
     src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
     assert "끝내기 전에: 이번에 쓴 절의 자료에 도식 계획" in src and 'plan_checked = {"done": False}' in src
+    # 번호 없는 프로그램 칸도 위 제목 사슬로 과제 자료를 짚는다(12-25 1224b 요청 18)
+    assert 'named_ = mats().named_in(q + " " + fld_ + " " + up_)' in src
 
 
 def test_foreign_word_block_repairs_only_those_lines(tmp_path, monkeypatch):
