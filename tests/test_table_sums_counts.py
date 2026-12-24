@@ -56,3 +56,8 @@ def test_cut_off_copy_of_evidence_number_is_flagged():
     ev = ["모빌리티 부품 1,800개사(+1,383), 제조로봇 233개사(+2,300) 참여 30명"]
     assert nm.mask_unsupported("제조로봇 +2,30명", ev, context=True)[1] == ["2,30"]
     assert nm.mask_unsupported("제조로봇 +2,300명", ev, context=True)[1] == []
+
+
+def test_year_round_without_do_is_structural():
+    """「5차년」 도 「5차년도」 처럼 차례 숫자다(12-25 v4 1224b 요청 28: 「5차년」 이 확인 필요로 바뀜)."""
+    assert nm.mask_unsupported("5차년 동안 운영", ["1차년도 / 5차년도 성과 고도화"], context=True)[1] == []
