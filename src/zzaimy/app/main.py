@@ -3442,6 +3442,11 @@ def create_app(
                     rows_.append(f"「{storage.title_of(d.get('filename') or '')[:50]}」({', '.join(tags)})")
                 lines.append("프로젝트 문서(괄호 안은 search 의 source): " + (", ".join(rows_) or "(없음)")
                              + (f" … 외 {len(docs) - 16}개(모두 {len(docs)}개 — 여기 안 보인 문서도 search·collect_facts 가 다 다룬다)" if len(docs) > 16 else ""))
+                twins_ = [f"「{storage.title_of(x)[:30]}」=「{storage.title_of(d.get('filename') or '')[:30]}」(문서 {d['id']})"
+                          for d in docs[16:] for x in (d.get("same_files") or [])[:3]]
+                if twins_:
+                    # 목록 16개 밖의 같은 내용 파일 — 위 꼬리표가 안 보여 그림 하나를 「내용을 모르는 파일」 로 여겼다(12-24 1224b 요청 2)
+                    lines.append("같은 내용이라 한 문서로 이은 파일(내용·그림이 같다 — 따로 찾지 않는다): " + ", ".join(twins_[:8]))
                 from zzaimy.app import fact_ledger as _fl_st
                 _fst = _fl_st.status_line(db, session_id)
                 if _fst:
@@ -4118,6 +4123,11 @@ def create_app(
             exact = [d for d in docs if norm(storage.title_of(d.get("filename") or "")) == want]
             hits = exact or [d for d in docs if want in norm(storage.title_of(d.get("filename") or ""))
                              or norm(storage.title_of(d.get("filename") or "")) in want]
+            if not hits:
+                # 같은 내용이라 기존 문서로 이은 파일은 올린 이름(uploaded_as·same_files)으로도 연다 — image_022.jpg 가 image_006.jpg 와 같은 파일이라
+                # 목록에 image 006 만 있어 「image 022 문서가 없다」 → 찾기 8번·묻기 3번(12-24 v4 회차 1224b 요청 2)
+                hits = [d for d in docs if any(norm(storage.title_of(str(x or ""))) == want
+                                               for x in [d.get("uploaded_as"), *(d.get("same_files") or [])] if x)]
             if len(hits) == 1:
                 return hits[0], ""
             names = ", ".join(f"「{storage.clip(storage.title_of(d.get('filename') or ''), 60)}」(문서 {d.get('id')})" for d in (hits or docs)[:8])
