@@ -708,3 +708,14 @@ def test_name_spacing_note_scopes_fix_to_changed_section(monkeypatch):
     monkeypatch.setattr(ww, "field_values", lambda b: vals[b])
     got = " ".join(hw.finish_notes())
     assert '"scope": {"field": "1. 추진체계"}' in got and '"scope": "all"' not in got
+
+
+def test_optional_diagram_wording_is_not_a_requirement():
+    """「그림, 도표 등 활용 가능」「자율적으로 작성 가능」 은 도식 요구가 아니다 — 요청마다 「도식 없음」 이 되풀이됐다(12-24 v4 회차).
+    「그림 또는 도표로 대학 기구표 제시」「추진체계를 도식화하여」 같은 지시는 그대로 요구다."""
+    from zzaimy.app import webhwp_agent as wa
+    assert "도식" not in wa.needs_of("1) 교과목 현황 기재 2) 교육내용 간략히 3) 그림, 도표 등 활용 가능")
+    assert "도식" not in wa.needs_of("4) 연계 방안 기술 5) 그림 또는 도표 등을 활용하여 자율적으로 작성 가능")
+    assert "도식" in wa.needs_of("1) 그림 또는 도표로 대학 기구표 제시")
+    assert "도식" in wa.needs_of("1) 표 서식 수정 가능 2) 사업추진체계를 도식화하여 전체적인 파악이 용이하도록 작성 3) 그림 또는 도표 등을 활용하여 자율적으로 작성 가능")
+    assert wa.needs_of("추진 체계도를 제시하고, 필요시 표 활용") == ["표", "도식"]

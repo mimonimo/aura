@@ -671,9 +671,23 @@ def _with_guide(ctx: str, guide: str) -> str:
     return ctx.replace(mark, guide + "\n" + mark, 1) if mark in ctx else (ctx + "\n" + guide).strip()
 
 
+_OPTIONAL = re.compile(r"가능|자율|필요\s*시|권장")
+
+
 def needs_of(guide: str) -> list[str]:
-    """작성방법이 요구한 요소(표·도식·출처)."""
-    return [k for k, pat in _NEEDS if pat.search(guide or "")]
+    """작성방법이 요구한 요소(표·도식·출처). 도식은 「그림, 도표 등 활용 가능」「자율적으로 작성 가능」 처럼 고를 수 있게 둔 항목이면
+    요구로 보지 않는다 — 그런 절 셋(4-4·2.2·2.)이 요청마다 「도식 없음」 으로 나와 모델이 매번 흘려보냈다(12-24 v4 회차 요청 30~44)."""
+    out = []
+    for k, pat in _NEEDS:
+        if k == "도식":
+            items = re.split(r"(?:^|\s)(?=\d+\)\s)|(?<=다)\.\s*|\n|(?=※)|\s-\s|(?<=하고)\s|(?<=하며)\s", guide or "")
+            # 「그림, 도표 등 활용 가능」 은 쉼표가 낱말 나열이다 — 쉼표 뒤가 새 지시(「…제시하고, 필요시 표」)일 때만 나눈다
+            items = [p_ for it in items for p_ in re.split(r",\s*(?=필요\s*시|가능|자율)", it)]
+            if any(pat.search(it) and not _OPTIONAL.search(it) for it in items):
+                out.append(k)
+        elif pat.search(guide or ""):
+            out.append(k)
+    return out
 
 
 def body_shape(text: str) -> dict:
