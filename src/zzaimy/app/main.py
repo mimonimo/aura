@@ -3852,7 +3852,8 @@ def create_app(
             # 앞 읽기가 알려 준 「다음 위치」 그대로 이어 읽기는 새 내용이라 세지 않는다 — 8조각 교과목 자료를 4조각에서 끊어
             # 표에 학과 둘의 교과목이 빠졌다(12-22 v4 요청 6). 같은 곳을 다시 읽거나 여기저기 짚는 것만 센다
             try:
-                at_ = (int(a.get("from") or 0) - 1, max(0, int(a.get("line") or 1) - 1))
+                at_ = (max(0, int(a.get("from") or 0) - 1) if str(a.get("from")).strip() == "0" else int(a.get("from") or 0) - 1,
+                       max(0, int(a.get("line") or 1) - 1))
             except (TypeError, ValueError):
                 at_ = None
             if not (at_ is not None and fd.get("next") == at_):
@@ -3868,6 +3869,8 @@ def create_app(
             note_ = ""
             try:
                 start, line = int(a.get("from") or 0) - 1, max(0, int(a.get("line") or 1) - 1)
+                if str(a.get("from")).strip() == "0":
+                    start = 0                                   # 「from: 0」 은 문서 처음 — 검색에 걸린 조각(2)만 네 번 되풀이해 보였다(12-25 v4 1224b 요청 29)
             except (TypeError, ValueError):
                 start, line = -1, 0
             if start < 0 or start >= len(texts):

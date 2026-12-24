@@ -1007,3 +1007,21 @@ def test_kept_absent_left_skips_short_header_words():
               "\\n이번에 쓴 절의 글:\\n지표명 단위 2026. 9.")
     got = kept_absent_left(review)
     assert got == ["표1:1,1 「2026. 9.」"]
+
+
+def test_read_found_from_zero_starts_at_document_head(tmp_path, monkeypatch):
+    """「from: 0」 은 문서 처음 — 검색에 걸린 조각만 되풀이해 보여 표1 을 끝내 못 읽었다(12-25 v4 1224b 요청 29)."""
+    from zzaimy.generate import client as _gc
+
+    app, client = _answer_app(tmp_path, monkeypatch)
+    db = app.state.db
+    did, cid = _kpi_doc(db, tmp_path)
+    sid = db.create_chat_session("지표 질문", owner="zzaimy")
+    monkeypatch.setattr(drafting.Materials, "search_library", lambda self, query, k=4: [_truncated_hit(db, did, cid)])
+    fake = _WriterAndAnswer([_step("search", source="library", query="핵심 성과지표 목표값"),
+                             _step("read_found", document=str(did), **{"from": 0}),
+                             _step("answer_question", question="핵심 성과지표와 목표값은?")])
+    monkeypatch.setattr(_gc, "VllmClient", lambda *a, **k: fake)
+    client.post("/chat/send", data={"question": f"{_TITLE}의 핵심 성과지표 알려 줘", "session_id": str(sid)}, follow_redirects=False)
+    ep = _episodes(tmp_path)[-1]
+    assert f"(문서 {did}) — 조각 1~" in ep["steps"][1]["observation"]
