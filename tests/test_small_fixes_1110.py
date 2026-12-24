@@ -254,3 +254,12 @@ def test_form_table_refusal_carries_text_gate_reason():
     from zzaimy.app import webhwp_agent as wa
     src = inspect.getsource(wa)
     assert "표 밖 글도 막혔다" in src and 'wrote_ = ""' in src
+
+
+def test_after_write_table_check_skips_untouched_form_tables():
+    """쓴 절의 표 검사는 이번에 쓴 표만 — 같은 절 끝에 걸린 목차 상자(손대지 않은 양식 표)의 경고를 붙이지 않는다(12-25 v4 1224b 요청 7)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
+    body = src[src.index("def _after_write("):]
+    body = body[:body.index("\n    def ", 10)]
+    assert "mine_ = [c.strip() for ln in text.splitlines()" in body and "if mine_ and not any(" in body

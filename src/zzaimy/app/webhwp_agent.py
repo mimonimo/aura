@@ -3925,8 +3925,15 @@ class HwpTools:
             try:
                 from zzaimy.app import webhwp_edit_ops as _eo4
                 doc_ = _eo4._Doc(data)
+                # 이번에 쓴 표의 칸 글 — 같은 절의 손대지 않은 양식 표(목차 상자 등)는 검사하지 않는다(12-25 v4 1224b 요청 7:
+                # 4-4 를 쓰자 그 절 끝에 걸린 목차 표20 의 「한 칸 높이가 쪽의 92%」 를 알려 쓸데없는 경고가 됐다)
+                mine_ = [c.strip() for ln in text.splitlines() if ln.strip().startswith("|")
+                         for c in ln.strip().strip("|").split("|") if len(c.strip()) >= 2 and not re.fullmatch(r":?-{3,}:?", c.strip())]
                 for x in _eo4.list_tables(doc_):
                     if ww.section_before(data, x["sec"], x["s"]) == field:
+                        plain_ = re.sub(r"\s+", "", _eo4._text(doc_.secs[x["sec"]][x["s"]:x["e"]]))
+                        if mine_ and not any(re.sub(r"\s+", "", c) in plain_ for c in mine_[:60]):
+                            continue
                         r_ = _eo4.table_check_text(data, x["no"])
                         if r_ and "문제 없음" not in r_:
                             msg += r_
