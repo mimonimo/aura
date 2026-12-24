@@ -273,6 +273,11 @@ def merge_part(prev: str, part: str, body: str) -> str:
     num = part_num(part)
     body = _drop_echo_head((body or "").strip(), num, part)
     first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    other_ = re.match(r"(\d+(?:\.\d+)+)\.?\s+(\S.*)$", first)
+    if num and other_ and other_.group(1) != num and other_.group(1).count(".") == num.count("."):
+        # 같은 깊이의 다른 번호로 머리를 지어냈다(「1.2」 를 맡겼는데 「2.1. 사업비 집행 계획」, 12-24 v4 회차 요청 39) — 맡긴 번호로
+        body = body.replace(first, (part.strip() if part.strip() != num else f"{num}. {other_.group(2)}"), 1)
+        first = body.strip().splitlines()[0].strip()
     if num and not re.match(rf"{re.escape(num)}\.?(?:\s|$)", first) and part.strip() != num:
         body = part.strip() + "\n" + body                   # 소제목 줄이 빠진 글 — 요청의 소제목을 머리로
     prev = (prev or "").strip()
@@ -807,7 +812,7 @@ class Delegator:
         b = brief(self.db, self.sid, self.hw, section, gist, form, length, self.request, limit)
         part = str(a.get("part") or "").strip()[:80] or asked_part(self.request, section, self._own_fields(section))
         if part:
-            part = self._canonical_part(part, section)
+            part = self._canonical_part(part, section, f"{gist} {self.request}")
             b["part"] = part
         try:                                                 # 이 갈래 절에서 지킬 작업 방법(확정만, 12-12 app/work_knowledge)
             from zzaimy.app import work_knowledge as _wk
@@ -1419,7 +1424,7 @@ class Delegator:
             return True                                          # 모르면 예전처럼(막지 않는다)
         return ":지난문서" in src or ":구조사본" in src
 
-    def _canonical_part(self, part: str, section: str) -> str:
+    def _canonical_part(self, part: str, section: str, hint: str = "") -> str:
         """소제목 이름을 같은 장·같은 번호 자료의 제목으로 — 요청 글투(「2.4 사업수행 의지」)를 그대로 제목으로 써
         완성본 제목(「2.4. 대학 및 학과의 사업수행 의지」)과 달랐다(12-12 v4 회차 12 요청 14). 자료 제목은 「메모_Ⅰ 2.4. …」 꼴.
         장이 맞고, 요청 소제목 낱말이 그 제목에 하나라도 있을 때만 바꾼다. 못 찾으면 그대로."""
@@ -1431,11 +1436,16 @@ class Delegator:
         except Exception:
             chain = []
         roman = next((m.group(0) for t in chain[:1] for m in [re.match(r"\s*[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+", t)] if m), "")
+        words = {w for w in re.findall(r"[가-힣A-Za-z]{2,}", part.split(num, 1)[-1])}
+        # 번호만 준 소제목(「1.2」)은 제목 낱말이 없어 자료 제목을 못 찾았다 — 맡긴 요지·요청 낱말을 더해 찾는다. 못 찾은 채 서브가 머리를
+        # 「2.1. 사업비 집행 계획」 으로 지어냈다(12-24 v4 회차 요청 39)
+        query = part if words else f"{num} {hint}".strip()
         try:
-            docs = self.whole(part, 4000) or []
+            docs = self.whole(query[:200], 4000) or []
         except Exception:
             docs = []
-        words = {w for w in re.findall(r"[가-힣A-Za-z]{2,}", part.split(num, 1)[-1])}
+        if not words:
+            words = {w for w in re.findall(r"[가-힣A-Za-z]{2,}", hint or "")}
         for d in docs:
             title = str(d.get("title") or "")
             m = re.search(r"(?:^|[\s_])" + (re.escape(roman) + r"\s*" if roman else "") + re.escape(num) + r"\.?\s+(.+?)\s*$", title)

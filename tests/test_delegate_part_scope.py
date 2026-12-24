@@ -112,3 +112,21 @@ def test_part_title_taken_from_same_chapter_material():
     assert dl._canonical_part("2.4 전혀 다른 말", "절:2. 특성화 계획 및 사업수행 의지") == "2.4 전혀 다른 말"   # 낱말이 안 맞으면 그대로
     dl.whole = lambda q, n: []
     assert dl._canonical_part("2.4 사업수행 의지", "절:2. 특성화 계획 및 사업수행 의지") == "2.4 사업수행 의지"
+
+
+def test_bare_number_part_gets_title_from_gist_and_wrong_head_number_is_fixed():
+    """번호만 준 소제목(「1.2」)도 요지 낱말로 자료 제목을 찾고, 서브가 다른 번호 머리(「2.1. …」)를 지으면 맡긴 번호로(12-24 v4 회차 요청 39)."""
+    from zzaimy.app import delegate as d
+    class HW:
+        def _paths(self):
+            return {"절:1. 5개년 재정집행 계획": ["Ⅳ. 재정집행 계획"]}
+    dl = d.Delegator.__new__(d.Delegator)
+    dl.hw = HW()
+    asked = []
+    dl.whole = lambda q, n: asked.append(q) or [{"title": "메모_Ⅲ 1.2. 전담 조직 구성 및 역할"},
+                                                {"title": "메모_Ⅳ 1.2. 사업비 집행 가이드라인 및 사업비 집행 계획"}]
+    got = dl._canonical_part("1.2", "절:1. 5개년 재정집행 계획", "사업비 집행 가이드라인과 집행 계획")
+    assert got == "1.2. 사업비 집행 가이드라인 및 사업비 집행 계획" and "사업비" in asked[-1]
+    out = d.merge_part("1.1. 예산 규모\n1) 가", "1.2", "2.1. 사업비 집행 계획\n1) 기본 방향")
+    assert "2.1." not in out and "1.2. 사업비 집행 계획" in out
+    assert d.merge_part("", "1.2. 사업비 집행", "1.2.1. 세부\n1) 가").startswith("1.2. 사업비 집행\n1.2.1. 세부")   # 아래 깊이 머리는 그대로
