@@ -1311,8 +1311,25 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     sec_nos = _ev_get(idx, "secs", lambda: {m_.group(2) for ev in evidence_texts for m_ in _SEC_HEAD.finditer(ev or "")})
     months_ok = _ev_get(idx, "months", lambda: span_months(evidence_texts))    # 근거 기간의 개월 수(「2026. 3. ~ 2026. 11.」 → 8·9)
     ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts))) if context else ""
+    # 근거 수를 옮기다 자리가 잘린 수(「+2,300」 → 「+2,30명」) — 쉼표 뒤가 세 자리가 아니면 「2」 와 「30」 으로 따로 보여 30 이 다른 곳의
+    # 30 으로 통과했다(12-25 v4 1224b 요청 26: 제조로봇 인력 수요 +2,30명이 두 절에 그대로). 근거에 그 꼴로 시작하는 더 긴 수가 있을 때만
+    cuts = {}
+    for cm in re.finditer(r"(?<![\d,.])(\d{1,3},\d{1,2})(?![\d,])", src):
+        dg_ = cm.group(1).replace(",", "")                    # 근거 쪽은 쉼표를 뺀 꼴(「2300」)로 모여 있다
+        if dg_ not in allowed_surface and any(len(str(x)) > len(dg_) and f"{int(x):,}".startswith(cm.group(1))
+                                              for x in allowed_surface if str(x).isdigit()):
+            cuts[cm.start(1)] = cm.end(1)
     for m in _NUM_UNIT.finditer(src):
         if any(a <= m.start() < b for a, b in spans):
+            continue
+        if m.start() in cuts and m.start() >= last:
+            end = cuts[m.start()]
+            if mark:
+                out.append(src[last:end] + FLAG)
+            else:
+                out.append(src[last:m.start()] + "○○")
+            masked.append(src[m.start():end])
+            last = end
             continue
         surface = m.group(1).replace(",", "")
         unit = m.group(2)

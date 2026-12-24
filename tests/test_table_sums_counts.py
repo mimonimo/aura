@@ -49,3 +49,10 @@ def test_year_count_needs_range_years_in_evidence():
     """연도는 수치 대조에서 빠지므로 범위 양 끝이 근거에 없으면 햇수도 통과하지 않는다(지어낸 범위로 우회 금지)."""
     ev = ["정원내 신입생 충원율 2023~2025년 100% 유지"]
     assert nm.mask_unsupported("충원율 100%를 2019~2025년 7년 연속 달성", ev, context=True)[1] == ["7년"]
+
+
+def test_cut_off_copy_of_evidence_number_is_flagged():
+    """근거 「+2,300」 을 옮기다 자리가 잘린 「+2,30명」 은 「2」·「30」 으로 따로 보여 다른 곳의 30명으로 통과했다(12-25 v4 1224b 요청 26)."""
+    ev = ["모빌리티 부품 1,800개사(+1,383), 제조로봇 233개사(+2,300) 참여 30명"]
+    assert nm.mask_unsupported("제조로봇 +2,30명", ev, context=True)[1] == ["2,30"]
+    assert nm.mask_unsupported("제조로봇 +2,300명", ev, context=True)[1] == []
