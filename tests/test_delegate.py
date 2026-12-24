@@ -781,6 +781,15 @@ def test_planned_diagrams_lists_written_sections_whose_material_plans_a_diagram(
             {"id": 3, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}, {"id": 4, "filename": "메모_Ⅲ 1.1. 전담조직.docx"}]
     got = hw.planned_diagrams(docs)
     assert [f for f, _ in got] == ["절:2.1. 교육과정"]          # 도식 있는 2.2, 계획 없는 2.3, 아직 안 쓴 Ⅲ 1 은 빼고
+    # 그 번호 절이 비고 글은 아래 절(「1.1.1.」)에 있으면 아래 절로 — 위 「1.」 로 올라가 다른 과제 절을 짚지 않는다(12-25 v4 1224b 요청 17)
+    monkeypatch.setattr(ww, "field_chapters", lambda data: {"절:1. 정원 감축": "Ⅱ", "절:1.1. 개편 체계": "Ⅱ", "절:1.1.1. 추진배경 및 목표": "Ⅱ"})
+    hw._fields = lambda: [{"name": "절:1. 정원 감축", "kind": "절", "text": "글"}, {"name": "절:1.1. 개편 체계", "kind": "절", "text": ""},
+                          {"name": "절:1.1.1. 추진배경 및 목표", "kind": "절", "text": "글"}]
+    hw.diagram_sections = lambda: {"절:1. 정원 감축"}
+    got = hw.planned_diagrams([{"id": 1, "filename": "메모_Ⅱ 1.1. [과제1] 개편 체계.docx"}])
+    assert [f for f, _ in got] == ["절:1.1.1. 추진배경 및 목표"]
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    assert "끝내기 전에: 이번에 쓴 절의 자료에 도식 계획" in src and 'plan_checked = {"done": False}' in src
 
 
 def test_foreign_word_block_repairs_only_those_lines(tmp_path, monkeypatch):

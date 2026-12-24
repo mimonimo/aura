@@ -1932,9 +1932,15 @@ class HwpTools:
                 continue
             roman, num = m.group(1), m.group(2)
             hits: list[str] = []
+            first_ = True
             while num and not hits:                          # 그 번호의 절이 필드로 없으면(소제목으로만 있는 「Ⅰ 1.1」) 위 번호 절로
                 hits = [x["name"] for x in secs if chap.get(x["name"]) == roman
                         and re.match(rf"{re.escape(num)}(?:\.|\s)", x["name"][2:]) and not re.match(rf"{re.escape(num)}\.\d", x["name"][2:])]
+                if not hits and first_:
+                    # 그 번호 절은 비고 글은 아래 절(「1.1.1. 추진배경 및 목표」)에 있다 — 위 「1.」 로 올라가면 이미 도식이 있는 다른 과제 절로
+                    # 짚어 이번에 쓴 과제의 도식 계획이 빠졌다(12-25 v4 1224b 요청 17: 도식 계획 5줄을 두고 도식 없이 끝냄)
+                    hits = [x["name"] for x in secs if chap.get(x["name"]) == roman and re.match(rf"{re.escape(num)}\.\d", x["name"][2:])]
+                first_ = False
                 num = num.rsplit(".", 1)[0] if "." in num else ""
             for h in hits[:1]:
                 if h not in have and (h, title) not in out:

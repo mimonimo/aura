@@ -3560,6 +3560,7 @@ def create_app(
         except Exception:
             lead_start["filled"] = set()
         gap_checked = {"done": False}                           # 이번에 채운 표에 남은 빈 칸 필드 되짚기 — 요청마다 한 번
+        plan_checked = {"done": False}                          # 이번에 쓴 절의 자료 도식 계획 되짚기 — 요청마다 한 번
 
         def _lead_placeholders() -> list[str]:
             """연결된 한글 작업본 앞부분 줄 가운데 자리표시(○○·000·20○○ 꼴)가 남은 줄, 그리고 표에 남은 양식 자리
@@ -4639,6 +4640,20 @@ def create_app(
                     raise
                 except Exception:
                     pass
+            if touched_ and hw is not None and hw.fid() and not plan_checked["done"] and hasattr(hw, "planned_diagrams"):
+                # 이번 요청에서 새로 쓴 절의 자료에 도식 계획이 있는데 도식 없이 끝내려 한다 — 한 번 되짚는다. 쓰기 결과의 [도식 계획] 알림을
+                # 두고 그대로 끝냈다(12-25 v4 1224b 요청 17, 계획 5줄). 그릴지는 에이전트가 정한다
+                plan_checked["done"] = True
+                try:
+                    new_p = hw.filled_sections(hw.fid()) - set(lead_start.get("filled") or set())
+                    miss_p = [(f_, t_) for f_, t_ in hw.planned_diagrams(hw.project_docs() or []) if f_ in new_p]
+                except Exception:
+                    miss_p = []
+                if miss_p:
+                    raise doc_agent.Retry("끝내기 전에: 이번에 쓴 절의 자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식이 없다 — 그 자료를 read_found 로 "
+                                          "읽어 계획이 이 절에 맞으면 hwp_diagram {spec, at: {field: 절}} 으로 그린다(칸 내용은 근거로). 계획이 맞지 않으면 "
+                                          "그대로 두고 끝내는 말에 까닭을 적는다.",
+                                          data="; ".join(f"「{f_.split(':', 1)[-1]}」(《{t_[:40]}》)" for f_, t_ in miss_p[:8]))
             if touched_ and hw is not None and hw.fid():
                 _tidy_written()
             msg = str(a.get("message") or "").strip()
