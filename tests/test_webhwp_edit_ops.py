@@ -1346,3 +1346,22 @@ def test_total_named_metric_row_is_not_a_totals_row_and_same_value_is_reported()
     d2, out2 = eo.table_insert(_doc(), {"values": rows2, "at": {"after_text": "변경 사유"}})
     no2 = re.search(r"표(\d+)", out2).group(1)
     assert "합계 36 ≠" in eo.table_view(d2, {"table": no2, "sums": True})       # 끝의 진짜 합계는 그대로 셈한다
+
+
+def test_table_edit_in_requested_section_drops_revert_hint(tmp_path, monkeypatch):
+    """요청이 짚은 절 안 표를 고치면 「요청한 절이 아니면 되돌리고」 를 붙이지 않는다(12-24 v4 회차 요청 32)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 56, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "범위 안내 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "values": [["가", "나"], ["1", "2"]]})
+    no = int(re.search(r"표(\d+)", out).group(1))
+    hw.request = "1. 변경 사유 써 줘"
+    out = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "start": [2, 1], "values": [["3"]], "overwrite": True})
+    assert "되돌리고" not in out, out
+    hw.request = "2. 다른 곳 고쳐 줘"
+    out = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "start": [2, 2], "values": [["4"]], "overwrite": True})
+    assert out.startswith("넣지 않았다") or "되돌리고" in out, out          # 요청 밖 절이면 막거나 되돌리라는 안내 그대로

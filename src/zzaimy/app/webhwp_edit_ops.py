@@ -6959,7 +6959,17 @@ class EditTools:
             out += f" 표 수가 {len(heads0)}개에서 {len(heads1)}개로 바뀌어 뒤쪽 표 번호가 밀렸다 — 앞서 본 번호를 그대로 쓰지 않는다."
         if sec_ and name in ("hwp_table_edit", "hwp_table_insert") and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             # 표가 어느 절에 있는지 알린다 — 3절 지표를 4절 표에 넣고도 모르던 것(11-17). 맞는 절인지는 에이전트가 판단한다
-            out += f" 이 표는 「{sec_.split(':', 1)[-1]}」 절 안에 있다 — 요청한 절이 아니면 되돌리고 그 절의 표에 넣는다."
+            # 요청이 짚은 절(과 그 아래 절) 안이면 되돌리라는 말은 빼고 자리만 — 2.1 요청에서 2.1.1 표를 채울 때마다 「요청한 절이 아니면 되돌리고」
+            # 가 붙었다(12-24 v4 회차 요청 32)
+            try:
+                from zzaimy.app import webhwp_agent as _wa_s
+                ok_ = _wa_s.asked_sections(self.hw._doc_bytes() or b"", str(getattr(self.hw, "request", "") or ""))
+            except Exception:
+                ok_ = None
+            if ok_ is not None and (sec_ in ok_ or re.sub(r"#\d+$", "", sec_) in ok_):
+                out += f" 이 표는 요청한 「{sec_.split(':', 1)[-1]}」 절 안에 있다."
+            else:
+                out += f" 이 표는 「{sec_.split(':', 1)[-1]}」 절 안에 있다 — 요청한 절이 아니면 되돌리고 그 절의 표에 넣는다."
         if sec_ and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             note = getattr(self.hw, "note_filled", None)
             if note:
