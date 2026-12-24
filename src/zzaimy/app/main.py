@@ -616,6 +616,16 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
                                        "자료에 도식으로 그릴 단계·구조가 없으면 그대로 두고 finish 글에 그 절과 까닭을 적는다.")
     except Exception:
         pass
+    try:                                                     # 자료·메모의 도식 계획이 있는데 그 절에 도식이 없는 곳(12-24 v4 회차 요청 30)
+        plan_ = hw.planned_diagrams(docs() if callable(docs) else (docs or [])) if hasattr(hw, "planned_diagrams") else []
+        if plan_:
+            # 자료 글(계획 줄 내용)은 지시 자리에 넣지 않는다 — 어느 절·어느 자료인지만 알리고, 내용은 read_found 로 읽는다
+            out_ = _add_review_issue(out_, "자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식·그림이 없는 곳 " + str(len(plan_)) + "곳: "
+                                     + "; ".join(f"「{f_.split(':', 1)[-1]}」(《{t_[:40]}》)" for f_, t_ in plan_[:12])
+                                     + " — 그 자료를 read_found 로 읽어 계획이 이 절에 맞으면 hwp_diagram {spec, at: {field: 절}} 으로 그린다"
+                                       "(칸 내용은 근거로). 계획이 맞지 않거나 그릴 단계·구조가 없으면 그대로 둔다.")
+    except Exception:
+        pass
     told_ = False
     try:                                                     # 앞 답에서 「확인 필요」 를 이미 알렸는지 — 같은 빈 값을 매 답 다시 묻지 않게
         if sid is not None:

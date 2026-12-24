@@ -762,3 +762,22 @@ def test_result_notes_planned_diagram_missing(tmp_path, monkeypatch):
                              search=lambda q: [{"title": "메모 성과관리 체계", "text": ev}], quality=False)
     out = dlg.run({"section": secs[1], "gist": "성과관리 체계", "form": "번호 문단", "length": "500자"})
     assert "맡겨 썼다" in out and "[도식 계획]" in out and "평가 환류도" not in out.split("[도식 계획]")[1][:200]
+
+
+def test_planned_diagrams_lists_written_sections_whose_material_plans_a_diagram(monkeypatch):
+    """자료·메모의 「도식:」 계획이 있는데 그 절(같은 장·번호)에 도식이 없으면 다시 읽기 후보로(12-24 v4 회차 요청 30)."""
+    from types import SimpleNamespace
+    from zzaimy.app import webhwp, webhwp_agent as wa, webhwp_write as ww
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    chunks = {1: [{"content": "도식: 추진체계 — 새로 작성"}], 2: [{"content": "도식: 흐름"}], 3: [{"content": "그냥 글"}], 4: [{"content": "도식: 조직도"}]}
+    hw.db = SimpleNamespace(list_doc_chunks=lambda i: chunks[i])
+    hw.fid = lambda: 1
+    monkeypatch.setattr(webhwp, "get", lambda db, i: {"id": 1, "path": __file__})
+    monkeypatch.setattr(ww, "field_chapters", lambda data: {"절:2.1. 교육과정": "Ⅱ", "절:2.2. 협력": "Ⅱ", "절:2.3. 제도": "Ⅱ", "절:1. 추진체계": "Ⅲ"})
+    hw._fields = lambda: [{"name": "절:2.1. 교육과정", "kind": "절", "text": "글"}, {"name": "절:2.2. 협력", "kind": "절", "text": "글"},
+                          {"name": "절:2.3. 제도", "kind": "절", "text": "글"}, {"name": "절:1. 추진체계", "kind": "절", "text": ""}]
+    hw.diagram_sections = lambda: {"절:2.2. 협력"}
+    docs = [{"id": 1, "filename": "메모_Ⅱ 2.1. [과제 1] 교육과정.docx"}, {"id": 2, "filename": "메모_Ⅱ 2.2. [과제 2] 협력.docx"},
+            {"id": 3, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}, {"id": 4, "filename": "메모_Ⅲ 1.1. 전담조직.docx"}]
+    got = hw.planned_diagrams(docs)
+    assert [f for f, _ in got] == ["절:2.1. 교육과정"]          # 도식 있는 2.2, 계획 없는 2.3, 아직 안 쓴 Ⅲ 1 은 빼고

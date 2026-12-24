@@ -1835,17 +1835,13 @@ class HwpTools:
         kept = self._kept_guides(f["id"])
         return {k: n for k, v in ctx.items() if (n := needs_of(guide_of(_with_guide(v, kept.get(k, "")))))}
 
-    def missing_diagrams(self) -> list[str]:
-        """작성방법이 도식을 요구하는데 아직 도식이 없는 절 — 글이 든 절만, 문서 차례로. 「빠진 도식 찾아 그려」 요청에서
-        다시 읽기를 14번 되풀이하며 한 개도 못 그렸다(12-22 v4 요청 30) — 다시 읽기 후보로 보인다."""
+    def diagram_sections(self) -> set[str]:
+        """도식·그림이 든 절과 그 위 절들 — AURA 도식, 본문 도식 블록 기록, 넣은 그림(사진)."""
         from zzaimy.app import diagram as _dg
         from zzaimy.app import webhwp_write as ww
         f = webhwp.get(self.db, self.fid() or 0)
         if not f:
-            return []
-        need = {k: v for k, v in self.needs_map().items() if "도식" in v}
-        if not need:
-            return []
+            return set()
         data = Path(f["path"]).read_bytes()
         meta = webhwp.meta(self.db, f["id"]) or {}
         ledger = meta.get("diagram_specs") or {}
@@ -1877,6 +1873,59 @@ class HwpTools:
                     have.add("절:" + anc)
         except Exception:
             pass
+        return have
+
+    def planned_diagrams(self, docs) -> list[tuple[str, str]]:
+        """자료·메모에 「도식:」 계획 줄이 있는데 그 자료 제목의 절(같은 장·같은 번호)에 도식·그림이 없는 곳 — [(절 필드, 자료 제목)].
+        「Ⅱ장에 그림 빠진 데 그려 줘」 에 작성방법 기준 목록만 보여 「없음」 이 나오자 모델이 같은 검색을 세 번 하다 출력이 되풀이로
+        끊겼다(12-24 v4 회차 요청 30). 자료의 도식 계획이 그릴 자리의 목록이다."""
+        from zzaimy.app import storage as _st
+        from zzaimy.app import webhwp_write as ww
+        f = webhwp.get(self.db, self.fid() or 0)
+        if not f:
+            return []
+        try:
+            data = Path(f["path"]).read_bytes()
+            chap = ww.field_chapters(data)
+        except Exception:
+            return []
+        have = self.diagram_sections()
+        secs = [x for x in self._fields() if x.get("kind") == "절" and str(x.get("text") or "").strip()]   # 아직 안 쓴 절은 쓸 때 알린다
+        out: list[tuple[str, str]] = []
+        for d in (docs or [])[:200]:
+            title = _st.title_of(d.get("filename") or "")
+            m = re.search(r"([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\s*(\d+(?:\.\d+)*)\.?(?=\s|$)", title)
+            if not m:
+                continue
+            try:
+                lines_ = [ln for c in self.db.list_doc_chunks(int(d["id"])) for ln in str(c.get("content") or "").splitlines()]
+            except Exception:
+                continue
+            if not any(re.match(r"\s*(?:도식|그림)\s*[:：]", ln) for ln in lines_):
+                continue
+            roman, num = m.group(1), m.group(2)
+            hits: list[str] = []
+            while num and not hits:                          # 그 번호의 절이 필드로 없으면(소제목으로만 있는 「Ⅰ 1.1」) 위 번호 절로
+                hits = [x["name"] for x in secs if chap.get(x["name"]) == roman
+                        and re.match(rf"{re.escape(num)}(?:\.|\s)", x["name"][2:]) and not re.match(rf"{re.escape(num)}\.\d", x["name"][2:])]
+                num = num.rsplit(".", 1)[0] if "." in num else ""
+            for h in hits[:1]:
+                if h not in have and (h, title) not in out:
+                    out.append((h, title))
+        return out
+
+    def missing_diagrams(self) -> list[str]:
+        """작성방법이 도식을 요구하는데 아직 도식이 없는 절 — 글이 든 절만, 문서 차례로. 「빠진 도식 찾아 그려」 요청에서
+        다시 읽기를 14번 되풀이하며 한 개도 못 그렸다(12-22 v4 요청 30) — 다시 읽기 후보로 보인다."""
+        from zzaimy.app import diagram as _dg
+        from zzaimy.app import webhwp_write as ww
+        f = webhwp.get(self.db, self.fid() or 0)
+        if not f:
+            return []
+        need = {k: v for k, v in self.needs_map().items() if "도식" in v}
+        if not need:
+            return []
+        have = self.diagram_sections()
         return [x["name"] for x in self._fields()
                 if x.get("kind") == "절" and x["name"] in need and x["name"] not in have and str(x.get("text") or "").strip()]
 
