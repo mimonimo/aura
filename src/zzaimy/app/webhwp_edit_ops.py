@@ -573,6 +573,28 @@ def _section_span(doc: _Doc, field: str) -> tuple[str, int, int]:
     return n, me[0], end
 
 
+def _heading_span(doc: _Doc, field: str) -> tuple[str, int, int] | None:
+    """절 필드 바로 앞 제목 문단(작성방법 상자는 건너뜀) — 같은 칸 같은 깊이에서 필드 문단 앞의 가장 가까운 문단. 없으면 None."""
+    try:
+        n, at = _find_field(doc, field)
+    except EditError:
+        return None
+    xml = doc.secs[n]
+    ps = _paras(xml)
+    mine = [p for p in ps if p[0] <= at < p[1]]
+    if not mine:
+        return None
+    me = max(mine, key=lambda p: p[2])
+    box = _container(xml, at)
+    before = [p for p in ps if p[2] == me[2] and p[1] <= me[0] and box[0] <= p[0] < box[1]]
+    for p in reversed(before[-6:]):
+        seg = xml[p[0]:p[1]]
+        if _is_guide_para(seg) or not _text(seg).strip():
+            continue
+        return n, p[0], p[1]
+    return None
+
+
 def _anchor(doc: _Doc, at: dict | None) -> tuple[str, int, int]:
     """넣을 자리 (구역, 위치, 쓸 폭 HWPUNIT). at = {field, where: start|end} | {after_text} | {} (문서 끝)."""
     at = at if isinstance(at, dict) else {}
@@ -3508,6 +3530,9 @@ def _norm_scope(scope):
 
 
 def _scope_spans(doc: _Doc, a: dict) -> list[tuple[str, int, int]]:
+    if a.get("_head_at"):                                  # 절 제목 문단 그 자리(목차의 같은 글이 아니라)
+        n_, s_, e_ = a["_head_at"]
+        return [(n_, s_, e_)]
     scope = a.get("scope") or "all"
     scope = _norm_scope(scope)
     if scope == "all":
@@ -4791,6 +4816,18 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                 total += c
         out.append(xml[pos:])
         doc.secs[n] = "".join(out)
+    sc_ = _norm_scope(a.get("scope") or "all")
+    sc_name = (sc_.get("field") if isinstance(sc_, dict) else sc_ if isinstance(sc_, str) and sc_.startswith("절:") else "") or ""
+    if not total and sc_name and not a.get("_head"):
+        # 절 범위로 짚었는데 찾을 글이 그 절의 제목 줄에만 있다 — 「2.2.1. 자율성과지표-1 : OOO」 의 OOO 를 절 범위로 바꾸려다 0곳이라
+        # 기안기 대기 명령(파일에 반영 안 됨)만 네 번 넣었다(12-24 v4 회차 1224b 요청 1). 그 절의 제목 문단에서 찾는다
+        try:
+            if _resolve_field(doc, str(sc_name)).startswith("절:"):
+                hs_ = _heading_span(doc, str(sc_name))
+                if hs_ and find.strip() and find.strip() in _text(doc.secs[hs_[0]][hs_[1]:hs_[2]]):
+                    return replace_text(data, {**a, "_head": True, "_head_at": hs_})
+        except EditError:
+            pass
     if not total and not a.get("_variant"):
         # 앞뒤 공백·전각 공백(\u3000)·줄 안 빈칸 차이로 놓치지 않게 — 찾는 글의 공백 꼴을 바꿔 한 번 더 찾는다(바꾸는 범위는 문서에 있는 글 그대로)
         for v in dict.fromkeys([find.strip(), find.replace("\u3000", " "), find.replace(" ", "\u3000"),
@@ -4847,7 +4884,14 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                         + " / ".join(f"「…{x}…」" for x in dict.fromkeys(broke_[:4]))
                         + (f". 그 글뿐인 표 칸을 비우려는 것이면 hwp_clear {json.dumps({'ids': ids_[:12]}, ensure_ascii=False)} 로 그 칸만 비운다."
                            if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다."))
-    renamed = _rename_heading_fields(doc, find, rep)
+    only_ = ""
+    if a.get("_head"):
+        sc2 = _norm_scope(a.get("scope") or "all")
+        try:
+            only_ = _resolve_field(doc, str(sc2.get("field") if isinstance(sc2, dict) else sc2))
+        except EditError:
+            only_ = ""
+    renamed = _rename_heading_fields(doc, find, rep, only_)
     return doc.pack(), f"「{find[:30]}」 → 「{rep[:30]}」 {total}곳을 바꿨다." + (
         f" 절 이름도 함께 바꿨다: " + ", ".join(f"「{x}」" for x in renamed[:4]) if renamed else "") + (
         " 바꾼 글이 앞뒤 한글 낱말에 붙은 자리: " + " / ".join(f"「…{x}…」" for x in glued_[:3])
@@ -4877,7 +4921,7 @@ def _glued_spots(texts: list[str], find: str, rep: str) -> list[str]:
     return out[:5]
 
 
-def _rename_heading_fields(doc: "_Doc", find: str, rep: str) -> list[str]:
+def _rename_heading_fields(doc: "_Doc", find: str, rep: str, only: str = "") -> list[str]:
     """절 제목 글을 바꾸면 그 제목에서 딴 절 필드 이름(「절:2.2.1. 자율성과지표-1 : OOO」)도 같이 바꾼다 — 12-07 v4 7회차 요청 1:
     본문 제목은 바뀌었는데 필드 목록·다시 읽기가 옛 이름(OOO)을 보여 에이전트가 「못 바꿨다」 고 여겨 기안기 명령으로 네 번 되풀이했다.
     양식 자리표시(OOO·○○·00·XX)를 채운 바꾸기만 — 낱말 바꾸기(「변경」→「조정」)로는 필드 이름을 흔들지 않는다(이름은 걸음 사이 참조).
@@ -4889,6 +4933,8 @@ def _rename_heading_fields(doc: "_Doc", find: str, rep: str) -> list[str]:
     out = []
     for old in sorted(names):
         if not old.startswith("절:") or a_ not in old:
+            continue
+        if only and old != only:                           # 절 하나의 제목만 바꿨으면 그 절 이름만(같은 OOO 를 가진 형제 절은 그대로)
             continue
         new = old.replace(a_, b_)
         if new in names or new == old:

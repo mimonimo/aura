@@ -172,3 +172,27 @@ def test_replace_keeps_other_shape_paren():
     d = _plain_doc_with(" 2026. 03. 02. (월) 시작")
     d2, _ = eo.replace_text(d, {"find": "2026. 03. 02.", "replace": "2026. 09. 01. (3개월)"})
     assert "(3개월) (월) 시작" in _sec(d2)                 # 꼴이 다른 괄호는 그대로
+
+
+def _heading_doc() -> bytes:
+    p = lambda t: f'<hp:p id="1"><hp:run><hp:t>{t}</hp:t></hp:run></hp:p>'
+    fp = lambda n, i: (f'<hp:p id="2"><hp:run><hp:ctrl><hp:fieldBegin id="{i}" type="CLICK_HERE" name="{n}" editable="1"><hp:parameters/></hp:fieldBegin></hp:ctrl>'
+                       f'<hp:t>본문 입력</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{i}" fieldid="{i}"/></hp:ctrl></hp:run></hp:p>')
+    parts = [p("2.2. 자율성과지표"), fp("절:2.2. 자율성과지표", 1)]
+    for i in (1, 2):
+        parts += [p(f"2.2.{i}. 자율성과지표-{i} : OOO"), fp(f"절:2.2.{i}. 자율성과지표-{i} : OOO", 10 + i)]
+    d = _doc()
+    x = _sec(d)
+    return _put(d, x.replace("</hs:sec>", "".join(parts) + "</hs:sec>"))
+
+
+def test_scoped_replace_reaches_section_heading_and_renames_only_that_section():
+    """절 범위로 제목의 OOO 를 바꾸면 그 절 제목 줄에서 바꾸고 그 절 이름만 고친다 — 범위 안(필드 문단부터)에 제목이 없어 0곳으로 끝나
+    기안기 대기 명령만 네 번 넣었다(12-24 v4 회차 1224b 요청 1). 같은 OOO 를 가진 형제 절은 그대로."""
+    d, msg = eo.replace_text(_heading_doc(), {"items": [
+        {"find": "OOO", "replace": "코어기업 성과율", "scope": {"field": "2.2.1. 자율성과지표-1 : OOO"}},
+        {"find": "OOO", "replace": "교육운영 지수", "scope": {"field": "2.2.2. 자율성과지표-2 : OOO"}}]})
+    x = _sec(d)
+    assert "2개 가운데 2곳" in msg or "2곳 가운데 2곳" in msg, msg
+    assert "2.2.1. 자율성과지표-1 : 코어기업 성과율</hp:t>" in x and "2.2.2. 자율성과지표-2 : 교육운영 지수</hp:t>" in x
+    assert 'name="절:2.2.1. 자율성과지표-1 : 코어기업 성과율"' in x and 'name="절:2.2.2. 자율성과지표-2 : 교육운영 지수"' in x
