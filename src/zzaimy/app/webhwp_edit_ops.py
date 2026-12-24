@@ -7362,7 +7362,11 @@ class EditTools:
         except Exception:
             return ""
         if str(cur or "").strip():
-            return ""
+            # 이미 글이 있는 절에 여러 문단을 화면으로 넣기 = 절 잇기. 관문(겹친 문장·한자·표 되풀이)에 막힌 글을 InsertText 로 돌려
+            # 기안기 줄에 걸어 두었다(12-25 v4 1224b 요청 14) — 같은 쓰기 길(append)로 보낸다. 한 줄 짧은 넣기만 화면으로
+            if "\n" not in text.strip() and len(text) < 300:
+                return ""
+            return str(self.hw.write({"field": fixed, "text": text, "append": True}) or "")
         return str(self.hw.write({"field": fixed, "text": text}) or "")
 
     def live(self, fid: int, a: dict) -> str:

@@ -1122,6 +1122,12 @@ def test_editor_insert_into_empty_section_uses_write_path():
         assert et._body_write(1, "3. 추진 일정", "열: 3월 | 4월\n- 멘토링 | ██ | ██").startswith("「3. 추진 일정」")
         assert calls and calls[0]["field"] == "절:3. 추진 일정"
         assert et._body_write(1, "칸:사업명", "AI") == ""
+        # 글이 있는 절에 여러 문단 넣기 = 잇기(append) — 관문을 돌아 기안기 줄에 걸던 길(12-25 1224b 요청 14). 짧은 한 줄은 화면으로
+        ce.state = lambda db, fid, names: {n: {"text": "2.1. 비전"} for n in names}
+        calls.clear()
+        assert et._body_write(1, "3. 추진 일정", "2.3. 로드맵\n1단계 기반 구축").startswith("「3. 추진 일정」")
+        assert calls[0].get("append") is True
+        assert et._body_write(1, "3. 추진 일정", "한 낱말") == ""
     finally:
         eo._resolve_step_fields, ce.state = orig_r, orig_s
 
