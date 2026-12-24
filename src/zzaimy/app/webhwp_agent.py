@@ -3501,15 +3501,19 @@ class HwpTools:
                                 else:
                                     rest_.append(str(v2_))
                             left_ = "\n\n".join(x for x in rest_ if x.strip())
+                            wrote_ = ""
                             if left_.strip() and left_.strip() != text.strip():
                                 wrote_ = self.write({**a, "text": left_}, by=by)
                                 if wrote_.startswith("「"):
                                     return (f"표 값은 아직 넣지 않았다 — 이 절에 머리가 같은 서식 표 표{hit_['no']}(「{hit_['head']}」, 채움 {int(hit_['fill'] * 100)}%)가 비어 있다. "
                                             f"표 밖 글은 넣었다: {wrote_[:300]} / 표 값은 hwp_table_edit set_cells 로 표{hit_['no']}에 넣는다(행이 모자라면 늘어난다). "
                                             "서식 표와 다른 새 표가 꼭 필요하면 new_table: true 로 그 표만 다시 쓴다.")
+                            # 표 밖 글이 다른 관문에 막혔으면 그 까닭도 — 「서식 표가 비어 있다」 만 받아 같은 글을 다시 써 같은 관문에 또 막혔다
+                            # (12-24 v4 회차 요청 32: 서브 307초 뒤 메인이 다시 쓰다 「다른 절과 거의 같은 줄」 로 막힘)
+                            why_ = (f" 표 밖 글도 막혔다: {wrote_[:500]}" if wrote_ and not wrote_.startswith("「") else "")
                             return (f"쓰지 않았다 — 이 절에 머리가 같은 서식 표 표{hit_['no']}(「{hit_['head']}」, 채움 {int(hit_['fill'] * 100)}%)가 비어 있다. "
                                     f"표 값은 hwp_table_edit set_cells 로 표{hit_['no']}에 넣고(행이 모자라면 늘어난다), 글만 hwp_write 로 쓴다. "
-                                    "서식 표와 다른 새 표가 꼭 필요하면 new_table: true 로 다시 쓴다.")
+                                    "서식 표와 다른 새 표가 꼭 필요하면 new_table: true 로 다시 쓴다." + why_)
             except Exception:
                 pass
         new_part = None                                      # 덧붙일 때 관문은 새 글만 본다 — 절에 이미 있는 글(도식을 글로 읽은 「- STEP 1 | … | …」 등)로

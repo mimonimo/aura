@@ -246,3 +246,11 @@ def test_whole_doc_nudge_skips_requests_that_name_a_section():
     blk = blk[:blk.index("raise doc_agent.Retry(f\"끝내기 전에: 절 {len(secs_w)}개")]
     assert "asked_sections(hw._doc_bytes()" in blk and "w in str(x.get(\"name\") or \"\")) >= 2 for x in secs_w" in blk
     assert "and not part_w:" in blk
+
+
+def test_form_table_refusal_carries_text_gate_reason():
+    """서식 표 자리를 못 맞춰 표 밖 글만 쓰다 다른 관문에 막히면 그 까닭도 돌려준다(12-24 v4 회차 요청 32)."""
+    import inspect
+    from zzaimy.app import webhwp_agent as wa
+    src = inspect.getsource(wa)
+    assert "표 밖 글도 막혔다" in src and 'wrote_ = ""' in src
