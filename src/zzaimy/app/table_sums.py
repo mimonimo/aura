@@ -126,6 +126,51 @@ def _list_sums(text: str) -> list[str]:
     return out
 
 
+_SAME_AS_ABOVE = re.compile(r"^\s*(?:〃|″|\"|↑|-|–|—|➜|→|ㆍ)?\s*$")
+
+
+def _cell_key(v: str) -> str:
+    return re.sub(r"[\s/]+", "", v or "")
+
+
+def _distinct_counts(head: list[str], body: list[list[str]], txt_cols: list[int]) -> list[str]:
+    """글 열마다 서로 다른 값의 수, 첫 글 열(묶음)마다 다른 열의 서로 다른 값 수 — 「3개 영역·10개 과제·21개 프로그램」「(2과제·4프로그램)」.
+    합친 칸은 행마다 같은 값으로 풀려 있어 행 수가 곧 항목 수가 아니다 — 12-24 v4 회차 1224b 요청 4: 총괄표를 센 과제·프로그램 수가
+    「근거에 없는 수치」 로 막혀 요약본 사업추진 계획을 서브에 넘겼다. 셈은 코드가 한다. 머리 반복 행·〃·빈 칸은 세지 않는다."""
+    out: list[str] = []
+    cols = []
+    for j in txt_cols[:4]:
+        h = (head[j] if j < len(head) else "").strip()
+        if not h or len(h) > 12 or sum(1 for x in head if (x or "").strip() == h) > 1:   # 합친 머리(「연차별 추진일정」 여러 열)는 무엇을 세는지 흐리다
+            continue
+        vals = [r[j].strip() for r in body if j < len(r)]
+        vals = [v for v in vals if v and not _SAME_AS_ABOVE.match(v) and _cell_key(v) != _cell_key(h) and len(v) >= 2]
+        keys = list(dict.fromkeys(_cell_key(v) for v in vals))
+        if 2 <= len(keys) <= 60:
+            cols.append((j, h, keys))
+    if len(cols) < 1:
+        return out
+    word = lambda h: re.sub(r"[^가-힣A-Za-z]", "", h)
+    def cnt(h: str, n: int) -> str:
+        w = word(h)
+        return f"{h} 항목 수: {n}개" + (f" {n}{w}" if w and len(w) <= 5 else "")
+    out.append(" · ".join(cnt(h, len(keys)) for _, h, keys in cols))
+    if len(cols) >= 2:
+        g, gh, gkeys = cols[0]
+        if len(gkeys) <= 12:
+            for gk in gkeys:
+                rows = [r for r in body if g < len(r) and _cell_key(r[g]) == gk]
+                name = re.sub(r"\s*/\s*", " ", next((r[g].strip() for r in rows), "")).strip()[:40]
+                for j, h, _k in cols[1:]:
+                    ks = {_cell_key(r[j]) for r in rows if j < len(r) and r[j].strip() and not _SAME_AS_ABOVE.match(r[j])
+                          and _cell_key(r[j]) != _cell_key(h)}
+                    if ks and name:
+                        # 묶음 이름을 셈 바로 앞에 — 맥락 대조는 수치 둘레 낱말을 본다
+                        n_, w_ = len(ks), word(h)
+                        out.append(f"{h} 항목 수 — {name}: {n_}개" + (f" {n_}{w_}" if w_ and len(w_) <= 5 else ""))
+    return out[:24]
+
+
 def derive(texts: list[str], limit: int = 40) -> str:
     """근거 글들의 표마다 셈한 값 줄 — 「[셈] 참여 인원(명) 합계 177명 · 진로 멘토링 참여 인원(명) 77명 …」. 표가 없으면 빈 글."""
     lines: list[str] = []
@@ -209,6 +254,7 @@ def derive(texts: list[str], limit: int = 40) -> str:
             if parts:
                 lines.append("[셈] " + " · ".join(parts))
                 lines.append("[셈] " + _count_line(len(body), " ".join(head[j] for j in txt_cols if j < len(head))))
+            lines += ["[셈] " + x for x in _distinct_counts(head, body, txt_cols)]
     for t in texts:
         if len(lines) >= limit:
             break
