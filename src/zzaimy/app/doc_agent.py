@@ -798,6 +798,11 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
         can_write = any(t.writes for t in tools)
         probs: list[str] = []
         rv_ = ""
+        han_ = [w for w in dict.fromkeys(re.findall(r"[\u4e00-\u9fff]+", msg)) if w not in (request or "")]
+        if han_ and not looked.get("han"):
+            # 담당자에게 가는 답에 중국어 낱말이 섞였다 — 작업본 쪽(finish_notes)만 보아 「고칠之处 없습니다」 가 그대로 나갔다(12-24 v4 회차 요청 35). 한 번만
+            looked["han"] = 1
+            probs.append("끝맺음 글에 한자 " + ", ".join(f"「{w}」" for w in han_[:6]) + " 이(가) 섞였다 — 한국어 답이다. 한글 낱말로 고쳐 다시 finish 한다.")
         if not mkey:
             if "finish" not in empty_asked:
                 empty_asked.add("finish")                      # 한 번만 되묻는다 — 또 비면 실행 쪽에서 걸음 기록으로 끝맺음 글을 만든다

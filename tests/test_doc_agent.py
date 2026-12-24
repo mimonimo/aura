@@ -618,3 +618,14 @@ def test_near_looping_catches_counting_repeats_not_prose():
     assert not da.near_looping(prose)
     cells = ", ".join(f'[{r}, {c}, "{rnd.uniform(0, 99):.1f}"]' for r in range(3, 300) for c in range(4, 11))
     assert not da.near_looping(cells)
+
+
+def test_finish_message_with_chinese_words_bounces_once():
+    """끝맺음 글에 섞인 중국어 낱말(「고칠之处」)도 한 번 돌려보낸다 — 작업본만 보던 점검이 놓쳤다(12-24 v4 회차 요청 35)."""
+    tools = [doc_agent.Tool("finish", "끝", lambda a: a.get("message", ""), final=True)]
+    ep = doc_agent.run(_client([_step("finish", message="모두 일치합니다. 고칠之处 없습니다."),
+                                _step("finish", message="모두 일치합니다. 고칠 곳 없습니다.")]),
+                       "목표값 맞는지 봐 줘", lambda: "상태", tools)
+    assert "之处" in ep.steps[0]["observation"] and ep.finished and len(ep.steps) == 2
+    ep = doc_agent.run(_client([_step("finish", message="「規定」 표기를 그대로 두었습니다.")]), "「規定」 표기 확인해 줘", lambda: "상태", tools)
+    assert ep.finished and len(ep.steps) == 1                     # 요청에 있던 한자는 그대로
