@@ -626,7 +626,7 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                     if first is None:
                         first = got_at - t_req
                     add = (piece or "") + (think or "")
-                    tail = (tail + add)[-LOOP_WINDOW:]
+                    tail = (tail + add)[-max(LOOP_WINDOW, NEAR_LOOP_WINDOW):]
                     seen += len(add)
                 if piece:
                     parts.append(piece)
@@ -636,7 +636,7 @@ def _stream_step(client, messages, out_tokens, cuts, temperature, on_draft):
                 checked = seen
                 # 걸음 하나는 보통 몇천 자 — 짧은 걸음의 비슷한 줄(표 값·생각 글)은 되풀이로 보지 않는다(12-08 대화 947: 4003자에서 끊겨 요청이 멈춤).
                 # 끝없는 생성은 수만 자를 넘으므로 LOOP_MIN 자부터 본다
-                if seen >= LOOP_MIN and looping(tail):
+                if seen >= LOOP_MIN and (looping(tail[-LOOP_WINDOW:]) or near_looping(tail, seen)):
                     try:
                         stream.close()
                     except Exception:
@@ -689,6 +689,24 @@ def looping(tail: str) -> bool:
     if len(set(key)) < 4:                                    # 「━━━」·공백 같은 한 글자 줄도 되풀이다
         return tail[-2400:].count(key[:40]) > 20
     return tail.count(key) > 4
+
+
+NEAR_LOOP_WINDOW = 12000
+NEAR_LOOP_RATIO = float(os.environ.get("ZZAIMY_NEAR_LOOP_RATIO", "0.10"))
+NEAR_LOOP_LONG = 60000                                        # 이만큼 넘은 걸음은 조금 덜 줄어도 되풀이로(보통 걸음은 3만 자 아래)
+
+
+def near_looping(tail: str, seen: int = 0) -> bool:
+    """숫자·번호만 바뀌며 같은 꼴을 되풀이하는가 — 끝 글이 똑같지 않아 looping 이 못 잡는다. 12-24 v4 회차 요청 33: 표 칸 넣기 한 걸음이
+    93분 동안 28만 자를 쓰다 출력 한도에 닿았다. 최근 12000자가 압축으로 10% 아래로 줄면 되풀이로 본다(번호 세기 되풀이 약 9%,
+    병합 칸이 겹친 엑셀 자료 글 13~14%, 보통 글·표 값 20% 넘음). 6만 자를 넘은 걸음은 15% 아래도 되풀이로 본다.
+    LOOP_MIN 자를 넘은 걸음에서만 부른다 — 짧은 걸음의 비슷한 줄은 보지 않는다."""
+    if len(tail) < NEAR_LOOP_WINDOW:
+        return False
+    import zlib
+    raw = tail[-NEAR_LOOP_WINDOW:].encode("utf-8")
+    ratio = len(zlib.compress(raw, 6)) / len(raw)
+    return ratio < NEAR_LOOP_RATIO or (seen >= NEAR_LOOP_LONG and ratio < 0.15)
 
 
 class StreamStalled(RuntimeError):

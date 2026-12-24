@@ -602,3 +602,19 @@ def test_main_write_of_sub_number_needs_matching_head_once():
     assert hw2._part_head_note(f, "<표> 표\n\n2.2. 세부 성과\n본문") == ""           # 요청 번호 줄이 있으면 그대로
     hw2.request = "2. 목표 대비 성과 써 줘."
     assert hw2._part_head_note(f, "1) 세부 성과") == ""              # 절 번호 그대로 짚은 요청
+
+
+def test_near_looping_catches_counting_repeats_not_prose():
+    """숫자만 바뀌며 같은 꼴을 되풀이하는 생성도 끊는다(12-24 v4 회차 요청 33: 한 걸음 93분·28만 자). 보통 글·표 값은 그대로."""
+    import random
+    from zzaimy.app import doc_agent as da
+    rep = "".join(f'[{i // 11 + 3}, {i % 11 + 1}, "확인 필요"], ' for i in range(2000))
+    assert not da.looping(rep[-da.LOOP_WINDOW:]) and da.near_looping(rep)
+    rnd = random.Random(1)
+    words = ["특성화", "학과", "교육과정", "산업체", "협력", "운영", "성과", "지표", "목표", "기준값", "달성", "전략", "취업률", "현장실습", "기업",
+             "마이크로디그리", "인증", "역량", "진단", "프로그램", "연계", "구축", "확대", "개편", "지원", "평가", "환류", "학생", "교원", "예산"]
+    prose = " ".join(rnd.choice(words) + rnd.choice(["을", "를", "이", "가", "의", "와", "으로"]) + (f" {rnd.randint(1, 999)}명" if rnd.random() < .2 else "")
+                     for _ in range(4000))
+    assert not da.near_looping(prose)
+    cells = ", ".join(f'[{r}, {c}, "{rnd.uniform(0, 99):.1f}"]' for r in range(3, 300) for c in range(4, 11))
+    assert not da.near_looping(cells)
