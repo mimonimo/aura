@@ -984,8 +984,9 @@ def _differences(src: str) -> list[tuple[int, int, str, str]]:
 _YEAR_RANGE_N = re.compile(r"((?:19|20)\d{2})\s*(?:년)?\s*[~∼〜\-–]\s*((?:19|20)?\d{2})\s*년?[^\d\n]{0,12}?(\d{1,2})\s*(?:년|개년)")
 
 
-def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
-    """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다."""
+def derived_spans(text: str, ev_years=None) -> tuple[list[tuple[int, int]], set[str]]:
+    """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다.
+    ev_years(근거에 있는 연도)를 주면 연도 범위 햇수는 범위 양 끝이 근거에 있을 때만 — 연도는 수치 대조에서 빠져 지어낸 범위로 통과하지 않게."""
     spans: list[tuple[int, int]] = []
     vals: set[str] = set()
     src = text or ""
@@ -1009,7 +1010,7 @@ def derived_spans(text: str) -> tuple[list[tuple[int, int]], set[str]]:
         # 「2023~2025년 3년 연속」 — 같은 문장의 연도 범위에서 센 햇수(양 끝 넣기). 근거의 「2023~26」 과 꼴이 달라 막혔다(12-12 v4 회차 12)
         y1, y2, n = int(m.group(1)), int(m.group(2)), int(m.group(3))
         y2 = y2 + (y1 // 100) * 100 if y2 < 100 else y2
-        if 0 < y2 - y1 < 30 and n == y2 - y1 + 1:
+        if 0 < y2 - y1 < 30 and n == y2 - y1 + 1 and (ev_years is None or (y1 in ev_years and y2 in ev_years)):
             spans.append((m.start(3), m.end(3)))
             vals.add(str(n))
     for m in _SPAN.finditer(src):
@@ -1027,11 +1028,24 @@ _DSPAN = re.compile(r"((?:19|20)\d{2})\s*(?:년|\.)\s*(\d{1,2})\s*(?:월|\.)" + 
                     + r"\s*(?:~|∼|〜|–|-|부터)\s*(?:((?:19|20)\d{2})\s*(?:년|\.)\s*)?(\d{1,2})\s*(?:월|\.)" + _DSPAN_D)
 
 
-_YEAR_RANGE = re.compile(r"((?:19|20)\d{2})\s*년?\s*(?:~|∼|-|–|부터|에서)\s*((?:19|20)?\d{2})\s*년?")
+_YEAR_RANGE = re.compile(r"(?<!\d)((?:19|20)\d{2})\s*년?\s*(?:~|∼|-|–|부터|에서)\s*((?:19|20)?\d{2})(?!\d)\s*년?")
 
 
-def _line_year_spans(src: str, pos: int) -> set[int]:
-    """pos 가 든 줄의 연도 범위마다 햇수(끝 포함·뺌 둘 다) — 「2023~2025」 → {3, 2}. 범위의 연도는 따로 대조된다."""
+def _evidence_years(evidence_texts: list[str]) -> frozenset:
+    """근거에 나온 연도 — 근거 범위(「2023~26」)는 그 사이 해까지 편다(그 기간 안의 「2023~2025」 는 근거 기간이다)."""
+    out = {int(y) for t in evidence_texts for y in re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", t or "")}
+    for t in evidence_texts:
+        for m in _YEAR_RANGE.finditer(t or ""):
+            a, b = int(m.group(1)), m.group(2)
+            b = int(b) if len(b) == 4 else int(str(a)[:2] + b)
+            if 0 < b - a <= 30:
+                out.update(range(a, b + 1))
+    return frozenset(out)
+
+
+def _line_year_spans(src: str, pos: int, ev_years=frozenset()) -> set[int]:
+    """pos 가 든 줄의 연도 범위마다 햇수(끝 포함·뺌 둘 다) — 「2023~2025」 → {3, 2}. 범위 양 끝 연도가 둘 다 근거에 있을 때만
+    (연도는 수치 대조에서 빠지므로, 지어낸 범위로 햇수를 통과시키지 않게)."""
     ls = src.rfind("\n", 0, pos) + 1
     le = src.find("\n", pos)
     line = src[ls:le if le >= 0 else len(src)]
@@ -1039,7 +1053,7 @@ def _line_year_spans(src: str, pos: int) -> set[int]:
     for m in _YEAR_RANGE.finditer(line):
         a, b = int(m.group(1)), m.group(2)
         b = int(b) if len(b) == 4 else int(str(a)[:2] + b)
-        if 0 < b - a <= 30:
+        if 0 < b - a <= 30 and a in ev_years and b in ev_years:
             out |= {b - a + 1, b - a}
     return out
 
@@ -1272,7 +1286,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         return occ_box[0]
     out, masked, last = [], [], 0
     src = text or ""
-    spans, derived = derived_spans(src)                  # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
+    spans, derived = derived_spans(src, _ev_get(idx, "years", lambda: _evidence_years(evidence_texts)))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
     for a_, b_, x_, y_ in _differences(src):             # 증감 폭 — 두 피연산자가 근거에 있을 때만 그 자리 하나
         if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (x_, y_)):
             spans.append((a_, b_))
@@ -1329,7 +1343,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 or re.match(r"\.\d", after1):
             continue                                          # 전화번호·날짜·코드(010-1234-5678, 2026.4.3, 3/4)는 수치가 아니다
         tail = src[m.end():m.end() + 1]
-        if not unit and "." not in surface and _counter_at(src, m.end()) == "년" and int(surface) in _line_year_spans(src, m.start()):
+        if (not unit and "." not in surface and _counter_at(src, m.end()) == "년"
+                and int(surface) in _line_year_spans(src, m.start(), _ev_get(idx, "years", lambda: _evidence_years(evidence_texts)))):
             continue                                          # 같은 줄 연도 범위의 햇수(「2023~2025년 3년 연속」) — 셈한 값(12-25 v4 1224b 요청 12)
         if not unit and "." not in surface and int(surface) in months_ok and _counter_at(src, m.end()) == "개월":
             continue                                          # 근거 기간을 개월 수로 셈한 값

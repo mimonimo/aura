@@ -288,12 +288,14 @@ def test_spaced_word_is_not_a_unit_and_year_range_count():
     """근거의 「+31,600 대경권」「181 실적:」 — 띄어 쓴 다음 낱말은 단위가 아니다. 「2023~2025년 3년」 은 셈한 햇수(12-12 회차 12)."""
     from zzaimy.verify import numbers as N
     N._occ_one.cache_clear()
-    ev = ["AI데이터센터 +31,600 대경권 성장엔진", "예술·디자인·콘텐츠 6개 181 실적: 충원율 100%", "참여 학생 120 명"]
+    ev = ["AI데이터센터 +31,600 대경권 성장엔진", "예술·디자인·콘텐츠 6개 181 실적: 충원율 100%(2023~26)", "참여 학생 120 명"]
     assert N.mask_unsupported("AI데이터센터 +31,600명 인력 수요", ev, context=True)[1] == []
     assert N.mask_unsupported("예술·디자인·콘텐츠 6개 학과 181명", ev, context=True)[1] == []
     assert N.mask_unsupported("참여 학생 120건", ev, context=True)[1] == ["120건"]                 # 띄어 쓴 「명」 은 단위
     assert N.mask_unsupported("충원율은 2023~2025년 3년 연속 100%임", ev, context=True)[1] == []
     assert N.mask_unsupported("충원율은 2023~2025년 4년 연속 100%임", ev, context=True)[1] == ["4년"]
+    # 연도는 수치 대조에서 빠진다 — 근거 기간 밖의 지어낸 범위로는 햇수를 통과시키지 않는다(보안 검토 12-25)
+    assert N.mask_unsupported("충원율은 2018~2025년 8년 연속 100%임", ev, context=True)[1] == ["8년"]
 
 
 def test_evidence_index_reused_for_same_evidence_and_rebuilt_when_changed():

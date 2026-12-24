@@ -43,3 +43,9 @@ def test_year_count_of_same_line_range():
     assert nm.mask_unsupported("충원율 100%를 2023~2025년 3년 연속 달성", ev, context=True)[1] == []
     assert nm.mask_unsupported("충원율 100%를 2023~2025년 5년 연속 달성", ev, context=True)[1] == ["5년"]
     assert nm.mask_unsupported("충원율 100% 3년 연속 달성", ev, context=True)[1] == ["3년"]
+
+
+def test_year_count_needs_range_years_in_evidence():
+    """연도는 수치 대조에서 빠지므로 범위 양 끝이 근거에 없으면 햇수도 통과하지 않는다(지어낸 범위로 우회 금지)."""
+    ev = ["정원내 신입생 충원율 2023~2025년 100% 유지"]
+    assert nm.mask_unsupported("충원율 100%를 2019~2025년 7년 연속 달성", ev, context=True)[1] == ["7년"]
