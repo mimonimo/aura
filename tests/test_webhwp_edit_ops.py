@@ -1419,3 +1419,15 @@ def test_form_table_grid_is_not_split_without_request(tmp_path, monkeypatch):
     no = re.search(r"표(\d+)", new_).group(1)
     et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [1, 1, 1, 2]})
     assert "나눴다" in et.run("hwp_table_edit", {"table": no, "op": "split", "cells": [1, 1]})
+
+
+def test_example_text_cell_is_replaced_not_treated_as_label():
+    """「(예시)신입생 충원율」 칸은 양식 예시 글 — 라벨로 보아 지표 이름을 옆 단위 칸 「%」 에 넣었다(12-25 v4 1224b 요청 33)."""
+    d, msg = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"},
+                                      "values": [["지표명", "단위", "기준값"], ["(예시)특성화 분야 신입생 충원율", "%", "15"]]})
+    tb = int(re.search(r"표(\d+)", msg).group(1))
+    d, msg = eo.table_edit(_ok(d), {"table": tb, "op": "set_cells", "cells": [[2, 1, "코어·파트너기업 성과율"]]})
+    view = eo.table_view(_ok(d), {"table": tb})
+    assert "코어·파트너기업 성과율 | % | 15" in view.replace("  ", " "), (msg, view)
+    assert "라벨이라" not in msg
+    assert eo._sample_text("•(예시)󰊲-1-①(OOOOO)프로그램") and eo._sample_text("예) 수도권") and not eo._sample_text("예산 집행")
