@@ -1043,6 +1043,31 @@ def test_rebuild_turns_ditto_marks_into_vertical_merge(tmp_path, monkeypatch):
     assert "40[합침" not in view                                   # 같은 값이어도 「〃」 가 아니면 합치지 않는다
 
 
+def test_rebuild_and_appended_rows_follow_form_group_column(tmp_path, monkeypatch):
+    """양식이 세로로 합쳐 둔 열(「구분」)은 merge_cols 없이도 rebuild 에서 합치고, 뒤에 덧붙여 채운 행도 같은 값이면 그 묶음에 잇는다
+    (12-24 v4 회차 1224b 요청 6: 4-3 교과목 표 160행에 「기초·공통」 이 줄마다 되풀이). 숫자 칸은 같은 값이어도 합치지 않는다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 59, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "묶음 열 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["구분", "교과목", "학점"], ["", "", ""], ["", "", ""], ["", "", ""]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 4, 1]]})          # 양식의 묶음(구분 3×1)
+    got = et.run("hwp_table_edit", {"table": no, "op": "rebuild", "head_rows": 1,
+                                    "values": [["기초 공통", "CAD", "3"], ["기초 공통", "공작법", "3"], ["전공 기초", "C기초", "3"]]})
+    assert "양식이 세로로 합쳐 둔 1열" in got, got
+    et.run("hwp_table_edit", {"table": no, "op": "add_rows", "row": 4, "where": "below", "count": 2})
+    got2 = et.run("hwp_table_edit", {"table": no, "op": "set_cells", "start": [5, 1],
+                                     "values": [["전공 기초", "파이썬", "3"], ["전공 심화", "JSP", "3"]]})
+    view = et.run("hwp_table_view", {"table": no})
+    assert "기초 공통[합침 2×1]" in view and "전공 기초[합침 2×1]" in view, view
+    assert "3[합침" not in view and "같은 값 1곳을 세로로 합쳤다" in got2
+
+
 def test_merge_refuses_mixing_different_columns(tmp_path, monkeypatch):
     """여러 행·여러 열을 한 칸으로 합칠 때 열마다 글이 다르면 막는다 — 과제 명칭과 예산이 한 칸에 섞이지 않게(12-12 요청 41)."""
     app = _setup(tmp_path, monkeypatch)

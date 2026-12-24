@@ -999,6 +999,49 @@ class _Table:
             self.merge(H + a, c, H + b, c)
         return len(spans)
 
+    def group_cols(self, head_rows: int) -> list[int]:
+        """본문에서 세로로 합친 칸이 있는 열(묶음 열) — 양식이 정한 묶음(「구분」 열의 기초 공통 4×1 처럼)."""
+        return sorted({x["c"] for x in self.cells if x["r"] >= head_rows and x["rs"] > 1 and x["cs"] == 1})
+
+    def regroup(self, head_rows: int, cols: list[int], rows: set[int] | None = None) -> int:
+        """묶음 열에서 위아래 같은 글(낱말 글)이 이어지면 세로로 합친다 — 앞 묶음 열의 경계는 넘지 않는다. rows 를 주면 그 행이 든
+        구간만. 12-24 v4 회차 1224b 요청 6: 4-3 교과목 표를 rebuild 56행 + 덧붙인 104행으로 채웠는데 양식의 「구분」 4×1 합침이 사라져
+        「기초·공통」 이 160줄 되풀이됐다. 합친 수를 돌려준다."""
+        H = head_rows
+        txt = lambda c_: _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", c_["xml"], flags=re.S)).strip() if c_ else ""
+        starts = {H}
+        done = 0
+        for c in cols:
+            if not 0 <= c < self.nc:
+                continue
+            vals = []
+            for r in range(H, self.nr):
+                cv = self.covering(r, c)
+                vals.append((r, txt(cv), cv))
+            runs = set()
+            i = 0
+            while i < len(vals):
+                r, v, cv = vals[i]
+                j = i + 1
+                ok_v = bool(v) and len(v) >= 2 and re.search(r"[가-힣A-Za-z]", v) and not hf.DITTO.match(v)
+                while (ok_v and j < len(vals) and vals[j][0] not in starts and vals[j][1] == v
+                       and vals[j][2] and vals[j][2]["cs"] == 1 and (cv and cv["cs"] == 1)):
+                    j += 1
+                if j - i > 1:
+                    first = vals[i][2]
+                    span_ = (vals[i][0], vals[j - 1][0])
+                    already = first and first["r"] == span_[0] and first["r"] + first["rs"] - 1 == span_[1]
+                    if not already and (rows is None or any(span_[0] <= x <= span_[1] for x in rows)):
+                        try:
+                            self.merge(span_[0], c, span_[1], c)
+                            done += 1
+                        except EditError:
+                            pass
+                runs.add(vals[i][0])
+                i = j
+            starts |= runs
+        return done
+
     def merge(self, r1: int, c1: int, r2: int, c2: int, mix_ok: bool = True) -> None:
         r1, r2 = sorted((r1, r2))
         c1, c2 = sorted((c1, c2))
@@ -2843,6 +2886,16 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         msg += realigned
         msg += _gap_note(tb, r0, c0, values)
         try:
+            hr_ = max([c["rs"] for c in tb.cells if c["r"] == 0] or [1])
+            gcols_ = [c for c in tb.group_cols(hr_) if c >= 0]
+            if gcols_ and len(values) >= 2:
+                # 묶음 열이 있는 표에 덧붙인 행 — 같은 값이 이어지면 그 묶음에 합친다(rebuild 뒤 add_rows·set_cells 로 이어 넣은 행)
+                g_ = tb.regroup(hr_, gcols_, set(range(r0, r0 + len(values))))
+                if g_:
+                    msg += f" · 묶음 열({'·'.join(str(c + 1) for c in gcols_)}열)의 같은 값 {g_}곳을 세로로 합쳤다"
+        except Exception:
+            pass
+        try:
             left_ = table_leftovers(_Table(tb.to_xml()))
         except Exception:
             left_ = []
@@ -2857,11 +2910,13 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         if hr in (None, ""):
             hr = max([c["rs"] for c in tb.cells if c["r"] == 0] or [1])     # 첫 행에서 세로로 합친 칸만큼이 머리줄
         mc = [int(x) - 1 for x in (a.get("merge_cols") or []) if str(x).strip().lstrip("-").isdigit()]
+        auto_ = [] if mc or "merge_cols" in a else tb.group_cols(int(hr))   # 양식이 세로로 합쳐 둔 열은 따로 말하지 않아도 묶음 열
         n_fields = sum(1 for c in tb.cells if c["r"] >= int(hr) and 'type="CLICK_HERE"' in c["xml"])
-        k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc, doc.ids)
+        k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc or auto_, doc.ids)
         msg = (f"머리줄 {hr}행은 두고 본문을 {len(a.get('values') or [])}행으로 다시 짰다(세로 합침 {k}곳)"
                + (f" · 본문 칸의 입력 칸 {n_fields}개는 값으로 바뀌었다" if n_fields else "")
-               + (" — 묶음 열(영역·과제 명칭·과제 예산·프로그램…)은 merge_cols 로 주면 위 단계 안에서 세로로 합친다" if not mc else "")
+               + (f" · 양식이 세로로 합쳐 둔 {'·'.join(str(c + 1) for c in auto_)}열은 같은 값끼리 합쳤다(나중에 덧붙인 행도 같은 값이면 이어 합친다)" if auto_ else "")
+               + (" — 묶음 열(영역·과제 명칭·과제 예산·프로그램…)은 merge_cols 로 주면 위 단계 안에서 세로로 합친다" if not mc and not auto_ else "")
                + " — 소계·합계처럼 가로로 합칠 행은 merge {cells: [[행, 열, 행, 열], …]} 한 번으로")
     elif op == "merge" and isinstance(a.get("cells"), list) and a["cells"] and all(isinstance(x, list) for x in a["cells"]):
         # 범위 여럿을 한 번에 — 합치기는 행·열 수를 바꾸지 않아 처음 좌표 그대로 차례로 합친다. 한 칸씩 부르면 쓰기 한도(30)에
