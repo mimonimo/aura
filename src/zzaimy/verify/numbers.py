@@ -1027,6 +1027,23 @@ _DSPAN = re.compile(r"((?:19|20)\d{2})\s*(?:년|\.)\s*(\d{1,2})\s*(?:월|\.)" + 
                     + r"\s*(?:~|∼|〜|–|-|부터)\s*(?:((?:19|20)\d{2})\s*(?:년|\.)\s*)?(\d{1,2})\s*(?:월|\.)" + _DSPAN_D)
 
 
+_YEAR_RANGE = re.compile(r"((?:19|20)\d{2})\s*년?\s*(?:~|∼|-|–|부터|에서)\s*((?:19|20)?\d{2})\s*년?")
+
+
+def _line_year_spans(src: str, pos: int) -> set[int]:
+    """pos 가 든 줄의 연도 범위마다 햇수(끝 포함·뺌 둘 다) — 「2023~2025」 → {3, 2}. 범위의 연도는 따로 대조된다."""
+    ls = src.rfind("\n", 0, pos) + 1
+    le = src.find("\n", pos)
+    line = src[ls:le if le >= 0 else len(src)]
+    out: set[int] = set()
+    for m in _YEAR_RANGE.finditer(line):
+        a, b = int(m.group(1)), m.group(2)
+        b = int(b) if len(b) == 4 else int(str(a)[:2] + b)
+        if 0 < b - a <= 30:
+            out |= {b - a + 1, b - a}
+    return out
+
+
 def span_months(evidence_texts: list[str]) -> set[int]:
     """근거에 적힌 기간의 개월 수 — 「2026. 3. ~ 2026. 11.」 은 8·9개월(그 달을 넣는 셈과 빼는 셈 둘 다).
     12-06 운영 기록 25곳: 자료의 「기간: 2026. 3. ~ 2026. 11.」 을 양식 칸 「(9개월)」 로 옮기자 「근거에 없는 수치」 로 막혀 같은 칸을 되풀이했다."""
@@ -1312,6 +1329,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 or re.match(r"\.\d", after1):
             continue                                          # 전화번호·날짜·코드(010-1234-5678, 2026.4.3, 3/4)는 수치가 아니다
         tail = src[m.end():m.end() + 1]
+        if not unit and "." not in surface and _counter_at(src, m.end()) == "년" and int(surface) in _line_year_spans(src, m.start()):
+            continue                                          # 같은 줄 연도 범위의 햇수(「2023~2025년 3년 연속」) — 셈한 값(12-25 v4 1224b 요청 12)
         if not unit and "." not in surface and int(surface) in months_ok and _counter_at(src, m.end()) == "개월":
             continue                                          # 근거 기간을 개월 수로 셈한 값
         if context and not unit and "." not in surface and _enum_count_ok(src, m, _counter_at(src, m.end()), ev_join):

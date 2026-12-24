@@ -35,3 +35,11 @@ def test_inline_slash_list_is_summed():
     assert nm.mask_unsupported("인력 수요 합계 173,600명", [memo, d], context=True)[1] == []
     assert nm.mask_unsupported("인력 수요 합계 175,000명", [memo, d], context=True)[1] == ["175,000"]
     assert derive(["분야: 반도체 / 피지컬AI / AI데이터센터"]) == ""                 # 값 없는 나열은 셈하지 않는다
+
+
+def test_year_count_of_same_line_range():
+    """같은 줄 연도 범위의 햇수(「2023~2025년 3년 연속」)는 셈한 값이다(12-25 v4 1224b 요청 12). 범위가 없거나 햇수가 틀리면 막는다."""
+    ev = ["정원내 신입생 충원율 2023~2025년 100% 유지"]
+    assert nm.mask_unsupported("충원율 100%를 2023~2025년 3년 연속 달성", ev, context=True)[1] == []
+    assert nm.mask_unsupported("충원율 100%를 2023~2025년 5년 연속 달성", ev, context=True)[1] == ["5년"]
+    assert nm.mask_unsupported("충원율 100% 3년 연속 달성", ev, context=True)[1] == ["3년"]
