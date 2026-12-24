@@ -781,3 +781,24 @@ def test_planned_diagrams_lists_written_sections_whose_material_plans_a_diagram(
             {"id": 3, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}, {"id": 4, "filename": "메모_Ⅲ 1.1. 전담조직.docx"}]
     got = hw.planned_diagrams(docs)
     assert [f for f, _ in got] == ["절:2.1. 교육과정"]          # 도식 있는 2.2, 계획 없는 2.3, 아직 안 쓴 Ⅲ 1 은 빼고
+
+
+def test_foreign_word_block_repairs_only_those_lines(tmp_path, monkeypatch):
+    """외국어 낱말 하나로 막힌 서브 글은 그 줄만 고쳐 받는다 — 절 전체를 다시 쓰게 하면 다른 데가 새로 막혀 버려졌다(12-24 v4 회차 요청 36)."""
+    app, db, hw, secs = _work(tmp_path, monkeypatch, sid=96)
+    client = FakeClient(["[본문]\n1) 성과관리 체계를 운영함\n가) 사업단이 olarak 월별 점검을 맡음\n나) 위원회가 환류함\n[확인 필요]\n- 없음",
+                         "1: 가) 사업단이 월별 점검을 맡음"])
+    hw.client, hw.delegating = client, True
+    real = hw.write
+
+    def gate(a, by="메인"):
+        if "olarak" in a.get("text", ""):
+            return "쓰지 않았다 — 한국어 문서에 영어 낱말 「olarak」 이(가) 섞였다 — 한글 낱말로 바꿔 쓴다."
+        return real(a, by=by)
+    monkeypatch.setattr(hw, "write", gate)
+    out = delegate.Delegator(client, db, hw.sid, hw, "써 줘", quality=False).run({"section": secs[0], "gist": "성과관리"})
+    assert "막혔다" not in out
+    ask = client.sent[-1][-1]["content"]
+    assert "olarak" in ask and "위원회가 환류함" not in ask                    # 고칠 줄만 보냈다
+    got = {x["name"]: x["text"] for x in hw._fields()}[secs[0]]
+    assert "사업단이 월별 점검을 맡음" in got and "위원회가 환류함" in got and "olarak" not in got

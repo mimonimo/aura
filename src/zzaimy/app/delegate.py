@@ -1022,6 +1022,11 @@ class Delegator:
         client, msgs = job.get("client"), job.get("msgs")
         if client is None or not msgs or not job.get("body"):
             return ""
+        words_ = re.findall(r"영어 낱말 ((?:「[^」]+」(?:, )?)+) 이\(가\) 섞였다", str(why))
+        if words_ and str(why).count("쓰지 않았다") <= 1:
+            fixed_ = self._repair_lines(job, client, re.findall(r"「([^」]+)」", words_[0]))
+            if fixed_:
+                return fixed_
         ask = ("[작업본에 넣다가 막혔다 — 막힌 까닭]\n" + str(why)[:1500]
                + "\n\n이 까닭만 고쳐 절 전체를 같은 꼴([본문] … [확인 필요] …)로 다시 낸다. 나머지 글·표·수치는 그대로 둔다. "
                  "다른 곳에 이미 있는 표면 표를 빼고 「(표N 참조)」 처럼 가리키고, 근거에 없는 수치는 「확인 필요」 로, 섞인 외국어 낱말은 한국어로, "
@@ -1039,11 +1044,45 @@ class Delegator:
             return ""
         ev_all = (_gate_ev(self.hw) + job.get("raw_ev", [])) if self.hw.evidence is not None else None
         bad = _wa.check_body(body2, ev_all, self.limit(client)) if body2 else "빈 본문"
-        job["rec"]["repair"] = {"sec": round(time.monotonic() - t0, 1), "why": str(why)[:160], "ok": not bad}
+        job["rec"]["repair"] = {"sec": round(time.monotonic() - t0, 1), "why": str(why)[:160], "ok": not bad, "bad": str(bad or "")[:160]}
         if bad:
             return ""
         job["unknown"] = list(dict.fromkeys(job.get("unknown", []) + unknown2))[:12]
         return body2
+
+    def _repair_lines(self, job: dict, client, words: list[str]) -> str:
+        """섞인 외국어 낱말만 막혔을 때 — 그 낱말이 든 줄만 고쳐 받는다. 절 전체를 다시 쓰게 하면 69초 들고 다른 데가 새로 막혀
+        글이 통째로 버려졌다(12-24 v4 회차 요청 36: 「olarak」 한 낱말로 4174자 거절, 메인이 다시 맡겨 4분). 못 고치면 빈 글."""
+        from zzaimy.app import webhwp_agent as _wa
+        body = job["body"]
+        lines = body.split("\n")
+        idx = [i for i, ln in enumerate(lines) if any(re.search(rf"(?<![A-Za-z]){re.escape(w)}(?![A-Za-z])", ln) for w in words)]
+        if not idx or len(idx) > 8:
+            return ""
+        ask = ("아래 줄에 한국어가 아닌 낱말 " + ", ".join(f"「{w}」" for w in words[:4]) + " 이(가) 섞였다. 그 낱말만 알맞은 한국어로 바꾸거나 빼고, "
+               "나머지 글·수치·기호는 그대로 둔 채 줄마다 같은 번호를 달아 다시 낸다(꼴: 「N: 고친 줄」, 다른 말 없이).\n"
+               + "\n".join(f"{k + 1}: {lines[i]}" for k, i in enumerate(idx)))
+        t0 = time.monotonic()
+        try:
+            with llm_budget.label(f"서브 · 외국어 줄 고치기 · {job['section'][2:][:30]}"), _stage("서브 · 막힌 글 고치기"):
+                resp = llm_budget.create_fitted(client, [{"role": "user", "content": ask}], 1200, [llm_budget.OUTPUT], floor=200,
+                                                temperature=0.1, extra_body=getattr(client, "_extra", {}))
+            out = str(resp.choices[0].message.content or "")
+        except Exception as e:
+            job["rec"]["repair"] = {"lines": True, "error": type(e).__name__}
+            return ""
+        got = {int(m.group(1)): m.group(2) for m in re.finditer(r"(?m)^\s*(\d+)\s*[:：]\s?(.*)$", out)}
+        new = list(lines)
+        for k, i in enumerate(idx):
+            if k + 1 not in got:
+                job["rec"]["repair"] = {"lines": True, "sec": round(time.monotonic() - t0, 1), "ok": False, "bad": "번호 빠짐"}
+                return ""
+            new[i] = got[k + 1]
+        body2 = "\n".join(new)
+        ev_all = (_gate_ev(self.hw) + job.get("raw_ev", [])) if self.hw.evidence is not None else None
+        bad = _wa.check_body(body2, ev_all, self.limit(client))
+        job["rec"]["repair"] = {"lines": True, "sec": round(time.monotonic() - t0, 1), "ok": not bad, "bad": str(bad or "")[:160]}
+        return "" if bad else body2
 
     def _commit(self, job: dict) -> str:
         """관문을 지나 작업본에 쓰고 메인에 짧은 보고를 돌려준다(쓰기는 메인과 같은 길)."""
