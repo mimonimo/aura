@@ -942,6 +942,15 @@ class _Table:
         merge_cols(0부터): 차례대로 위 열의 묶음 안에서 같은 값이 이어지면 세로로 합친다. 합친 수를 돌려준다."""
         H = max(1, min(int(head_rows), self.nr - 1))
         nc = self.nc
+        # 열 수보다 긴 행은 자르지 않고 돌려보낸다 — 자료 표는 「참여학과명」 을 두 열(단과대학·학과)로 나눴는데 서식은 한 열이라
+        # 10값 행을 9열에 넣으며 끝 열을 잘라 모든 값이 한 칸씩 밀렸다(12-25 v4 1225 요청 5: 학과 이름이 「학과 정원」 열에)
+        long_ = [i + 1 for i, r in enumerate(values) if isinstance(r, list) and len(r) > nc
+                 and any(str(v if v is not None else "").strip() for v in r[nc:])]
+        if long_:
+            heads_ = [(_col_head(self, H, c) or "?").split(" › ")[-1] for c in range(nc)]
+            raise EditError(f"표는 {nc}열인데 값 행 {len(long_)}개({', '.join(map(str, long_[:5]))}번째)가 그보다 길다 — 다시 짜지 않았다(표는 그대로). "
+                            f"서식 열: {' | '.join(heads_)}. 자료 표가 한 열을 둘로 나눴으면(예: 단과대학·학과) 서식의 한 열에 맞게 합치거나 "
+                            "서식에 없는 열 값은 빼고, 행마다 서식 열 수만큼 다시 준다.")
         rows = [[str(v if v is not None else "") for v in (r if isinstance(r, list) else [r])][:nc] for r in values]
         rows = [r + [""] * (nc - len(r)) for r in rows]
         if not rows:

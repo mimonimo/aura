@@ -1513,3 +1513,14 @@ def test_number_into_mid_table_unit_column_is_refused_and_number_cell_is_not_a_l
     assert "23.7" in eo.table_view(d2, {"table": no})
     d3, msg = eo.table_edit(d, {"table": no, "op": "set_cells", "cells": [[4, 3, "25"]]})
     assert "「104」→「25」" in msg
+
+
+def test_rebuild_refuses_rows_longer_than_table():
+    """열 수보다 긴 값 행은 끝을 잘라 한 칸씩 밀지 않고 돌려보낸다(12-25 v4 1225 요청 5: 자료 표가 학과명을 두 열로 나눠 10값 → 9열 서식)."""
+    vals = [["계열명", "참여학과명", "정원"], ["공학", "기계과", "10명"], ["공학", "전기과", "20명"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": vals})
+    no = next(x["no"] for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("계열명"))
+    with pytest.raises(eo.EditError, match="3열인데"):
+        eo.table_edit(d, {"table": no, "op": "rebuild", "head_rows": 1, "values": [["공학", "기계대학", "기계과", "10명"]]})
+    d2, _ = eo.table_edit(d, {"table": no, "op": "rebuild", "head_rows": 1, "values": [["공학", "기계과", "10명", ""]]})
+    assert "10명" in eo.table_view(d2, {"table": no})
