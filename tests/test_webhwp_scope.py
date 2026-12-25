@@ -313,3 +313,11 @@ def test_place_where_it_fits_is_whole_document():
     assert wa.asked_sections(DATA, "사진이나 교육인프라 그림처럼 원래 있는 그림은 맞는 자리에 넣어 줘") is None
     assert wa.asked_sections(DATA, "그림을 알맞은 곳에 넣어 줘") is None
     assert wa.asked_sections(DATA, "교육인프라 구축 부분 써 줘") == {II22, II221}   # 자리 말이 없으면 그대로
+
+
+def test_report_words_keeps_tell_only_clause_of_mixed_request():
+    """「OOO 남은 곳 … 알려 주고, 목차 쪽 번호 맞춰 줘」 — 앞 마디는 알리기만(12-26 v4 1225 요청 44: OOO 16곳을 지웠다)."""
+    rw = wa.report_words("작업본 처음부터 끝까지 한번 봐 줘. 서식 안내 문구나 OOO 남은 곳, 빈 칸 있으면 알려 주고, 목차 쪽 번호 지금 문서에 맞춰 줘.")
+    assert any("OOO" in w for w in rw) and not any("목차" in w for w in rw)
+    assert wa.report_words("OOO 지워 줘") == []
+    assert wa.report_words("OOO 남은 곳 찾아서 지우고 알려 줘") == []

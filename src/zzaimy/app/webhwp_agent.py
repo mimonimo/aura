@@ -1046,6 +1046,27 @@ def check_only(request: str) -> bool:
     return bool(_CHECK_ASK.search(r)) and not _CHANGE_ASK.search(r)
 
 
+_CLAUSE_CUT = re.compile(r"(?<=주고|하고|보고|봐고)\s*,?\s*|[,.?!\n]\s*|\s(?:그리고|그다음|다음에)\s")
+_TELL_ASK = re.compile(r"알려\s*주|알려\s*줘|알려줘|짚어\s*주|표시해\s*주|목록|있으면\s*말해")
+
+
+def report_words(request: str) -> list[str]:
+    """요청 가운데 알리기만 하라는 마디의 글(공백 뺀) — 「OOO 남은 곳, 빈 칸 있으면 알려 주고, 목차 쪽 번호 맞춰 줘」 의 앞 마디.
+    요청 전체에 고치라는 말(「맞춰」)이 있어도 그 마디가 짚은 것(OOO)은 알리기만 한다(12-26 v4 1225 요청 44: OOO 16곳을 지웠다)."""
+    r = re.sub(r"[ \t]+", " ", _nfc(request or ""))
+    out, buf = [], []
+    for part in _CLAUSE_CUT.split(r):
+        if not part or not part.strip():
+            continue
+        buf.append(part)
+        if _TELL_ASK.search(part) or _CHECK_ASK.search(part) or _CHANGE_ASK.search(part):
+            clause = " ".join(buf)
+            buf = []
+            if (_TELL_ASK.search(clause) or _CHECK_ASK.search(clause)) and not _CHANGE_ASK.search(clause):
+                out.append(re.sub(r"\s", "", clause))
+    return out
+
+
 def _sec_num(name: str) -> str:
     from zzaimy.app import webhwp_write as ww
     return ww._sec_number(name)
@@ -3105,6 +3126,13 @@ class HwpTools:
         try:
             if check_only(req) and self._changes_text(tool, a):
                 note = CHECK_NOTE
+            elif tool == "hwp_replace" and (rw := report_words(req)):
+                finds = [a.get("find")] + [(x.get("find") if isinstance(x, dict) else x) for x in (a.get("items") or [])]
+                hit = [f for f in finds if isinstance(f, str) and len(re.sub(r"\s", "", f)) >= 2
+                       and any(re.sub(r"\s", "", _nfc(f)) in w for w in rw)]
+                if hit and (isinstance(a.get("items"), list) or a.get("replace") is not None):   # 세기만 하는 호출은 그대로
+                    note = (f"요청은 「{hit[0]}」 가 남은 곳을 알려 달라는 것이다 — 바꾸지 않고 자리(절·표·칸)를 답에 적는다. "
+                            "요청이 고치기까지 뜻한다고 판단하면 같은 호출을 그대로 다시 낸다.")
             if not note and fields:
                 ctx = self.last_chapter(data)
                 for f_ in fields:
