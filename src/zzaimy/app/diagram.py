@@ -178,7 +178,7 @@ def _normalize(spec: dict | None) -> dict | None:
         else:
             grouped.append(sec)
     secs = []
-    ttl_ = " ".join([str((spec.get("title") or {}).get("head") or ""), str((spec.get("title") or {}).get("text") or "")])
+    ttl_ = " ".join([str((spec.get("title") or {}).get("head") or ""), str((spec.get("title") or {}).get("text") or ""), str(spec.get("caption") or "")])
     for sec in grouped:
         its_ = sec.get("items") or []
         bar_ = _table_as_bar(sec)
@@ -187,6 +187,10 @@ def _normalize(spec: dict | None) -> dict | None:
             if foot_:
                 spec["footer"] = " · ".join([x for x in [spec.get("footer") or ""] + foot_ if x])
             its_ = sec["items"]
+        multi_ = _share_donuts(sec, ttl_)
+        if multi_:
+            secs += multi_
+            continue
         if (sec.get("kind") == "column" and len(its_) >= 3 and re.search(r"비중|구성비|비율|배분|분포", ttl_ + " " + str(sec.get("title") or ""))
                 and all(len(it.get("parts") or []) >= 2 and (_num(it["parts"][1]) or 0) > 0 for it in its_)):
             # 「영역별 예산 비중」 아래 「① 영역 | 104백만원(1.04%)」 — 몫을 나란한 상자 글로만 보였다. 비중은 도넛으로
@@ -229,6 +233,36 @@ def _normalize(spec: dict | None) -> dict | None:
             out.append(sec)
     spec["sections"] = out
     return spec
+
+
+def _share_donuts(sec: dict, spec_title: str = ""):
+    """「학과 구성 차트」 아래 「- 공학계열: 10개 학과, 917명」 — 몫이 값 여럿이면 값 자리마다 도넛 하나(나란히). 상자 글로만 보였다
+    (12-26 v4 1226 요청 9 — 메모의 「학과 구성 차트」 계획). 모든 줄이 같은 자리에 같은 단위의 수를 가질 때만. 맞지 않으면 None."""
+    its = sec.get("items") or []
+    if sec.get("kind") != "column" or len(its) < 3 \
+            or not re.search(r"구성|비중|비율|배분|분포", spec_title + " " + str(sec.get("title") or "")):
+        return None
+    rows = []
+    for it in its:
+        pp = list(it.get("parts") or [])
+        if len(pp) < 2:
+            return None
+        vals = [v.strip() for x in pp[1:] for v in re.split(r"\s*[,，/·]\s*", x) if v.strip()]
+        if not vals or any(_num(v) is None or not re.match(r"^[\d,.]+", v) for v in vals):
+            return None
+        rows.append((pp[0], vals))
+    k = len(rows[0][1])
+    unit = lambda v: re.sub(r"^[\d,.]+\s*", "", v)
+    if k < 2 or any(len(v) != k for _, v in rows) or any(len({unit(v[j]) for _, v in rows}) != 1 for j in range(k)):
+        return None
+    out = []
+    for j in range(k):
+        u = unit(rows[0][1][j]).strip()
+        m_ = re.match(r"^개\s*(\S+)$", u)                       # 「10개 학과」 → 학과 수, 「917명」 → 인원(명)
+        lab = f"{m_.group(1)} 수" if m_ else "인원(명)" if u == "명" else f"금액({u})" if re.search(r"원$", u) else (u or f"값 {j + 1}")
+        out.append({"kind": "donut", "title": lab, "points": [], "note": "", "rows": [],
+                    "items": [{"parts": [nm, v[j]], "points": [], "depth": 0} for nm, v in rows][:MAX_ITEMS]})
+    return out
 
 
 def _table_as_bar(sec: dict):
@@ -410,6 +444,9 @@ def _parse_raw(text: str) -> dict | None:
                 spec["title"]["text"] = _clean(line)             # 제목 줄 바로 다음 맨 글 줄은 요지
                 continue
             else:
+                if spec["title"] is None and not spec["sections"] and not spec.get("caption"):
+                    # 갈래 줄 앞 맨 글 첫 줄(「학과 구성 차트」)은 그리지 않지만 도식 뜻으로 남긴다 — 버려져 구성 차트를 상자 글로 그렸다(12-26 v4 1226 요청 9)
+                    spec["caption"] = _clean(line)[:60]
                 continue
         if spec.get("_footer_pending"):
             spec.pop("_footer_pending", None)

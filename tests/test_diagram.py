@@ -509,3 +509,16 @@ def test_before_after_header_pair_splits_into_two_columns():
     assert [it["parts"][0] for it in cols[1]["items"]][-1] == "합계 512명" and len(cols[0]["items"]) == 3
     assert "대경권" in sp["footer"]
     assert dg.render(sp)
+
+
+def test_share_lines_with_two_values_become_side_by_side_donuts():
+    """「학과 구성 차트」 아래 「- 계열: 10개 학과, 917명」 — 값 자리마다 도넛(12-26 v4 1226 요청 9). 맨 첫 줄은 뜻으로만 남긴다."""
+    sp = dg.parse("학과 구성 차트\n열:\n- 공학계열: 10개 학과, 917명\n- 인문계열: 13개 학과, 680명\n- 보건계열: 4개 학과, 383명")
+    assert sp.get("caption") == "학과 구성 차트"
+    ks = [(s["kind"], s["title"]) for s in sp["sections"]]
+    assert ks == [("donut", "학과 수"), ("donut", "인원(명)")]
+    assert [it["parts"][1] for it in sp["sections"][1]["items"]] == ["917명", "680명", "383명"]
+    assert dg.render(sp)
+    # 구성 뜻이 없거나 단위가 섞이면 그대로 열
+    assert dg.parse("열:\n- 가: 10개 학과, 917명\n- 나: 13개 학과, 680명\n- 다: 4개 학과, 383명")["sections"][0]["kind"] == "column"
+    assert dg.parse("구성\n열:\n- 가: 10개, 917명\n- 나: 13명, 680개\n- 다: 4개, 383명")["sections"][0]["kind"] == "column"
