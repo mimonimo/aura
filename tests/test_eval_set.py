@@ -249,3 +249,13 @@ def test_format_compare_in_score_and_text_answer(tmp_path):
     assert f["pages_ratio"] is not None
     md = es.report_md(res)
     assert "### 양식·서식" in md and "| 값 칸이 모두 빈 표 | 1 | 0 |" in md and "안내 잔재 · 1. 현황" in md
+
+
+def test_result_split_only_by_heading_kinds_the_answer_uses():
+    """정답에 없는 머리 갈래(본문 「가.」 소제목)로 결과 절을 쪼개지 않는다 — 「3.1.1.」 본문이 「가.」 절로 떨어져 0자로 읽혔다(12-25 v4 1224b)."""
+    from zzaimy.eval import eval_set as es
+    blocks = es.text_blocks("3.1.1. 추진배경 및 목표\n가. 추진배경 및 필요성\n본교는 학생 역량 데이터를 표준화해 진로 설계에 쓴다. 참여 학생 1,200명.\n3.1.2 프로그램별 추진계획\n본문")
+    secs = es.sections(blocks, {"num"})
+    assert [s.title for s in secs if s.key] == ["3.1.1. 추진배경 및 목표", "3.1.2 프로그램별 추진계획"]
+    assert es.body_chars(secs[0] if secs[0].key else secs[1]) > 30
+    assert len([s for s in es.sections(blocks) if s.key]) == 3              # 갈래를 주지 않으면 예전 그대로

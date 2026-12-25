@@ -158,10 +158,25 @@ def is_heading(b: Block) -> bool:
     return b.kind == "p" and len(b.text) <= 60 and bool(_HEAD.match(b.text)) and not b.text.rstrip().endswith(("함.", "음.", "다.", "임."))
 
 
-def sections(blocks: list[Block]) -> list[Section]:
+def head_kind(text: str) -> str:
+    """절 머리 갈래 — 로마 숫자·점 번호(1.1.)·가나다(가.)·괄호 머리(【】)."""
+    t = (text or "").lstrip()
+    if re.match(r"[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]", t):
+        return "roman"
+    if re.match(r"[가-하]\s*[.．]", t):
+        return "gana"
+    if t.startswith("【"):
+        return "box"
+    return "num"
+
+
+def sections(blocks: list[Block], kinds: set[str] | None = None) -> list[Section]:
+    """kinds 를 주면 그 갈래의 머리만 절로 나눈다 — 정답에 없는 머리 갈래(본문 「가.」 소제목)로 결과 절을 쪼개면 절 본문이 0자로 읽혔다
+    (12-25 v4 1224b: 「3.1.1.」 아래 「가. 추진배경 및 필요성」 이 새 절이 되어 채움 52→15)."""
     out = [Section("(머리)", "")]
     for b in blocks:
-        if is_heading(b) and head_key(b.text):
+        # 가나다 머리만 정답이 쓸 때 절로 — 로마 숫자·점 번호는 장·절 번호 꼴이 서로 달라도(「3.」↔「Ⅲ.」) 같은 단계라 그대로 나눈다
+        if is_heading(b) and head_key(b.text) and (kinds is None or head_kind(b.text) != "gana" or "gana" in kinds):
             out.append(Section(b.text, head_key(b.text)))
         else:
             out[-1].blocks.append(b)
@@ -269,7 +284,9 @@ def body_chars(sec: Section | None) -> int:
 def score(answer_path: Path, result_path: Path, evidence_paths: list[Path] | None = None, fill_min: int = 30) -> dict:
     """정답과 결과를 절별로 견준다. 돌려주는 것은 {summary, sections} — 숫자는 모두 기계 산출."""
     ans_blocks, res_blocks = read_blocks(answer_path), read_blocks(result_path)
-    ans, res = sections(ans_blocks), sections(res_blocks)
+    ans = sections(ans_blocks)
+    kinds = {head_kind(a.title) for a in ans if a.key}
+    res = sections(res_blocks, kinds or None)                  # 결과는 정답이 쓴 머리 갈래로만 절을 나눈다
     ev_text = "\n".join(b.text for p in (evidence_paths or []) for b in _safe_blocks(p))
     ans_all = numbers("\n".join(b.text for b in ans_blocks))
     ev_nums = {_bare(x) for x in numbers(ev_text)}
