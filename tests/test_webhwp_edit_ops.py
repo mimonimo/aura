@@ -1500,3 +1500,16 @@ def test_widths_that_fold_more_cells_are_refused():
         eo.table_edit(d, {"table": no, "op": "widths", "widths": [6, 0.3, 1, 1]})
     d2, msg = eo.table_edit(d, {"table": no, "op": "widths", "widths": [1, 7, 1, 1]})
     assert "열 폭" in msg
+
+
+def test_number_into_mid_table_unit_column_is_refused_and_number_cell_is_not_a_label():
+    """가운데 머리줄의 「단위」 열에 숫자를 넣지 않는다(「-」→「- 23.7」), 숫자만 든 칸(「104」)은 라벨이 아니라 옛 값이다(12-25 v4 1225 요청 4)."""
+    vals = [["사업 요약", "내용", "", ""], ["지표", "단위", "기준값", "목표값"], ["집중도", "-", "", ""], ["합계", "", "104", ""]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": vals})
+    no = next(x["no"] for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("사업 요약"))
+    with pytest.raises(eo.EditError, match="단위"):
+        eo.table_edit(d, {"table": no, "op": "set_cells", "cells": [[3, 2, "23.7"]]})
+    d2, msg = eo.table_edit(d, {"table": no, "op": "set_cells", "cells": [[3, 3, "23.7"]]})
+    assert "23.7" in eo.table_view(d2, {"table": no})
+    d3, msg = eo.table_edit(d, {"table": no, "op": "set_cells", "cells": [[4, 3, "25"]]})
+    assert "「104」→「25」" in msg

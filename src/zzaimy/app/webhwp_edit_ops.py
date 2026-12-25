@@ -1985,6 +1985,12 @@ def _check_unit_columns(tb: "_Table", r0: int, c0: int, values: list) -> None:
                 continue
             hc = tb.covering(0, c)
             h = plain(hc) if hc is not None else ""
+            near = re.sub(r"\s", "", (_col_head(tb, r0, c) or "").split("›")[-1])
+            if near == "단위" and re.fullmatch(r"[-−+]?\s*\d[\d,.]*\s*", str(v or "")):
+                # 가운데 머리줄(표 안 작은 표)의 「단위」 열에 숫자 — 첫 행 머리만 보아 지나쳤다(12-25 v4 1225 요청 4: 「-」 단위 칸에 기준값 23.7 → 「- 23.7」)
+                raise EditError(f"넣지 않았다 — {r0 + 1}행 {c + 1}열은 「단위」 열인데 「{str(v)[:20]}」 는 단위가 아니라 값이다. "
+                                "값은 그 오른쪽 열(기준값·연차 값)에 넣는다 — 왼쪽 라벨 칸이 여러 열을 합친 칸이면 열 번호가 밀린다. "
+                                "hwp_table_view {table, cell: [행, 열]} 로 그 행의 칸과 머리를 보고 열을 다시 짚는다.")
             if re.sub(r"\s", "", h) == "단위" and len(re.sub(r"\s", "", str(v))) > 8:
                 # 「단위」 열에 지표 이름 같은 긴 글 — 합친 라벨 칸 때문에 열 번호를 하나 밀어 짚었다(12-13 v4 회차 12 요청 33 표159)
                 raise EditError(f"넣지 않았다 — {r0 + 1}행 {c + 1}열은 「단위」 열인데 「{str(v)[:30]}」 는 단위가 아니다. "
@@ -2331,6 +2337,8 @@ def _label_old(cell: dict | None, v, fills: set) -> str:
         return ""
     if _value_field(cell["xml"]):
         return ""                                           # 값 칸 필드가 든 칸은 값 자리다
+    if re.fullmatch(r"[-−+]?\s*\d[\d,.]*\s*%?(?:\s*\(\s*\d[\d,.]*\s*%?\s*\))?", old):
+        return ""                                           # 숫자만 든 칸은 옛 값이다 — 「104」 를 라벨로 보아 고친 값 「25」 를 넣지 못하고 되풀이했다(12-25 v4 1225 요청 4)
     if _MARKER.match(old) and re.sub(r"\s+", "", v).startswith(re.sub(r"\s+", "", old)):
         return ""                                           # 번호 칸(「①」「2.」)을 그 번호로 시작하는 항목 이름으로 채움 — 덮기가 아니라 잇기
     if "fieldBegin" in cell["xml"] and _bf(cell) not in fills:
