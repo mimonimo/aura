@@ -857,3 +857,14 @@ def test_repeat_check_skips_numbered_form_headings_and_soft_note_is_not_a_failur
     assert wa.repeated_lines(new, other) == ["교원 12명을 채용하여 트랙별로 배속하고 운영한다."]
     src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
     assert doc_agent.SOFT_REFUSAL in src
+
+
+def test_diagram_asks_skips_plans_from_other_section_documents():
+    """근거에 함께 든 다른 절 번호 자료의 도식 계획은 이 절 것으로 알리지 않는다(12-26 v4 1225 요청 34)."""
+    from zzaimy.app import delegate as dl
+    ev = ("[근거 1] 《메모 Ⅲ 2.2.3. 직무역량인증 지수》 1쪽\n도식: 배지 단계 구조도\n"
+          "[근거 2] 《메모 Ⅱ 2.3. [과제 3] 인재육성 제도》 1쪽\n도식: 제도 혁신 추진체계\n"
+          "[근거 3] 《기본계획》\n도식: 공통 흐름도")
+    got = dl.diagram_asks(ev, "절:2.2.3. 자율성과지표-3 : 특성화 직무역량인증 지수")
+    assert "배지 단계 구조도" in got and "공통 흐름도" in got and not any("제도 혁신" in g for g in got)
+    assert len(dl.diagram_asks(ev)) == 3
