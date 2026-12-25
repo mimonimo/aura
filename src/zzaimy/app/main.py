@@ -4237,6 +4237,16 @@ def create_app(
                 raise doc_agent.Retry("이번 요청은 작업본에 쓰는 일이었다 — 담당자에게 알리는 끝맺음은 answer_question 이 아니라 "
                                       "finish {message: 이번에 쓴 절·칸·표와 남은 「확인 필요」} 로 한다(문서 내용을 채팅에 다시 옮겨 적지 않는다). "
                                       "담당자가 문서와 따로 물은 질문이 있으면 그때만 answer_question 을 다시 부른다.")
+            # 「맞는지 확인하고 다르면 고쳐 줘」 에 대조 결과만 답하고 끝냈다 — 고칠 자리 3곳을 「수정 필요」 로 적어 놓고 아무것도 고치지 않음
+            # (12-25 v4 1224b 요청 35). 요청이 고치라고 했는데 이번 요청에 쓴 것이 없으면 한 번 돌려보낸다
+            if (hw is not None and hw.fid() and not answer_bounced
+                    and re.search(r"고쳐|고치|수정|바꿔|바꾸|맞춰|맞추|반영|채워|채우", q or "")
+                    and int(getattr(hw, "writes", 0) or 0) <= lead_start["writes"]):
+                answer_bounced.append(True)
+                raise doc_agent.Retry("담당자는 다른 곳이 있으면 작업본을 고치라고 했다 — 대조 결과를 답으로만 알리지 않는다. "
+                                      "다르거나 빠진 자리를 찾았으면 hwp_table_edit·hwp_replace 로 근거 자료 값대로 고친 뒤 "
+                                      "finish {message: 고친 자리와 근거} 로 끝낸다. 표는 hwp_table_view 로 열 머리(1차·2차…)와 값을 칸마다 다시 맞대 본다. "
+                                      "고칠 곳이 정말 없으면 finish 로 그렇다고 알린다.")
             kw = dict(attachment_text=attachment_text, criteria_ids=criteria, session_id=session_id, project=project)
             params = _insp.signature(r.answer).parameters
             if "scope" in params:

@@ -283,3 +283,14 @@ def test_pics_in_section_counts_section_pictures(tmp_path):
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
     assert "[그림 빠짐]" in src and "[표 빠짐]" in src and "lost_pics = max(0, pics_in_section(raw, field) - pics_in_section(data, field))" in src
+
+
+def test_answer_question_bounced_when_fix_was_requested_but_nothing_written():
+    """「맞는지 확인하고 다르면 고쳐 줘」 에 대조 결과만 답하고 끝냄 → 고치는 일이면 한 번 돌려보냄(12-25 v4 1224b 요청 35)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    ans = src[src.index("        def t_answer(a: dict)"):]
+    ans = ans[:ans.index("kw = dict(")]
+    i = ans.index("고쳐|고치|수정")
+    blk = ans[i - 200:i + 900]
+    assert '<= lead_start["writes"]' in blk and "answer_bounced.append(True)" in blk and "hwp_table_edit" in blk
