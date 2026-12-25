@@ -435,10 +435,7 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         base_ = _strip_particle(raw)
         if raw in _PARTICLES or (len(base_) >= 2 and base_ in _GENERIC_WORDS):   # 한 글자 일반어(명·회·년)는 셈 단위다
             return ""
-        t2 = _COPULA_END.sub("", raw)
-        t = _strip_particle(t2 if t2 else raw)
-        t2 = _COPULA_END.sub("", t)
-        t = t2 if t2 else t
+        t = _counter_word(raw)
         # 동안을 뜻하는 「간」 — 「3일간」「2주간」「6개월간」 은 3일·2주·6개월(12-05 53차 D: 자료의 「3일」 을 「3일간」 으로 써 막혔다)
         t3 = re.sub(r"간$", "", t)
         if t3 != t and t3 in ("일", "주", "개월", "달", "년", "시간", "분", "박", "일차"):
@@ -458,11 +455,20 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
     return ""
 
 
+def _counter_word(raw: str) -> str:
+    """숫자 뒤 한글 덩이에서 서술 끝말·조사를 뗀 낱말 — _counter_at 과 _qualifier_at 이 같은 꼴로 읽게 한 곳에(보안 검토:
+    「9누적임」 을 한쪽은 꾸밈말로, 한쪽은 아닌 것으로 읽어 빠져나갔다)."""
+    t2 = _COPULA_END.sub("", raw)
+    t = _strip_particle(t2 if t2 else raw)
+    t2 = _COPULA_END.sub("", t)
+    return t2 if t2 else t
+
+
 def _qualifier_at(text: str, end: int) -> str:
     """숫자 바로 뒤나 표 열 머리 괄호의 꾸밈말(누적·평균…) — 없으면 빈 글. 단위 비교에서 빠진 수를 따로 견주려고."""
     m = _COUNTER_RUN.match(text, end)
     if m:
-        t = _strip_particle(m.group(0))
+        t = _counter_word(m.group(0))
         return t if t in _QUALIFIERS else ""
     ls = text.rfind("\n", 0, end) + 1
     if text[ls:end].lstrip().startswith("|"):
@@ -684,8 +690,12 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
             if found_q and not small:
                 return None                                          # 큰 수는 근거에 같은 수가 있으면(예전 단위 없는 수처럼)
             words_ = _near_words(src, m.start(), m.end(), q_)
-            if any(o.given or (words_ & o.words) for o in found_q):
-                return None
+            date_ = _date_before(src, m.start(), 40)
+            for o in found_q:
+                if date_ and o.date and date_ != o.date and not o.given:
+                    continue                                         # 다른 날짜의 기록 값(옆 갈래와 같게)
+                if o.given or (words_ & o.words):
+                    return None
             return m.group(1) + q_
     if not unit or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
         return None
