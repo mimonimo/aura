@@ -1246,6 +1246,22 @@ def test_shift_note_flags_values_shifted_one_column():
         assert bool(got) is want, got
         if want:
             assert "「학제」(2열)" in got and "「비율」(4열)" in got
+    # 아래 머리(교양·전공)에 뜻이 없으면 위 머리(졸업이수 학점)로 본다(12-26 v4 1226 요청 5)
+    good2 = [["학과명", "학과 정원", "졸업이수 학점", "졸업이수 학점"], ["", "", "교양", "전공"],
+             ["기계과", "138명", "6", "66(30)"], ["전자과", "80명", "6", "66(30)"], ["소재과", "70명", "8", "102(45)"]]
+    bad2 = [["학과명", "학과 정원", "졸업이수 학점", "졸업이수 학점"], ["", "", "교양", "전공"],
+            ["기계과", "기계과", "138명", "6"], ["전자과", "전자과", "80명", "6"], ["소재과", "소재과", "70명", "8"]]
+    for rows, want in ((good2, False), (bad2, True)):
+        doc = type("D", (), {})()
+        orig = eo._table_xml
+        try:
+            eo._table_xml = lambda d, t, _x=tbl(rows): _x
+            got = eo.shift_note(doc, {"no": 9})
+        finally:
+            eo._table_xml = orig
+        assert bool(got) is want, got
+        if want:
+            assert "졸업이수 학점 › 교양" in got
 
 
 def test_vertical_merge_refuses_two_names_and_accepts_wrapped_cells(tmp_path, monkeypatch):

@@ -3477,7 +3477,8 @@ _NUMV = re.compile(r"^[△▲-]?\d[\d,]*(?:\.\d+)?\s*(?:%|명|원|천원|백만�
 _COL_KIND = (("비율", re.compile(r"(?:비율|비중|점유율)(?:\s*\(%\))?$|^%$|\(%\)$")),
              ("인원", re.compile(r"(?:인원|정원|학생\s*수|건수|횟수)(?:\s*\(명\))?$|\(명\)$")),
              ("이름", re.compile(r"(?:학과|과정|기관|사업|프로그램|업체|기업|과제)\s*명$|명칭")),
-             ("학제", re.compile(r"^학제$")))
+             ("학제", re.compile(r"^학제$")),
+             ("학점", re.compile(r"학점$")))
 
 
 def _fits(kind: str, v: str) -> bool:
@@ -3489,6 +3490,8 @@ def _fits(kind: str, v: str) -> bool:
         return num and not re.search(r"\d\.\d", v_)
     if kind == "학제":
         return bool(re.fullmatch(r"[1-6](?:년제?)?", v_))
+    if kind == "학점":
+        return bool(re.fullmatch(r"\d{1,3}(?:\.\d)?(?:\(\d{1,3}\))?(?:학점)?", v_))
     return not num and bool(re.search(r"[가-힣A-Za-z]", v_))
 
 
@@ -3514,6 +3517,17 @@ def shift_note(doc, t) -> str:
                 if lab:
                     break
         kind = next((k for k, rx in _COL_KIND if rx.search(lab)), None) if len(lab) <= 12 else None
+        if not kind and H >= 2:
+            # 아래 머리(「교양」「전임」)에 뜻이 없으면 위 머리(「졸업이수 학점」「교원 수」)로 — 학점·인원 열에 학과 이름·「138명」 이
+            # 한 칸씩 밀려 들었는데 「학과 정원」 한 열만 걸려 알리지 않았다(12-26 v4 1226 요청 5)
+            for r in range(H - 2, -1, -1):
+                cv = tb.covering(r, c)
+                up = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip() if cv else ""
+                if up and up != lab and len(up) <= 12:
+                    kind = next((k for k, rx in (_COL_KIND[4], ("인원", re.compile(r"(?:교원|학생|직원|인원)\s*수$"))) if rx.search(up)), None)
+                    if kind:
+                        lab = f"{up} › {lab}"
+                    break
         if not kind:
             continue
         vals = [v for r in range(H, tb.nr) for v in [_cell_text(tb, r, c)]
