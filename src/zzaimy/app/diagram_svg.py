@@ -136,6 +136,13 @@ def _title_band(s: _Svg, spec: dict, y: float, width: int) -> float:
     th = s.t
     inner = width - 2 * M
     head = t.get("head") or ""
+    if head and not t.get("text"):
+        # 요지 없는 제목은 왼쪽 세로 막대 + 굵은 제목 한 줄(「▍추진 절차」 꼴) — 머리 상자 + 빈 띠로 그려 그림 위 삼분의 일이
+        # 비었고 제목이 좁은 상자에서 두 줄로 접혔다(12-25 v4 1225 요청 17 「학과구조 개편 5단계 표준절차」)
+        hh = _Svg.h(head, 36, inner - 40, True) + 12
+        s.rect(M, y + 4, 9, hh - 8, th["main"], r=2)
+        s.text(M + 26, y + 6, inner - 40, head, 36, th["main"], True, align="start")
+        return y + hh + GAP
     hw = min(max(_tw(head, 34, True) + 60, 180), inner * 0.3) if head else 0
     tw_ = inner - hw - 60
     hh = max(_Svg.h(head, 34, hw - 30, True) if head else 0, _Svg.h(t.get("text") or "", 30, tw_, True)) + 40

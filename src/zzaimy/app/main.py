@@ -3705,7 +3705,8 @@ def create_app(
                 # (12-23 v4 재회차 요청 15·19) — 검색어 낱말 둘 이상이 제목에 든 프로젝트 문서를 함께 알린다(이어 읽을 수 있게 등록)
                 try:
                     cand_ = doc_agent.titled_docs(query, [(int(d_["id"]), storage.title_of(d_.get("filename") or ""))
-                                                          for d_ in mats().past_docs(forms=True)], extract_nouns)
+                                                          for d_ in mats().past_docs(forms=True)], extract_nouns,
+                                                  purpose=str(a.get("for") or ""))
                     if src == "project":
                         # 프로젝트 찾기도 조각 점수로는 제목이 맞는 자료를 놓친다 — 「위원회 구성」 검색에 《자료 Ⅳ 1.2 사업비 집행》 이 먼저 나오고
                         # 《자료 Ⅲ 1.2. 전담 조직(사업추진위원회…) 구성 및 역할》 은 끝내 안 읽어 1.2 절이 「자료가 모자라」 짧았다(12-23 v4 재회차 요청 31).

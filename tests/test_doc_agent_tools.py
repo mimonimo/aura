@@ -1034,3 +1034,17 @@ def test_length_change_in_finish_is_not_a_document_value():
     msg = "1.2 절을 보강했습니다. 분량이 4,323자→5,377자로 확장되었습니다."
     assert da.unbacked_fixes(msg, doc) == [] and da.unbacked_figures(msg, doc) == []
     assert da.unbacked_fixes("취업률을 75.0%로 바로잡았습니다.", doc) == ["75.0%"] or da.unbacked_fixes("취업률을 75.0%로 바로잡았습니다.", doc)
+
+
+def test_titled_docs_uses_numbered_name_from_search_purpose():
+    """찾는 까닭(for)의 「과제1」 같은 번호 붙은 이름도 제목 실마리다 — 검색어 낱말만으로는 다른 과제 자료가 걸렸다(12-25 v4 1225 요청 18)."""
+    from zzaimy.app import doc_agent as da
+    docs = [(1, "자료 Ⅱ 1.1. [과제1] 정원감축 및 학과 개편 체계 구축·운영"),
+            (2, "자료 Ⅱ 2.4. [과제 4] 특성화학과 학생 모집·충원 및 학습지속 지원체계"),
+            (3, "자료 Ⅱ 2.2. [과제 2] 산업체 공동운영형 지산학협력 체계")]
+    nouns = lambda t: {w for w in t.split() if len(w) >= 2}
+    q = "비특성화 학과 지원"
+    assert [i for _n, i, _t in da.titled_docs(q, docs, nouns)][:1] != [1]
+    assert [i for _n, i, _t in da.titled_docs(q, docs, nouns, purpose="과제1 프로그램 2) 비특성화 학과 지원")][:1] == [1]
+    # 흔한 낱말은 까닭에서 보지 않는다 — 번호 이름이 없으면 결과가 그대로
+    assert da.titled_docs(q, docs, nouns, purpose="구체적 추진 체계") == da.titled_docs(q, docs, nouns)

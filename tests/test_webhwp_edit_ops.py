@@ -1590,3 +1590,4 @@ def test_diagram_arrow_continuation_lines_become_one_flow():
     assert dg.chain_spec("제목: 비전\n위계:\nA\n├ B") is None
     d, msg = eo.diagram_op(_doc(), {"spec": "정원조정위원회\n→ 법인 이사회\n→ 학칙 개정", "at": {"field": "1. 변경 사유"}})
     assert "흐름" in msg and "제목 띠" not in msg
+

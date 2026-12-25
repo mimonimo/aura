@@ -1554,9 +1554,15 @@ def write_section(data: bytes, name: str, items: list[tuple[str, object]], writt
         rest_segs = segs[1:] if first else segs
         value = "<hp:t></hp:t>"
         if first:
-            if form_marks:
+            p_open0 = re.match(r"<hp:p\b[^>]*>", xml[pb[0]:])
+            host_pp = re.search(r'paraPrIDRef="(\d+)"', p_open0.group(0)) if p_open0 else None
+            host_blk = re.search(rf'<hh:paraPr\b[^>]*\bid="{host_pp.group(1)}"[^>]*>.*?</hh:paraPr>', levels.header, re.S) if host_pp else None
+            host_hang = bool(host_blk and re.search(r'<hc:intent value="-[1-9]', host_blk.group(0)))
+            if form_marks and not (host_hang and marker_level(first[0]) is None):
                 tail_px = paras(first[1:])
             else:
+                # 양식 필드 문단이 내어쓰기 모양(작성방법 「※」 줄용)인데 첫 줄이 부호 없는 줄글이면 둘째 줄부터 19mm 안쪽으로 밀렸다 —
+                # 줄글은 본문 줄과 같은 모양으로(12-25 v4 1225 요청 17 「(1) 5개년 추진계획」 첫 문단, 쪽 그림 비교)
                 all_px = paras(first)
                 tail_px = all_px[1:]
                 # 필드 안의 첫 줄도 뒤 줄과 같은 단계 모양으로(첫 줄만 왼쪽에 붙어 보이지 않게)

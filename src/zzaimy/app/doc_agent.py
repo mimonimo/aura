@@ -194,13 +194,19 @@ def match_hint(query: str, texts: list[str], nouns) -> str:
     return line
 
 
-def titled_docs(query: str, docs: list[tuple[int, str]], nouns) -> list[tuple[int, int, str]]:
+def titled_docs(query: str, docs: list[tuple[int, str]], nouns, purpose: str = "") -> list[tuple[int, int, str]]:
     """검색어 명사 둘 이상이 제목에 든 문서 — (맞은 낱말 수, 문서 번호, 제목), 많이 맞은 차례.
-    기준 문서만 찾던 걸음에 제목이 맞는 프로젝트 자료를 알리는 데 쓴다(12-23 v4 재회차 요청 15·19)."""
+    기준 문서만 찾던 걸음에 제목이 맞는 프로젝트 자료를 알리는 데 쓴다(12-23 v4 재회차 요청 15·19).
+    purpose(찾는 까닭 「for」)에서는 번호 실마리만 함께 본다 — 낱말까지 보면 「추진」「계획」 같은 흔한 말로 엉뚱한 제목이 걸린다."""
     qw = {re.sub(r"\s+", "", w) for w in (nouns(query) or ()) if len(w) >= 2}
     # 절 번호(「2.2.2」)·차례 붙은 이름(「자율성과지표-2」)은 명사 뽑기에서 빠지는데 자료 제목을 가리는 가장 센 실마리다 —
     # 12-23 v4 재회차 요청 1: 「자료 Ⅲ 2.2.2 자율성과지표 2.2.3」 을 여섯 번 찾고도 그 번호의 자료를 못 봐 지표 이름을 메모의 부분 항목으로 지어 넣었다
-    marks = {m_ for m_ in re.findall(r"(?<![\d.])\d+(?:\.\d+)+(?!\.?\d)|[가-힣A-Za-z]+-\d+(?!\d)", query or "")}
+    clue_ = f"{query or ''} {purpose or ''}"
+    marks = {m_ for m_ in re.findall(r"(?<![\d.])\d+(?:\.\d+)+(?!\.?\d)|[가-힣A-Za-z]+-\d+(?!\d)", clue_)}
+    # 「과제1」「과제 2」 처럼 번호가 붙은 이름도 — 「과제1 나머지 프로그램」 을 「비특성화 학과 지원」 으로만 일곱 번 찾아
+    # 《자료 Ⅱ 1.1. [과제1] 정원감축…》 을 끝내 안 열고 예산표만으로 프로그램 2)를 지었다(12-25 v4 1225 요청 18)
+    marks |= {re.sub(r"\s+", "", m_) for m_ in re.findall(r"(?<![가-힣])[가-힣]{2,4}\s?\d{1,2}(?![\d.)])", clue_)
+              if not re.match(r"(?:제|약|총|전|각|매|중|약)", m_)}
     out = []
     for id_, t_ in docs:
         k_ = re.sub(r"\s+", "", t_ or "")
