@@ -239,7 +239,7 @@ def test_set_cells_realigns_row_that_fits_the_row_cells():
     d, _ = eo.table_edit(d, {"table": t, "op": "merge", "cells": [2, 3, 2, 4]})
     new, msg = eo.table_edit(d, {"table": t, "op": "set_cells", "start": [2, 2], "values": [["4,971", "4,463", "472", "131"]]})
     row = [l for l in eo.table_view(new, {"table": t}).split("\n") if l.startswith("2행")][0]
-    assert "1열부터" in msg and row.startswith("2행: 4,971명 | 4,463명 | 472명") and "131명" in row
+    assert "1열부터" in msg and row.startswith("2행: 1열 4,971명 | 2열 4,463명 | 3열 472명") and "131명" in row
     # 왼쪽 칸이 라벨이면 그대로 둔다(밀린 것이 아니다)
     d2, _ = eo.table_insert(wt.build(wt.GRANT["budget_change"]), {"head": ["구분", "값", "값2"], "values": [["재학생", "명", "명"]]})
     t2 = max(x["no"] for x in eo.list_tables(eo._Doc(d2)))

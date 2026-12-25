@@ -1637,3 +1637,14 @@ def test_rebuild_fits_rows_to_wide_head_columns_and_form_label_rows():
     assert got[1] == [(0, 3, "나"), (3, 1, "개"), (4, 1, "2")]
     assert got[2] == [(0, 1, "설정 근거"), (1, 4, "새 내용")]
     _ok(d2)
+
+
+def test_table_view_numbers_columns_when_cells_are_merged_across():
+    """가로로 합친 칸이 있는 표 보기는 칸마다 열 번호를 붙인다(12-26 v4 1225 요청 33: 단위를 2열로 세어 값이 밀림)."""
+    rows = [["지표명", "", "단위", "값"], ["가", "", "명", "1"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    d, _ = eo.table_edit(d, {"table": {"head": "지표명"}, "op": "merge", "cells": [[1, 1, 1, 2], [2, 1, 2, 2]]})
+    doc = eo._Doc(d)
+    no = [t for t in eo.list_tables(doc) if "지표명" in eo._shown(eo._table_xml(doc, t))][0]["no"]
+    v = eo.table_view(d, {"table": no})
+    assert "3열 단위" in v and "1열 가[합침 1×2]" in v

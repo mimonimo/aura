@@ -3231,6 +3231,11 @@ def table_view(data: bytes, a: dict) -> str:
         lines.append("1행(머리): " + " | ".join((_text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)) or "(빈 칸)")[:30]
                                              for x in [tb.covering(0, c) for c in range(tb.nc)] if x is not None))
     shown = range(r_from, min(tb.nr, r_from + 60))
+    # 가로로 합친 칸이 있는 표는 칸마다 열 번호를 붙인다 — 「지표명[합침 2×2] | 단위 | 기준값」 을 보고 단위를 2열로 세어 set_cells 값이
+    # 한 칸씩 밀렸다(단위 칸에 「15.0%」, 12-26 v4 1225 요청 33 자율성과지표 표). set_cells 의 열은 이 번호다
+    wide_ = any(x["cs"] > 1 for x in tb.cells)
+    if wide_:
+        lines.append("(가로로 합친 칸이 있어 칸 앞에 열 번호를 붙였다 — set_cells·cell 의 열은 이 번호로 준다)")
     if tb.nr > shown.stop:
         lines.append(f"(행 {r_from + 1}~{shown.stop} 만 보임 — 다음은 from: {shown.stop + 1})")
     for r in shown:
@@ -3242,11 +3247,12 @@ def table_view(data: bytes, a: dict) -> str:
                 parts.append("?")
                 c += 1
                 continue
+            no_ = f"{c + 1}열 " if wide_ else ""
             if x["r"] != r:
-                parts.append("↑")
+                parts.append(no_ + "↑")
             else:
                 tag = f"[합침 {x['rs']}×{x['cs']}]" if x["rs"] * x["cs"] > 1 else ""
-                parts.append((_shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)) or "(빈 칸)")[:30] + tag)
+                parts.append(no_ + (_shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)) or "(빈 칸)")[:30] + tag)
             c = x["c"] + x["cs"]
         lines.append(f"{r + 1}행: " + " | ".join(parts))
     return "\n".join(lines)
