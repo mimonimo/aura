@@ -3134,7 +3134,8 @@ def sums_report(tb: "_Table", no) -> str:
     def kind(r):
         # 자르지 않은 이름으로 — 24자에서 잘린 「…기계자동차계」 가 「계$」 에 걸려 연도 첫 행을 소계로 셈했다(12-25 v4 1225 요청 16)
         lab = re.sub(r"\s", "", label(r, 0))
-        return "합계" if re.search(r"합계|총계|총액", lab) else ("소계" if re.search(r"소계|계$", lab) else "")
+        # 「계」 로 끝나도 낱말 끝(「설계」「체계」)이면 소계가 아니다 — 「진로경로 설계」 행을 소계로 셈했다(12-26 v4 1225 요청 43)
+        return "합계" if re.search(r"합계|총계|총액", lab) else ("소계" if re.search(r"소계|(?:^|[^가-힣])계$", lab) else "")
     out, bad_n = [], 0
     for c in range(tb.nc):
         vals = [(r, _cell_text(tb, r, c)) for r in range(H, tb.nr)]
@@ -3144,8 +3145,14 @@ def sums_report(tb: "_Table", no) -> str:
         if re.search(r"학제|연번|순번|번호|학년|연도|년도|차년|기간|순위|등급|수업\s*연한", re.sub(r"\s", "", head(c))):
             continue                                         # 더하는 값이 아닌 열 — 「학제」 2·3 을 더해 소계 틀림으로 알렸다(12-25 v4 1225 요청 16)
         run, subs, leaves, notes, ok = [], [], [], [], 0
+        gap_sub = False
         for i_, (r, v) in enumerate(nums):
             if v is None:
+                if kind(r) == "소계":
+                    # 값이 「확인 필요」 인 소계 행도 묶음의 끝이다 — 건너뛰어 다음 묶음 소계(86)를 두 묶음 행 합(509)과 대
+                    # 「틀림」 으로 알렸다(12-26 v4 1225 요청 43). 빠진 소계가 있으면 합계는 소계 합이 아니라 본문 행 합으로 본다
+                    run = []
+                    gap_sub = True
                 continue
             k = kind(r)
             if k == "합계" and sum(1 for r2, v2 in nums[i_ + 1:] if v2 is not None and not kind(r2)) >= 2:
@@ -3156,9 +3163,9 @@ def sums_report(tb: "_Table", no) -> str:
                 continue
             tot_run = sum(x for _, x in run)
             if k == "합계":
-                want = sum(subs) if subs else sum(x for _, x in leaves)
+                want = sum(subs) if subs and not gap_sub else sum(x for _, x in leaves)
                 if abs(v - want) > 0.011 * max(1, abs(want)) / 100 + 1e-6:
-                    notes.append(f"{r + 1}행 합계 {v:,.6g} ≠ " + ("소계 합" if subs else "본문 행 합") + f" {want:,.6g}")
+                    notes.append(f"{r + 1}행 합계 {v:,.6g} ≠ " + ("소계 합" if subs and not gap_sub else "본문 행 합") + f" {want:,.6g}")
                 else:
                     ok += 1
                 run, subs = [], []

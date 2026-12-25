@@ -1659,3 +1659,14 @@ def test_verified_totals_accepts_group_subtotals_with_label_in_second_cell():
     assert {"14", "410", "424"} <= got
     vals[5][2] = "411"
     assert "411" not in eo._verified_totals(grid, {"op": "rebuild"}, 2, 1, vals)
+
+
+def test_sums_report_handles_missing_subtotal_and_words_ending_in_gye():
+    """값 없는 소계 행도 묶음 끝, 「설계」 처럼 낱말 끝 「계」 는 소계 아님(12-26 v4 1225 요청 43)."""
+    rows = [["구분", "예산"], ["가", "10"], ["나", "4"], ["① 소계", "14"], ["다", "300"], ["② 소계", "확인 필요"],
+            ["진로경로 설계", "56"], ["라", "30"], ["③ 소계", "86"], ["합계", "400"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    doc = eo._Doc(d)
+    no = [t for t in eo.list_tables(doc) if "진로경로" in eo._shown(eo._table_xml(doc, t))][0]["no"]
+    v = eo.table_view(d, {"table": no, "sums": True})
+    assert "모두 맞음" in v and "맞음 3곳" in v, v
