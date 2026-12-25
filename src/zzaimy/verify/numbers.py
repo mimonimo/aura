@@ -986,7 +986,7 @@ def _differences(src: str) -> list[tuple[int, int, str, str]]:
 _YEAR_RANGE_N = re.compile(r"((?:19|20)\d{2})\s*(?:년)?\s*[~∼〜\-–]\s*((?:19|20)?\d{2})\s*년?[^\d\n]{0,12}?(\d{1,2})\s*(?:년|개년)")
 
 
-def derived_spans(text: str, ev_years=None, ev_units=None) -> tuple[list[tuple[int, int]], set[str]]:
+def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tuple[list[tuple[int, int]], set[str]]:
     """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다.
     ev_years(근거에 있는 연도)를 주면 연도 범위 햇수는 범위 양 끝이 근거에 있을 때만 — 연도는 수치 대조에서 빠져 지어낸 범위로 통과하지 않게."""
     from fractions import Fraction
@@ -1005,11 +1005,17 @@ def derived_spans(text: str, ev_years=None, ev_units=None) -> tuple[list[tuple[i
         # 맞는 합산이 단위 크기 차이로 틀린 셈으로 읽혀 가려졌다. 결과는 수 하나, 단위는 % 이거나 근거에 나온 단위일 때만(부풀린 단위 「억원」 막기)
         nums_ = _NUMBER.findall(m.group(2))
         unit_ = re.sub(r"[\d,.\s]|약", "", m.group(2))
-        if (len(nums_) == 1 and unit_ and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", m.group(1).strip())
+        # 보안 검토: 항은 모두 근거의 온전한 수여야 한다(작은 수·연도는 뒤 대조에서 빠져 「9×10=90%」 가 통과할 수 있었다),
+        # 허용 오차는 보인 자릿수의 반올림만(「약」 이 붙을 때만 0.5%)
+        if (len(nums_) == 1 and unit_ and ev_nums is not None and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", m.group(1).strip())
+                and all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(m.group(1)))
                 and (unit_ in ("%", "퍼센트") or (ev_units is not None and unit_ in ev_units))):
             want_ = Fraction(nums_[0].replace(",", ""))
             dec = len(nums_[0].split(".")[1]) if "." in nums_[0] else 0
-            if abs(want_ - got) <= max(Fraction(1, 2 * 10 ** dec), abs(got) / 200):
+            tol = Fraction(1, 2 * 10 ** dec)
+            if "약" in m.group(0):
+                tol = max(tol, abs(got) / 200)
+            if abs(want_ - got) <= tol:
                 spans.append((m.start(2), m.end(2)))
     sp_, va_ = _row_ratios(src)
     spans += sp_
@@ -1309,7 +1315,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     out, masked, last = [], [], 0
     src = text or ""
     spans, derived = derived_spans(src, _ev_get(idx, "years", lambda: _evidence_years(evidence_texts)),
-                                   _ev_get(idx, "units", lambda: _evidence_units(evidence_texts)))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
+                                   _ev_get(idx, "units", lambda: _evidence_units(evidence_texts)),
+                                   _ev_get(idx, "whole", lambda: frozenset(n.replace(",", "") for e in evidence_texts for n in _NUMBER.findall(e or ""))))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
     for a_, b_, x_, y_ in _differences(src):             # 증감 폭 — 두 피연산자가 근거에 있을 때만 그 자리 하나
         if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (x_, y_)):
             spans.append((a_, b_))

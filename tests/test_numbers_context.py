@@ -417,3 +417,7 @@ def test_correct_formula_of_evidence_values_is_kept_in_documents():
     assert nm.mask_unsupported("모두 10+20=30명이다", ev, context=True)[1] != []               # 「2010」 속 「10」 은 근거가 아님
     assert nm.mask_unsupported("3억+200만=203억원", ev, context=True)[1] != []
     assert nm.mask_unsupported("1,000명×50%=50,000명", ev, context=True)[1] != []
+    assert nm.mask_unsupported("합산 104+6,436=6,570백만원", ev, context=True)[1] != []        # 근사 허용 안 함(「약」 없이)
+    other = ["사업 개요 문서, 2026년 시작"]
+    assert nm.mask_unsupported("총액 12×10=120백만원", other + ["(단위: 백만원)"], context=True)[1] != []   # 항도 근거의 수여야
+    assert nm.mask_unsupported("차액 2050-1900=150백만원", other + ["(단위: 백만원)"], context=True)[1] != []
