@@ -382,3 +382,17 @@ def test_beforeafter_rows_and_multi_name_columns_are_normalized():
     assert [i["parts"][0] for i in cols[0]["items"]] == ["분과위 운영", "PBL", "평가"]
     # 머리표가 번호가 아니면 이름과 붙이지 않는다
     assert dg._desc({"parts": ["직무교육", "가", "나"], "points": []}) == ("직무교육", "가 · 나")
+
+
+def test_orphan_items_under_title_and_labeled_flow_rows_are_kept():
+    """「제목:」 아래 갈래 줄 없는 항목들은 열로(첫 줄만 요지가 되고 나머지 버림), 「- 이름 | A → B」 흐름 줄은 이름을 왼쪽 머리로
+    (12-26 v4 1225 요청 23)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("틀: 추진전략\n제목: 모집 추진전략\n- 1차년도 | 기반 구축\n- 2차년도 | 정례화\n- 3차년도 | 고도화\n열: 개편 연계\n- 1차 | 개발")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [len(c["items"]) for c in cols] == [3, 1] and sp["title"]["text"] == ""
+    sp = dg.parse("제목: 추진전략\n- 모집 전략 | 캠프 → 고교 → 등록\n- 지속 전략 | 진단 → 보완")
+    fl = sp["sections"][0]
+    assert fl["kind"] == "flow" and fl.get("lead") and fl["rows"][0] == ["모집 전략", "캠프", "고교", "등록"]
+    # 제목 다음 맨 글 줄은 여전히 요지
+    assert dg.parse("제목: 추진전략\n요지 한 줄\n열: 가\n- 나")["title"]["text"] == "요지 한 줄"

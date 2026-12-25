@@ -198,6 +198,10 @@ def _parse_raw(text: str) -> dict | None:
         if cur is None:
             if "→" in line or "->" in line:
                 cur = new_section("flow", "")
+            elif _ITEM.match(line) and _ITEM.match(line).group(2) and spec["title"] is not None:
+                # 「제목:」 아래 갈래 줄 없이 쓴 「- 1차년도 | …」 항목들 — 첫 줄만 제목 요지가 되고 나머지는 버려졌다
+                # (12-26 v4 1225 요청 23 추진전략 도식, 다섯 해 중 넷이 사라짐). 이름 없는 열로 받는다
+                cur = new_section("column", "")
             elif spec["title"] is not None and not spec["sections"] and not spec["title"]["text"]:
                 spec["title"]["text"] = _clean(line)             # 제목 줄 바로 다음 맨 글 줄은 요지
                 continue
@@ -211,7 +215,14 @@ def _parse_raw(text: str) -> dict | None:
                 if cur["kind"] != "flow":
                     cur["items"].append({"parts": [" → ".join(boxes)], "points": [], "depth": 0})
                 else:
-                    cur["rows"].append(boxes[:6])
+                    hp_ = _parts(boxes[0]) if re.search(r"[|｜]", boxes[0]) else [boxes[0]]
+                    if len(hp_) > 1:
+                        # 「- 학생 모집 전략 | 체험캠프 → 협력고교 → …」 — 「|」 앞은 줄 이름(왼쪽 머리 상자). 첫 상자에 이름이 붙어
+                        # 「전략 | 체험캠프 개발」 한 상자가 됐다(12-26 v4 1225 요청 23)
+                        cur["lead"] = True
+                        cur["rows"].append([" · ".join(hp_[:-1]), hp_[-1], *boxes[1:]][:6])
+                    else:
+                        cur["rows"].append(([""] if cur.get("lead") else []) + boxes[:6])
             continue
         im = _ITEM.match(line)
         depth = _indent(im.group(1)) if im else _indent(re.match(r"^\s*", line).group(0))
