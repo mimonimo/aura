@@ -4147,6 +4147,16 @@ def picture(data: bytes, img, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"{what}.{replaced}"
 
 
+def _pic_where(data: bytes, p_) -> str:
+    """설명 글이 없는 그림의 자리 — 든 절 이름(「(설명 없음)」 일곱 줄로는 어느 그림인지 고를 수 없었다)."""
+    try:
+        from zzaimy.app import webhwp_write as _ww_w
+        s_ = _ww_w.section_before(data, p_[0], p_[1]) or ""
+        return f"「{s_[2:] if s_.startswith('절:') else s_}」 절" if s_ else "(장 밖)"
+    except Exception:
+        return "(설명 없음)"
+
+
 def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
     """그림 빼기 — which: 문서 안 그림 차례(1부터) 또는 그림 설명·바로 옆 글. 격자 표 칸의 그림이면 그 칸의 설명 문단도 함께 비우고,
     격자 표에 그림이 하나도 안 남으면 표째 뺀다. 「두 번째 사진은 빼 줘」 에 그림 도구가 없어 설명 글만 지우고 「사진을 뺐다」 고 답했다(12-03 시나리오 B)."""
@@ -4163,11 +4173,13 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
     if not pics:
         raise EditError("문서에 그림이 없다.")
     pick = None
-    try:
-        k = int(str(which).strip())
+    # 「그림 7」「7번째」 도 차례로 — 그림 넣기 알림이 「그림 7(「3. …」)」 로 짚는데 숫자만 받아 세 번 못 찾고 멈췄다(12-26 v4 1226 요청 2)
+    km = re.fullmatch(r"\s*(?:그림|사진|image)?\s*(\d{1,3})\s*(?:번째|번|째)?\s*(?:그림|사진)?\s*", str(which if which is not None else ""))
+    if km:
+        k = int(km.group(1))
         if 1 <= k <= len(pics):
             pick = pics[k - 1]
-    except (TypeError, ValueError):
+    else:
         w = re.sub(r"\s+", "", str(which or ""))
         hits = [p_ for p_ in pics if w and w in re.sub(r"\s+", "", p_[3])]
         if len(hits) == 1:
@@ -4176,7 +4188,7 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
             raise EditError(f"「{which}」 가 든 그림이 {len(hits)}장이다 — which 에 그림 차례(1~{len(pics)})를 준다.")
     if pick is None:
         raise EditError(f"빼려는 그림을 못 찾았다 — which 에 그림 차례(1~{len(pics)}) 또는 그림 설명 글. 그림 둘레 글: "
-                        + "; ".join(f"{i}) {p_[3][:20] or '(설명 없음)'}" for i, p_ in enumerate(pics, 1)))
+                        + "; ".join(f"{i}) {p_[3][:20] or _pic_where(data, p_)}" for i, p_ in enumerate(pics, 1)))
     n, a0, a1, near = pick
     x = doc.secs[n]
     tc0 = x.rfind("<hp:tc ", 0, a0)
@@ -5365,6 +5377,41 @@ def caption_name_note(captions, doc_data: bytes) -> str:
         return ""
     return (" [설명 속 이름 " + "·".join(f"「{w}」" for w in miss[:5]) + " 이(가) 작업본 어디에도 없다 — 그림 글은 판독 결과라 오자가 있을 수 있다."
             " 문서·자료에 쓰인 이름과 맞는지 보고 다르면 hwp_replace 로 설명을 고친다]")
+
+
+def dup_picture_groups(data: bytes, before: bytes | None = None) -> list[list[str]]:
+    """같은 그림 파일(내용 지문)이 두 자리 넘게 든 묶음 — 묶음마다 「그림 k(「절」)」 목록. before 를 주면 그 뒤 새로 생긴 자리가 든 묶음만.
+    그림 빼기가 막히자 되돌리고 다시 넣어 다섯 장이 모두 두 번씩 든 채 끝냈다(12-26 v4 1226 요청 2)."""
+    import hashlib
+    from pathlib import Path
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        doc = _Doc(data)
+    except Exception:
+        return []
+    hid = {Path(n).stem: hashlib.sha1(z.read(n)).hexdigest() for n in z.namelist() if n.startswith("BinData/")}
+    old_n: dict[str, int] = {}
+    if before:
+        try:
+            zb = zipfile.ZipFile(io.BytesIO(before))
+            hb = {Path(n).stem: hashlib.sha1(zb.read(n)).hexdigest() for n in zb.namelist() if n.startswith("BinData/")}
+            for x in _Doc(before).secs.values():
+                for r in re.findall(r'<hp:pic\b[^>]*>.*?binaryItemIDRef="([^"]+)"', x, re.S):
+                    old_n[hb.get(r, r)] = old_n.get(hb.get(r, r), 0) + 1
+        except Exception:
+            old_n = {}
+    from zzaimy.app import webhwp_write as _ww_p
+    k, by = 0, {}
+    for sn in doc.sec_names:
+        x = doc.secs[sn]
+        for m in re.finditer(r"<hp:pic\b.*?</hp:pic>", x, re.S):
+            k += 1
+            ref = re.search(r'binaryItemIDRef="([^"]+)"', m.group(0))
+            if not ref:
+                continue
+            sec_ = _ww_p.section_before(data, sn, m.start()) or "(장 밖)"
+            by.setdefault(hid.get(ref.group(1), ref.group(1)), []).append(f"그림 {k}(「{sec_[2:] if sec_.startswith('절:') else sec_}」)")
+    return [v for h_, v in by.items() if len(v) > 1 and (before is None or len(v) > old_n.get(h_, 0))]
 
 
 def dup_picture_note(before: bytes, after: bytes) -> str:

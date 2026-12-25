@@ -4323,6 +4323,13 @@ class HwpTools:
                 notes.append(f"총수와 괄호 안 내역의 합이 다르다: 「{t_}」 — 근거 자료로 총수나 내역을 맞추고, 근거가 없으면 내역을 빼거나 「확인 필요」 로 둔다.")
         except Exception:
             pass
+        try:
+            from zzaimy.app import webhwp_edit_ops as _eo_d
+            for g_ in _eo_d.dup_picture_groups(now, st[1])[:4]:
+                notes.append(f"같은 그림이 여러 자리에 들었다: {', '.join(g_[:4])} — 한 그림은 맞는 한 자리에만 둔다. "
+                             f"남길 자리를 정하고 나머지는 hwp_picture_remove {{\"which\": 그림 차례}} 로 뺀다(뒤 차례부터 빼면 앞 차례가 그대로다).")
+        except Exception:
+            pass
         if not new:
             return notes
         calls = " / ".join(f'hwp_replace {{"find": "{w}", "replace": "<한글 낱말>", "scope": "all"}}' for w in new[:6])

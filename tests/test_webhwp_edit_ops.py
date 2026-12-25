@@ -434,6 +434,39 @@ def test_picture_remove_from_grid_by_caption_and_number():
         eo.picture_remove(d3, {"which": 1})
 
 
+def test_picture_remove_accepts_picture_label_as_number():
+    """「그림 2」 도 차례 — 넣기 알림이 그렇게 짚는다(12-26 v4 1226 요청 2)."""
+    from PIL import Image
+    imgs = []
+    for k in range(2):
+        b = io.BytesIO()
+        Image.new("RGB", (300, 200), (10 * k, 20, 30)).save(b, "PNG")
+        imgs.append(b.getvalue())
+    d, _ = eo.picture(_doc(), imgs[:1], {"at": {"after_text": "변경 사유"}})
+    d, _ = eo.picture(d, imgs[1:], {"at": {"after_text": "변경 사유"}})
+    assert _sec(d).count("<hp:pic ") == 2
+    d2, _ = eo.picture_remove(d, {"which": "그림 2"})
+    _ok(d2)
+    assert _sec(d2).count("<hp:pic ") == 1
+    with pytest.raises(eo.EditError) as e:
+        eo.picture_remove(d2, {"which": "그림 5"})
+    assert "(설명 없음)" not in str(e.value)
+
+
+def test_dup_picture_groups_finds_same_image_placed_twice():
+    """같은 그림 두 번 — 끝맺음 점검이 짚는다(12-26 v4 1226 요청 2)."""
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (300, 200), (40, 20, 30)).save(b, "PNG")
+    d0 = _doc()
+    d, _ = eo.picture(d0, [b.getvalue()], {"at": {"after_text": "변경 사유"}})
+    assert eo.dup_picture_groups(d, d0) == []
+    d2, _ = eo.picture(d, [b.getvalue()], {"at": {"after_text": "변경 사유"}})
+    g = eo.dup_picture_groups(d2, d0)
+    assert len(g) == 1 and len(g[0]) == 2 and g[0][0].startswith("그림 1")
+    assert eo.dup_picture_groups(d2, d2) == []                                    # 앞서부터 있던 겹침은 이번 일이 아니다
+
+
 def test_set_paragraph_changes_one_paragraph_and_shrink_is_guarded():
     # 「느낀 점을 늘려 줘」 에 칸 전체를 다시 쓰다 1001자가 444자가 됐다(12-03 시나리오 A) — 문단 하나만 바꾸는 길과 줄여 덮기 막기
     long_ = "\n".join([f"{k}번째 문단 " + "가나다라마바사 " * 12 for k in range(1, 6)])
