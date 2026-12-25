@@ -5266,6 +5266,45 @@ def caption_name_note(captions, doc_data: bytes) -> str:
             " 문서·자료에 쓰인 이름과 맞는지 보고 다르면 hwp_replace 로 설명을 고친다]")
 
 
+def dup_picture_note(before: bytes, after: bytes) -> str:
+    """방금 넣은 그림과 바이트가 같은 그림이 문서에 이미 있으면 그 자리(절·그림 차례)를 알린다 — 12-25 v4 1225 요청 7: 요청 2 에서 넣은
+    선포식 사진 두 장·배치도를 4-4 절에 다시 넣어 같은 그림이 두 번씩 남았다. 어느 자리를 남길지는 에이전트가 정한다."""
+    import hashlib
+    try:
+        zb, za = zipfile.ZipFile(io.BytesIO(before)), zipfile.ZipFile(io.BytesIO(after))
+    except Exception:
+        return ""
+    old_ = {n for n in zb.namelist() if n.startswith("BinData/")}
+    h = lambda z, n: hashlib.sha1(z.read(n)).hexdigest()
+    old_h: dict[str, str] = {}
+    for n in old_:
+        old_h.setdefault(h(zb, n), n)
+    dup_ids = []                                              # 앞서 있던 같은 그림의 항목 이름(image4 꼴)
+    for n in za.namelist():
+        if n.startswith("BinData/") and n not in old_ and h(za, n) in old_h:
+            dup_ids.append(Path(old_h[h(za, n)]).stem)
+    if not dup_ids:
+        return ""
+    try:
+        doc = _Doc(after)
+    except Exception:
+        return ""
+    from zzaimy.app import webhwp_write as _ww_p
+    k, where = 0, []
+    for sn in doc.sec_names:
+        x = doc.secs[sn]
+        for m in re.finditer(r"<hp:pic\b.*?</hp:pic>", x, re.S):
+            k += 1
+            ref = re.search(r'binaryItemIDRef="([^"]+)"', m.group(0))
+            if ref and ref.group(1) in dup_ids:
+                sec_ = _ww_p.section_before(after, sn, m.start()) or "(장 밖)"
+                where.append(f"그림 {k}(「{sec_[2:] if sec_.startswith('절:') else sec_}」)")
+    if not where:
+        return ""
+    return (" [같은 그림이 문서에 이미 있다: " + ", ".join(where[:4]) + " — 한 그림은 한 자리에만 둔다. 이번 자리가 맞으면 앞 그림을 "
+            "hwp_picture_remove {which: 그림 차례} 로 빼고, 앞 자리가 맞으면 방금 넣은 그림을 뺀다]")
+
+
 def caption_note(images, captions) -> str:
     """사진 설명이 사진 파일 이름과 낱말 하나 겹치지 않으면 알린다 — 12-05 55차 G: 파일 「멘토링」「최종발표」 에 설명 「스마트폰 교실」
     「생신 잔치」 를 달았다(사진 내용과 다른 설명일 수 있다). 맞는지는 27B 가 판단한다."""
@@ -7182,6 +7221,10 @@ class EditTools:
         if name == "hwp_picture" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += caption_note(a.get("image"), a.get("captions"))
             out += caption_name_note(a.get("captions"), getattr(self, "_data0", None) or b"")
+            try:
+                out += dup_picture_note(getattr(self, "_data0", None) or b"", Path(webhwp.get(db, fid)["path"]).read_bytes())
+            except Exception:
+                pass
         placed_, self._placed = getattr(self, "_placed", None), None
         if placed_ and name in ("hwp_table_edit", "hwp_table_insert") and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             with _stage("편집 · 뒤 점검"):

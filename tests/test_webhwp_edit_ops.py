@@ -1524,3 +1524,17 @@ def test_rebuild_refuses_rows_longer_than_table():
         eo.table_edit(d, {"table": no, "op": "rebuild", "head_rows": 1, "values": [["공학", "기계대학", "기계과", "10명"]]})
     d2, _ = eo.table_edit(d, {"table": no, "op": "rebuild", "head_rows": 1, "values": [["공학", "기계과", "10명", ""]]})
     assert "10명" in eo.table_view(d2, {"table": no})
+
+
+def test_same_picture_inserted_twice_is_noted_with_first_place():
+    """바이트가 같은 그림을 다시 넣으면 앞 그림 자리(그림 차례·절)를 알린다 — 선포식 사진을 두 절에 두 번 넣음(12-25 v4 1225 요청 7)."""
+    from PIL import Image
+    a, b = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (200, 100), (10, 20, 30)).save(a, "PNG")
+    Image.new("RGB", (200, 100), (200, 20, 30)).save(b, "PNG")
+    d1, _ = eo.picture(_doc(), a.getvalue(), {"width_mm": 60, "at": {"after_text": "변경 사유"}})
+    d2, _ = eo.picture(d1, a.getvalue(), {"width_mm": 60, "at": {"after_text": "변경 사유"}})
+    note = eo.dup_picture_note(d1, d2)
+    assert "같은 그림" in note and re.search(r"그림 [12]\(", note) and note.count("그림 ") >= 1     # 같은 글 뒤에 넣어 새 그림이 앞에 선다
+    d3, _ = eo.picture(d1, b.getvalue(), {"width_mm": 60, "at": {"after_text": "변경 사유"}})
+    assert eo.dup_picture_note(d1, d3) == ""
