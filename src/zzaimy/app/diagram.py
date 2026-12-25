@@ -218,6 +218,14 @@ def _normalize(spec: dict | None) -> dict | None:
                 out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [],
                             "items": [{"parts": _parts(_cells_k(it["parts"][0], len(names))[j]), "points": [], "depth": 0} for it in its_][:MAX_ITEMS]})
             continue
+        if (sec.get("kind") == "column" and len(names) >= 2 and len(its_) >= 2 and len(its_) != len(names)
+                and all(len(it.get("parts") or []) == len(names) for it in its_)):
+            # 「열: 대외 여건 | 대내 역량」 아래 「- 수요 173,600명 | 연혁 58년」 — 칸 j 를 열 j 로. 한 상자에 대외·대내가 위아래로 붙었다
+            # (12-26 v4 1226 요청 12 비전 체계)
+            for j, nm in enumerate(names):
+                out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [],
+                            "items": [{"parts": _parts(it["parts"][j]), "points": [], "depth": 0} for it in its_][:MAX_ITEMS]})
+            continue
         if sec.get("kind") == "column" and len(names) >= 2 and len(names) == len(sec.get("items") or []):
             for nm, it in zip(names, sec["items"]):
                 parts = list(it.get("parts") or [])
@@ -595,6 +603,9 @@ def chain_spec(src: str) -> str | None:
     제목 띠로 잘못 읽거나(12-25 v4 1225 요청 17) 갈래 없음으로 거절됐다."""
     lines = [ln.strip() for ln in (src or "").split("\n") if ln.strip() and not re.match(r"`{3}", ln.strip())
              and not re.fullmatch(r"[↓⇓▼]+", ln.strip())]
+    lv_ = _level_tree(lines)
+    if lv_:
+        return lv_
     merged: list[str] = []
     for ln in lines:
         m_ = re.match(r"^(?:→|->|⇒|=>)\s*(.+)$", ln)
@@ -609,6 +620,47 @@ def chain_spec(src: str) -> str | None:
     head = ("제목: " + _clean(rest[0].rstrip(":：")) + "\n") if len(rest) == 1 else ""
     out = head + "흐름:\n" + "\n".join(chains)
     return out if parse(out) else None
+
+
+def _level_tree(lines: list[str]) -> str | None:
+    """「위계:」 아래 단계를 「→ 」 로 시작하는 줄로 쓴 꼴 — 「특성화사업추진위원회 / → 특성화사업단 / → 기계계열 | 전자계열 | …」.
+    줄마다 한 단계, 「|」 는 같은 단계의 여러 상자다. 화살표를 이어 한 줄 흐름으로 그려 여섯 학과가 한 상자에 「|」 째 들어갔다
+    (12-26 v4 1226 요청 12 추진체계·비전 체계). 한 상자 단계가 이어지는 동안은 위계(아래 단계가 그 자식), 여러 상자 단계 뒤에 오는
+    단계는 아래 열로 둔다. 「위계」 갈래 줄이 없거나 단계 줄이 둘 못 되면 None."""
+    kw = next((ln for ln in lines if re.match(r"^(?:위계|조직|조직도|체계도)\s*[:：]", ln)), None)
+    if kw is None:
+        return None
+    body = [ln for ln in lines if ln is not kw and not _is_meta(ln) and not re.match(r"^(?:제목|틀)\s*[:：]", ln)]
+    title_ = next((re.sub(r"^제목\s*[:：]\s*", "", ln) for ln in lines if re.match(r"^제목\s*[:：]", ln)), "")
+    levels: list[list[str]] = []
+    labels: list[str] = []
+    for ln in body:
+        m_ = re.match(r"^(?:→|->|⇒|=>)\s*(.+)$", ln)
+        txt = m_.group(1) if m_ else ln
+        if not m_ and levels:
+            return None                                        # 화살표 없는 줄이 단계 사이에 — 다른 꼴
+        lm_ = re.match(r"^([^:：|]{1,12})[:：]\s*(?=.*[|｜])", txt)    # 「3대 전략: A | B」 의 머리말은 떼어 열 제목으로
+        labels.append(_clean(lm_.group(1)) if lm_ else "")
+        txt = txt[lm_.end():] if lm_ else txt
+        levels.append([_clean(x) for x in re.split(r"\s*[|｜]\s*", txt) if _clean(x)])
+    if len(levels) < 2 or sum(1 for lv in levels[1:] if lv) < 1:
+        return None
+    out = ["제목: " + _clean(title_)] if title_ else []
+    head = (_clean(kw.split(":", 1)[-1].split("：", 1)[-1]) if re.search(r"[:：]\s*\S", kw) else "")
+    out.append("위계: " + head if head else "위계:")
+    depth, rest = 0, []
+    for k, lv in enumerate(levels):
+        if rest or (k > 0 and len(levels[k - 1]) > 1):
+            rest.append((labels[k], lv))
+            continue
+        for x in lv[:MAX_ITEMS]:
+            out.append("  " * depth + "- " + x)
+        depth += 1
+    for lab, lv in rest:
+        out.append("열: " + lab if lab else "열:")
+        out += ["- " + x for x in lv[:MAX_ITEMS]]
+    text = "\n".join(out)
+    return text if parse(text) else None
 
 
 def _is_meta(line: str) -> bool:

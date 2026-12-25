@@ -529,3 +529,27 @@ def test_spaced_em_dash_splits_long_heads():
     assert dg._parts("2013~2025년 NCSI 13년 연속 1위 — 교육역량 신뢰도 입증") == ["2013~2025년 NCSI 13년 연속 1위", "교육역량 신뢰도 입증"]
     assert dg._parts("1968년 개교 — 산업인력 양성 시작") == ["1968년 개교", "산업인력 양성 시작"]
     assert len(dg._parts("매우 긴 머리 글이 마흔 자를 훌쩍 넘어서 이어지는 경우에는 나누지 않는다 — 덧말")) == 1
+
+
+def test_level_lines_with_arrows_become_tree_not_flow():
+    """「위계:」 아래 「→ 」 단계 줄 — 한 상자 단계는 위계, 여러 상자 단계 뒤는 열로(12-26 v4 1226 요청 12 추진체계)."""
+    src = ("제목: 추진체계\n위계:\n추진위원회\n→ 사업단\n→ 기계계열 | 전자계열 | 자동차계열\n→ 목표: 협력기업 | 지자체")
+    out = dg.chain_spec(src)
+    assert out and "흐름" not in out
+    assert "  - 사업단" in out and "    - 전자계열" in out
+    assert "열: 목표" in out and "- 지자체" in out
+    assert dg.parse(out)
+
+
+def test_column_with_paired_header_splits_cells_into_columns():
+    """「열: 대외 | 대내」 아래 「- a | b」 — 칸마다 열로 나눈다(12-26 v4 1226 요청 12 비전 체계)."""
+    spec = dg.parse("열: 대외 여건 | 대내 역량\n- 수요 173,600명 | 연혁 58년\n- 고용증가 6,983명 | 공급 607명\n- 학령인구 감소 | 충원율 100%\n열: 비전\n- 메가프로젝트 시대를 잇다")
+    titles = [s.get("title") for s in spec["sections"] if s["kind"] == "column"]
+    assert titles[:2] == ["대외 여건", "대내 역량"]
+
+
+def test_strategy_template_declines_more_than_two_columns():
+    """열이 셋 넘으면 추진전략 틀이 앞 두 열만 그리고 나머지를 버렸다 — 보통 배치로 넘긴다."""
+    from zzaimy.app import diagram_svg as ds
+    spec = dg.parse("틀: 추진전략\n열: 가\n- a\n열: 나\n- b\n열: 다\n- c\n순환: 환류\n- P 계획\n- D 집행\n- C 점검\n- A 환류")
+    assert ds._strategy(spec, ds._theme() if hasattr(ds, "_theme") else {}, 1600) is None

@@ -228,6 +228,10 @@ def _strategy(spec: dict, th: dict, width: int) -> str | None:
     cols = [x for x in secs if x["kind"] == "column"]
     if not cyc or len(_pdca_items(cyc)) < 3:
         return None
+    if len(cols) > 2 or any(x["kind"] not in ("column", "cycle") for x in secs):
+        # 열이 셋 넘거나 다른 갈래가 있으면 이 틀(역할 | PDCA | 성과관리)에 다 못 담는다 — 앞 두 열만 그리고 「2030 목표」「3대 전략」
+        # 「성과관리」 열을 버렸다(12-26 v4 1226 요청 12 비전 체계). 보통 배치로 넘긴다
+        return None
     left, right = (cols + [None, None])[:2]
     s = _Svg(th)
     y = _title_band(s, spec, M, width)
