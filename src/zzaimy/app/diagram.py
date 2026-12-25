@@ -48,6 +48,7 @@ _KINDS = {
     "flow": ("흐름", "flow"),
     "bar": ("막대", "막대그래프", "막대차트", "차트", "그래프", "bar", "chart"),
     "line": ("선", "선그래프", "꺾은선", "꺾은선그래프", "line"),
+    "stat": ("숫자", "숫자카드", "핵심수치", "수치카드", "지표카드", "성과카드", "kpi", "stat"),
     "donut": ("도넛", "도넛그래프", "원그래프", "파이", "파이차트", "구성비", "비율그래프", "donut", "pie"),
     "footer": ("아래", "주석", "하단", "꼬리", "바닥", "요약", "footer", "note"),
     "color": ("색", "색상", "색깔", "color", "colour"),
@@ -1199,7 +1200,49 @@ def _sec_donut(p: _Pen, sec, x, y, w, h, dry) -> int:
     return h
 
 
-_DRAW = {"donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
+def _sec_stat(p: _Pen, sec, x, y, w, h, dry) -> int:
+    """숫자 강조 카드 — 항목 줄 「- 이름 | 큰 수치 | 작은 설명」 을 가로로 나란히(넘치면 다음 줄).
+    정답 계획서의 「입시 100% · 교육 627명 · 취업 90%」 같은 성과 목표 수치 카드를 글 상자로만 그릴 수 있었다(12-26 정답 도식 비교)."""
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    cards = [it.get("parts") or [] for it in sec["items"] if it.get("parts")][:8]
+    if not cards:
+        return y - y0
+    per = min(len(cards), 4)
+    cw = (w - GAP * (per - 1)) / per
+    fl, fn, fd = p.f(26, True), p.f(int(54 if per <= 3 else 46), True), p.f(21)
+    def card_h(c):
+        name, big = c[0], (c[1] if len(c) > 1 else "")
+        desc = " ".join(c[2:])
+        return (p.text_h(name, fl, cw - 30) + 20 + (p.lh(fn) + 16 if big else 0)
+                + (p.text_h(desc, fd, cw - 40) + 14 if desc else 0) + 10)
+    rows_ = [cards[i:i + per] for i in range(0, len(cards), per)]
+    hs = [max(card_h(c) for c in r) for r in rows_]
+    total = (y - y0) + sum(hs) + GAP * (len(rows_) - 1)
+    if dry:
+        return total
+    for r, rh in zip(rows_, hs):
+        for j, c in enumerate(r):
+            cx = x + j * (cw + GAP)
+            name, big = c[0], (c[1] if len(c) > 1 else "")
+            desc = " ".join(c[2:])
+            p.box(cx, y, cw, rh, (255, 255, 255), r=14, outline=p.t["head"], width=3)
+            nh = p.text_h(name, fl, cw - 30) + 20
+            p.box(cx, y, cw, nh, p.t["main"], r=14)
+            p.box(cx, y + nh - 14, cw, 14, p.t["main"], r=0)
+            p.text(cx + 15, y + 10, cw - 30, name, fl, (255, 255, 255))
+            yy = y + nh + 8
+            if big:
+                p.text(cx + 10, yy, cw - 20, big, fn, p.t["main"])
+                yy += p.lh(fn) + 16
+            if desc:
+                p.box(cx + 14, yy - 6, cw - 28, p.text_h(desc, fd, cw - 40) + 12, p.t["band"], r=8)
+                p.text(cx + 20, yy, cw - 40, desc, fd, p.t["ink"])
+        y += rh + GAP
+    return h
+
+
+_DRAW = {"stat": _sec_stat, "donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
          "bar": _sec_chart, "line": _sec_chart}
 
 
@@ -1216,6 +1259,8 @@ def _weight(sec) -> float:
         return 3.0
     if sec["kind"] == "donut":
         return 2.0
+    if sec["kind"] == "stat":
+        return max(2.0, min(len(sec["items"]), 4) * 1.0)
     return 1.0
 
 
@@ -1564,6 +1609,7 @@ GUIDE = ("도식 글 문법(줄마다 하나, 위에서 아래로): 「제목: �
          "「순환: 제목」 다음 「- P 계획 | 설명」 단계들(번호·화살표가 고리로 돈다, PDCA 면 글머리 글자) · 「단계: 제목」 다음 「- 1단계 | 2026 | 내용」(시기별 로드맵) · "
          "「위계: 제목」 다음 들여쓰기 「- 총장」「  - 사업단」「    - 운영팀」(조직도) · 「흐름:」 다음 「상자 → 상자」 · 묶음 위 요점은 「· 요점」, 상자 밑 요점은 들여 쓴 「  · 요점」 · "
          "수치 차트 「막대: 제목」·「선: 제목」 다음 「- 구분 | 계열1 | 계열2」·「- '26 | 2,161 | 577」, 구성 비율은 「도넛: 제목」 다음 「- 계열 이름 | 917명」(합계·비율은 그림이 셈, 도넛 둘이면 나란히) · "
+         "목표·성과 수치 강조는 「숫자: 제목」 다음 「- 입시 | 100% | 신입생 충원율」(이름 | 큰 수치 | 작은 설명, 카드가 나란히) · "
          "「아래: 밑줄 글」 · 꾸밈 「색: 남색|파랑|초록|회색, 밝게|진하게」「글자: 작게|크게」. 묶음(열·순환·단계·위계·흐름)은 차례대로 나란히 놓인다(한 줄에 무게 넘치면 다음 줄). "
          "사람이 칸·구조를 다 적지 않아도 바라는 내용·느낌에 맞는 갈래를 골라 짠다. 사실·수치는 자료에 있는 것만. "
          "틀 고르기(맨 위 「틀: 이름」): 추진전략(제목 띠+열 역할+순환 PDCA+열 성과관리) · 허브(가운데 기구+둘레 부서 열) · 단계(「- STEP 1 | 제목 | 할 일」) · "

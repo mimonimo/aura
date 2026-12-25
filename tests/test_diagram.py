@@ -344,3 +344,14 @@ def test_donut_section_draws_composition_with_legend():
     png = dg.render(spec)
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 5000
     assert "도넛" in dg.GUIDE
+
+
+def test_stat_section_draws_big_number_cards():
+    """「숫자:」 + 「- 이름 | 큰 수치 | 설명」 은 숫자 강조 카드로 그린다(12-26 정답 도식 비교: 입시·교육·취업 목표 카드)."""
+    from zzaimy.app import diagram as dg
+    spec = "숫자: 2030 목표\n- 입시 | 100% | 신입생 충원율\n- 교육 | 627명 | MD 이수\n- 취업 | 90% | 자체 취업률"
+    sp = dg.parse(spec)
+    assert sp and sp["sections"][0]["kind"] == "stat" and len(sp["sections"][0]["items"]) == 3
+    png = dg.render(spec)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 3000
+    assert "숫자:" in dg.GUIDE
