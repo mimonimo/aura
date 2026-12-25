@@ -443,14 +443,24 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         t3 = re.sub(r"간$", "", t)
         if t3 != t and t3 in ("일", "주", "개월", "달", "년", "시간", "분", "박", "일차"):
             t = t3
+        if t in _QUALIFIERS:
+            return ""
         return _SAME_COUNTER.get(t, t)
     ls = _line_bounds(text, end, memo)[0]
     if text[ls:end].lstrip().startswith("|") and not re.match(r"[%．.\d]", text[end:end + 1]):
         head = _table_head_cell(text, end)
-        u = re.search(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or "")
-        if u and not u.group(1).endswith("원"):
-            return _SAME_COUNTER.get(u.group(1), u.group(1))
+        for u in re.finditer(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or ""):
+            if u.group(1) in _QUALIFIERS:
+                continue                                  # 「건수(누적)」 의 누적은 셈 단위가 아니다
+            if not u.group(1).endswith("원"):
+                return _SAME_COUNTER.get(u.group(1), u.group(1))
+            break
     return ""
+
+
+# 셈 단위가 아니라 값의 성격을 꾸미는 말 — 열 머리 「건수(누적)」 나 「7누적」 의 누적을 단위로 읽어 자료의 「17건(누적)」 과 단위가 다르다며
+# 맞는 수 넷을 「확인 필요」 로 지웠다(12-26 v4 1225 요청 28)
+_QUALIFIERS = frozenset({"누적", "누계", "연간", "평균", "예정", "목표", "신규", "합계", "총계", "소계", "기준", "예상", "잠정", "추정"})
 
 
 def _table_head_cell(text: str, pos: int) -> str:

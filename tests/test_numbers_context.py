@@ -421,3 +421,14 @@ def test_correct_formula_of_evidence_values_is_kept_in_documents():
     other = ["사업 개요 문서, 2026년 시작"]
     assert nm.mask_unsupported("총액 12×10=120백만원", other + ["(단위: 백만원)"], context=True)[1] != []   # 항도 근거의 수여야
     assert nm.mask_unsupported("차액 2050-1900=150백만원", other + ["(단위: 백만원)"], context=True)[1] != []
+
+
+def test_cumulative_qualifier_is_not_a_counter():
+    """열 머리 「건수(누적)」·「7누적」 의 누적은 셈 단위가 아니다 — 자료 「17건(누적)」 과 단위가 다르다며 맞는 수를 지웠다
+    (12-26 v4 1225 요청 28). 근거에 없는 수는 그대로 잡는다."""
+    from zzaimy.verify.numbers import mask_unsupported, context_check_on
+    ev = ["AI 비교과 7건 / 포트폴리오 참여 6팀 | AI 비교과 17건(누적) / 포트폴리오 참여 14팀"]
+    t = "| 연차 | 비교과 건수(누적) | 참여 팀 수(누적) |\n|---|---|---|\n| 1차 | 7 | 6 |\n| 2차 | 17 | 14 |"
+    assert mask_unsupported(t, ev, context=context_check_on())[1] == []
+    assert mask_unsupported("| 1차 | 7누적 |", ev, context=context_check_on())[1] == []
+    assert mask_unsupported("| 연차 | 건수(누적) |\n|---|---|\n| 1차 | 58 |", ev, context=context_check_on())[1] == ["58"]
