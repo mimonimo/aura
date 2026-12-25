@@ -1538,3 +1538,27 @@ def test_same_picture_inserted_twice_is_noted_with_first_place():
     assert "같은 그림" in note and re.search(r"그림 [12]\(", note) and note.count("그림 ") >= 1     # 같은 글 뒤에 넣어 새 그림이 앞에 선다
     d3, _ = eo.picture(d1, b.getvalue(), {"width_mm": 60, "at": {"after_text": "변경 사유"}})
     assert eo.dup_picture_note(d1, d3) == ""
+
+
+def test_rewrite_restores_lost_picture_after_same_paragraph():
+    """절을 다시 써 빠진 그림 문단을 옛 앞 문단 글 뒤에 되살린다 — 2.4 를 덧붙이며 2.2 의 도식 그림이 사라짐(12-25 v4 1225 요청 14)."""
+    from PIL import Image
+    from zzaimy.app import webhwp_write as ww
+    png = io.BytesIO()
+    Image.new("RGB", (200, 100), (10, 20, 30)).save(png, "PNG")
+    field = "절:1. 변경 사유"
+    d0, _ = ww.write_section(_doc(), field, ww.parse_body("이 절은 전환 구조를 설명하는 본문 문단이다.\n\n아래 도식은 전환 구조를 보여줌"), {})
+    d1, _ = eo.picture(d0, png.getvalue(), {"width_mm": 60, "at": {"field": "1. 변경 사유", "where": "end"}})
+    n1 = wa.pics_in_section(d1, field)
+    assert n1 >= 1
+    _, secs = ww._open(d1)
+    sn = next(n for n, x in secs.items() if "<hp:pic" in x)
+    x = secs[sn]
+    top = [p for p in eo._paras(x) if p[2] == 0 and "<hp:pic" in x[p[0]:p[1]]]
+    secs[sn] = x[:top[0][0]] + x[top[0][1]:]
+    zin, _ = ww._open(d1)
+    d2 = ww._pack(zin, secs)
+    assert wa.pics_in_section(d2, field) == n1 - 1
+    d3, k = wa.restore_lost_pics(d1, d2, field)
+    assert k == 1 and wa.pics_in_section(d3, field) == n1
+    assert eo.check_bytes(d3) == []

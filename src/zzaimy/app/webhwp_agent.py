@@ -1508,6 +1508,53 @@ def pics_in_section(data: bytes, field: str, tag: str = "pic") -> int:
     return n
 
 
+def restore_lost_pics(raw: bytes, data: bytes, field: str) -> tuple[bytes, int]:
+    """절을 다시 쓰며 빠진 그림 문단을 옛 자리(바로 앞 본문 문단 글)를 찾아 되살린다 — (새 바이트, 되살린 수).
+    절 다시 쓰기는 지금 글을 글로 읽어 새로 짓는데, 그림으로 넣은 도식(PNG)은 글 꼴이 없어 조용히 빠졌다(12-25 v4 1225 요청 14:
+    2.4 를 덧붙이며 2.2 의 AS-IS→TO-BE 도식이 사라짐, 1224b 요청 10 도 같은 꼴). 앞 문단 글이 새 글에도 그대로 있을 때만 되살린다
+    — 그 글을 고쳐 쓴 곳의 그림은 에이전트가 정한다([그림 빠짐] 알림)."""
+    from zzaimy.app import webhwp_write as ww
+    from zzaimy.app import webhwp_edit_ops as eo
+    try:
+        _, old_secs = ww._open(raw)
+        files, new_secs = ww._open(data)
+    except Exception:
+        return data, 0
+    norm = lambda t: re.sub(r"\s+", "", t or "")
+    done = 0
+    for sn, ox in old_secs.items():
+        nx = new_secs.get(sn)
+        if nx is None or "<hp:pic" not in ox:
+            continue
+        top_o = [p for p in eo._paras(ox) if p[2] == 0]
+        have_ids = set(re.findall(r'binaryItemIDRef="([^"]+)"', nx))
+        adds = []
+        for i, (a0, a1, _) in enumerate(top_o):
+            px = ox[a0:a1]
+            refs = re.findall(r'<hp:pic\b.*?binaryItemIDRef="([^"]+)"', px, re.S)
+            if not refs or any(r in have_ids for r in refs) or ww.section_before(raw, sn, a0) != field:
+                continue
+            prev = next((norm(eo._text(ox[b0:b1])) for b0, b1, _ in reversed(top_o[:i]) if norm(eo._text(ox[b0:b1]))), "")
+            if len(prev) >= 8:
+                adds.append((prev, px))
+        if not adds:
+            continue
+        for prev, px in adds:
+            top_n = [p for p in eo._paras(nx) if p[2] == 0]
+            hit = next((b1 for b0, b1, _ in top_n if norm(eo._text(nx[b0:b1])) == prev), None)
+            if hit is None:
+                continue
+            nx = nx[:hit] + px + nx[hit:]
+            done += 1
+        new_secs[sn] = nx
+    if not done:
+        return data, 0
+    try:
+        return ww._pack(files, new_secs), done
+    except Exception:
+        return data, 0
+
+
 class HwpTools:
     def __init__(self, db, base: Path, session_id: int, owner: str, dept: str, project: dict | None, project_docs):
         self.db, self.base, self.sid, self.owner = db, Path(base), int(session_id), owner
@@ -3705,6 +3752,9 @@ class HwpTools:
                 _wst.diagram_fails_reset()
                 data, put = ww.write_section(raw, field, items, written)
             try:
+                if pics_in_section(raw, field) > pics_in_section(data, field) and \
+                        not re.search(r"(?:그림|도식|사진)[^.\n]{0,12}(?:빼|지워|없애|삭제)", getattr(self, "request", "") or ""):
+                    data, _ = restore_lost_pics(raw, data, field)
                 lost_pics = max(0, pics_in_section(raw, field) - pics_in_section(data, field))
                 lost_tbls = max(0, pics_in_section(raw, field, "tbl") - pics_in_section(data, field, "tbl"))
             except Exception:
