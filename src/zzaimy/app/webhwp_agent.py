@@ -3008,6 +3008,12 @@ class HwpTools:
         head_ = re.compile(rf"\s*{re.escape(num)}(?:\.|\s|$)")
         if any(head_.match(ln) for ln in text.splitlines()):
             return ""
+        # 요청이 같은 절의 소제목을 여럿 짚었으면(「1.2 … 이랑 1.3 … 써 줘」) 그 가운데 어느 번호로 시작해도 된다 — 1.3 을 쓴 글을
+        # 「1.2 로 시작하라」 며 돌려보내 기안기 명령으로 둘러 갔다(12-25 v4 1224b 요청 39)
+        parent_ = num.rsplit(".", 1)[0]
+        sibs_ = {n for n in re.findall(r"(?<![\d.])\d+(?:\.\d+)+", self.request or "") if n.rsplit(".", 1)[0] == parent_}
+        if any(re.match(rf"\s*{re.escape(n)}(?:\.|\s|$)", ln) for n in sibs_ for ln in text.splitlines()):
+            return ""
         try:                                                    # 이미 그 소제목이 있는 절에 이어 쓰는 글(「… 이어서 써 줘」)은 그대로
             have_ = str(ww.field_values(data).get(field) or "")
         except Exception:

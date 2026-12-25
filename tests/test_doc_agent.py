@@ -629,3 +629,16 @@ def test_finish_message_with_chinese_words_bounces_once():
     assert "之处" in ep.steps[0]["observation"] and ep.finished and len(ep.steps) == 2
     ep = doc_agent.run(_client([_step("finish", message="「規定」 표기를 그대로 두었습니다.")]), "「規定」 표기 확인해 줘", lambda: "상태", tools)
     assert ep.finished and len(ep.steps) == 1                     # 요청에 있던 한자는 그대로
+
+
+def test_main_write_of_second_requested_sub_number_is_accepted():
+    """요청이 「2.2 … 이랑 2.3 … 써 줘」 면 「2.3.」 으로 시작하는 글도 맞는 머리 — 2.2 로 시작하라며 돌려보냈다(12-25 v4 1224b 요청 39)."""
+    from zzaimy.app import webhwp_agent as wa
+    from zzaimy.app import webhwp_templates as wt
+    d = wt.build(wt.GRANT["self_review"])
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    hw._doc_bytes = lambda: d
+    hw.request = "2.2 목표 대비 세부 성과랑 2.3 우수 사례 써 줘."
+    f = "절:2. 목표 대비 성과"
+    assert hw._part_head_note(f, "2.3. 우수 사례\n본문") == ""
+    assert "소제목" in hw._part_head_note(f, "1) 우수 사례\n본문")
