@@ -332,3 +332,15 @@ def test_column_single_arrow_line_splits_into_boxes():
     assert len(items) == 4 and items[1]["parts"][0].startswith("교육혁신")
     one = d.parse("열:\n정원 감축 1.04%\n교육혁신 64.36%")
     assert len(one["sections"][0]["items"]) == 2
+
+
+def test_donut_section_draws_composition_with_legend():
+    """「도넛: 제목」 + 「- 이름 | 값」 은 구성 비율 도넛으로 그린다(12-26 정답 도식 비교: 학과 수·입학정원 구성)."""
+    from zzaimy.app import diagram as dg
+    spec = "도넛: 입학정원 구성\n- 공학·ICT 계열 | 917명\n- 보건·의료 계열 | 383명\n- 인문·사회·서비스 계열 | 680명"
+    sp = dg.parse(spec)
+    assert sp and sp["sections"][0]["kind"] == "donut" and len(sp["sections"][0]["items"]) == 3
+    assert "도넛" in dg.describe(sp)
+    png = dg.render(spec)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 5000
+    assert "도넛" in dg.GUIDE

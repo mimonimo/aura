@@ -48,6 +48,7 @@ _KINDS = {
     "flow": ("흐름", "flow"),
     "bar": ("막대", "막대그래프", "막대차트", "차트", "그래프", "bar", "chart"),
     "line": ("선", "선그래프", "꺾은선", "꺾은선그래프", "line"),
+    "donut": ("도넛", "도넛그래프", "원그래프", "파이", "파이차트", "구성비", "비율그래프", "donut", "pie"),
     "footer": ("아래", "주석", "하단", "꼬리", "바닥", "요약", "footer", "note"),
     "color": ("색", "색상", "색깔", "color", "colour"),
     "template": ("틀", "도식틀", "template", "layout"),            # 그림 틀(app/diagram_svg) — 「틀: 추진전략」
@@ -1145,7 +1146,60 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
     return h
 
 
-_DRAW = {"column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
+def _sec_donut(p: _Pen, sec, x, y, w, h, dry) -> int:
+    """구성 비율 도넛 — 항목 줄 「- 라벨 | 값」. 가운데에 합계, 오른쪽에 범례(라벨 · 값 · 비율).
+    정답 계획서의 학과 수·입학정원 구성 같은 원그래프를 막대나 글 상자로만 그릴 수 있었다(12-26 정답 도식 비교).
+    비율은 코드가 값에서 셈한다(값이 이미 % 면 그대로)."""
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    rows = []
+    for it in sec["items"]:
+        parts = it.get("parts") or []
+        if len(parts) >= 2 and _num(parts[1]) is not None and _num(parts[1]) > 0:
+            rows.append((parts[0], parts[1], _num(parts[1])))
+    rows = rows[:8]
+    fl, fv, fc, fp = p.f(24, True), p.f(22), p.f(34, True), p.f(22, True)
+    dia = int(min(w * 0.46, 420 * p.s))
+    lw = w - dia - 70
+    leg_hs = [p.text_h(f"{lab}  {txt}", fl, lw - 44) + 14 for lab, txt, _v in rows]
+    leg_h = sum(leg_hs) + 10 * len(rows)
+    base = (y - y0) + max(dia, leg_h) + 24
+    if dry or not rows:
+        return base
+    tot = sum(v for *_, v in rows) or 1
+    pct_in = all(str(t).strip().endswith("%") for _, t, _v in rows)
+    cols = list(p.t.get("steps") or []) + [p.t["main"], (110, 160, 200), (150, 190, 215), (95, 175, 170), (170, 150, 200)]
+    cx, cy, r = x + 20 + dia / 2, y + 12 + dia / 2, dia / 2
+    ri = r * 0.55
+    a0 = -90.0
+    import math
+    for k, (lab, txt, v) in enumerate(rows):
+        a1 = a0 + 360.0 * v / tot
+        p.d.pieslice([cx - r, cy - r, cx + r, cy + r], a0, a1, fill=cols[k % len(cols)], outline=(255, 255, 255), width=4)
+        share = v / tot
+        if share >= 0.06:                              # 조각 위 비율 — 좁은 조각은 범례로만
+            am = math.radians((a0 + a1) / 2)
+            rm = (r + ri) / 2
+            lab_ = (f"{v:g}%" if pct_in else f"{100 * share:.1f}%")
+            p.text(cx + rm * math.cos(am) - 60, cy + rm * math.sin(am) - p.lh(fp) / 2, 120, lab_, fp, (255, 255, 255))
+        a0 = a1
+    p.d.ellipse([cx - ri, cy - ri, cx + ri, cy + ri], fill=(255, 255, 255))
+    unit = re.sub(r"^[\d,.\s]+", "", str(rows[0][1])).strip()
+    if not pct_in:
+        tv = f"{tot:,.1f}".rstrip("0").rstrip(".") if tot % 1 else f"{int(tot):,}"
+        p.text(cx - ri, cy - p.lh(fc) / 2 - p.lh(fv) / 2, ri * 2, "합계", fv, p.t["ink"])
+        p.text(cx - ri, cy - p.lh(fc) / 2 + p.lh(fv) / 2, ri * 2, tv + unit, fc, p.t["main"])
+    lx, ly = x + 50 + dia, y + 12 + max(0, (dia - leg_h) / 2)
+    for k, (lab, txt, v) in enumerate(rows):
+        bh = leg_hs[k]
+        p.box(lx, ly, lw, bh, p.t["band"], r=8)
+        p.box(lx, ly, 14, bh, cols[k % len(cols)], r=4)
+        p.text(lx + 30, ly + 7, lw - 44, f"{lab}  {txt}", fl, p.t["ink"], align="left")
+        ly += bh + 10
+    return h
+
+
+_DRAW = {"donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
          "bar": _sec_chart, "line": _sec_chart}
 
 
@@ -1160,6 +1214,8 @@ def _weight(sec) -> float:
         return max(1.5, max((len(r) for r in sec["rows"]), default=2) * 0.7)
     if sec["kind"] in ("bar", "line"):
         return 3.0
+    if sec["kind"] == "donut":
+        return 2.0
     return 1.0
 
 
@@ -1186,7 +1242,7 @@ def render(text_or_spec, width: int = W) -> bytes:
     src = text_or_spec if isinstance(text_or_spec, str) else ""
     spec = parse(text_or_spec) if isinstance(text_or_spec, str) else text_or_spec
     if not spec:
-        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름·막대·선) 줄이 없다")
+        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름·막대·선·도넛) 줄이 없다")
     if spec.get("template"):                          # 틀 도식 — SVG 로 그리고 PNG 로(원문 글과 SVG 를 함께 담는다). 못 그리면 아래 기본 그림
         from zzaimy.app import diagram_svg as _ds
         svg = _ds.to_svg(spec, width)
@@ -1507,6 +1563,7 @@ def listing_from(ds: list[dict]) -> str:
 GUIDE = ("도식 글 문법(줄마다 하나, 위에서 아래로): 「제목: 머리 | 한 줄 요지」(맨 위 짙은 띠) · 「열: 열 제목」 다음 「- 굵은 제목 | 작은 설명」 상자들 · "
          "「순환: 제목」 다음 「- P 계획 | 설명」 단계들(번호·화살표가 고리로 돈다, PDCA 면 글머리 글자) · 「단계: 제목」 다음 「- 1단계 | 2026 | 내용」(시기별 로드맵) · "
          "「위계: 제목」 다음 들여쓰기 「- 총장」「  - 사업단」「    - 운영팀」(조직도) · 「흐름:」 다음 「상자 → 상자」 · 묶음 위 요점은 「· 요점」, 상자 밑 요점은 들여 쓴 「  · 요점」 · "
+         "수치 차트 「막대: 제목」·「선: 제목」 다음 「- 구분 | 계열1 | 계열2」·「- '26 | 2,161 | 577」, 구성 비율은 「도넛: 제목」 다음 「- 계열 이름 | 917명」(합계·비율은 그림이 셈, 도넛 둘이면 나란히) · "
          "「아래: 밑줄 글」 · 꾸밈 「색: 남색|파랑|초록|회색, 밝게|진하게」「글자: 작게|크게」. 묶음(열·순환·단계·위계·흐름)은 차례대로 나란히 놓인다(한 줄에 무게 넘치면 다음 줄). "
          "사람이 칸·구조를 다 적지 않아도 바라는 내용·느낌에 맞는 갈래를 골라 짠다. 사실·수치는 자료에 있는 것만. "
          "틀 고르기(맨 위 「틀: 이름」): 추진전략(제목 띠+열 역할+순환 PDCA+열 성과관리) · 허브(가운데 기구+둘레 부서 열) · 단계(「- STEP 1 | 제목 | 할 일」) · "
