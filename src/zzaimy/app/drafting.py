@@ -164,6 +164,10 @@ _UNIT_CUES = [(r"인원|참여|참가|모집|수료|이수", re.compile(r"\d+\s*
               (r"일자|일시|기간|일정", re.compile(r"(?:19|20)\d{2}\s*[.년]\s*\d{1,2}"))]
 
 
+# 표 계산 파일은 값이 든 자료다 — 이름의 「신청서」 로 양식 갈래가 되어도 근거에서 빼지 않는다. 「자료_표지 표지·신청서.xlsx」 가 근거에서 빠져
+# 실무담당자·특성화학과를 「확인 필요」 로 두고 소속을 지어 넣었다(12-01 15차에 제목으로 짚을 때만 넣게 했는데 「표지 쪽 자료 엑셀」 로는 못 짚었다, 12-26 v4 1226 요청 3)
+_DATA_SHEET = re.compile(r"\.(?:xlsx|xlsm|xls|csv)$", re.I)
+
 class Materials:
     """프로젝트 하나의 재료 창고 — 지난 자료의 절 정렬은 문서마다 한 번만 계산해 둔다."""
 
@@ -220,7 +224,7 @@ class Materials:
         docs = resolve_linked(self.db, docs)
         return [d for d in docs if d.get("status") == "reviewed" and int(d["id"]) not in self.form_source_ids
                 and (self.visible is None or self.visible(d))
-                and (forms or d.get("kind") != "form")]
+                and (forms or d.get("kind") != "form" or _DATA_SHEET.search(str(d.get("filename") or "")))]
 
     # ---- 도구 — Writer 가 정한 검색어로 찾는다(context_plan). 열람 범위(scope)는 그대로 ----
     def _hit(self, h: dict, note: str = "") -> dict:

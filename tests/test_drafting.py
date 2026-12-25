@@ -176,7 +176,9 @@ def test_form_kind_material_named_by_title_and_figure_text_inlined(monkeypatch):
     monkeypatch.setattr(grant_search, "search", lambda *a, **k: {"hits": [], "steps": []})
     nouns = lambda t: frozenset(w for w in t.replace("_", " ").replace("·", " ").replace(".", " ").split() if len(w) >= 2)
     mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], nouns, [])
-    assert 1 not in {int(d["id"]) for d in mats.past_docs()}
+    # 표 계산 파일은 양식 갈래여도 근거(12-26 v4 1226 요청 3: 「표지 쪽 자료 엑셀」 로는 제목을 짚지 못해 빠졌다)
+    assert 1 in {int(d["id"]) for d in mats.past_docs()}
+    assert 4 in {int(d["id"]) for d in mats.past_docs()} and len(mats.past_docs()) == 4
     assert mats.search_project("표지 신청서 자료")[0]["doc_id"] == 1
     memo = mats.search_project("메모 표지 사업계획 요약본")[0]
     assert memo["doc_id"] == 2 and "채용직결형 인재 1,200명" in memo["text"]
@@ -266,3 +268,19 @@ def test_section_docs_gives_whole_title_matched_material(monkeypatch):
     assert mats.section_docs("1.4. 대외 협력 체계") == []
     cut = mats.section_docs("2.1. 핵심성과지표", max_chars=20)
     assert all(len(d["text"]) <= 20 for d in cut) and any(d["cut"] for d in cut)
+
+
+def test_past_docs_keeps_form_kind_spreadsheets_but_drops_form_documents():
+    """양식 갈래라도 표 계산 파일(값이 든 자료)은 근거, 한글·워드 양식은 그대로 뺀다."""
+    docs = {1: ("자료_표지 표지·신청서.xlsx", "form"), 2: ("참가 신청서.hwpx", "form"), 3: ("메모.docx", "plan")}
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return [{"id": k, "filename": v[0], "status": "reviewed", "kind": v[1]} for k, v in docs.items()]
+
+        def get_document(self, did):
+            return {"id": did, "filename": docs[did][0], "status": "reviewed", "kind": docs[did][1]}
+
+    mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], lambda t: frozenset(), [])
+    assert sorted(int(d["id"]) for d in mats.past_docs()) == [1, 3]
+    assert sorted(int(d["id"]) for d in mats.past_docs(forms=True)) == [1, 2, 3]

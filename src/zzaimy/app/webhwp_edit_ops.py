@@ -1356,6 +1356,25 @@ def field_cell_pos(data: bytes, name: str) -> dict | None:
     return None
 
 
+def field_tables(data: bytes, names) -> dict:
+    """필드 이름 → 든 표 번호(표 밖이면 빠짐) — 문서를 한 번만 읽는다(끝맺음 점검이 바뀐 칸마다 다시 읽지 않게)."""
+    out: dict = {}
+    try:
+        doc = _Doc(data)
+        tabs = [t for t in list_tables(doc) if not t.get("outer")]
+        for nm in names:
+            try:
+                n, pos = _find_field(doc, nm)
+            except Exception:
+                continue
+            ins = [t for t in tabs if t["sec"] == n and t["s"] <= pos < t["e"]]
+            if ins:
+                out[nm] = min(ins, key=lambda t: t["e"] - t["s"])["no"]      # 표 안 표면 가장 안쪽
+    except Exception:
+        return out
+    return out
+
+
 def field_cell_has_text(data: bytes, name: str) -> bool:
     """필드는 비었지만 그 표 칸에 필드 밖 글(「-」 같은 값)이 있는가 — 칸은 빈 칸이 아니다. 「단위」 칸의 「-」 를 빈 칸으로 짚자
     모델이 그 칸에 기준값 23.7 을 넣었다(12-22 v4 요청 32)."""

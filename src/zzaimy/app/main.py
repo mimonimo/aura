@@ -4649,6 +4649,13 @@ def create_app(
                         left_g = [n_ for n_ in left_g if _ww_g.section_of_field(raw_g, n_) in new_secs][:12]
                         from zzaimy.app import webhwp_edit_ops as _eo_g
                         left_g = [n_ for n_ in left_g if not _eo_g.field_cell_has_text(raw_g, n_)]
+                        # 「같은 표의 칸」 이라 했지만 절로만 골랐다 — 표지 머리 칸(권역#2)을 채운 4.2 절의 사업비 표 빈 칸까지 짚어
+                        # 신청서 요청에서 1차년도 산출 표에 2차년도 값을 넣었다(12-26 v4 1226 요청 3). 이번에 값이 바뀐 칸이 든 표만 본다
+                        st_g = getattr(hw, "start_bytes", None)
+                        if left_g and st_g and st_g[0] == hw.fid():
+                            moved_t = _eo_g.changed_tables(st_g[1], raw_g)
+                            tab_of = _eo_g.field_tables(raw_g, left_g)
+                            left_g = [n_ for n_ in left_g if n_ not in tab_of or tab_of[n_] in moved_t]
                         if left_g:
                             gap_checked["done"] = True
                             # 「요청 글에 있으면」 만 말하니 자료에 값이 있는 요약표 칸(성과지표 목표값·연차별 사업비)을 「범위 밖」 이라며 비웠다(12-07 v4 4번)

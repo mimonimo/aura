@@ -361,3 +361,17 @@ def test_field_cell_has_text_when_cell_holds_value_outside_field():
         return _hwpx(_p("2.1 핵심성과지표", 2) + xml)
     assert eo.field_cell_has_text(doc_with("-"), "칸:집중도")
     assert not eo.field_cell_has_text(doc_with(""), "칸:집중도")
+
+
+def test_field_tables_maps_fields_to_their_table_once():
+    """끝맺음 빈 칸 되짚기는 이번에 바뀐 표의 칸만 — 표지 머리 칸을 채운 절의 다른 표까지 짚어 엉뚱한 표를 채웠다(12-26 v4 1226 요청 3)."""
+    def with_field(rows, name, at):
+        xml = _table(rows, 100)
+        fld = (f'<hp:ctrl><hp:fieldBegin id="9" type="CLICK_HERE" name="{name}" editable="1" dirty="0" zorder="-1" fieldid="9"/></hp:ctrl>'
+               '<hp:ctrl><hp:fieldEnd beginIDRef="9" fieldid="9"/></hp:ctrl>')
+        tag = f"<hp:t>{at}</hp:t>"
+        i = xml.index(tag)
+        return xml[:i] + fld + "<hp:t></hp:t>" + xml[i + len(tag):]
+    d = _hwpx(_p("4.2 산출", 2) + _table([["권역", "대구"]], 100) + with_field([["비목", "예산"], ["인건비", "XEMPTYX"]], "칸:인건비#3", "XEMPTYX"))
+    t = eo.field_tables(d, ["칸:인건비#3", "칸:없는칸"])
+    assert t == {"칸:인건비#3": 2}
