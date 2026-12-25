@@ -1648,3 +1648,14 @@ def test_table_view_numbers_columns_when_cells_are_merged_across():
     no = [t for t in eo.list_tables(doc) if "지표명" in eo._shown(eo._table_xml(doc, t))][0]["no"]
     v = eo.table_view(d, {"table": no})
     assert "3열 단위" in v and "1열 가[합침 1×2]" in v
+
+
+def test_verified_totals_accepts_group_subtotals_with_label_in_second_cell():
+    """「② 영역 소계」 처럼 둘째 칸의 소계는 그 묶음 행 합과 맞으면 셈이 확인된 값이다(12-26 v4 1225 요청 41: 410 이 막힘)."""
+    grid = {(0, 0): "영역", (0, 1): "과제", (0, 2): "예산"}
+    vals = [["①", "가", "10"], ["", "나", "4"], ["", "① 영역 소계", "14"],
+            ["②", "다", "300"], ["", "라", "110"], ["", "② 영역 소계", "410"], ["합계", "", "424"]]
+    got = eo._verified_totals(grid, {"op": "rebuild"}, 2, 1, vals)
+    assert {"14", "410", "424"} <= got
+    vals[5][2] = "411"
+    assert "411" not in eo._verified_totals(grid, {"op": "rebuild"}, 2, 1, vals)

@@ -208,3 +208,11 @@ def test_label_clash_ignores_previous_table_cell():
 def test_label_clash_still_catches_prose_label():
     from zzaimy.app import fact_ledger as fl
     assert fl._label_clash("수료자", "27명", fl._norm("이번 행사 참석자는 27명이었다."), ["수료자", "참석자"])
+
+
+def test_period_only_columns_are_not_compared_across_tables():
+    """「'26」「1차년도」「기준값」 처럼 때만 적힌 열은 표끼리 합을 견주지 않는다 — 지표마다 연차 열이 있는 계획서에서 9쌍 헛 후보(12-26 v4 1225).
+    「1차년도 › 예산액」 처럼 잴 것이 붙은 열은 그대로 견준다."""
+    a = [["구분", "'26", "'27"], ["MD 이수자", "10", "20"], ["졸업자", "30", "40"]]
+    b = [["구분", "'26", "'27"], ["배지 점수", "5", "6"], ["가점", "1", "2"]]
+    assert d.total_mismatches([("A", 1, a), ("B", 2, b)]) == []

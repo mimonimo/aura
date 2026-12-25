@@ -562,6 +562,10 @@ def twin_header_tables(tables: list[tuple[str, int, list[list[str]]]]) -> list[s
     return out[:2]
 
 
+_PERIOD_ONLY = re.compile(r"^(?:['’‘]?\d{2}(?:\.\d{1,2}\.?)?|\d{4}년?(?:도)?|\d차년도|\d차|(?:기준값|목표값|기준|목표|실적)(?:[(（].*[)）])?"
+                          r")(?:[(（][^()（）]*[)）])?$")
+
+
 def total_mismatches(tables: list[tuple[str, int, list[list[str]]]], recs: list[dict] | None = None, start=None) -> list[str]:
     """머리 이름이 같은 수 열의 합이 표마다 다르면 후보 — 같은 대상을 다른 묶음(과제별·분기별 등)으로 나눈 표면 합이 같아야 한다.
     40차 B: 과제별 참석자 합 300, 분기별 합 315(운영위원회 기록 3건이 분기 묶음에만 섞였다)를 세 번 다 못 봤다. 판단은 27B."""
@@ -571,6 +575,11 @@ def total_mismatches(tables: list[tuple[str, int, list[list[str]]]], recs: list[
     out = []
     for label, tno, rows in tables:
         for key, (head, tot) in column_totals(rows).items():
+            if _PERIOD_ONLY.match(re.sub(r"\s+", "", str(head).split("›")[-1])):
+                # 「'26」「1차년도」「기준값('26.2.)」 처럼 때만 적힌 열 — 계획서는 지표·과제마다 연차 열이 있어 서로 다른 대상의 표가
+                # 「합이 다르다」 후보 9쌍으로 나와 매 요청 끝맺음이 그 설명에 쓰였다(12-26 v4 1225 요청 35~40). 「1차년도 › 예산액」 처럼
+                # 잴 것 이름이 붙은 열은 그대로 견준다
+                continue
             if key in seen and seen[key][3] != tot:
                 l0, t0, h0, v0 = seen[key]
                 why_ = diff_groups(recs, head, abs(tot - v0))
