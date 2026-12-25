@@ -3131,7 +3131,8 @@ class HwpTools:
                 hit = [f for f in finds if isinstance(f, str) and len(re.sub(r"\s", "", f)) >= 2
                        and any(re.sub(r"\s", "", _nfc(f)) in w for w in rw)]
                 if hit and (isinstance(a.get("items"), list) or a.get("replace") is not None):   # 세기만 하는 호출은 그대로
-                    note = (f"요청은 「{hit[0]}」 가 남은 곳을 알려 달라는 것이다 — 바꾸지 않고 자리(절·표·칸)를 답에 적는다. "
+                    # 기록의 kind 는 「 — 」 앞 글이다 — 찾을 글(개인정보가 섞일 수 있다)은 뒤에 둔다
+                    note = (f"알리기만 하는 요청 — 담당자는 「{hit[0]}」 가 남은 곳을 알려 달라고 했다. 바꾸지 않고 자리(절·표·칸)를 답에 적는다. "
                             "요청이 고치기까지 뜻한다고 판단하면 같은 호출을 그대로 다시 낸다.")
             if not note and fields:
                 ctx = self.last_chapter(data)
