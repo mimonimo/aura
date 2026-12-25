@@ -132,7 +132,9 @@ def _normalize(spec: dict | None) -> dict | None:
             grouped = [g for g in grouped if g["items"] or g["title"]]
         else:
             grouped.append(sec)
-    secs = grouped
+    secs = []
+    for sec in grouped:
+        secs += _split_scales(sec)
     out = []
     for sec in secs:
         names = [_clean(x) for x in re.split(r"\s*\|\s*", sec.get("title") or "") if _clean(x)]
@@ -153,6 +155,41 @@ def _normalize(spec: dict | None) -> dict | None:
             out.append(sec)
     spec["sections"] = out
     return spec
+
+
+def _split_scales(sec: dict) -> list[dict]:
+    """선 차트의 계열 크기가 여덟 배 넘게 다르면 크기 무리마다 차트를 나눈다 — 480 건과 4 건을 한 눈금에 그려 작은 계열이
+    바닥에 깔리고 값 글자가 겹쳤다(12-26 v4 1225 요청 27 연차별 목표 추이). 막대는 작은 계열을 꺾은선으로 겹쳐 따로 다룬다."""
+    if sec.get("kind") != "line":
+        return [sec]
+    items = [it for it in sec.get("items") or [] if it.get("parts")]
+    if len(items) < 3 or not all(_num(c) is None for c in items[0]["parts"][1:]):
+        return [sec]
+    head, body = items[0]["parts"], items[1:]
+    n = len(head) - 1
+    if n < 2:
+        return [sec]
+    smax = []
+    for k in range(n):
+        vs = [_num(it["parts"][k + 1]) for it in body if len(it["parts"]) > k + 1]
+        smax.append(max((v for v in vs if v is not None), default=0) or 0)
+    if not all(smax) or max(smax) < 8 * min(smax):
+        return [sec]
+    order = sorted(range(n), key=lambda k: -smax[k])
+    groups: list[list[int]] = [[order[0]]]
+    for k in order[1:]:
+        if smax[groups[-1][0]] < 8 * smax[k]:
+            groups[-1].append(k)
+        else:
+            groups.append([k])
+    out = []
+    for g in groups:
+        g = sorted(g)
+        its = [{"parts": [head[0]] + [head[k + 1] for k in g], "points": [], "depth": 0}]
+        its += [{"parts": [it["parts"][0]] + [(it["parts"][k + 1] if len(it["parts"]) > k + 1 else "") for k in g], "points": [], "depth": 0}
+                for it in body]
+        out.append(dict(sec, items=its, title=sec.get("title") or ""))
+    return out
 
 
 def _parse_raw(text: str) -> dict | None:
@@ -1175,11 +1212,11 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
         vmin, vmax = max(0.0, lo - pad_), hi + pad_ * 0.6
     top, bottom = y + leg_h + 10, y + leg_h + 10 + plot_h
     left, right = x + 20, x + w - 20
-    palette = [p.t["main"], p.t.get("accent", (230, 140, 60)), (90, 160, 110), (150, 110, 190)]
+    palette = [p.t["main"], p.t.get("accent", (230, 140, 60)), (90, 160, 110), (150, 110, 190), (200, 80, 90), (60, 150, 180)]
     if leg_h:
         lx = left
-        for k, name in enumerate(series[:4]):
-            p.box(lx, y + 4, 22, 22, palette[k % 4], r=4)
+        for k, name in enumerate(series[:6]):               # 계열 다섯째부터 범례에서 빠졌다(12-26 요청 27)
+            p.box(lx, y + 4, 22, 22, palette[k % 6], r=4)
             p.text(lx + 28, y + 2, 240, name, fl, p.t["ink"], align="left")
             lx += 28 + p.d.textlength(name, font=fl) + 30
     p.d.line([left, bottom, right, bottom], fill=(170, 176, 186), width=2)
@@ -1205,7 +1242,7 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
         yk = lambda v, a=s_lo, b=s_hi: band_top + band_h - (v - a) / ((b - a) or 1) * band_h
         pts = [(left + slot * (i + 0.5), yk(vals[k]), vals[k]) for i, (_, vals) in enumerate(rows)
                if k < len(vals) and vals[k] is not None]
-        col = palette[k % 4]
+        col = palette[k % 6]
         if len(pts) > 1:
             p.d.line([(a, b) for a, b, _ in pts], fill=col, width=5)
         for px, py, v in pts:
@@ -1216,9 +1253,9 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
         for k in range(nser):
             pts = [(left + slot * (i + 0.5), yv(vals[k])) for i, (_, vals) in enumerate(rows) if k < len(vals) and vals[k] is not None]
             if len(pts) > 1:
-                p.d.line(pts, fill=palette[k % 4], width=5)
+                p.d.line(pts, fill=palette[k % 6], width=5)
             for (px, py), (_, vals) in zip(pts, rows):
-                p.d.ellipse([px - 8, py - 8, px + 8, py + 8], fill=palette[k % 4])
+                p.d.ellipse([px - 8, py - 8, px + 8, py + 8], fill=palette[k % 6])
     for i, (lab, vals) in enumerate(rows):
         cx = left + slot * i
         if sec["kind"] == "bar":
@@ -1227,14 +1264,19 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
                 if v is None:
                     continue
                 bx = cx + slot * (0.25 if side else 0.15) + k * bw
-                p.box(bx, yv(v), bw - 6, bottom - yv(v), palette[k % 4], r=4)
+                p.box(bx, yv(v), bw - 6, bottom - yv(v), palette[k % 6], r=4)
                 txt = f"{v:,.1f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v):,}"
                 p.text(bx - 20, yv(v) - p.lh(fv) - 2, bw + 34, txt, fv, p.t["ink"])
         else:
-            for k, v in enumerate(vals):
+            used_: list[float] = []                          # 같은 해의 값 글자가 겹치면 뒤 것은 건너뛴다
+            for k, v in sorted(enumerate(vals), key=lambda kv: -(kv[1] or 0)):
                 if v is not None:
+                    ty_ = yv(v) - p.lh(fv) - 10
+                    if any(abs(ty_ - u) < p.lh(fv) for u in used_):
+                        continue
+                    used_.append(ty_)
                     txt = f"{v:,.1f}".rstrip("0").rstrip(".") if v % 1 else f"{int(v):,}"
-                    p.text(cx, yv(v) - p.lh(fv) - 10, slot, txt, fv, p.t["ink"])
+                    p.text(cx, ty_, slot, txt, fv, palette[k % 6] if nser > 1 else p.t["ink"])
         p.text(cx, bottom + 8, slot, lab, fl, p.t["ink"])
     return h
 

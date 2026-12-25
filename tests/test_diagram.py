@@ -421,3 +421,18 @@ def test_nested_items_under_title_become_one_column_per_top_item():
     assert [c["title"] for c in cols] == ["프로그램 1 공간 혁신", "프로그램 2 기자재 확충"]
     assert cols[0]["items"][1]["parts"] == ["5개년 목표", "1차 → 2차 → 3차"]
     assert [i["parts"][0] for i in cols[1]["items"]] == ["추진방향", "기대성과"]
+
+
+def test_line_chart_with_far_apart_scales_is_split():
+    """선 차트 계열 크기가 여덟 배 넘게 다르면 크기 무리마다 나눈다(12-26 v4 1225 요청 27: 480 과 4 가 한 눈금)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("선: 목표 추이\n- 구분 | 이용학생 | 특강 | 상담 | 비교과\n- 1차 | 0 | 4 | 0 | 7\n- 2차 | 100 | 8 | 120 | 17\n- 3차 | 200 | 12 | 240 | 25")
+    lines = [s for s in sp["sections"] if s["kind"] == "line"]
+    assert len(lines) == 2
+    assert lines[0]["items"][0]["parts"] == ["구분", "이용학생", "상담"]
+    assert lines[1]["items"][0]["parts"] == ["구분", "특강", "비교과"]
+    assert lines[1]["items"][2]["parts"] == ["2차", "8", "17"]
+    # 비슷한 크기는 그대로 하나
+    sp = dg.parse("선: 추이\n- 구분 | 가 | 나\n- 1차 | 10 | 20\n- 2차 | 30 | 40")
+    assert len([s for s in sp["sections"] if s["kind"] == "line"]) == 1
+    assert dg.render("선: 목표 추이\n- 구분 | 이용학생 | 특강\n- 1차 | 0 | 4\n- 2차 | 100 | 8\n- 3차 | 200 | 12")[:4] == b"\x89PNG"
