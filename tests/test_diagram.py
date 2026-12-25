@@ -468,3 +468,11 @@ def test_bare_name_line_inside_section_starts_new_column():
     from zzaimy.app import diagram as dg
     sp = dg.parse("순환:\n계획: 수립\n집행: 관리\n점검: 성과\n환류: 개선\n주체:\n사업단: 총괄\n위원회: 의결")
     assert dg.describe(sp) == "순환 4개 + 열「주체」 2개"
+
+
+def test_numbered_share_lines_under_title_become_donut():
+    """제목 아래 머리표 없이 「① 이름 | 값」 으로 쓴 비중 줄은 도넛으로(12-26 v4 1225 요청 38: 제목 띠만 남음)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("틀: 추진전략\n제목: 영역별 예산 비중\n① 구조개편 | 104백만원(1.04%) — 기반\n② 교육혁신 | 6,436백만원(64.36%)\n③ 진로취업 | 944백만원(9.44%)")
+    assert dg.describe(sp) == "제목 띠 「영역별 예산 비중」 + 도넛 3개"
+    assert dg.render("제목: 영역별 예산 비중\n① 구조개편 | 104백만원(1.04%) — 기반\n② 교육혁신 | 6,436백만원\n③ 진로 | 944백만원")[:4] == b"\x89PNG"

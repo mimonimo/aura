@@ -153,8 +153,14 @@ def _normalize(spec: dict | None) -> dict | None:
         else:
             grouped.append(sec)
     secs = []
+    ttl_ = " ".join([str((spec.get("title") or {}).get("head") or ""), str((spec.get("title") or {}).get("text") or "")])
     for sec in grouped:
         its_ = sec.get("items") or []
+        if (sec.get("kind") == "column" and len(its_) >= 3 and re.search(r"비중|구성비|비율|배분|분포", ttl_ + " " + str(sec.get("title") or ""))
+                and all(len(it.get("parts") or []) >= 2 and (_num(it["parts"][1]) or 0) > 0 for it in its_)):
+            # 「영역별 예산 비중」 아래 「① 영역 | 104백만원(1.04%)」 — 몫을 나란한 상자 글로만 보였다. 비중은 도넛으로
+            # (12-26 v4 1225 요청 38)
+            sec = {**sec, "kind": "donut"}
         if (sec.get("kind") == "column" and len(its_) >= 2
                 and all(len(it.get("parts") or []) == 2 and len(_arrow_split(it["parts"][1])) >= 3 for it in its_)):
             # 「P1 이름: 가 → 나 → 다」 줄들 — 이름을 왼쪽 머리로 둔 흐름 줄로. 열 상자 안에 화살표 글이 한 덩이로 들어갔다
@@ -331,7 +337,9 @@ def _parse_raw(text: str) -> dict | None:
         if cur is None:
             if "→" in line or "->" in line:
                 cur = new_section("flow", "")
-            elif _ITEM.match(line) and _ITEM.match(line).group(2) and spec["title"] is not None:
+            elif spec["title"] is not None and (_ITEM.match(line) and _ITEM.match(line).group(2)
+                                                or re.match(r"^\s*[①-⑳]", line) and re.search(r"[|｜]", line)):
+                # 「① 이름 | 값」 처럼 머리표 없이 번호로 쓴 항목 줄도 — 제목 띠만 남고 영역 넷이 사라졌다(12-26 v4 1225 요청 38 예산 비중)
                 # 「제목:」 아래 갈래 줄 없이 쓴 「- 1차년도 | …」 항목들 — 첫 줄만 제목 요지가 되고 나머지는 버려졌다
                 # (12-26 v4 1225 요청 23 추진전략 도식, 다섯 해 중 넷이 사라짐). 이름 없는 열로 받는다
                 cur = new_section("column", "")
@@ -1411,7 +1419,9 @@ def _sec_donut(p: _Pen, sec, x, y, w, h, dry) -> int:
             p.text(cx + rm * math.cos(am) - 60, cy + rm * math.sin(am) - p.lh(fp) / 2, 120, lab_, fp, (255, 255, 255))
         a0 = a1
     p.d.ellipse([cx - ri, cy - ri, cx + ri, cy + ri], fill=(255, 255, 255))
-    unit = re.sub(r"^[\d,.\s]+", "", str(rows[0][1])).strip()
+    # 단위만 — 「104백만원(1.04%) — 기반 마련」 의 뒷글이 통째로 합계 뒤에 붙었다(12-26 v4 1225 요청 38)
+    um_ = re.match(r"^[\d,.\s]+([^\d\s(（,·—\-|]{0,6})", str(rows[0][1]))
+    unit = um_.group(1).strip() if um_ else ""
     if not pct_in:
         tv = f"{tot:,.1f}".rstrip("0").rstrip(".") if tot % 1 else f"{int(tot):,}"
         p.text(cx - ri, cy - p.lh(fc) / 2 - p.lh(fv) / 2, ri * 2, "합계", fv, p.t["ink"])
