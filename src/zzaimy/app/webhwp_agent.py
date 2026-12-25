@@ -2705,6 +2705,19 @@ class HwpTools:
                 lines.append(f"[{pth or '머리'}]")
                 last = pth
             lines.append(f"  {x['name']} — {'(비어 있음)' if not x['text'] else x['text'][:50]}")
+        if under and getattr(self, "request", ""):
+            # 좁혀 본 자리가 요청 번호의 자리인지 여기서 먼저 알린다 — 「2.1 비전이랑 목표」 에 Ⅱ장 2.1 을 열고 자료 일곱 조각을 읽은 뒤에야
+            # 쓰기 자리 확인이 Ⅰ장이라고 돌려보냈다(12-25 v4 1225 요청 12)
+            try:
+                f0 = next((x["name"] for x in fl if x["name"].startswith("절:")), None)
+                f_ = webhwp.get(self.db, self.fid() or 0)
+                if f0 and f_:
+                    data_ = Path(f_["path"]).read_bytes()
+                    rn_ = ref_note(data_, self.request, f0, self.last_chapter(data_), self._doc_titles())
+                    if rn_:
+                        lines.insert(0, "[자리 확인] " + re.sub(r"^쓰지 않았다\(자리 확인\)\s*—\s*", "", rn_))
+            except Exception:
+                pass
         return "\n".join(lines)
 
     def section_order(self) -> str:

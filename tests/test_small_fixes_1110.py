@@ -303,3 +303,11 @@ def test_diagram_plan_gate_counts_sections_rewritten_this_request():
     assert 'lead_start["written"] = dict(_w0)' in src
     i = src.index('new_p = hw.filled_sections(hw.fid()) - set(lead_start.get("filled") or set())')
     assert "v != _w0.get(k)" in src[i:i + 600]
+
+
+def test_hwp_fields_under_warns_when_request_number_points_elsewhere():
+    """hwp_fields under 로 좁힌 자리가 요청 번호의 자리가 아니면 그 자리에서 알린다 — Ⅱ장 2.1 자료 일곱 조각을 읽은 뒤에야 쓰기 자리 확인이 돌려보냄(12-25 v4 1225 요청 12)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
+    body = src[src.index("    def fields(self, a: dict) -> str:"):src.index("    def section_order(self) -> str:")]
+    assert "ref_note(data_, self.request, f0" in body and "[자리 확인]" in body
