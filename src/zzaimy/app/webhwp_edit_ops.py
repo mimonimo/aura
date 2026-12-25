@@ -6464,7 +6464,7 @@ def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes,
     """개념도 그리기(app/diagram) — which 가 있으면 그 도식을 새 글로 같은 자리에 다시 그리고, 없으면 at 자리에 새로 넣는다."""
     from zzaimy.app import diagram as dg
     spec = str(a.get("spec") or "").strip()
-    if (not dg.parse(spec) or re.search(r"^\s*(?:→|->|⇒)", spec, re.M)) and dg.chain_spec(spec):
+    if re.search(r"^\s*(?:→|->|⇒)", spec, re.M) and dg.chain_spec(spec):
         spec = dg.chain_spec(spec)                         # 갈래 낱말 없는 화살표 흐름 — 첫 상자가 제목 띠가 되지 않게 흐름으로 읽는다
     if not dg.parse(spec):
         raise EditError("도식 글에 갈래 줄(제목·열·순환·단계·위계·흐름)이 없다. " + dg.GUIDE)
