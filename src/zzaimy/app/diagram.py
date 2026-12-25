@@ -48,6 +48,7 @@ _KINDS = {
     "flow": ("흐름", "flow"),
     "bar": ("막대", "막대그래프", "막대차트", "차트", "그래프", "bar", "chart"),
     "line": ("선", "선그래프", "꺾은선", "꺾은선그래프", "line"),
+    "matrix": ("매트릭스", "매핑", "매핑표", "연계표", "행렬", "대응표", "matrix", "mapping"),
     "stat": ("숫자", "숫자카드", "핵심수치", "수치카드", "지표카드", "성과카드", "kpi", "stat"),
     "donut": ("도넛", "도넛그래프", "원그래프", "파이", "파이차트", "구성비", "비율그래프", "donut", "pie"),
     "footer": ("아래", "주석", "하단", "꼬리", "바닥", "요약", "footer", "note"),
@@ -230,7 +231,11 @@ def _parse_raw(text: str) -> dict | None:
         is_point = bool(im and im.group(3))
         if not _clean(body):
             continue
-        if cur["kind"] == "tree":
+        if cur["kind"] == "matrix":
+            # 매핑 칸은 빈 칸도 자리다 — 빈 조각을 버리면 뒤 ●·○ 가 앞 열로 밀린다
+            cells = [_clean(c) for c in re.split(r"\s*[|｜]\s*", body)]
+            cur["items"].append({"parts": cells, "points": [], "depth": 0})
+        elif cur["kind"] == "tree":
             cur["items"].append({"parts": _parts(body), "points": [], "depth": depth})
         elif is_point and cur["items"]:
             cur["items"][-1]["points"].append(_clean(body))
@@ -1309,7 +1314,53 @@ def _sec_stat(p: _Pen, sec, x, y, w, h, dry) -> int:
     return h
 
 
-_DRAW = {"stat": _sec_stat, "donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
+_MARKS = set("●○◎◐◑■□▲△✓✔√★☆")
+
+
+def _sec_matrix(p: _Pen, sec, x, y, w, h, dry) -> int:
+    """대응 매트릭스 — 첫 항목 줄이 머리 행(「- 구분 | 기업A | 기업B」), 다음 줄들이 행(「- S 반도체 | ● | ○」).
+    트랙×기업·역량×교과 같은 매핑을 열 상자로만 그려 무엇이 무엇과 이어지는지 한눈에 안 보였다(12-26 v4 1225 요청 20, 메모
+    「트랙·기업 매핑」 도식 계획). 칸의 ●·○ 는 크게, 글은 그대로."""
+    y0 = y
+    y += _head_bar(p, x, y, w, sec["title"], dry)
+    rows = [list(it.get("parts") or []) for it in sec["items"] if it.get("parts")]
+    if len(rows) < 2:
+        return y - y0
+    n = min(max(len(r) for r in rows), 8)
+    rows = [(r + [""] * n)[:n] for r in rows]
+    fh, fc, fl, fm = p.f(22, True), p.f(20), p.f(21, True), p.f(30, True)
+    lw = min(max(w * 0.22, max(len(r[0]) for r in rows) * 22 + 40), w * 0.34)      # 행 이름 열은 이름 길이에 맞게(넓이의 22~34%)
+    cw = (w - lw) / max(n - 1, 1)
+    def cell_w(j):
+        return lw if j == 0 else cw
+    def row_h(r, head):
+        return max(p.text_h(c, fh if head else (fl if j == 0 else (fm if c.strip() in _MARKS else fc)), cell_w(j) - 20)
+                   for j, c in enumerate(r)) + 22
+    hs = [row_h(r, i == 0) for i, r in enumerate(rows)]
+    total = (y - y0) + sum(hs)
+    if dry:
+        return total
+    line_c = p.t["head"]
+    for i, (r, rh) in enumerate(zip(rows, hs)):
+        cx = x
+        for j, c in enumerate(r):
+            cwj = cell_w(j)
+            if i == 0:
+                fill, fnt, ink = p.t["main"], fh, (255, 255, 255)
+            elif j == 0:
+                fill, fnt, ink = p.t["band"], fl, p.t["main"]
+            else:
+                mark = c.strip() in _MARKS
+                fill, fnt, ink = (255, 255, 255), (fm if mark else fc), (p.t["main"] if mark else p.t["ink"])
+            p.box(cx, y, cwj, rh, fill, r=0, outline=line_c, width=2)
+            th = p.text_h(c, fnt, cwj - 20)
+            p.text(cx + 10, y + (rh - th) / 2, cwj - 20, c, fnt, ink)
+            cx += cwj
+        y += rh
+    return h
+
+
+_DRAW = {"matrix": _sec_matrix, "stat": _sec_stat, "donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
          "bar": _sec_chart, "line": _sec_chart}
 
 
@@ -1326,6 +1377,8 @@ def _weight(sec) -> float:
         return 3.0
     if sec["kind"] == "donut":
         return 2.0
+    if sec["kind"] == "matrix":
+        return 3.0
     if sec["kind"] == "stat":
         return max(2.0, min(len(sec["items"]), 4) * 1.0)
     return 1.0
@@ -1354,7 +1407,7 @@ def render(text_or_spec, width: int = W) -> bytes:
     src = text_or_spec if isinstance(text_or_spec, str) else ""
     spec = parse(text_or_spec) if isinstance(text_or_spec, str) else text_or_spec
     if not spec:
-        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름·막대·선·도넛) 줄이 없다")
+        raise ValueError("도식 갈래(제목·열·순환·단계·위계·흐름·막대·선·도넛·숫자·매핑) 줄이 없다")
     if spec.get("template"):                          # 틀 도식 — SVG 로 그리고 PNG 로(원문 글과 SVG 를 함께 담는다). 못 그리면 아래 기본 그림
         from zzaimy.app import diagram_svg as _ds
         svg = _ds.to_svg(spec, width)
@@ -1676,6 +1729,7 @@ GUIDE = ("도식 글 문법(줄마다 하나, 위에서 아래로): 「제목: �
          "「순환: 제목」 다음 「- P 계획 | 설명」 단계들(번호·화살표가 고리로 돈다, PDCA 면 글머리 글자) · 「단계: 제목」 다음 「- 1단계 | 2026 | 내용」(시기별 로드맵) · "
          "「위계: 제목」 다음 들여쓰기 「- 총장」「  - 사업단」「    - 운영팀」(조직도) · 「흐름:」 다음 「상자 → 상자」 · 묶음 위 요점은 「· 요점」, 상자 밑 요점은 들여 쓴 「  · 요점」 · "
          "수치 차트 「막대: 제목」·「선: 제목」 다음 「- 구분 | 계열1 | 계열2」·「- '26 | 2,161 | 577」, 구성 비율은 「도넛: 제목」 다음 「- 계열 이름 | 917명」(합계·비율은 그림이 셈, 도넛 둘이면 나란히) · "
+         "무엇이 무엇과 이어지는지(트랙×기업, 역량×교과)는 「매핑: 제목」 다음 머리 줄 「- 구분 | 기업A | 기업B」, 행 줄 「- S 반도체 | ● | ○」 · "
          "목표·성과 수치 강조는 「숫자: 제목」 다음 「- 입시 | 100% | 신입생 충원율」(이름 | 큰 수치 | 작은 설명, 카드가 나란히) · "
          "「아래: 밑줄 글」 · 꾸밈 「색: 남색|파랑|초록|회색, 밝게|진하게」「글자: 작게|크게」. 묶음(열·순환·단계·위계·흐름)은 차례대로 나란히 놓인다(한 줄에 무게 넘치면 다음 줄). "
          "사람이 칸·구조를 다 적지 않아도 바라는 내용·느낌에 맞는 갈래를 골라 짠다. 사실·수치는 자료에 있는 것만. "

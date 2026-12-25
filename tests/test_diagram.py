@@ -396,3 +396,16 @@ def test_orphan_items_under_title_and_labeled_flow_rows_are_kept():
     assert fl["kind"] == "flow" and fl.get("lead") and fl["rows"][0] == ["모집 전략", "캠프", "고교", "등록"]
     # 제목 다음 맨 글 줄은 여전히 요지
     assert dg.parse("제목: 추진전략\n요지 한 줄\n열: 가\n- 나")["title"]["text"] == "요지 한 줄"
+
+
+def test_matrix_section_keeps_empty_cells_and_draws():
+    """「매핑:」 은 머리 줄 + 행 줄의 대응표 — 빈 칸을 버리면 뒤 ●·○ 가 앞 열로 밀린다(12-26 v4 1225 요청 20 트랙·기업 매핑 계획)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("매핑: 트랙별 기업\n- 트랙 | 기업A | 기업B | 기업C\n- S 반도체 | ● |  | ○\n- R 로봇 |  | ● |")
+    sec = sp["sections"][0]
+    assert sec["kind"] == "matrix"
+    assert sec["items"][1]["parts"] == ["S 반도체", "●", "", "○"]
+    assert sec["items"][2]["parts"] == ["R 로봇", "", "●", ""]
+    png = dg.render("매핑: 트랙별 기업\n- 트랙 | 기업A | 기업B | 기업C\n- S 반도체 | ● |  | ○\n- R 로봇 |  | ● |")
+    assert png[:4] == b"\x89PNG"
+    assert "매핑:" in dg.GUIDE
