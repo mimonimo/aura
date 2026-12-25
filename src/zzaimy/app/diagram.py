@@ -117,6 +117,22 @@ def _normalize(spec: dict | None) -> dict | None:
         i_ = secs.index(c0)
         spec["sections"] = secs[:i_] + [before, after] + secs[i_ + 1:]
         return spec
+    grouped = []
+    for sec in secs:
+        its = sec.get("items") or []
+        if (sec.get("kind") == "column" and len(its) >= 4 and its[0].get("depth", 0) == 0
+                and sum(1 for it in its if it.get("depth", 0) == 0) >= 2 and any(it.get("depth", 0) > 0 for it in its)):
+            # 「- 프로그램 1 | 이름」 아래 들여 쓴 「  - 추진방향 | …」 — 위 항목마다 열 하나, 아래 항목이 그 열의 상자.
+            # 한 열에 열 개 상자로 펼쳐 프로그램과 그 내용이 뒤섞인 격자가 됐다(12-26 v4 1225 요청 26 추진전략 도식)
+            for it in its:
+                if it.get("depth", 0) == 0:
+                    grouped.append({"kind": "column", "title": " ".join(it.get("parts") or []), "points": [], "note": "", "rows": [], "items": []})
+                else:
+                    grouped[-1]["items"].append(dict(it, depth=0))
+            grouped = [g for g in grouped if g["items"] or g["title"]]
+        else:
+            grouped.append(sec)
+    secs = grouped
     out = []
     for sec in secs:
         names = [_clean(x) for x in re.split(r"\s*\|\s*", sec.get("title") or "") if _clean(x)]
@@ -214,7 +230,11 @@ def _parse_raw(text: str) -> dict | None:
             boxes = [_clean(b) for b in re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", line)) if _clean(b)]
             if boxes:
                 if cur["kind"] != "flow":
-                    cur["items"].append({"parts": [" → ".join(boxes)], "points": [], "depth": 0})
+                    # 「  - 5개년 목표 | 1차 … → 2차 …」 — 「|」 머리·들여쓰기를 살린다(이름과 화살표 줄이 한 덩이 굵은 글이 됐다, 12-26 v4 1225 요청 26)
+                    im_ = _ITEM.match(line)
+                    body_ = im_.group(6) if im_ else line.strip()
+                    pp_ = _parts(body_) if re.search(r"[|｜]", body_.split("→")[0]) else [" → ".join(boxes)]
+                    cur["items"].append({"parts": pp_, "points": [], "depth": _indent(im_.group(1)) if im_ else 0})
                 else:
                     hp_ = _parts(boxes[0]) if re.search(r"[|｜]", boxes[0]) else [boxes[0]]
                     if len(hp_) > 1:

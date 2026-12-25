@@ -409,3 +409,15 @@ def test_matrix_section_keeps_empty_cells_and_draws():
     png = dg.render("매핑: 트랙별 기업\n- 트랙 | 기업A | 기업B | 기업C\n- S 반도체 | ● |  | ○\n- R 로봇 |  | ● |")
     assert png[:4] == b"\x89PNG"
     assert "매핑:" in dg.GUIDE
+
+
+def test_nested_items_under_title_become_one_column_per_top_item():
+    """「- 프로그램 1 | 이름」 아래 들여 쓴 「  - 추진방향 | …」 은 위 항목마다 열, 화살표 줄도 「|」 머리를 살린다
+    (12-26 v4 1225 요청 26: 열 개 상자가 한 격자로 뒤섞임)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("제목: 추진전략\n- 프로그램 1 | 공간 혁신\n  - 추진방향 | 특화공간 구축\n  - 5개년 목표 | 1차 → 2차 → 3차\n"
+                  "- 프로그램 2 | 기자재 확충\n  - 추진방향 | 계측 기자재\n  - 기대성과 | 17건")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["프로그램 1 공간 혁신", "프로그램 2 기자재 확충"]
+    assert cols[0]["items"][1]["parts"] == ["5개년 목표", "1차 → 2차 → 3차"]
+    assert [i["parts"][0] for i in cols[1]["items"]] == ["추진방향", "기대성과"]
