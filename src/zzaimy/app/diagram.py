@@ -74,7 +74,9 @@ def _parts(s: str) -> list[str]:
     s = _clean(s)
     if re.search(r"[|｜]", s):
         return [p.strip() for p in re.split(r"\s*[|｜]\s*", s) if p.strip()]
-    m = re.match(r"^(.{1,24}?)\s*(?:[:：]\s+|\s[-–—]\s)(.+)$", s)
+    m = re.match(r"^(.{1,24}?)\s*(?:[:：]\s+|\s[-–—]\s)(.+)$", s) or re.match(r"^(.{1,40}?)\s[–—]\s(.+)$", s)
+    # 띄운 긴 줄표는 뚜렷한 가름 — 앞이 24자를 넘어도 나눈다(「2013~2025년 NCSI 13년 연속 1위 — 교육역량 신뢰도 입증」 이 한 덩이 머리가 되어
+    # 연혁 상자 일곱 가운데 둘만 밑글이 비었다, 12-26 v4 1226 요청 10)
     if m:
         return [m.group(1).strip(), m.group(2).strip()]
     return [s] if s else []

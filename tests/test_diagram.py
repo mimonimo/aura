@@ -522,3 +522,10 @@ def test_share_lines_with_two_values_become_side_by_side_donuts():
     # 구성 뜻이 없거나 단위가 섞이면 그대로 열
     assert dg.parse("열:\n- 가: 10개 학과, 917명\n- 나: 13개 학과, 680명\n- 다: 4개 학과, 383명")["sections"][0]["kind"] == "column"
     assert dg.parse("구성\n열:\n- 가: 10개, 917명\n- 나: 13명, 680개\n- 다: 4개, 383명")["sections"][0]["kind"] == "column"
+
+
+def test_spaced_em_dash_splits_long_heads():
+    """띄운 긴 줄표는 앞이 길어도 머리·밑글로 나눈다(12-26 v4 1226 요청 10 연혁 도식)."""
+    assert dg._parts("2013~2025년 NCSI 13년 연속 1위 — 교육역량 신뢰도 입증") == ["2013~2025년 NCSI 13년 연속 1위", "교육역량 신뢰도 입증"]
+    assert dg._parts("1968년 개교 — 산업인력 양성 시작") == ["1968년 개교", "산업인력 양성 시작"]
+    assert len(dg._parts("매우 긴 머리 글이 마흔 자를 훌쩍 넘어서 이어지는 경우에는 나누지 않는다 — 덧말")) == 1
