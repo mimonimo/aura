@@ -620,9 +620,9 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         plan_ = hw.planned_diagrams(docs() if callable(docs) else (docs or [])) if hasattr(hw, "planned_diagrams") else []
         if plan_:
             # 자료 글(계획 줄 내용)은 지시 자리에 넣지 않는다 — 어느 절·어느 자료인지만 알리고, 내용은 read_found 로 읽는다
-            out_ = _add_review_issue(out_, "자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식·그림이 없는 곳 " + str(len(plan_)) + "곳: "
+            out_ = _add_review_issue(out_, "자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식·그림이 없거나 계획한 수보다 적은 곳 " + str(len(plan_)) + "곳: "
                                      + "; ".join(f"「{f_.split(':', 1)[-1]}」(《{t_[:40]}》)" for f_, t_ in plan_[:12])
-                                     + " — 그 자료를 read_found 로 읽어 계획이 이 절에 맞으면 hwp_diagram {spec, at: {field: 절}} 으로 그린다"
+                                     + " — 그 자료를 read_found 로 읽어 계획이 이 절에 맞으면 빠진 도식을 hwp_diagram {spec, at: {field: 절}} 으로 그린다"
                                        "(칸 내용은 근거로). 계획이 맞지 않거나 그릴 단계·구조가 없으면 그대로 둔다.")
     except Exception:
         pass
@@ -4674,7 +4674,7 @@ def create_app(
                 except Exception:
                     miss_p = []
                 if miss_p:
-                    raise doc_agent.Retry("끝내기 전에: 이번에 쓴 절의 자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식이 없다 — 그 자료를 read_found 로 "
+                    raise doc_agent.Retry("끝내기 전에: 이번에 쓴 절의 자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식이 없거나 계획한 수보다 적다(「계획 N개 중 M개」) — 그 자료를 read_found 로 "
                                           "읽어 계획이 이 절에 맞으면 hwp_diagram {spec, at: {field: 절}} 으로 그린다(칸 내용은 근거로). 계획이 맞지 않으면 "
                                           "그대로 두고 끝내는 말에 까닭을 적는다.",
                                           data="; ".join(f"「{f_.split(':', 1)[-1]}」(《{t_[:40]}》)" for f_, t_ in miss_p[:8]))

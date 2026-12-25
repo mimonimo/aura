@@ -823,3 +823,26 @@ def test_named_in_skips_same_number_in_other_chapter():
                                        {"id": 2, "filename": "메모_Ⅲ 1.1. 전담조직 구축.docx"}]
     got = m.named_in("Ⅲ장 1.1 전담조직 써 줘 1. 사업추진체계 구축 및 운영 계획 Ⅲ. 성과관리 계획 › 1. 사업추진체계 구축 및 운영 계획")
     assert [d["doc_id"] for d in got] == [2]
+
+
+def test_planned_diagrams_flags_sections_with_fewer_diagrams_than_planned(monkeypatch):
+    """도식이 하나라도 있으면 통과로 봐 계획 둘·셋 중 하나만 그리고 끝냈다(12-26 v4 1225 요청 20·22) — 계획 수와 견준다."""
+    from types import SimpleNamespace
+    from zzaimy.app import webhwp, webhwp_agent as wa, webhwp_write as ww
+    assert wa.HwpTools.planned_count(["도식: 추진전략 두 장 — 새로 작성"]) == 2
+    assert wa.HwpTools.planned_count(["도식: 배지 체계표, 추진전략 — 새로 작성"]) == 2
+    assert wa.HwpTools.planned_count(["도식: 연도별 정원·개편 추진 차트 — 새로 작성"]) == 1
+    assert wa.HwpTools.planned_count(["도식: 의견수렴 체계, 2장 첫머리 AS-IS/TO-BE"]) == 2   # 「2장」 은 장 번호
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    chunks = {1: [{"content": "도식: 배지 체계표, 추진전략 — 새로 작성"}], 2: [{"content": "도식: 흐름 — 새로 작성"}]}
+    hw.db = SimpleNamespace(list_doc_chunks=lambda i: chunks[i])
+    hw.fid = lambda: 1
+    monkeypatch.setattr(webhwp, "get", lambda db, i: {"id": 1, "path": __file__})
+    monkeypatch.setattr(ww, "field_chapters", lambda data: {"절:2.3. 제도": "Ⅱ", "절:2.2. 협력": "Ⅱ"})
+    hw._fields = lambda: [{"name": "절:2.3. 제도", "kind": "절", "text": "글"}, {"name": "절:2.2. 협력", "kind": "절", "text": "글"}]
+    hw.diagram_sections = lambda: {"절:2.3. 제도", "절:2.2. 협력"}
+    hw.diagram_counts = lambda: {"절:2.3. 제도": 1, "절:2.2. 협력": 1}
+    got = hw.planned_diagrams([{"id": 1, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}, {"id": 2, "filename": "메모_Ⅱ 2.2. [과제 2] 협력.docx"}])
+    assert [(f, t.split(" · ")[0]) for f, t in got] == [("절:2.3. 제도", "계획 2개 중 1개")]   # 계획 하나에 하나 그린 2.2 는 통과
+    hw.diagram_counts = lambda: {"절:2.3. 제도": 2}
+    assert hw.planned_diagrams([{"id": 1, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}]) == []

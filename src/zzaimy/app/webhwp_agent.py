@@ -1949,6 +1949,44 @@ class HwpTools:
             pass
         return have
 
+    def diagram_counts(self) -> dict[str, int]:
+        """절마다 든 그림(AURA 도식·사진) 수 — 그 절에 바로 든 것만. 본문 쓰기 기록(shape)의 도식 수가 더 크면 그 수."""
+        from zzaimy.app import webhwp_write as ww
+        out: dict[str, int] = {}
+        try:
+            f = webhwp.get(self.db, self.fid() or 0)
+            data = Path(f["path"]).read_bytes()
+            _, secs_p = ww._open(data)
+            for sn_, sx_ in secs_p.items():
+                for pm_ in re.finditer(r"<hp:pic\b", sx_):
+                    owner_ = ww.section_before(data, sn_, pm_.start())
+                    if owner_:
+                        out[owner_] = out.get(owner_, 0) + 1
+            shape = (webhwp.meta(self.db, f["id"]) or {}).get("shape")
+            for k, v in (shape.items() if isinstance(shape, dict) else []):
+                if isinstance(v, dict) and int(v.get("diagrams") or 0) > out.get(k, 0):
+                    out[k] = int(v.get("diagrams") or 0)
+        except Exception:
+            return {}
+        return out
+
+    @staticmethod
+    def planned_count(lines: list[str]) -> int:
+        """「도식:」 계획 줄이 말하는 도식 수 — 「추진전략 두 장」 「3장」 은 그 수, 아니면 쉼표·및으로 나눈 이름 수."""
+        n = 0
+        word = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5}
+        for ln in lines:
+            m = re.match(r"\s*(?:도식|그림)\s*[:：]\s*(.*)$", ln)
+            if not m:
+                continue
+            body = re.split(r"\s+[—–-]\s+", m.group(1))[0]
+            k = 0
+            for part in [x for x in re.split(r"\s*(?:,|，|、|;|및)\s*", body) if x.strip()]:
+                mm = re.search(r"(한|두|세|네|다섯|\d)\s*(?:장|개|종)\s*$", part)
+                k += (word.get(mm.group(1)) or int(mm.group(1))) if mm else 1
+            n += k
+        return n
+
     def planned_diagrams(self, docs) -> list[tuple[str, str]]:
         """자료·메모에 「도식:」 계획 줄이 있는데 그 자료 제목의 절(같은 장·같은 번호)에 도식·그림이 없는 곳 — [(절 필드, 자료 제목)].
         「Ⅱ장에 그림 빠진 데 그려 줘」 에 작성방법 기준 목록만 보여 「없음」 이 나오자 모델이 같은 검색을 세 번 하다 출력이 되풀이로
@@ -1964,6 +2002,12 @@ class HwpTools:
         except Exception:
             return []
         have = self.diagram_sections()
+        counts: dict[str, int] | None = None
+        try:
+            from zzaimy.app import webhwp_blocks as _wb
+            paths_ = _wb.field_paths(data)
+        except Exception:
+            paths_ = {}
         secs = [x for x in self._fields() if x.get("kind") == "절" and str(x.get("text") or "").strip()]   # 아직 안 쓴 절은 쓸 때 알린다
         out: list[tuple[str, str]] = []
         for d in (docs or [])[:200]:
@@ -1977,6 +2021,7 @@ class HwpTools:
                 continue
             if not any(re.match(r"\s*(?:도식|그림)\s*[:：]", ln) for ln in lines_):
                 continue
+            n_plan = self.planned_count(lines_)
             roman, num = m.group(1), m.group(2)
             hits: list[str] = []
             first_ = True
@@ -1990,8 +2035,22 @@ class HwpTools:
                 first_ = False
                 num = num.rsplit(".", 1)[0] if "." in num else ""
             for h in hits[:1]:
-                if h not in have and (h, title) not in out:
-                    out.append((h, title))
+                if h not in have:
+                    if (h, title) not in out:
+                        out.append((h, title))
+                    continue
+                # 도식이 하나라도 있으면 통과로 봐 「교육모델 구조, 트랙·기업 매핑, 추진전략」 계획에 둘만, 「배지 체계표, 추진전략」 에
+                # 하나만 그리고 끝냈다(12-26 v4 1225 요청 20·22). 계획 수보다 적으면 몇 개 중 몇 개인지와 함께 후보로
+                if n_plan >= 2:
+                    if counts is None:
+                        counts = self.diagram_counts()
+                    base_ = re.sub(r"^(?:절|칸|입력):", "", h).strip()
+                    got_ = sum(c for k, c in counts.items()
+                               if k == h or base_ in [re.sub(r"^(?:절|칸|입력):", "", a).strip() for a in (paths_ or {}).get(k, [])])
+                    if counts and got_ < n_plan:
+                        t2 = f"계획 {n_plan}개 중 {got_}개 · {title}"
+                        if (h, t2) not in out:
+                            out.append((h, t2))
         return out
 
     def missing_diagrams(self) -> list[str]:
