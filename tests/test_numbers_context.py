@@ -430,5 +430,8 @@ def test_cumulative_qualifier_is_not_a_counter():
     ev = ["AI 비교과 7건 / 포트폴리오 참여 6팀 | AI 비교과 17건(누적) / 포트폴리오 참여 14팀"]
     t = "| 연차 | 비교과 건수(누적) | 참여 팀 수(누적) |\n|---|---|---|\n| 1차 | 7 | 6 |\n| 2차 | 17 | 14 |"
     assert mask_unsupported(t, ev, context=context_check_on())[1] == []
-    assert mask_unsupported("| 1차 | 7누적 |", ev, context=context_check_on())[1] == []
+    assert mask_unsupported("AI 비교과 7누적 운영", ev, context=context_check_on())[1] == []
     assert mask_unsupported("| 연차 | 건수(누적) |\n|---|---|\n| 1차 | 58 |", ev, context=context_check_on())[1] == ["58"]
+    # 꾸밈말만 붙은 작은 수도 근거에 없으면 잡는다(보안 검토 — 단위 없는 작은 수로 빠져나가지 않게)
+    assert mask_unsupported("AI 비교과 9누적 운영", ev, context=context_check_on())[1] == ["9누적"]
+    assert mask_unsupported("| 연차 | 건수(누적) |\n|---|---|\n| 1차 | 9 |", ev, context=context_check_on())[1] == ["9누적"]

@@ -458,6 +458,21 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
     return ""
 
 
+def _qualifier_at(text: str, end: int) -> str:
+    """숫자 바로 뒤나 표 열 머리 괄호의 꾸밈말(누적·평균…) — 없으면 빈 글. 단위 비교에서 빠진 수를 따로 견주려고."""
+    m = _COUNTER_RUN.match(text, end)
+    if m:
+        t = _strip_particle(m.group(0))
+        return t if t in _QUALIFIERS else ""
+    ls = text.rfind("\n", 0, end) + 1
+    if text[ls:end].lstrip().startswith("|"):
+        head = _table_head_cell(text, end)
+        for u in re.finditer(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or ""):
+            if u.group(1) in _QUALIFIERS:
+                return u.group(1)
+    return ""
+
+
 # 셈 단위가 아니라 값의 성격을 꾸미는 말 — 열 머리 「건수(누적)」 나 「7누적」 의 누적을 단위로 읽어 자료의 「17건(누적)」 과 단위가 다르다며
 # 맞는 수 넷을 「확인 필요」 로 지웠다(12-26 v4 1225 요청 28)
 _QUALIFIERS = frozenset({"누적", "누계", "연간", "평균", "예정", "목표", "신규", "합계", "총계", "소계", "기준", "예상", "잠정", "추정"})
@@ -660,6 +675,18 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
         same_ = any(not o.unit and unit in o.words for o in occ.get(surface, []))
         if label_ or same_:
             return None
+    if not unit:
+        q_ = _qualifier_at(src, m.end())
+        if q_:
+            # 「9누적」·열 머리 「건수(누적)」 아래 「9」 — 꾸밈말은 단위가 아니어서 단위 비교는 하지 않지만, 단위 없는 작은 수로 그냥
+            # 넘기면 지어낸 값이 빠져나간다(12-26 보안 검토). 근거에 같은 수가 둘레 낱말이 겹치거나 담당자 값·표 칸으로 있을 때만 통과
+            found_q = occ.get(surface, [])
+            if found_q and not small:
+                return None                                          # 큰 수는 근거에 같은 수가 있으면(예전 단위 없는 수처럼)
+            words_ = _near_words(src, m.start(), m.end(), q_)
+            if any(o.given or (words_ & o.words) for o in found_q):
+                return None
+            return m.group(1) + q_
     if not unit or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
         return None
     label = m.group(1) + unit
