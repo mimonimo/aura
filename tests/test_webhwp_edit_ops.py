@@ -1562,3 +1562,18 @@ def test_rewrite_restores_lost_picture_after_same_paragraph():
     d3, k = wa.restore_lost_pics(d1, d2, field)
     assert k == 1 and wa.pics_in_section(d3, field) == n1
     assert eo.check_bytes(d3) == []
+
+
+def test_sums_skip_non_additive_columns_and_long_names_ending_in_gye():
+    """「학제」 열은 더하지 않고, 24자에서 잘린 이름이 「…계」 로 끝나도 소계로 보지 않는다(12-25 v4 1225 요청 16)."""
+    vals = [["연도", "학과명", "학제", "인원"],
+            ["1차년도", "스마트융합기계계열", "2", "138"],
+            ["1차년도", "전기자동화과", "3", "140"],
+            ["1차년도", "소계", "2", "278"],
+            ["2차년도 특성화 분야 대상 학과", "기계자동차계열", "2", "218"],
+            ["2차년도", "AI물류자동화과", "2", "50"],
+            ["2차년도", "소계", "2", "268"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": vals})
+    no = next(x["no"] for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("연도"))
+    v = eo.table_view(d, {"table": no, "sums": True})
+    assert "학제" not in v and "틀림" not in v and "맞음 2곳" in v

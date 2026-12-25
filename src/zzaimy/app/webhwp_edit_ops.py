@@ -3058,8 +3058,9 @@ def sums_report(tb: "_Table", no) -> str:
         H += 1
     if not 0 < H < tb.nr:
         return f"표{no}: 숫자 행을 찾지 못해 셈하지 않았다."
-    def label(r):
-        return " ".join(x for x in (_cell_text(tb, r, c) for c in range(tb.nc)) if x and _numval(x) is None)[:24]
+    def label(r, cut=24):
+        t_ = " ".join(x for x in (_cell_text(tb, r, c) for c in range(tb.nc)) if x and _numval(x) is None)
+        return t_[:cut] if cut else t_
     def head(c):
         hs = []
         for r in range(H):
@@ -3069,7 +3070,8 @@ def sums_report(tb: "_Table", no) -> str:
                 hs.append(t_)
         return " › ".join(hs)[:24] or f"{c + 1}열"
     def kind(r):
-        lab = re.sub(r"\s", "", label(r))
+        # 자르지 않은 이름으로 — 24자에서 잘린 「…기계자동차계」 가 「계$」 에 걸려 연도 첫 행을 소계로 셈했다(12-25 v4 1225 요청 16)
+        lab = re.sub(r"\s", "", label(r, 0))
         return "합계" if re.search(r"합계|총계|총액", lab) else ("소계" if re.search(r"소계|계$", lab) else "")
     out, bad_n = [], 0
     for c in range(tb.nc):
@@ -3077,6 +3079,8 @@ def sums_report(tb: "_Table", no) -> str:
         nums = [(r, _numval(v)) for r, v in vals if v]
         if len([1 for _, x in nums if x is not None]) < 3 or sum(1 for _, x in nums if x is None) > len(nums) / 2:
             continue
+        if re.search(r"학제|연번|순번|번호|학년|연도|년도|차년|기간|순위|등급|수업\s*연한", re.sub(r"\s", "", head(c))):
+            continue                                         # 더하는 값이 아닌 열 — 「학제」 2·3 을 더해 소계 틀림으로 알렸다(12-25 v4 1225 요청 16)
         run, subs, leaves, notes, ok = [], [], [], [], 0
         for i_, (r, v) in enumerate(nums):
             if v is None:
