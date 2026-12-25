@@ -154,6 +154,13 @@ def _normalize(spec: dict | None) -> dict | None:
             grouped.append(sec)
     secs = []
     for sec in grouped:
+        its_ = sec.get("items") or []
+        if (sec.get("kind") == "column" and len(its_) >= 2
+                and all(len(it.get("parts") or []) == 2 and len(_arrow_split(it["parts"][1])) >= 3 for it in its_)):
+            # 「P1 이름: 가 → 나 → 다」 줄들 — 이름을 왼쪽 머리로 둔 흐름 줄로. 열 상자 안에 화살표 글이 한 덩이로 들어갔다
+            # (12-26 v4 1225 요청 30 학생 모집·학습지속 도식)
+            sec = {"kind": "flow", "title": sec.get("title") or "", "points": [], "note": "", "items": [], "lead": True,
+                   "rows": [[it["parts"][0], *[_clean(x) for x in _arrow_split(it["parts"][1]) if _clean(x)]][:6] for it in its_]}
         secs += _split_scales(sec)
     out = []
     for sec in secs:
@@ -331,7 +338,9 @@ def _parse_raw(text: str) -> dict | None:
                     # 「  - 5개년 목표 | 1차 … → 2차 …」 — 「|」 머리·들여쓰기를 살린다(이름과 화살표 줄이 한 덩이 굵은 글이 됐다, 12-26 v4 1225 요청 26)
                     im_ = _ITEM.match(line)
                     body_ = im_.group(6) if im_ else line.strip()
-                    pp_ = _parts(body_) if re.search(r"[|｜]", body_.split("→")[0]) else [" → ".join(boxes)]
+                    lab_ = re.match(r"^([^:：→|]{1,30})[:：]\s*(.+)$", body_)
+                    pp_ = (_parts(body_) if re.search(r"[|｜]", body_.split("→")[0])
+                           else [lab_.group(1).strip(), lab_.group(2).strip()] if lab_ else [" → ".join(boxes)])
                     cur["items"].append({"parts": pp_, "points": [], "depth": _indent(im_.group(1)) if im_ else 0})
                 else:
                     hp_ = _parts(boxes[0]) if re.search(r"[|｜]", boxes[0]) else [boxes[0]]

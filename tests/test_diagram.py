@@ -452,3 +452,12 @@ def test_arrow_split_keeps_value_changes_and_pairs_columns():
     cols = [s for s in sp["sections"] if s["kind"] == "column"]
     assert [c["title"] for c in cols] == ["AS-IS", "TO-BE"] and len(cols[0]["items"]) == 2
     assert "전환동력" in sp["footer"]
+
+
+def test_labeled_arrow_lines_in_column_become_lead_flow():
+    """「열:」 아래 「P1 이름: 가 → 나 → 다」 줄들은 이름을 왼쪽 머리로 둔 흐름 줄로(12-26 v4 1225 요청 30)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("열:\nP1 협력고교 연계: 체험캠프 → 상담 → 등록\nP2 기초역량: 진단 → 보완교육 → 튜터링")
+    fl = sp["sections"][0]
+    assert fl["kind"] == "flow" and fl.get("lead")
+    assert fl["rows"][0] == ["P1 협력고교 연계", "체험캠프", "상담", "등록"]
