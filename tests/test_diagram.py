@@ -436,3 +436,19 @@ def test_line_chart_with_far_apart_scales_is_split():
     sp = dg.parse("선: 추이\n- 구분 | 가 | 나\n- 1차 | 10 | 20\n- 2차 | 30 | 40")
     assert len([s for s in sp["sections"] if s["kind"] == "line"]) == 1
     assert dg.render("선: 목표 추이\n- 구분 | 이용학생 | 특강\n- 1차 | 0 | 4\n- 2차 | 100 | 8\n- 3차 | 200 | 12")[:4] == b"\x89PNG"
+
+
+def test_arrow_split_keeps_value_changes_and_pairs_columns():
+    """숫자 사이·괄호 안 화살표는 값 변화라 상자를 나누지 않고, 「열: A | B」 아래 「x → y」 줄은 열마다 한 칸, 전후 틀의 쌍점 머리·덧말 줄
+    (12-26 v4 1225 요청 29)."""
+    from zzaimy.app import diagram as dg
+    assert dg._arrow_split("수요조사 → DB 구축(15 → 50개사)") == ["수요조사", "DB 구축(15 → 50개사)"]
+    assert dg._arrow_split("반영, 15→30개사 등록 → 운영") == ["반영, 15→30개사 등록", "운영"]
+    sp = dg.parse("추진전략\n열: 프로그램1 | 프로그램2\n수요조사 → DB 구축\n정착 → 매칭데이\n확대 → 1차 코어 → 2차 파트너")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["프로그램1", "프로그램2"]
+    assert cols[1]["items"][2]["parts"] == ["1차 코어 → 2차 파트너"]
+    sp = dg.parse("틀: 전후\n- 산학협력: 미스매치 | 듀얼패스웨이\n- 직무교육: 분절 | 직무역량 강화\n- 전환동력: CDMP 매칭")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["AS-IS", "TO-BE"] and len(cols[0]["items"]) == 2
+    assert "전환동력" in sp["footer"]

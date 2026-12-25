@@ -106,6 +106,26 @@ def _normalize(spec: dict | None) -> dict | None:
         tpl = _ds.template_of(spec.get("template") or "")
     except Exception:
         tpl = None
+    if tpl == "beforeafter" and len(cols) == 1:
+        # 「- 산학협력: 현재 | 바뀐 모습」 — 머리를 쌍점으로 붙인 꼴은 세 조각으로, 「|」 없는 「- 전환동력: …」 줄은 밑줄 글로
+        # (12-26 v4 1225 요청 29: 머리와 현재가 한 덩이 제목이 되고 전환동력이 셋째 상자가 됨)
+        keep_, notes_ = [], []
+        for it in cols[0]["items"]:
+            pp = list(it.get("parts") or [])
+            m_ = re.match(r"^([^:：]{1,14})[:：]\s*(.+)$", pp[0]) if pp else None
+            if m_ and len(pp) >= 2:
+                keep_.append(dict(it, parts=[m_.group(1).strip(), m_.group(2).strip(), *pp[1:]]))
+            elif m_ and len(pp) == 1 and len(cols[0]["items"]) >= 3:
+                notes_.append(f"{m_.group(1).strip()} — {m_.group(2).strip()}")
+            elif len(pp) == 2 and sum(1 for x in cols[0]["items"] if len(x.get("parts") or []) >= 3) >= 2:
+                notes_.append(f"{pp[0]} — {pp[1]}")          # 다른 줄은 「항목 | 현재 | 바뀐 모습」 인데 이 줄만 둘 — 전환동력 같은 덧말
+            else:
+                keep_.append(it)
+        if notes_ and keep_:
+            cols[0]["items"] = keep_
+            spec["footer"] = " · ".join([x for x in [spec.get("footer") or ""] + notes_ if x])
+        elif keep_:
+            cols[0]["items"] = keep_
     if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 1 \
             and all(len(it.get("parts") or []) >= 3 for it in cols[0]["items"]):
         c0 = cols[0]
@@ -138,6 +158,16 @@ def _normalize(spec: dict | None) -> dict | None:
     out = []
     for sec in secs:
         names = [_clean(x) for x in re.split(r"\s*\|\s*", sec.get("title") or "") if _clean(x)]
+        its_ = sec.get("items") or []
+        if (sec.get("kind") == "column" and len(names) >= 2 and len(its_) >= 2 and len(its_) != len(names)
+                and all(len(it.get("parts") or []) == 1 and len(_arrow_split(it["parts"][0])) >= len(names) for it in its_)
+                and sum(1 for it in its_ if len(_arrow_split(it["parts"][0])) == len(names)) >= 0.6 * len(its_)):
+            # 「열: 프로그램1 | 프로그램2」 아래 「A → B」 줄마다 열별 한 칸 — 열로 갈라 넣는다. 열 제목이 「|」 째 찍히고 줄마다
+            # 화살표 낀 상자 하나가 됐다(12-26 v4 1225 요청 29)
+            for j, nm in enumerate(names):
+                out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [],
+                            "items": [{"parts": _parts(_cells_k(it["parts"][0], len(names))[j]), "points": [], "depth": 0} for it in its_][:MAX_ITEMS]})
+            continue
         if sec.get("kind") == "column" and len(names) >= 2 and len(names) == len(sec.get("items") or []):
             for nm, it in zip(names, sec["items"]):
                 parts = list(it.get("parts") or [])
@@ -147,7 +177,7 @@ def _normalize(spec: dict | None) -> dict | None:
                 m_ = re.match(r"^(.{1,16}?)\s*[|｜]\s*(.+)$", body)   # 화살표 줄은 조각으로 안 나뉜다 — 「프로그램 1 | …」 머리 떼기
                 if m_ and (m_.group(1) in nm or nm.startswith(m_.group(1)[:4])):
                     body = m_.group(2)
-                steps = [x.strip() for x in re.split(r"\s*(?:→|->|⇒)\s*", body) if x.strip()]
+                steps = [x.strip() for x in _arrow_split(body) if x.strip()]
                 items = ([{"parts": _parts(x), "points": [], "depth": 0} for x in steps] if len(steps) >= 2
                          else [{"parts": parts or [nm], "points": list(it.get("points") or []), "depth": 0}])
                 out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [], "items": items[:MAX_ITEMS]})
@@ -155,6 +185,37 @@ def _normalize(spec: dict | None) -> dict | None:
             out.append(sec)
     spec["sections"] = out
     return spec
+
+
+def _arrow_split(text: str) -> list[str]:
+    """상자 사이 화살표로 나눈다 — 괄호 안이나 숫자 사이 화살표(「15→30개사」「(15 → 50개사)」)는 값의 변화라 나누지 않는다.
+    「15→30개사」 에서 상자가 「…, 15」 와 「30개사 등록」 으로 갈렸다(12-26 v4 1225 요청 29)."""
+    out, buf, depth, i = [], "", 0, 0
+    arrows = ("=>", "->", "→", "⇒")
+    while i < len(text):
+        ch = text[i]
+        if ch in "(（[":
+            depth += 1
+        elif ch in ")）]" and depth:
+            depth -= 1
+        hit = next((a for a in arrows if text.startswith(a, i)), None)
+        if hit and depth == 0:
+            prev_ = buf.rstrip()[-1:] if buf.rstrip() else ""
+            nxt_ = text[i + len(hit):].lstrip()[:1]
+            if not (prev_.isdigit() and nxt_.isdigit()):
+                out.append(buf.strip())
+                buf, i = "", i + len(hit)
+                continue
+        buf += ch
+        i += 1
+    out.append(buf.strip())
+    return out
+
+
+def _cells_k(text: str, k: int) -> list[str]:
+    """화살표로 나눈 조각을 k 칸으로 — 넘치는 조각은 마지막 칸에 화살표로 이어 붙인다."""
+    segs = _arrow_split(text)
+    return segs[:k - 1] + [" → ".join(segs[k - 1:])]
 
 
 def _split_scales(sec: dict) -> list[dict]:
@@ -264,7 +325,7 @@ def _parse_raw(text: str) -> dict | None:
         if spec.get("_footer_pending"):
             spec.pop("_footer_pending", None)
         if cur["kind"] == "flow" or ("→" in line or "->" in line) and cur["kind"] != "tree":
-            boxes = [_clean(b) for b in re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", line)) if _clean(b)]
+            boxes = [_clean(b) for b in _arrow_split(re.sub(r"^\s*[-*•·]\s+", "", line)) if _clean(b)]
             if boxes:
                 if cur["kind"] != "flow":
                     # 「  - 5개년 목표 | 1차 … → 2차 …」 — 「|」 머리·들여쓰기를 살린다(이름과 화살표 줄이 한 덩이 굵은 글이 됐다, 12-26 v4 1225 요청 26)
@@ -314,7 +375,7 @@ def _parse_raw(text: str) -> dict | None:
         if (len(sec["items"]) == 1 and sec["kind"] in ("column", "cycle", "roadmap") and len(sec["items"][0]["parts"]) == 1
                 and not sec["items"][0]["points"]):
             # 「열:」 아래 상자 넷을 한 줄에 「→」 로 이어 써 상자 하나가 됐다(12-23 v4 재회차 요청 38 영역별 예산 비중) — 화살표마다 상자로
-            segs_ = [x.strip() for x in re.split(r"\s*(?:→|->|⇒)\s*", sec["items"][0]["parts"][0]) if x.strip()]
+            segs_ = [x.strip() for x in _arrow_split(sec["items"][0]["parts"][0]) if x.strip()]
             if len(segs_) >= 2:
                 sec["items"] = [{"parts": _parts(x), "points": [], "depth": 0} for x in segs_]
         if not sec["items"] and sec["points"] and sec["kind"] in ("column", "cycle", "roadmap"):
@@ -377,7 +438,7 @@ def _infer(src: str) -> dict | None:
             spec["sections"].append({"kind": "column", "title": "", "points": [], "note": "", "rows": [],
                                      "items": [{"parts": _parts(re.sub(r"^\s*[-*•·]\s+", "", ln)), "points": [], "depth": 0} for ln in pipes[:MAX_ITEMS]]})
     if arrows:
-        rows = [[_clean(b) for b in re.split(r"\s*(?:→|->|⇒|=>)\s*", re.sub(r"^\s*[-*•·]\s+", "", ln)) if _clean(b)][:6] for ln in arrows]
+        rows = [[_clean(b) for b in _arrow_split(re.sub(r"^\s*[-*•·]\s+", "", ln)) if _clean(b)][:6] for ln in arrows]
         spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "rows": [r for r in rows if r][:8], "items": [],
                                  "map": len(arrows) > 1 and all(len(r) == 2 for r in rows if r)})
     spec["sections"] = [x for x in spec["sections"] if x["items"] or x["rows"]]
@@ -471,7 +532,7 @@ def _infer_steps(lines: list[str], arrows: list[str]) -> dict | None:
     rows = []
     for ln in arrows[:MAX_ITEMS]:
         ln = re.sub(r"^\s*[-*•·]\s+", "", ln)
-        segs = [x for x in re.split(r"\s*(?:→|->|⇒|=>)\s*", ln)]
+        segs = [x for x in _arrow_split(ln)]
         head_parts = _parts(segs[0]) if re.search(r"[|｜]", segs[0]) else [segs[0]]
         lead = " · ".join(_clean(x) for x in head_parts[:-1] if _clean(x)) if len(head_parts) > 1 else ""
         boxes = [_clean(b) for b in [head_parts[-1], *segs[1:]] if _clean(b)][:5]
