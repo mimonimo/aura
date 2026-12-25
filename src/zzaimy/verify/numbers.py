@@ -322,8 +322,37 @@ _YEAR_LIKE = re.compile(r"^(?:19|20)\d{2}(?:\.(?:0?[1-9]|1[0-2]))?$")   # 연도
 def mask_unsupported(text: str, evidence_texts: list[str], context: bool = False) -> tuple[str, list[str]]:
     """근거에 없는 수치를 「○○」로 가린다(단위는 남긴다: 300명 → ○○명) — 절대 규칙 1(수치는 인출만).
     연도(2026)·목록 번호·10 이하의 구조 숫자(「2개년」「3대 전략」, % 가 붙으면 수치)는 그대로. 돌려주는 것은 (새 글, 가린 원래 수치).
-    context=True 면 수치 맥락 대조(아래 「수치 맥락」)를 더한다 — 같은 숫자가 근거 어딘가에 있는 것만으로는 통과하지 않는다."""
-    return _rewrite_unsupported(text, evidence_texts, mark=False, context=context)
+    context=True 면 수치 맥락 대조(아래 「수치 맥락」)를 더한다 — 같은 숫자가 근거 어딘가에 있는 것만으로는 통과하지 않는다.
+    근거 수치끼리 맞게 셈한 식(「104+6,436=6,540백만원」)은 그 결과도 근거 있는 값으로 본다(checked_calcs)."""
+    ev = list(evidence_texts or [])
+    return _rewrite_unsupported(text, ev + checked_calcs(text, ev), mark=False, context=context)
+
+
+def checked_calcs(text: str, evidence_texts: list[str]) -> list[str]:
+    """supported_calcs 가운데 셈이 맞는 것만 — 맨숫자끼리 셈해 결과의 맨숫자와 결과 자릿수 반올림 안에서 같을 때.
+    12-25 v4 1224b 요청 38: 「①+② 합산 6,540백만원(65.40%)」(104+6,436, 1.04+64.36) 이 근거에 없다며 가려졌고, 메인이 그 빈자리에
+    엉뚱한 연차 값(14/20/20/25/25)을 넣었다. 문서 쪽 관문은 셈 식을 보지 않았다(대화 답의 flag_unsupported 만 봄).
+    단위(백만원·%)는 식 양쪽이 같은 단위라 보고 맨숫자로 견준다 — 틀린 셈(=6,999)은 그대로 막는다."""
+    from fractions import Fraction
+    out = []
+    # 식의 항은 근거에 「온전한 수」 로 있어야 한다 — 글자 이어 붙인 근거 안 부분 문자열(「2010」 속 「10」)로 지어낸 식이 통과하지 않게
+    whole = {n.replace(",", "") for e in (evidence_texts or []) for n in _NUMBER.findall(e or "")}
+    for c in supported_calcs(text, evidence_texts):
+        lhs, _, rhs = re.split(r"\s*([=＝])\s*", c, maxsplit=1)
+        if not all(n.replace(",", "") in whole for n in _NUMBER.findall(lhs)):
+            continue
+        nums = re.findall(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", rhs)
+        if not nums:
+            continue
+        bare = re.sub(r"(?<=\d)\s*(?:조|억|천만|백만|십만|만|천)?\s*(?:원|%|퍼센트|개월|월|년|명|일|배|회|주|시간|건|개|곳|팀|학점)?", "", lhs)
+        got = _eval_calc(bare)
+        if got is None:
+            continue
+        want = Fraction(nums[0].replace(",", ""))
+        dec = len(nums[0].split(".")[1]) if "." in nums[0] else 0
+        if abs(got - want) <= Fraction(1, 2 * 10 ** dec):
+            out.append(c)
+    return out
 
 
 # ---------------------------------------------------------------- 수치 맥락

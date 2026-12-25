@@ -402,3 +402,22 @@ def test_hyphen_index_after_name_is_not_a_quantity():
     ev = ["자율성과지표-2 마이크로디그리 교육운영 지수", "3학년 대상 운영"]
     assert nm.mask_unsupported("<표 98> 자율성과지표-2 마이크로디그리 교육운영 지수", ev, context=True)[1] == []
     assert nm.mask_unsupported("과제-2 학년 대상 운영", ev, context=True)[1] != []
+
+
+def test_correct_formula_of_evidence_values_is_kept_in_documents():
+    """「104+6,436=6,540백만원(1.04+64.36=65.40%)」 처럼 근거 값끼리 맞게 셈한 식의 결과는 가리지 않는다(12-25 v4 1224b 요청 38).
+    틀린 셈·식 없는 결과는 그대로 가린다."""
+    from zzaimy.verify import numbers as nm
+    ev = ["① 정원 감축 104 1.04 ② 특성화분야 6,436 64.36 총계 10,000"]
+    assert nm.mask_unsupported("①+② 합산 104+6,436=6,540백만원(1.04+64.36=65.40%)", ev, context=True)[1] == []
+    assert nm.mask_unsupported("합산 104+6,436=6,999백만원", ev, context=True)[1] == ["6,999백만"]
+    assert nm.mask_unsupported("①+② 합산 6,540백만원", ev, context=True)[1] == ["6,540백만"]
+    assert nm.mask_unsupported("합산 104+777=881백만원", ev, context=True)[1] != []      # 식의 항이 근거에 없으면 그대로
+
+
+def test_formula_operands_must_be_whole_numbers_in_evidence():
+    """식의 항이 근거 수의 부분 문자열(「2010」 속 「10」)이면 셈 결과를 근거로 보지 않는다(보안: 지어낸 식으로 관문 통과 막기)."""
+    from zzaimy.verify import numbers as nm
+    ev = ["2010년 개교, 학생 2,030명"]
+    assert nm.checked_calcs("10+20=30명", ev) == []
+    assert nm.mask_unsupported("모두 10+20=30명이다", ev, context=True)[1] != []
