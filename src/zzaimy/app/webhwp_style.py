@@ -787,6 +787,13 @@ def place_diagrams(data: bytes, diagrams: list[str], width: int) -> bytes:
         try:
             if _dg.parse(t):
                 pngs[f"⟦도식{i}⟧"] = _dg.render(t)
+            else:
+                # 갈래 낱말 없는 긴 흐름(상자 넷 넘게)은 그림 흐름으로 — 옛 표 칸 도식은 일곱 단계를 두 줄 엇갈린 칸에 화살표 없이 놓아
+                # 차례를 읽을 수 없었다(12-26 v4 1225 요청 39 중복 투자 방지 7단계 절차). 짧은 흐름은 한글에서 고치기 쉬운 표 그대로
+                cs_ = _dg.chain_spec(t)
+                n_ = max((len(_dg._arrow_split(ln)) for ln in t.replace("\n→", " →").replace("\n->", " ->").splitlines()), default=0)
+                if cs_ and n_ >= 4 and _dg.parse(cs_):
+                    pngs[f"⟦도식{i}⟧"] = _dg.render(cs_)
         except Exception as e:
             pngs.pop(f"⟦도식{i}⟧", None)
             # 갈래 줄이 있는데 못 그렸다 — 글 상자로 떨어진 것을 쓰기 결과에 알린다(12-23 v4 재회차 요청 16: 막대 도식이 KeyError 로

@@ -368,6 +368,12 @@ def _parse_raw(text: str) -> dict | None:
                         # 「전략 | 체험캠프 개발」 한 상자가 됐다(12-26 v4 1225 요청 23)
                         cur["lead"] = True
                         cur["rows"].append([" · ".join(hp_[:-1]), hp_[-1], *boxes[1:]][:6])
+                    elif len(boxes) > 6 and not cur.get("lead") and not cur["rows"]:
+                        # 상자 일곱 넘는 한 줄 흐름은 접어 잇는다 — 여섯에서 잘려 7단계 절차의 「사후 환류」 가 사라졌다(12-26 v4 1225 요청 39)
+                        cur["wrap"] = True
+                        bx_ = boxes[:MAX_ITEMS]
+                        per_ = -(-len(bx_) // -(-len(bx_) // CHAIN_ROW))         # 줄마다 고르게(7 → 4+3)
+                        cur["rows"] += [bx_[j:j + per_] for j in range(0, len(bx_), per_)]
                     else:
                         cur["rows"].append(([""] if cur.get("lead") else []) + boxes[:6])
             continue

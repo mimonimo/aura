@@ -476,3 +476,12 @@ def test_numbered_share_lines_under_title_become_donut():
     sp = dg.parse("틀: 추진전략\n제목: 영역별 예산 비중\n① 구조개편 | 104백만원(1.04%) — 기반\n② 교육혁신 | 6,436백만원(64.36%)\n③ 진로취업 | 944백만원(9.44%)")
     assert dg.describe(sp) == "제목 띠 「영역별 예산 비중」 + 도넛 3개"
     assert dg.render("제목: 영역별 예산 비중\n① 구조개편 | 104백만원(1.04%) — 기반\n② 교육혁신 | 6,436백만원\n③ 진로 | 944백만원")[:4] == b"\x89PNG"
+
+
+def test_long_single_line_flow_wraps_without_losing_boxes():
+    """상자 일곱인 한 줄 흐름은 잘리지 않고 고르게 접힌다(12-26 v4 1225 요청 39: 「사후 환류」 가 사라짐)."""
+    from zzaimy.app import diagram as dg
+    t = "중복 투자 방지 7단계 절차\n계획 대조 → 적격성 검토 → 역할 확정 → 예산 심의 → 집행 분리 → 증빙 검증 → 사후 환류"
+    sp = dg.parse(dg.chain_spec(t))
+    rows = sp["sections"][0]["rows"]
+    assert [len(r) for r in rows] == [4, 3] and rows[-1][-1] == "사후 환류"
