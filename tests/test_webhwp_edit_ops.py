@@ -1577,3 +1577,16 @@ def test_sums_skip_non_additive_columns_and_long_names_ending_in_gye():
     no = next(x["no"] for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("연도"))
     v = eo.table_view(d, {"table": no, "sums": True})
     assert "학제" not in v and "틀림" not in v and "맞음 2곳" in v
+
+
+def test_diagram_arrow_continuation_lines_become_one_flow():
+    """「A / → B / → C」 로 쓴 그림 도식은 첫 상자가 제목 띠가 아니라 한 흐름이다(12-25 v4 1225 요청 17)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.chain_spec("```도식\n정원조정위원회\n→ 법인 이사회\n→ 전형시행계획\n→ 학칙 개정\n```")
+    assert sp and dg.parse(sp)["title"] is None
+    assert dg.parse(sp)["sections"][0]["rows"][0] == ["정원조정위원회", "법인 이사회", "전형시행계획", "학칙 개정"]
+    sp2 = dg.chain_spec("정원 조정 절차\n정원조정위원회\n→ 법인 이사회")
+    assert dg.parse(sp2)["title"]["head"] == "정원 조정 절차"
+    assert dg.chain_spec("제목: 비전\n위계:\nA\n├ B") is None
+    d, msg = eo.diagram_op(_doc(), {"spec": "정원조정위원회\n→ 법인 이사회\n→ 학칙 개정", "at": {"field": "1. 변경 사유"}})
+    assert "흐름" in msg and "제목 띠" not in msg

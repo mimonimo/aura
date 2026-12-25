@@ -211,7 +211,18 @@ def parse(text: str) -> dict | None:
 def _infer(src: str) -> dict | None:
     """갈래 낱말 없이 쓴 도식 — 첫 맨 글 줄은 제목, 「|」 로 나눈 줄은 나란한 상자(열), 「A → B」 줄은 흐름으로 읽는다.
     갈래 낱말을 빼먹으면 옛 화살표 칸 표로만 남아 그림이 되지 않았다(12-12 v4 회차 12: 메인 도식 13개 중 8개)."""
-    lines = [ln.strip() for ln in src.split("\n") if ln.strip() and not re.fullmatch(r"[↓⇓▼]+", ln.strip())]
+    lines = [ln.strip() for ln in src.split("\n") if ln.strip() and not re.fullmatch(r"[↓⇓▼]+", ln.strip())
+             and not re.match(r"`{3}", ln.strip())]
+    # 「→ 다음 상자」 로 시작하는 줄은 앞 줄 흐름의 이음 — 「정원조정위원회 / → 법인 이사회 / → …」 의 첫 상자가 제목 띠가 되고
+    # 흐름이 셋으로 쪼개졌다(12-25 v4 1225 요청 17)
+    merged: list[str] = []
+    for ln in lines:
+        m_ = re.match(r"^(?:→|->|⇒|=>)\s*(.+)$", ln)
+        if m_ and merged:
+            merged[-1] = merged[-1] + " → " + m_.group(1)
+        else:
+            merged.append(ln)
+    lines = merged
     arrows = [ln for ln in lines if re.search(r"→|->|⇒", ln)]
     pipes = [ln for ln in lines if re.search(r"[|｜]", ln) and ln not in arrows]
     if not arrows and not pipes:
@@ -252,6 +263,28 @@ CHAIN_ROW = 5                                         # 흐름 한 줄에 놓는
 
 
 _TPL_KIND = {"steps": "단계", "org": "위계", "beforeafter": "열", "hub": "열"}
+
+
+def chain_spec(src: str) -> str | None:
+    """갈래 낱말 없이 쓴 화살표 흐름(「A / → B / → C」·「A → B → C」)을 흐름 도식 글로 — 그림 도식(hwp_diagram)에서만 쓴다.
+    본문 ```도식 블록의 단순 흐름은 한글에서 고치기 쉬운 옛 표로 두지만(_infer), 그림으로 그려 달라는 부름에서 같은 글이 첫 상자를
+    제목 띠로 잘못 읽거나(12-25 v4 1225 요청 17) 갈래 없음으로 거절됐다."""
+    lines = [ln.strip() for ln in (src or "").split("\n") if ln.strip() and not re.match(r"`{3}", ln.strip())
+             and not re.fullmatch(r"[↓⇓▼]+", ln.strip())]
+    merged: list[str] = []
+    for ln in lines:
+        m_ = re.match(r"^(?:→|->|⇒|=>)\s*(.+)$", ln)
+        if m_ and merged:
+            merged[-1] = merged[-1] + " → " + m_.group(1)
+        else:
+            merged.append(ln)
+    chains = [ln for ln in merged if re.search(r"→|->|⇒|=>", ln)]
+    if not chains:
+        return None
+    rest = [ln for ln in merged if ln not in chains and not _is_meta(ln)]
+    head = ("제목: " + _clean(rest[0].rstrip(":：")) + "\n") if len(rest) == 1 else ""
+    out = head + "흐름:\n" + "\n".join(chains)
+    return out if parse(out) else None
 
 
 def _is_meta(line: str) -> bool:
