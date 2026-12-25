@@ -846,6 +846,19 @@ def test_planned_diagrams_flags_sections_with_fewer_diagrams_than_planned(monkey
     assert [(f, t.split(" · ")[0]) for f, t in got] == [("절:2.3. 제도", "계획 2개 중 1개")]   # 계획 하나에 하나 그린 2.2 는 통과
     hw.diagram_counts = lambda: {"절:2.3. 제도": 2}
     assert hw.planned_diagrams([{"id": 1, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}]) == []
+    # 소제목 1.1·1.2·1.3 메모가 한 절 필드에 이어지면 계획을 더한다(12-26 v4 1226 요청 11: 1.3 계획 둘이 앞 도식 넷에 묻힘)
+    chunks.update({3: [{"content": "도식: 수급 전망, 인력 수요 — 새로 작성"}], 4: [{"content": "도식: 연혁 인포그래픽, 학과 구성 차트"}],
+                   5: [{"content": "도식: 의견수렴 체계, 선정 절차"}]})
+    monkeypatch.setattr(ww, "field_chapters", lambda data: {"절:1. 대내·외 여건 분석": "Ⅰ"})
+    hw._fields = lambda: [{"name": "절:1. 대내·외 여건 분석", "kind": "절", "text": "글"}]
+    hw.diagram_sections = lambda: {"절:1. 대내·외 여건 분석"}
+    hw.diagram_counts = lambda: {"절:1. 대내·외 여건 분석": 4}
+    docs3 = [{"id": 3, "filename": "메모_Ⅰ 1.1. 대외 여건.docx"}, {"id": 4, "filename": "메모_Ⅰ 1.2. 대내 여건.docx"},
+             {"id": 5, "filename": "메모_Ⅰ 1.3. 선정 타당성.docx"}]
+    got3 = hw.planned_diagrams(docs3)
+    assert [(f, t.split(" · ")[0]) for f, t in got3] == [("절:1. 대내·외 여건 분석", "계획 6개 중 4개")]
+    hw.diagram_counts = lambda: {"절:1. 대내·외 여건 분석": 6}
+    assert hw.planned_diagrams(docs3) == []
 
 
 def test_repeat_check_skips_numbered_form_headings_and_soft_note_is_not_a_failure():

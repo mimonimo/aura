@@ -2047,6 +2047,7 @@ class HwpTools:
             paths_ = {}
         secs = [x for x in self._fields() if x.get("kind") == "절" and str(x.get("text") or "").strip()]   # 아직 안 쓴 절은 쓸 때 알린다
         out: list[tuple[str, str]] = []
+        plans_: dict[str, list[tuple[str, int]]] = {}         # 절 필드 → [(자료 제목, 계획 수)] — 같은 절에 이어지는 자료(1.1·1.2·1.3 메모)는 더한다
         for d in (docs or [])[:200]:
             title = _st.title_of(d.get("filename") or "")
             m = re.search(r"([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\s*(\d+(?:\.\d+)*)\.?(?=\s|$)", title)
@@ -2076,18 +2077,24 @@ class HwpTools:
                     if (h, title) not in out:
                         out.append((h, title))
                     continue
-                # 도식이 하나라도 있으면 통과로 봐 「교육모델 구조, 트랙·기업 매핑, 추진전략」 계획에 둘만, 「배지 체계표, 추진전략」 에
-                # 하나만 그리고 끝냈다(12-26 v4 1225 요청 20·22). 계획 수보다 적으면 몇 개 중 몇 개인지와 함께 후보로
-                if n_plan >= 2:
-                    if counts is None:
-                        counts = self.diagram_counts()
-                    base_ = re.sub(r"^(?:절|칸|입력):", "", h).strip()
-                    got_ = sum(c for k, c in counts.items()
-                               if k == h or base_ in [re.sub(r"^(?:절|칸|입력):", "", a).strip() for a in (paths_ or {}).get(k, [])])
-                    if counts and got_ < n_plan:
-                        t2 = f"계획 {n_plan}개 중 {got_}개 · {title}"
-                        if (h, t2) not in out:
-                            out.append((h, t2))
+                plans_.setdefault(h, []).append((title, n_plan))
+        for h, ps_ in plans_.items():
+            # 도식이 하나라도 있으면 통과로 봐 「교육모델 구조, 트랙·기업 매핑, 추진전략」 계획에 둘만, 「배지 체계표, 추진전략」 에
+            # 하나만 그리고 끝냈다(12-26 v4 1225 요청 20·22). 계획 수보다 적으면 몇 개 중 몇 개인지와 함께 후보로.
+            # 한 절 필드에 이어지는 자료가 여럿이면(소제목 1.1·1.2·1.3 의 메모) 계획을 더한다 — 메모마다 절 전체 도식 수와 견줘 1.3 의 계획
+            # 둘이 1.1·1.2 도식 넷에 묻혀 그리지 않고 끝냈다(12-26 v4 1226 요청 11)
+            n_plan = sum(n for _, n in ps_)
+            if n_plan < 2:
+                continue
+            if counts is None:
+                counts = self.diagram_counts()
+            base_ = re.sub(r"^(?:절|칸|입력):", "", h).strip()
+            got_ = sum(c for k, c in counts.items()
+                       if k == h or base_ in [re.sub(r"^(?:절|칸|입력):", "", a).strip() for a in (paths_ or {}).get(k, [])])
+            if counts and got_ < n_plan:
+                t2 = f"계획 {n_plan}개 중 {got_}개 · " + ", ".join(t for t, _ in ps_[:4])
+                if (h, t2) not in out:
+                    out.append((h, t2))
         return out
 
     def missing_diagrams(self) -> list[str]:
