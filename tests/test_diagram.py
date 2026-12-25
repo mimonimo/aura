@@ -485,3 +485,27 @@ def test_long_single_line_flow_wraps_without_losing_boxes():
     sp = dg.parse(dg.chain_spec(t))
     rows = sp["sections"][0]["rows"]
     assert [len(r) for r in rows] == [4, 3] and rows[-1][-1] == "사후 환류"
+
+
+def test_pipe_table_in_column_becomes_bar_chart_without_total():
+    """열 안 「|」 표(머리 + 수치 줄)는 막대 — 상자에 「+127,000 · +15,000」 이 붙어 보였다(12-26 v4 1226 요청 8)."""
+    sp = dg.parse("인력 수급\n\n열:\n- 구분 | 반도체 | 피지컬AI | AI데이터센터 | 합계\n- 전국 수요(명) | +127,000 | +15,000 | +31,600 | 173,600\n"
+                  "- 본교 공급(’27, 명) | 184 | - | - | 607\n- 주 | 본교 공급은 반도체 184")
+    sec = sp["sections"][0]
+    assert sec["kind"] == "bar" and sec.get("head")
+    rows = [it["parts"] for it in sec["items"]]
+    assert rows[0] == ["구분", "전국 수요(명)", "본교 공급(’27, 명)"]
+    assert [r[0] for r in rows[1:]] == ["반도체", "피지컬AI", "AI데이터센터"]      # 합계 칸은 막대에서 뺀다
+    assert "주: 본교 공급은 반도체 184" in sp["footer"]
+    assert dg.render(sp)
+
+
+def test_before_after_header_pair_splits_into_two_columns():
+    """「틀: 전후」 첫 줄 머리 쌍 아래 「왼쪽 | 오른쪽」 — 열 둘로(12-26 v4 1226 요청 8: 수요·공급이 한 상자에 섞임)."""
+    sp = dg.parse("틀: 전후\n- 국가 인력 수요 | 본교 공급('27)\n- 반도체 +127,000명 | 반도체 184명\n- 피지컬AI +15,000명 | 모빌리티 139명\n"
+                  "- 합계 142,000명 | 로봇 189명\n- 합계 512명\n- 대경권 기업 고용 증가분 합계 6,983명(반도체 +3,300, 모빌리티 +1,383)")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["국가 인력 수요", "본교 공급('27)"]
+    assert [it["parts"][0] for it in cols[1]["items"]][-1] == "합계 512명" and len(cols[0]["items"]) == 3
+    assert "대경권" in sp["footer"]
+    assert dg.render(sp)

@@ -126,6 +126,31 @@ def _normalize(spec: dict | None) -> dict | None:
             spec["footer"] = " · ".join([x for x in [spec.get("footer") or ""] + notes_ if x])
         elif keep_:
             cols[0]["items"] = keep_
+    if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 3:
+        its0 = cols[0]["items"]
+        hd = list(its0[0].get("parts") or [])
+        rest = its0[1:]
+        if (len(hd) == 2 and not any(re.search(r"\d[\d,]{2,}|[+-]\d", h) for h in hd)      # 「('27)」 같은 연도 표기는 머리다
+                and sum(1 for it in rest if len(it.get("parts") or []) == 2) >= 2 and all(len(it.get("parts") or []) <= 2 for it in rest)):
+            # 「- 국가·지역 인력 수요 | 본교 공급('27)」 머리 쌍 아래 「- 반도체 +127,000명 | 반도체 184명」 — 왼쪽·오른쪽 열로.
+            # 쌍이 한 상자의 제목·밑글로 붙어 수요와 공급이 한 상자에 섞였다(12-26 v4 1226 요청 8)
+            left = [it["parts"][0] for it in rest if len(it.get("parts") or []) == 2]
+            right = [it["parts"][1] for it in rest if len(it.get("parts") or []) == 2]
+            notes_ = []
+            for it in rest:
+                pp = it.get("parts") or []
+                if len(pp) == 1:
+                    if len(pp[0]) <= 24 and re.search(r"\d", pp[0]):
+                        (left if len(left) < len(right) else right).append(pp[0])
+                    else:
+                        notes_.append(pp[0])
+            mk = lambda title, xs: {"kind": "column", "title": title, "points": [], "note": "", "rows": [],
+                                    "items": [{"parts": [x], "points": [], "depth": 0} for x in xs][:MAX_ITEMS]}
+            i_ = secs.index(cols[0])
+            spec["sections"] = secs[:i_] + [mk(hd[0], left), mk(hd[1], right)] + secs[i_ + 1:]
+            if notes_:
+                spec["footer"] = " · ".join([x for x in [spec.get("footer") or ""] + notes_ if x])
+            return spec
     if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 1 \
             and all(len(it.get("parts") or []) >= 3 for it in cols[0]["items"]):
         c0 = cols[0]
@@ -156,6 +181,12 @@ def _normalize(spec: dict | None) -> dict | None:
     ttl_ = " ".join([str((spec.get("title") or {}).get("head") or ""), str((spec.get("title") or {}).get("text") or "")])
     for sec in grouped:
         its_ = sec.get("items") or []
+        bar_ = _table_as_bar(sec)
+        if bar_:
+            sec, foot_ = bar_
+            if foot_:
+                spec["footer"] = " · ".join([x for x in [spec.get("footer") or ""] + foot_ if x])
+            its_ = sec["items"]
         if (sec.get("kind") == "column" and len(its_) >= 3 and re.search(r"비중|구성비|비율|배분|분포", ttl_ + " " + str(sec.get("title") or ""))
                 and all(len(it.get("parts") or []) >= 2 and (_num(it["parts"][1]) or 0) > 0 for it in its_)):
             # 「영역별 예산 비중」 아래 「① 영역 | 104백만원(1.04%)」 — 몫을 나란한 상자 글로만 보였다. 비중은 도넛으로
@@ -198,6 +229,38 @@ def _normalize(spec: dict | None) -> dict | None:
             out.append(sec)
     spec["sections"] = out
     return spec
+
+
+def _table_as_bar(sec: dict):
+    """열 안에 「|」 표를 적은 꼴 — 머리 줄(값 없음) 아래 같은 칸 수의 수치 줄이 둘 넘으면 막대 차트로. 상자에 「+127,000 · +15,000 …」 가
+    한 줄로 붙어 보였다(12-26 v4 1226 요청 8). 머리 칸이 줄보다 많으면 머리 칸을 가로축으로(표를 돌려), 「합계」 칸·줄은 막대에서 뺀다.
+    칸 수가 다른 덧말 줄(「주 | …」)은 밑글로 돌려준다. 맞지 않으면 None."""
+    its = sec.get("items") or []
+    if sec.get("kind") != "column" or len(its) < 3:
+        return None
+    hd = list(its[0].get("parts") or [])
+    if len(hd) < 3 or any(_num(c) is not None for c in hd[1:]):
+        return None
+    body = [list(it.get("parts") or []) for it in its[1:] if len(it.get("parts") or []) == len(hd)]
+    extra = [(pp[0] + ": " + " ".join(pp[1:])) if len(pp) >= 2 and len(pp[0]) <= 4 else " ".join(pp)
+             for it in its[1:] for pp in [list(it.get("parts") or [])] if len(pp) != len(hd)]
+    is_v = lambda c: _num(c) is not None or c.strip() in ("-", "–", "—", "")
+    if len(body) < 2 or not all(all(is_v(c) for c in r[1:]) for r in body) \
+            or sum(1 for r in body for c in r[1:] if _num(c) is not None) < len(body) * (len(hd) - 1) * 0.5:
+        return None
+    total_ = re.compile(r"^(?:합계|총계|계|소계|전체)$")
+    keep_c = [j for j in range(1, len(hd)) if not total_.match(hd[j].strip())]
+    body = [r for r in body if not total_.match(r[0].strip())]
+    if len(keep_c) >= len(body):                             # 머리 칸이 가로축 — 줄마다 계열
+        rows_ = [[hd[j], *[r[j] for r in body]] for j in keep_c]
+        series_ = [hd[0], *[r[0] for r in body]]
+    else:
+        rows_ = [[r[0], *[r[j] for j in keep_c]] for r in body]
+        series_ = [hd[0], *[hd[j] for j in keep_c]]
+    rows_ = [[c if _num(c) is not None or k == 0 else "" for k, c in enumerate(r)] for r in rows_]
+    items = [{"parts": series_, "points": [], "depth": 0}] + [{"parts": r, "points": [], "depth": 0} for r in rows_]
+    return {"kind": "bar", "title": sec.get("title") or "", "points": [], "note": "", "rows": [], "items": items[:MAX_ITEMS + 1],
+            "head": True}, extra
 
 
 def _arrow_split(text: str) -> list[str]:
@@ -1298,7 +1361,8 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
     y += _head_bar(p, x, y, w, sec["title"], dry)
     items = [it["parts"] for it in sec["items"] if it.get("parts")]
     series: list[str] = []
-    if items and all(_num(c) is None for c in items[0][1:]) and len(items[0]) > 1:
+    # 머리 줄을 안다고 표시한 차트(표에서 바꾼 것)는 첫 줄이 계열 이름 — 「본교 공급(’27, 명)」 의 ’27 을 값으로 읽어 머리가 막대가 됐다(12-26 v4 1226 요청 8)
+    if items and len(items[0]) > 1 and (sec.get("head") or all(_num(c) is None for c in items[0][1:])):
         series, items = items[0][1:], items[1:]
     rows = [(r[0], [_num(c) for c in r[1:]]) for r in items if len(r) > 1]
     rows = [(lab, vals) for lab, vals in rows if any(v is not None for v in vals)][:12]
