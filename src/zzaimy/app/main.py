@@ -4670,7 +4670,7 @@ def create_app(
                     _w0 = lead_start.get("written") or {}
                     if isinstance(_w1, dict):
                         new_p |= {k for k, v in _w1.items() if v and v != _w0.get(k)}
-                    miss_p = [(f_, t_) for f_, t_ in hw.planned_diagrams(hw.project_docs() or []) if f_ in new_p]
+                    miss_p = [(f_, t_) for f_, t_ in hw.planned_diagrams(_fact_docs(None) or []) if f_ in new_p]
                 except Exception:
                     miss_p = []
                 if miss_p:
@@ -5080,7 +5080,7 @@ def create_app(
 
         ep = doc_agent.run(client, q, state, tools, on_step=lambda label: _chat_step(session_id, label), on_json=on_json,
                            second_look=(_second_look if hw is not None else None),
-                           finish_notes=(hw.finish_notes if hw is not None and hasattr(hw, "finish_notes") else None),
+                           finish_notes=((lambda: hw.finish_notes(source_docs=lambda: _fact_docs(None))) if hw is not None and hasattr(hw, "finish_notes") else None),
                            on_draft=lambda t: _chat_partial(session_id, t),     # 끝맺음·바로 답 걸음은 쓰는 대로 화면에(11-25)
                            on_act=lambda n, a, ph: _chat_act(session_id, n, a, ph),
                            # 한글 기안기는 칸 채우기가 가볍고 여러 번이다 — 한 요청에서 작업본 만들기·칸·절을 끝까지 쓰게 한도를 넉넉히

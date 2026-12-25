@@ -280,6 +280,11 @@ def _parse_raw(text: str) -> dict | None:
             continue
         kline = re.sub(r"^\s*#+\s*", "", re.sub(r"\*\*|__", "", line))       # 「## 열」「**[추진전략]**」 도 갈래 줄로
         m = _KW_RE.match(kline) or _KW_BARE.match(kline)
+        if (m and m.re is _KW_RE and cur is not None and cur["items"] and cur["kind"] == "cycle"
+                and _KW[m.group(1).lower()] == "cycle" and m.group(1).lower() in ("환류", "고리") and _clean(m.group(3) or "")):
+            # 같은 갈래 묶음 안의 「환류: 개선」 은 단계 이름이 갈래 낱말과 같은 항목 — 새 빈 순환 묶음이 되어 넷째 단계가 사라졌다
+            # (12-26 v4 1225 요청 36 점검 중 발견)
+            m = None
         if m:
             kind = _KW[m.group(1).lower()]
             rest = _clean(m.group(3) if m.re is _KW_RE else "")
@@ -316,6 +321,12 @@ def _parse_raw(text: str) -> dict | None:
                 cur = None
                 continue
             cur = new_section(kind, rest)
+            continue
+        hm_ = re.fullmatch(r"\s*([^:：|→\-*•·]{1,20}?)\s*[:：]\s*", kline)
+        if hm_ and cur is not None and len(spec["sections"]) < MAX_SECTIONS:
+            # 묶음 안의 「주체:」 처럼 갈래 낱말이 아닌 이름만 쓴 줄은 새 묶음(열)의 제목 — 순환 단계 넷 뒤에 「주체:」 와 조직 넷이
+            # 순환 상자로 들어가 8단계 순환이 됐다(12-26 v4 1225 요청 36 성과관리 체계 도식)
+            cur = new_section("column", hm_.group(1))
             continue
         if cur is None:
             if "→" in line or "->" in line:
@@ -857,8 +868,17 @@ def _step_card(p: _Pen, x, y, w, i, it, color, dry, h=None) -> int:
     tw = w - badge - 3 * 12 - (p.d.textlength(letter, font=fl) + 14 if letter else 0)
     title_lines = p.wrap(title, fh, tw)
     head = max(head, len(title_lines) * p.lh(fh) + 10)
+    sub, fs = "", p.f(25, True)
+    pp = [str(x) for x in it.get("parts") or []]
+    if len(pp) >= 3 and desc.startswith(pp[1] + " · "):
+        # 「P 계획 | 성과계획·지표설정 | 목표 수립, 수단 선정, …」 — 둘째 칸은 굵은 소제목, 셋째 칸은 쉼표마다 한 줄. 「소제목 · 긴 글」 한
+        # 덩이로 이어 써 읽기 어려웠다(12-26 v4 1225 요청 37 성과 공유·확산 PDCA)
+        sub = pp[1]
+        rest = " · ".join(pp[2:])
+        segs = [x.strip() for x in re.split(r",\s+|;\s*", rest) if x.strip()]
+        desc = "\n".join("· " + x for x in segs) if len(segs) >= 2 and all(len(x) <= 40 for x in segs) else rest
     body_txt = [desc] + ["· " + q for q in it["points"]]
-    body = sum(p.text_h(t_, fd, w - 2 * PAD) for t_ in body_txt if t_) + 2 * 14
+    body = sum(p.text_h(t_, fd, w - 2 * PAD) for t_ in body_txt if t_) + 2 * 14 + (p.text_h(sub, fs, w - 2 * PAD) + 6 if sub else 0)
     need = head + body
     if dry:
         return need
@@ -879,6 +899,8 @@ def _step_card(p: _Pen, x, y, w, i, it, color, dry, h=None) -> int:
     for k, ln in enumerate(title_lines):
         p.d.text((tx, ty + k * p.lh(fh) + (p.lh(fh) - fh.size) * 0.38), ln, font=fh, fill=(255, 255, 255))
     yy = y + head + (hh - need) / 2 + 14
+    if sub:
+        yy += p.text(x + PAD, yy, w - 2 * PAD, sub, fs, color) + 6
     for t_ in body_txt:
         if t_:
             yy += p.text(x + PAD, yy, w - 2 * PAD, t_, fd, p.t["ink"])

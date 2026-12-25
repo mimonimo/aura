@@ -461,3 +461,10 @@ def test_labeled_arrow_lines_in_column_become_lead_flow():
     fl = sp["sections"][0]
     assert fl["kind"] == "flow" and fl.get("lead")
     assert fl["rows"][0] == ["P1 협력고교 연계", "체험캠프", "상담", "등록"]
+
+
+def test_bare_name_line_inside_section_starts_new_column():
+    """순환 단계 뒤 「주체:」 같은 이름만 쓴 줄은 새 열 묶음 제목(12-26 v4 1225 요청 36: 8단계 순환이 됨)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("순환:\n계획: 수립\n집행: 관리\n점검: 성과\n환류: 개선\n주체:\n사업단: 총괄\n위원회: 의결")
+    assert dg.describe(sp) == "순환 4개 + 열「주체」 2개"

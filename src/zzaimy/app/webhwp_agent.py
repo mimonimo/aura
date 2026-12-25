@@ -1459,8 +1459,10 @@ def _doc_paras(data: bytes) -> list[str]:
 _ORG_NAME = re.compile(r"(?:[가-힣A-Za-z0-9]+\s)?[가-힣A-Za-z0-9]*(?:위원회|사업단|추진단|협의회|센터|지원단|본부)")
 
 
-def name_spacing_variants(all_paras: list[str], new_paras: list[str]) -> list[tuple[str, str]]:
-    """띄어쓰기만 다른 같은 기관·위원회 이름 — 이번에 새로 쓴 글에 든 이름만(「특성화 자체평가위원회」·「특성화자체평가위원회」, 12-13 회차 12 요청 39 검수)."""
+def name_spacing_variants(all_paras: list[str], new_paras: list[str], source: str = "") -> list[tuple[str, str]]:
+    """띄어쓰기만 다른 같은 기관·위원회 이름 — 이번에 새로 쓴 글에 든 이름만(「특성화 자체평가위원회」·「특성화자체평가위원회」, 12-13 회차 12 요청 39 검수).
+    (맞출 꼴, 바꿀 꼴). 자료 글(source)에 더 많이 쓰인 꼴을 먼저 고른다 — 작업본에 더 많은 꼴로만 고르니 요청 31 은 띄운 꼴로,
+    요청 36 은 붙인 꼴로 문서 전체를 거꾸로 맞췄다(12-26 v4 1225). 자료에 없으면 작업본에 더 많은 꼴."""
     forms: dict[str, dict[str, int]] = {}
     for t in all_paras:
         for m in _ORG_NAME.finditer(t):
@@ -1471,7 +1473,7 @@ def name_spacing_variants(all_paras: list[str], new_paras: list[str]) -> list[tu
     out = []
     for k, fs in forms.items():
         if len(fs) >= 2 and len(k) >= 5 and any(f in newtxt for f in fs):
-            top = sorted(fs, key=lambda f: -fs[f])
+            top = sorted(fs, key=lambda f: (-(source.count(f) if source else 0), -fs[f]))
             out.append((top[0], top[1]))
     return out[:4]
 
@@ -4244,7 +4246,7 @@ class HwpTools:
         from zzaimy.app import work_knowledge as _wk
         return _wk.skill_card(self.base, str((a or {}).get("name") or ""))
 
-    def finish_notes(self) -> list[str]:
+    def finish_notes(self, source_docs=None) -> list[str]:
         """끝맺음 점검에 더할 알림 — 이번 요청에서 작업본에 새로 생긴 한자 낱말(로컬 모델이 「규정」 을 「规定」 으로 쓴 것, 12-12 v4 회차 12 요청 17).
         찾아 바꿀 글을 그대로 보여 준다(번체 「規定」 으로 찾다 못 찾았다)."""
         st = getattr(self, "start_bytes", None)
@@ -4261,6 +4263,18 @@ class HwpTools:
             seen_ = set(before_p)
             fresh = [x for x in now_p if x not in seen_]
             pairs_ = name_spacing_variants(now_p, fresh)
+            if pairs_:
+                try:                                         # 자료에 쓰인 꼴 기준으로 다시 고른다
+                    want_ = {f for a_, b_ in pairs_ for f in (a_, b_)}
+                    src_ = []
+                    for d_ in ((source_docs() if callable(source_docs) else source_docs) or [])[:200]:
+                        for c_ in self.db.list_doc_chunks(int(d_["id"])):
+                            t_ = str(c_.get("content") or "")
+                            src_ += [f for f in want_ for _ in range(t_.count(f))]
+                    if src_:
+                        pairs_ = name_spacing_variants(now_p, fresh, "\n".join(src_))
+                except Exception:
+                    pass
             moved_: dict[str, str] = {}
             if pairs_:
                 # 고칠 자리는 이번 요청에서 바뀐 절로 — 「scope: all」 을 권했더니 요청 범위 밖(다른 장)에 걸려 막히고 한 걸음을 더 썼다(12-24 v4 회차 요청 31)

@@ -719,3 +719,11 @@ def test_optional_diagram_wording_is_not_a_requirement():
     assert "도식" in wa.needs_of("1) 그림 또는 도표로 대학 기구표 제시")
     assert "도식" in wa.needs_of("1) 표 서식 수정 가능 2) 사업추진체계를 도식화하여 전체적인 파악이 용이하도록 작성 3) 그림 또는 도표 등을 활용하여 자율적으로 작성 가능")
     assert wa.needs_of("추진 체계도를 제시하고, 필요시 표 활용") == ["표", "도식"]
+
+
+def test_name_spacing_prefers_source_document_form():
+    """띄어쓰기만 다른 이름은 자료에 쓰인 꼴로 맞춘다 — 작업본 다수결로 요청마다 거꾸로 맞췄다(12-26 v4 1225 요청 31·36)."""
+    from zzaimy.app import webhwp_agent as wa_
+    paras = ["특성화 사업추진위원회 심의", "특성화 사업추진위원회 의결", "특성화사업추진위원회 운영"]
+    assert wa_.name_spacing_variants(paras, paras[2:])[0] == ("특성화 사업추진위원회", "특성화사업추진위원회")
+    assert wa_.name_spacing_variants(paras, paras[2:], "특성화사업추진위원회")[0] == ("특성화사업추진위원회", "특성화 사업추진위원회")
