@@ -173,7 +173,7 @@ def _footer(s: _Svg, text: str, y: float, width: int, pill=False) -> float:
 
 def _desc(it: dict) -> tuple[str, str]:
     p = it.get("parts") or [""]
-    if len(p) >= 3 and len(p[0]) <= 8:                 # 「세부프로그램① | 이름 | 설명」 — 머리표와 이름을 제목으로(app/diagram._desc 와 같게)
+    if len(p) >= 3 and len(p[0]) <= 8 and re.search(r"[\d①-⑳]\s*$", p[0]):                 # 「세부프로그램① | 이름 | 설명」 — 머리표와 이름을 제목으로(app/diagram._desc 와 같게)
         return f"{p[0]} {p[1]}", " · ".join(p[2:] + list(it.get("points") or []))
     return p[0], " · ".join(p[1:] + list(it.get("points") or []))
 

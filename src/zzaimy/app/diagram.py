@@ -87,6 +87,58 @@ MAX_SPEC, MAX_LINE, MAX_H = 6000, 300, 6000
 
 
 def parse(text: str) -> dict | None:
+    """```도식 글 → spec(읽은 뒤 흔한 쓰기 꼴을 바로잡는다 — _normalize)."""
+    return _normalize(_parse_raw(text))
+
+
+def _normalize(spec: dict | None) -> dict | None:
+    """모델이 흔히 쓰는 두 꼴을 틀이 그릴 수 있는 꼴로(12-25 v4 1225 요청 21 도식 비교).
+    · 「틀: 전후」 인데 열 하나에 「- 항목 | 현재 | 바뀐 모습」 줄들 → 열 둘(AS-IS·TO-BE). 현재와 바뀐 모습이 한 상자 글로 붙었다.
+    · 「열: 프로그램 1 | 프로그램 2」 처럼 열 제목에 이름 k개, 상자도 k개 → 열 k개, 상자 글의 「A → B → C」 는 단계마다 상자로.
+      열 제목이 「|」 째 찍히고 화살표 줄이 한 문장으로 붙었다."""
+    if not spec:
+        return spec
+    secs = spec.get("sections") or []
+    cols = [x for x in secs if x.get("kind") == "column" and x.get("items")]
+    try:
+        from zzaimy.app import diagram_svg as _ds
+        tpl = _ds.template_of(spec.get("template") or "")
+    except Exception:
+        tpl = None
+    if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 1 \
+            and all(len(it.get("parts") or []) >= 3 for it in cols[0]["items"]):
+        c0 = cols[0]
+        names = [_clean(x) for x in re.split(r"\s*(?:→|->|⇒|\|)\s*", c0.get("title") or "") if _clean(x)]
+        before = {"kind": "column", "title": names[0] if len(names) == 2 else "AS-IS", "points": [], "note": "", "rows": [],
+                  "items": [{"parts": [it["parts"][0], it["parts"][1]], "points": [], "depth": 0} for it in c0["items"]]}
+        after = {"kind": "column", "title": names[1] if len(names) == 2 else "TO-BE", "points": [], "note": "", "rows": [],
+                 "items": [{"parts": [it["parts"][0], " · ".join(it["parts"][2:])], "points": [], "depth": 0} for it in c0["items"]]}
+        i_ = secs.index(c0)
+        spec["sections"] = secs[:i_] + [before, after] + secs[i_ + 1:]
+        return spec
+    out = []
+    for sec in secs:
+        names = [_clean(x) for x in re.split(r"\s*\|\s*", sec.get("title") or "") if _clean(x)]
+        if sec.get("kind") == "column" and len(names) >= 2 and len(names) == len(sec.get("items") or []):
+            for nm, it in zip(names, sec["items"]):
+                parts = list(it.get("parts") or [])
+                if len(parts) >= 2 and (parts[0] in nm or nm.startswith(parts[0][:4])):
+                    parts = parts[1:]                    # 상자 첫 조각이 열 이름이면 뗀다(「프로그램 1 | 거버넌스 → …」)
+                body = " ".join(parts)
+                m_ = re.match(r"^(.{1,16}?)\s*[|｜]\s*(.+)$", body)   # 화살표 줄은 조각으로 안 나뉜다 — 「프로그램 1 | …」 머리 떼기
+                if m_ and (m_.group(1) in nm or nm.startswith(m_.group(1)[:4])):
+                    body = m_.group(2)
+                steps = [x.strip() for x in re.split(r"\s*(?:→|->|⇒)\s*", body) if x.strip()]
+                items = ([{"parts": _parts(x), "points": [], "depth": 0} for x in steps] if len(steps) >= 2
+                         else [{"parts": parts or [nm], "points": list(it.get("points") or []), "depth": 0}])
+                out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [], "items": items[:MAX_ITEMS]})
+        else:
+            out.append(sec)
+    spec["sections"] = out
+    return spec
+
+
+def _parse_raw(text: str) -> dict | None:
     """```도식 글 → spec. 갈래 낱말 줄(제목·열·순환·단계·위계·흐름)이 하나도 없으면 None(옛 「상자 → 상자」 표 도식으로)."""
     text = str(text or "")[:MAX_SPEC]
     text = "\n".join(ln[:MAX_LINE] for ln in text.split("\n"))   # 줄·전체 길이 상한(보안 검토)
@@ -614,7 +666,7 @@ def _desc(it: dict) -> tuple[str, str]:
     """상자 제목과 설명 — 「- 세부프로그램① | 이름 | 설명」 처럼 셋 넘게 나눈 줄은 짧은 머리표와 이름을 제목으로, 나머지를 설명으로.
     조각을 빈칸으로만 이어 이름과 설명이 한 문장처럼 붙었다(12-25 v4 1225 요청 20 추진체계 도식)."""
     parts = it["parts"] or [""]
-    if len(parts) >= 3 and len(parts[0]) <= 8:
+    if len(parts) >= 3 and len(parts[0]) <= 8 and re.search(r"[\d①-⑳]\s*$", parts[0]):
         return f"{parts[0]} {parts[1]}", " · ".join(parts[2:])
     return parts[0], " · ".join(parts[1:])
 

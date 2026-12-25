@@ -365,3 +365,20 @@ def test_three_part_item_uses_label_and_name_as_title():
     assert ds._desc(it)[0] == "세부프로그램① I²TDA 교육모델 개발·운영"
     long_head = {"parts": ["코어기업 JD 기반 직무모듈화", "설명 하나", "설명 둘"], "points": []}
     assert dg._desc(long_head) == ("코어기업 JD 기반 직무모듈화", "설명 하나 · 설명 둘")
+
+
+def test_beforeafter_rows_and_multi_name_columns_are_normalized():
+    """「틀: 전후」 + 「- 항목 | 현재 | 바뀐 모습」 은 AS-IS·TO-BE 열 둘로, 「열: 이름1 | 이름2」 + 상자 둘(「A → B → C」)은
+    열 둘에 단계마다 상자로(12-25 v4 1225 요청 21 도식 비교)."""
+    from zzaimy.app import diagram as dg
+    sp = dg.parse("틀: 전후\n- 산학협력 | 학과별 개별 연계 | 거버넌스 상시 운영\n- 직무교육 | 분절적 운영 | 기업연계 PBL")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["AS-IS", "TO-BE"]
+    assert cols[0]["items"][0]["parts"] == ["산학협력", "학과별 개별 연계"]
+    assert cols[1]["items"][1]["parts"] == ["직무교육", "기업연계 PBL"]
+    sp = dg.parse("제목: 추진전략\n열: 프로그램 1(거버넌스) | 프로그램 2(교육)\n- 프로그램 1 | 분과위 운영 → PBL → 평가\n- 프로그램 2 | 설계 → 운영")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["프로그램 1(거버넌스)", "프로그램 2(교육)"]
+    assert [i["parts"][0] for i in cols[0]["items"]] == ["분과위 운영", "PBL", "평가"]
+    # 머리표가 번호가 아니면 이름과 붙이지 않는다
+    assert dg._desc({"parts": ["직무교육", "가", "나"], "points": []}) == ("직무교육", "가 · 나")
