@@ -1431,3 +1431,24 @@ def test_example_text_cell_is_replaced_not_treated_as_label():
     assert "코어·파트너기업 성과율 | % | 15" in view.replace("  ", " "), (msg, view)
     assert "라벨이라" not in msg
     assert eo._sample_text("•(예시)󰊲-1-①(OOOOO)프로그램") and eo._sample_text("예) 수도권") and not eo._sample_text("예산 집행")
+
+
+def test_rebuild_blank_continuation_merges_and_subtotal_row_closes_group(tmp_path, monkeypatch):
+    """묶음 이름을 첫 행에만 쓰고 아래는 비우면 위 칸에 이어 세로로 합친다 · 이름을 되풀이한 소계 행(다음 열 빈 칸)은 묶음을 끊는다
+    (12-25 v4 1224b 요청 40: 「세로 합침 0곳」 — 영역·과제 열이 빈 칸으로 흩어짐)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 57, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "빈 칸 묶음 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["영역", "과제", "프로그램", "금액"], ["", "", "", ""]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    vals = [["영역가", "과제1", "프로그램ㄱ", "10"], ["", "", "프로그램ㄴ", "20"], ["", "과제2", "프로그램ㄷ", "5"],
+            ["영역가", "", "", "35"], ["영역나", "과제3", "프로그램ㄹ", "7"]]
+    got = et.run("hwp_table_edit", {"table": no, "op": "rebuild", "head_rows": 1, "values": vals, "merge_cols": [1, 2]})
+    view = et.run("hwp_table_view", {"table": no})
+    assert "영역가[합침 3×1]" in view and "과제1[합침 2×1]" in view, (got, view)
+    assert "과제2[합침" not in view and "영역나[합침" not in view

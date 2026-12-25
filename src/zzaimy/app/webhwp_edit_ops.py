@@ -963,7 +963,14 @@ class _Table:
             runs, i = set(), 0
             while i < len(rows):
                 j = i + 1
-                while j < len(rows) and j not in starts and rows[i][c].strip() and rows[j][c] == rows[i][c]:
+                # 같은 값이 이어지거나, 빈 칸인데 그 행 뒤 이름 열(하위 항목)이 차 있으면 위 칸의 묶음이 이어진다 — 모델이 묶음 이름을 첫 행에만
+                # 쓰고 아래는 비워 「세로 합침 0곳」 이 되어 영역·과제 열이 빈 칸으로 흩어졌다(12-25 v4 1224b 요청 40).
+                # 뒤 이름 열이 모두 빈 행(이름을 되풀이한 소계·합계 행)은 끊는다. 이름 열 = 묶음 첫 행에서 첫 수치 칸 앞까지
+                lab_ = next((x for x in range(c + 1, nc) if re.fullmatch(r"[\d,.\s%\-−]*\d[\d,.\s%]*", rows[i][x].strip() or "x")), nc)
+                child = lambda r_: any(r_[x].strip() for x in range(c + 1, lab_))
+                while (j < len(rows) and j not in starts and rows[i][c].strip()
+                       and (rows[j][c] == rows[i][c] and (child(rows[j]) or not child(rows[i]))
+                            or (not rows[j][c].strip() and child(rows[j])))):
                     j += 1
                 if j - i > 1:
                     spans.append((c, i, j - 1))
@@ -2914,6 +2921,9 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             hr = max([c["rs"] for c in tb.cells if c["r"] == 0] or [1])     # 첫 행에서 세로로 합친 칸만큼이 머리줄
         mc = [int(x) - 1 for x in (a.get("merge_cols") or []) if str(x).strip().lstrip("-").isdigit()]
         auto_ = [] if mc or "merge_cols" in a else tb.group_cols(int(hr))   # 양식이 세로로 합쳐 둔 열은 따로 말하지 않아도 묶음 열
+        if mc:
+            # 준 열에 양식의 묶음 열을 더한다 — merge_cols [1, 3] 로 과제 열(2)을 빼먹어 양식의 묶음이 사라졌다(12-25 v4 1224b 요청 40)
+            mc = sorted(set(mc) | set(tb.group_cols(int(hr))))
         n_fields = sum(1 for c in tb.cells if c["r"] >= int(hr) and 'type="CLICK_HERE"' in c["xml"])
         k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc or auto_, doc.ids)
         msg = (f"머리줄 {hr}행은 두고 본문을 {len(a.get('values') or [])}행으로 다시 짰다(세로 합침 {k}곳)"
