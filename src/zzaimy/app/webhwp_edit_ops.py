@@ -2960,6 +2960,18 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         tb.set_widths(a.get("widths") or [])
         msg = "열 폭을 " + ":".join(str(x) for x in a.get("widths")) + " 로 맞췄다"
     new_tbl = tb.to_xml()
+    if op == "widths":
+        # 폭을 바꿔 접히는 칸이 늘면 바꾸지 않는다 — 12-25 v4 1225 요청 3: 19열 서식 표(요약본)를 고르게 나눠 접힘 1칸→8칸, 서식 열 폭이 망가짐
+        from zzaimy.app import webhwp_lint as _lint_w
+        sx_w = doc.secs[t["sec"]]
+
+        def _folds(x: str) -> int:
+            m_ = re.search(r"좁은 열에 긴 글 (\d+)칸", " ".join(_lint_w.table_problems(x, sx_w)))
+            return int(m_.group(1)) if m_ else 0
+        f0, f1 = _folds(xml), _folds(new_tbl)
+        if f1 > f0:
+            raise EditError(f"열 폭을 이렇게 바꾸면 세로로 접히는 칸이 {f0}칸 → {f1}칸으로 는다 — 바꾸지 않았다(표는 그대로). "
+                            "글이 긴 열만 조금 넓히고 짧은 값만 든 열에서 덜어 오거나, 서식이 정한 폭이면 그대로 둔다.")
     if op in ("head", "align", "shade", "valign"):
         new_tbl = _restyle(tb, new_tbl, op, a, doc)
         msg = {"head": f"머리줄을 {a.get('rows', 1)}행으로 했다", "align": "정렬을 바꿨다", "shade": "음영을 바꿨다",

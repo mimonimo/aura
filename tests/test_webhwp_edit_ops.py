@@ -1489,3 +1489,14 @@ def test_caption_name_typo_from_image_text_is_flagged():
     assert "연암공업대학교" in eo.caption_name_note(["연암공업대학교 AI-Native 비전"], data)
     assert eo.caption_name_note(["영남이공대학교 AX 대학혁신 비전 선포식"], data) == ""
     assert eo.caption_name_note(["새 ESG 실천 선언"], data) == ""            # 처음 나온 머리글자는 오자로 보지 않는다
+
+
+def test_widths_that_fold_more_cells_are_refused():
+    """열 폭을 바꿔 세로로 접히는 칸이 늘면 바꾸지 않는다 — 19열 서식 표를 고르게 나눠 접힘 1→8칸(12-25 v4 1225 요청 3)."""
+    vals = [["구분", "특성화 분야 집중 육성 계획", "비고", "값"], ["가", "핵심성과지표 달성 방안 정리", "나", "1"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": vals, "widths": [1, 6, 1, 1]})
+    no = next(x["no"] for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("구분 | 특성화"))
+    with pytest.raises(eo.EditError, match="접히는 칸"):
+        eo.table_edit(d, {"table": no, "op": "widths", "widths": [6, 0.3, 1, 1]})
+    d2, msg = eo.table_edit(d, {"table": no, "op": "widths", "widths": [1, 7, 1, 1]})
+    assert "열 폭" in msg
