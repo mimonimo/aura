@@ -952,6 +952,7 @@ class _Table:
                             f"서식 열: {' | '.join(heads_)}. 자료 표가 한 열을 둘로 나눴으면(예: 단과대학·학과) 서식의 한 열에 맞게 합치거나 "
                             "서식에 없는 열 값은 빼고, 행마다 서식 열 수만큼 다시 준다.")
         rows = [[str(v if v is not None else "") for v in (r if isinstance(r, list) else [r])][:nc] for r in values]
+        rows, hsp = self._fit_layout(H, rows)
         rows = [r + [""] * (nc - len(r)) for r in rows]
         if not rows:
             raise EditError("rebuild 는 values(본문 행 목록)를 준다.")
@@ -1015,7 +1016,68 @@ class _Table:
         self.nr = H + len(rows)
         for c, a, b in spans:
             self.merge(H + a, c, H + b, c)
+        for i, c, cs in hsp:
+            try:
+                self.merge(H + i, c, H + i, c + cs - 1)
+            except EditError:
+                pass                                        # 세로 묶음과 겹치면 세로 묶음을 둔다
         return len(spans)
+
+    def _fit_layout(self, H: int, rows: list[list[str]]) -> tuple[list[list[str]], list[tuple[int, int, int]]]:
+        """값 행을 표 칸에 맞춘다 — (칸 열 수로 편 행, 가로로 합칠 [(행, 첫 열, 칸 수)]).
+        서식 머리 맨 아래 칸이 여러 열을 합친 표(「지표명」 이 4열)에 모델이 머리 열 수대로 값을 주면 값이 칸 열마다 하나씩 들어가
+        단위·기준값이 「지표명」 아래로 밀렸고, 서식의 「기준값 및 목표값 설정 근거 | 내용」(3칸+10칸) 행이 13칸으로 쪼개져
+        긴 내용이 한 칸 폭에 세로로 접혔다(12-26 v4 1225 요청 32 핵심성과지표 표). 머리 열 수만큼 준 행은 머리 칸 폭대로 펴고,
+        서식 본문에 같은 이름으로 시작하는 행이 있으면 그 행의 칸 모양대로 넣는다. 길이가 어느 쪽에도 맞지 않으면 돌려보낸다."""
+        nc = self.nc
+        leaf, seen = [], set()
+        for c in range(nc):
+            cv = self.covering(H - 1, c)
+            key = (cv["r"], cv["c"]) if cv else (H - 1, c)
+            if key in seen:
+                continue
+            seen.add(key)
+            leaf.append((c, max(1, cv["c"] + cv["cs"] - c) if cv else 1,
+                         _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip() if cv else ""))
+        norm = lambda t: re.sub(r"[\s·.,:()（）\[\]]", "", t or "")
+        form, names_ = {}, {}
+        for r_ in sorted({x["r"] for x in self.cells if x["r"] >= H}):
+            cs_ = sorted((x for x in self.cells if x["r"] == r_), key=lambda x: x["c"])
+            if cs_ and cs_[0]["c"] == 0 and len(cs_) < len(leaf):
+                t_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cs_[0]["xml"], flags=re.S)).strip()
+                if len(norm(t_)) >= 2:
+                    form.setdefault(norm(t_), [(x["c"], x["cs"]) for x in cs_])
+                    names_.setdefault(norm(t_), t_)
+        out, hsp, bad = [], [], []
+        for i, r in enumerate(rows):
+            ne = [v for v in r if v.strip()]
+            fr = form.get(norm(r[0])) if r else None
+            if fr and len(ne) <= len(fr) and len(fr) < len(leaf):
+                row = [""] * nc
+                for (c_, w_), v in zip(fr, ne):
+                    row[c_] = v
+                    if w_ > 1:
+                        hsp.append((i, c_, w_))
+                out.append(row)
+            elif len(leaf) < nc and (len(r) == len(leaf) or len(r) == 1):
+                row = [""] * nc
+                for (c_, w_, _), v in zip(leaf, r):
+                    row[c_] = v
+                    if w_ > 1:
+                        hsp.append((i, c_, w_))
+                out.append(row)
+            else:
+                if len(leaf) < nc and len(r) != nc:
+                    bad.append(i)
+                out.append(r)
+        if bad:
+            wide = [f"「{t or '?'}」 {w}칸" for _, w, t in leaf if w > 1]
+            raise EditError(
+                f"표 머리 맨 아래 열은 {len(leaf)}개({' | '.join(t or '?' for _, _, t in leaf)})인데 칸은 {nc}열이다({', '.join(wide)}을 합친 열) — "
+                f"값 행 {len(bad)}개({', '.join(str(b + 1) for b in bad[:5])}번째, 길이 {len(rows[bad[0]])})가 어느 쪽에도 맞지 않아 다시 짜지 않았다(표는 그대로). "
+                f"행마다 머리 열 {len(leaf)}개 값으로 다시 준다(빈 열은 \"\")"
+                + (". 서식의 이름·내용 행(「" + "」·「".join(list(names_.values())[:3]) + "」)은 [이름, 내용] 두 값만 주면 서식 칸 모양대로 넣는다." if form else "."))
+        return out, hsp
 
     def group_cols(self, head_rows: int) -> list[int]:
         """본문에서 세로로 합친 칸이 있는 열(묶음 열) — 양식이 정한 묶음(「구분」 열의 기초 공통 4×1 처럼)."""

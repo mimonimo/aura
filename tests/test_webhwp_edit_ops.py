@@ -1618,3 +1618,22 @@ def test_scoped_replace_does_not_point_to_table_outside_scope():
     assert "칸 글에 있다" not in str(ei.value)
     d2, _ = eo.replace_text(d, {"find": "특성화사업추진위원회", "replace": "특성화 사업추진위원회", "scope": {"field": "1. 변경 사유"}})
     assert "특성화 사업추진위원회" in _sec(d2)
+
+
+def test_rebuild_fits_rows_to_wide_head_columns_and_form_label_rows():
+    """머리 칸이 여러 열을 합친 표는 머리 열 수대로 준 행을 머리 폭대로 펴고, 서식의 이름·내용 행은 서식 칸 모양대로 넣는다.
+    길이가 어느 쪽에도 맞지 않으면 돌려보낸다(12-26 v4 1225 요청 32 핵심성과지표 표)."""
+    rows = [["지표명", "", "", "단위", "값"], ["가", "", "", "명", "1"], ["설정 근거", "내용", "", "", ""]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    d, _ = eo.table_edit(d, {"table": {"head": "지표명"}, "op": "merge", "cells": [[1, 1, 1, 3], [3, 2, 3, 5]]})
+    with pytest.raises(eo.EditError, match="머리 맨 아래 열은 3개"):
+        eo.table_edit(d, {"table": {"head": "지표명"}, "op": "rebuild", "head_rows": 1, "values": [["나", "개", "2", "?"]]})
+    d2, _ = eo.table_edit(d, {"table": {"head": "지표명"}, "op": "rebuild", "head_rows": 1,
+                              "values": [["나", "개", "2"], ["설정 근거", "새 내용"]]})
+    doc = eo._Doc(d2)
+    t = [t for t in eo.list_tables(doc) if "지표명" in eo._shown(eo._table_xml(doc, t))][0]
+    tb = eo._Table(eo._table_xml(doc, t))
+    got = {r: [(c["c"], c["cs"], eo._shown(c["xml"]).strip()) for c in sorted(tb.cells, key=lambda x: x["c"]) if c["r"] == r] for r in (1, 2)}
+    assert got[1] == [(0, 3, "나"), (3, 1, "개"), (4, 1, "2")]
+    assert got[2] == [(0, 1, "설정 근거"), (1, 4, "새 내용")]
+    _ok(d2)
