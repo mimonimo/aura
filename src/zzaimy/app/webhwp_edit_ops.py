@@ -4978,7 +4978,11 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
         split = any(key in _text(doc.secs[n][s:e]) for n, s, e in _scope_spans(doc, a))
         # 표 칸 안의 글이면 그 칸을 짚어 준다 — 칸 글이 여러 조각·줄로 나뉘어 찾아 바꾸기가 못 찾자 「기안기에서 직접 바꿔 달라」 고 넘겼다(12-03 20차 E: 팀명 칸)
         nk = re.sub(r"\s+", "", find)
-        for t_ in list_tables(doc) if len(nk) >= 4 else []:
+        spans_ = _scope_spans(doc, a)
+        # 범위를 준 바꾸기면 그 범위 안의 표 칸만 가리킨다 — 범위 밖(앞 요약표) 칸을 짚어 주자 그 칸 고치기가 요청 범위 밖으로 막혀
+        # 걸음만 썼다(12-26 v4 1225 요청 31)
+        in_scope_ = lambda t_: any(t_["sec"] == n and s <= t_["s"] < e for n, s, e in spans_)
+        for t_ in [t for t in list_tables(doc) if in_scope_(t)] if len(nk) >= 4 else []:
             tb_ = _Table(_table_xml(doc, t_))
             hit_ = None
             for r_ in range(tb_.nr):

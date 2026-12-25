@@ -1607,3 +1607,14 @@ def test_long_text_in_mark_column_is_flagged_as_shift():
         tbl = [t for t in re.findall(r"<hp:tbl\b.*?</hp:tbl>", sec, re.S) if "세부프로그램명" in t][0]
         got = [p for p in wl.table_problems(tbl, sec) if "기호만" in p]
         assert bool(got) is want, (want, got)
+
+
+def test_scoped_replace_does_not_point_to_table_outside_scope():
+    """범위를 준 바꾸기는 범위 밖 표 칸을 가리키지 않는다 — 앞 요약표 칸을 짚어 그 칸 고치기가 요청 범위 밖으로 막혔다(12-26 v4 1225 요청 31)."""
+    rows = [["구분", "내용"], ["조직", "특성화사업추진위원회 운영"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    with pytest.raises(eo.EditError) as ei:
+        eo.replace_text(d, {"find": "특성화사업추진위원회", "replace": "특성화 사업추진위원회", "scope": {"field": "2. 변경 내역"}})
+    assert "칸 글에 있다" not in str(ei.value)
+    d2, _ = eo.replace_text(d, {"find": "특성화사업추진위원회", "replace": "특성화 사업추진위원회", "scope": {"field": "1. 변경 사유"}})
+    assert "특성화 사업추진위원회" in _sec(d2)
