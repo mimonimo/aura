@@ -492,6 +492,30 @@ class Materials:
             self._num_ev = out
         return self._num_ev
 
+    def figure_mentions(self, names: list[str]) -> dict[str, list[str]]:
+        """그림 파일 이름(확장자 뺀 「image_004」)이 글에 나오는 자료 제목 — 「4-4 사진: 선포식 image_004·image_005」 처럼 자료가 그림 자리를
+        짚어 두었는데 search 로 「image_004」 를 찾으면 그림 문서만 걸려 그림 속 글(「총장 영남이공대학교」)로 「1. 대학 현황」 에 넣었다
+        (12-26 v4 1226 요청 2). 그림 문서 자신은 빼고, 요청 하나에 한 번만 센다."""
+        if getattr(self, "_fig_mentions", None) is not None:
+            return self._fig_mentions
+        stems = {}
+        for n in names:
+            st = re.sub(r"\.(png|jpe?g|gif|bmp|tiff?|webp)$", "", str(n), flags=re.I).strip()
+            if len(st) >= 4:
+                stems[n] = re.compile(r"(?<![0-9A-Za-z])" + re.escape(st).replace("_", "[_ ]?") + r"(?![0-9])", re.I)
+        out: dict[str, list[str]] = {}
+        from zzaimy.app import storage
+        for d in self.past_docs(forms=True)[:200]:
+            fn = str(d.get("filename") or "")
+            if re.search(r"\.(png|jpe?g|gif|bmp|tiff?|webp)$", fn, re.I):
+                continue
+            body = "\n".join(str(c.get("content") or "") for c in self._chunks_of(int(d["id"])))
+            for n, rx in stems.items():
+                if rx.search(body):
+                    out.setdefault(n, []).append(storage.title_of(fn))
+        self._fig_mentions = out
+        return out
+
     def _chunks_of(self, doc_id: int) -> list[dict]:
         if doc_id not in self._chunks:
             self._chunks[doc_id] = self.db.list_doc_chunks(doc_id)

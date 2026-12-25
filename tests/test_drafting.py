@@ -284,3 +284,24 @@ def test_past_docs_keeps_form_kind_spreadsheets_but_drops_form_documents():
     mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], lambda t: frozenset(), [])
     assert sorted(int(d["id"]) for d in mats.past_docs()) == [1, 3]
     assert sorted(int(d["id"]) for d in mats.past_docs(forms=True)) == [1, 2, 3]
+
+
+def test_figure_mentions_lists_materials_naming_each_picture():
+    """자료가 그림 이름으로 자리를 짚은 곳 — 「4-4 사진: 선포식 image_004·image_005」(12-26 v4 1226 요청 2: 그림 속 글로 엉뚱한 절에 넣음)."""
+    docs = {1: "메모_현황 4. 교육 여건.docx", 2: "자료_현황 4-4. 기타.xlsx", 3: "image_004.png", 4: "메모_Ⅰ 1.1.docx"}
+    chunks = {1: "4-4 사진: 선포식 image_004·image_005", 2: "선포식 [그림 image_005.png]", 3: "이재용 총장 image_004", 4: "image_0040 아님"}
+
+    class DB:
+        def list_documents(self, sector, project_id=None):
+            return [{"id": k, "filename": v, "status": "reviewed", "kind": "material"} for k, v in docs.items()]
+
+        def get_document(self, did):
+            return {"id": did, "filename": docs[did], "status": "reviewed", "kind": "material"}
+
+        def list_doc_chunks(self, did):
+            return [{"id": did * 10, "kind": "text", "content": chunks[did]}]
+
+    mats = drafting.Materials(DB(), {"id": 1, "sector": "grant"}, set(), lambda *a, **k: [], lambda t: frozenset(), [])
+    got = mats.figure_mentions(["image_004.png", "image_005.png", "image_006.jpg"])
+    assert len(got["image_004.png"]) == 1 and "4. 교육 여건" in got["image_004.png"][0]
+    assert len(got["image_005.png"]) == 2 and "image_006.jpg" not in got

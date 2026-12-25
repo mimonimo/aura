@@ -3467,6 +3467,14 @@ def create_app(
                     if pics_:
                         pics_ = sorted(set(pics_))
                         lines.append(f"프로젝트에 올린 그림 파일 {len(pics_)}개(hwp_picture 의 image 에 이 이름 그대로): " + ", ".join(pics_[:90]))
+                        try:
+                            # 자료가 그림 이름으로 자리를 짚은 곳 — 그림 속 글보다 이것이 넣을 자리의 근거다(12-26 v4 1226 요청 2)
+                            fm_ = mats().figure_mentions(pics_[:90])
+                            if fm_:
+                                lines.append("자료에 그림 이름이 나오는 곳(그 자료의 절이 그림 자리다 — read_found 로 그 줄을 읽고 넣는다): "
+                                             + "; ".join(f"{k} → " + ", ".join(f"《{t_}》" for t_ in v[:3]) for k, v in list(fm_.items())[:20]))
+                        except Exception:
+                            pass
                 if project and not crit_ids:
                     lines.append("이 프로젝트에 이어진 기준 문서가 없다 — 공고·지침도 프로젝트 문서에 있으면 source=project 로 찾는다.")
             if attachment_text:
