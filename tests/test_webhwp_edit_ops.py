@@ -1452,3 +1452,21 @@ def test_rebuild_blank_continuation_merges_and_subtotal_row_closes_group(tmp_pat
     view = et.run("hwp_table_view", {"table": no})
     assert "영역가[합침 3×1]" in view and "과제1[합침 2×1]" in view, (got, view)
     assert "과제2[합침" not in view and "영역나[합침" not in view
+
+
+def test_hwp_tables_lists_all_tables_in_edit_numbering_with_sections(tmp_path, monkeypatch):
+    """hwp_tables 의 표 번호는 편집 도구와 같은 셈, 표는 전부·든 절 머리 아래 — 앞 80개만 보이고 번호가 갈라져(목록 147 = 편집 145)
+    Ⅳ장 사업비 표를 못 찾고 요약본 표만 대조했다(12-25 v4 1224b 요청 43)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 59, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "표 목록 시험"})
+    for k in range(85):
+        et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "values": [[f"머리{k}", "값"], ["가", "1"]]})
+    lst = hw.tables({})
+    assert "머리84" in lst and "[1. 변경 사유]" in lst
+    no = re.search(r"표(\d+) — [^\n]*머리84", lst).group(1)
+    assert "머리84" in et.run("hwp_table_view", {"table": int(no)})           # 목록 번호 그대로 편집 도구가 같은 표를 짚는다

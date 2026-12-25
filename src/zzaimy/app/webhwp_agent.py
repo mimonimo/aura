@@ -4241,9 +4241,32 @@ class HwpTools:
         if not self.fid():
             return "이 대화에 한글 작업본이 없다 — hwp_forms → hwp_start."
         f = webhwp.get(self.db, self.fid())
-        tl = webhwp_style.tables(Path(f["path"]).read_bytes())
+        data = Path(f["path"]).read_bytes()
         self.tables_seen = True        # 지금 표 번호를 다시 봤다 — 편집 도구의 「번호 밀림」 기억을 지운다(12-06 69차 F)
-        return "\n".join(f"표{t['no']} — {t['rows']}행×{t['cols']}열 · 첫 행: {t['head'] or '(빈 칸)'}" for t in tl[:80]) or "표가 없다."
+        # 표 번호는 편집 도구(hwp_table_view·hwp_table_edit)와 같은 셈으로 — 서식 모듈의 셈과 갈라져 이 목록의 「표147」 이 편집 도구의
+        # 표145 였다. 표 전부를 든 절 머리 아래 묶어 — 앞 80개만 보여 156개 표 문서에서 Ⅳ장 사업비 표가 목록에 없었고, 「사업비 표 합계
+        # 확인」 에 요약본 표만 대조하고 끝냈다(12-25 v4 1224b 요청 43). 같은 머리 표가 요약본·본문에 함께 있으면 절 이름으로 가른다
+        from zzaimy.app import webhwp_edit_ops as _eo
+        from zzaimy.app import webhwp_write as _ww
+        doc = _eo._Doc(data)
+        out, last = [], None
+        for x in _eo.list_tables(doc):
+            try:
+                xml = _eo._table_xml(doc, x)
+                tb = _eo._Table(xml)
+            except Exception:
+                continue
+            try:
+                sec = _ww.section_before(data, x["sec"], x["s"]) or "(장 밖·표지)"
+            except Exception:
+                sec = None
+            if sec and sec != last:
+                out.append(f"[{sec[2:] if sec.startswith('절:') else sec}]")
+                last = sec
+            first = [_eo._text(c["xml"]).strip() for c in sorted((c for c in tb.cells if c["r"] == 0), key=lambda c: c["c"])]
+            head = " | ".join(first)[:60]
+            out.append(f"표{x['no']} — {tb.nr}행×{tb.nc}열{' (안에 표가 든 바깥 표)' if x.get('outer') else ''} · 첫 행: {head or '(빈 칸)'}")
+        return "\n".join(out) or "표가 없다."
 
     def style(self, a: dict) -> str:
         """담당자의 표 서식 요청(음영·선 굵기·이중선·글자 크기·굵게·정렬)을 작업본 표에 입힌다."""
