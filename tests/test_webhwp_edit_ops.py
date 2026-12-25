@@ -1591,3 +1591,19 @@ def test_diagram_arrow_continuation_lines_become_one_flow():
     d, msg = eo.diagram_op(_doc(), {"spec": "정원조정위원회\n→ 법인 이사회\n→ 학칙 개정", "at": {"field": "1. 변경 사유"}})
     assert "흐름" in msg and "제목 띠" not in msg
 
+
+
+def test_long_text_in_mark_column_is_flagged_as_shift():
+    """●·○ 만 오는 일정 열에 문장이 들면 빈 칸이 빠져 밀린 것으로 알린다(12-25 v4 1225 요청 20). 바른 표는 알리지 않는다."""
+    from zzaimy.app import webhwp_lint as wl
+    head = ["세부프로그램명", "2026 하반기", "2027 1Q", "2027 2Q", "2027 3Q", "학과구조 개편 연계"]
+    good = [head, ["MD 교육과정 개발", "●", "●", "", "", "12개 직무모듈형 MD 편성 및 공동개설"],
+            ["수강지원 및 학습관리", "", "●", "●", "●", "학생 융합수강 확대 및 수강지원체계"]]
+    bad = [head, ["MD 교육과정 개발", "●", "●", "12개 직무모듈형 MD 편성 및 공동개설", "", ""],
+           ["수강지원 및 학습관리", "", "●", "●", "●", "학생 융합수강 확대 및 수강지원체계"]]
+    for vals, want in ((good, False), (bad, True)):
+        d, _ = eo.table_insert(_doc(), {"values": vals})
+        sec = _sec(d)
+        tbl = [t for t in re.findall(r"<hp:tbl\b.*?</hp:tbl>", sec, re.S) if "세부프로그램명" in t][0]
+        got = [p for p in wl.table_problems(tbl, sec) if "기호만" in p]
+        assert bool(got) is want, (want, got)

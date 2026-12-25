@@ -148,6 +148,27 @@ def table_problems(body: str, sec_xml: str, char_hu: int | None = None) -> list[
             w = _cell_width(c)
             if len(t) > 4 and 0 < w < 2 * ch + 600 and "<hp:tbl" not in c:
                 narrow.append(t[:8])
+    # 기호 열에 든 긴 글 — 일정표의 분기 열처럼 ●·○ 만 오는 열에 문장이 들면 그 행의 빈 칸이 빠져 뒤 값이 앞 열로 밀린 것이다
+    # (12-25 v4 1225 요청 20: 자료 행 「● | ● | (빈) | (빈) | (빈) | 12개 직무모듈형…」 을 빈 칸 없이 옮겨 연계 글이 2Q 열에 들고,
+    # 「〃」 를 지우라는 알림에 3Q·4Q 를 ● 로 채웠다)
+    col_cells: dict[int, list[tuple[int, str]]] = {}
+    for i, tr in enumerate(rows):
+        for c in re.findall(r"<hp:tc\b.*?</hp:tc>", tr, flags=re.S):
+            a_ = re.search(r'<hp:cellAddr colAddr="(\d+)" rowAddr="(\d+)"', c)
+            if a_:
+                col_cells.setdefault(int(a_.group(1)), []).append((int(a_.group(2)), _txt(c).strip()))
+    MARK = {"●", "○", "◎", "◐", "◑", "■", "□", "▲", "△", "✓", "✔", "√", "O", "o", "V", "v"}
+    shifted = []
+    mark_cols = [col for col, cs in col_cells.items() if any(t in MARK for _r, t in cs)]
+    for col, cs in sorted(col_cells.items()):
+        mk = [r for r, t in cs if t in MARK]
+        if mk and len(mark_cols) >= 2:
+            first_ = min(r for c_ in mark_cols for r, t in col_cells[c_] if t in MARK)     # 기호가 처음 나온 행부터가 값 행(위는 머리)
+            longs = [(r, t) for r, t in cs if len(t) >= 8 and r >= first_ and t not in MARK]
+            shifted += [f"{r + 1}행 {col + 1}열 「{t[:14]}」" for r, t in longs]
+    if shifted:
+        out.append(f"●·○ 같은 기호만 오는 열에 긴 글이 들었다({'; '.join(shifted[:3])}) — 그 행의 빈 칸이 빠져 뒤 값이 앞 열로 밀린 것이면 "
+                   "자료 행을 칸 차례대로(빈 칸은 빈 칸으로) 다시 넣는다")
     if narrow:
         out.append(f"좁은 열에 긴 글 {len(narrow)}칸(「{narrow[0]}」…)이 세로로 접힌다 — widths 로 그 열을 넓히거나 열을 합친다")
     if worst >= 2:
