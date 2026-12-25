@@ -1470,3 +1470,22 @@ def test_hwp_tables_lists_all_tables_in_edit_numbering_with_sections(tmp_path, m
     assert "머리84" in lst and "[1. 변경 사유]" in lst
     no = re.search(r"표(\d+) — [^\n]*머리84", lst).group(1)
     assert "머리84" in et.run("hwp_table_view", {"table": int(no)})           # 목록 번호 그대로 편집 도구가 같은 표를 짚는다
+
+
+def test_caption_name_typo_from_image_text_is_flagged():
+    """그림 판독 글의 오자(「VNC」·「연암공업대학교」)를 설명에 옮기면 알린다 — 본문에 없는 기관 이름, 본문 머리글자와 한 글자 다른 머리글자(12-25 v4 1225 요청 2)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    src = _doc()
+    zin = zipfile.ZipFile(io.BytesIO(src))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zout:
+        for it in zin.infolist():
+            b = zin.read(it.filename)
+            if it.filename == "Contents/section0.xml":
+                b = re.sub(r"<hp:t>[^<]*</hp:t>", "<hp:t>영남이공대학교 YNC 는 AI 와 AX 로 대학을 바꾼다.</hp:t>", b.decode("utf-8"), count=1).encode("utf-8")
+            zout.writestr(it, b)
+    data = buf.getvalue()
+    assert "VNC" in eo.caption_name_note(["VNC 대학혁신 비전 선포식"], data)
+    assert "연암공업대학교" in eo.caption_name_note(["연암공업대학교 AI-Native 비전"], data)
+    assert eo.caption_name_note(["영남이공대학교 AX 대학혁신 비전 선포식"], data) == ""
+    assert eo.caption_name_note(["새 ESG 실천 선언"], data) == ""            # 처음 나온 머리글자는 오자로 보지 않는다

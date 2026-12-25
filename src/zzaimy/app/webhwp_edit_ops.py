@@ -5206,6 +5206,37 @@ def structure_problems(data: bytes) -> list[str]:
     return probs
 
 
+_CAP_NAME = re.compile(r"(?<![A-Za-z])[A-Z][A-Z0-9]{1,7}(?![A-Za-z])|[가-힣]{2,}(?:대학교|대학|학교|재단|공사|연구원|진흥원|센터|사업단)")
+
+
+def caption_name_note(captions, doc_data: bytes) -> str:
+    """설명에 든 고유 이름(영문 머리글자·기관 이름)이 작업본 어디에도 없으면 알린다 — 그림 글은 판독 결과라 오자가 섞인다.
+    12-25 v4 1225 요청 2: 판독 글 「VNC」(YNC)·「연암공업대학교」(영남이공대학교) 를 설명에 그대로 옮겼다."""
+    caps = captions if isinstance(captions, list) else ([captions] if captions else [])
+    if not caps or not doc_data:
+        return ""
+    try:
+        doc = _Doc(doc_data)
+        body = re.sub(r"\s+", "", " ".join(_text(doc.secs[n]) for n in doc.sec_names))
+    except Exception:
+        return ""
+    acr = set(re.findall(r"(?<![A-Za-z])[A-Z][A-Z0-9]{1,7}(?![A-Za-z])", body))
+    miss = []
+    for cap in caps:
+        for m in _CAP_NAME.finditer(str(cap or "")):
+            w = m.group(0)
+            if w in body or w in miss:
+                continue
+            if re.fullmatch(r"[A-Z0-9]+", w):            # 영문 머리글자는 본문 머리글자와 한 글자만 다를 때만(판독 오자 꼴 — 처음 나온 낱말은 그대로 둔다)
+                if len(w) < 3 or not any(len(x) == len(w) and sum(a != b for a, b in zip(x, w)) == 1 for x in acr):
+                    continue
+            miss.append(w)
+    if not miss:
+        return ""
+    return (" [설명 속 이름 " + "·".join(f"「{w}」" for w in miss[:5]) + " 이(가) 작업본 어디에도 없다 — 그림 글은 판독 결과라 오자가 있을 수 있다."
+            " 문서·자료에 쓰인 이름과 맞는지 보고 다르면 hwp_replace 로 설명을 고친다]")
+
+
 def caption_note(images, captions) -> str:
     """사진 설명이 사진 파일 이름과 낱말 하나 겹치지 않으면 알린다 — 12-05 55차 G: 파일 「멘토링」「최종발표」 에 설명 「스마트폰 교실」
     「생신 잔치」 를 달았다(사진 내용과 다른 설명일 수 있다). 맞는지는 27B 가 판단한다."""
@@ -7052,7 +7083,7 @@ class EditTools:
         with _stage("편집 · 앞 점검"):
             heads0 = self._heads(fid)
         try:
-            self._data0 = Path(webhwp.get(db, fid)["path"]).read_bytes() if name == "hwp_table_insert" else None
+            self._data0 = Path(webhwp.get(db, fid)["path"]).read_bytes() if name in ("hwp_table_insert", "hwp_picture") else None
         except Exception:
             self._data0 = None
         self.hw._mark(fid, LABELS.get(name, name))
@@ -7121,6 +7152,7 @@ class EditTools:
             out += body_cell_note(getattr(self, "_data0", None) or b"", a)
         if name == "hwp_picture" and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             out += caption_note(a.get("image"), a.get("captions"))
+            out += caption_name_note(a.get("captions"), getattr(self, "_data0", None) or b"")
         placed_, self._placed = getattr(self, "_placed", None), None
         if placed_ and name in ("hwp_table_edit", "hwp_table_insert") and not out.startswith(("바꾸지 않았다", "바뀐 것이 없다", "넣지 않았다")):
             with _stage("편집 · 뒤 점검"):
