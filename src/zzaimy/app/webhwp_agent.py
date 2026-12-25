@@ -4248,24 +4248,39 @@ class HwpTools:
         # 확인」 에 요약본 표만 대조하고 끝냈다(12-25 v4 1224b 요청 43). 같은 머리 표가 요약본·본문에 함께 있으면 절 이름으로 가른다
         from zzaimy.app import webhwp_edit_ops as _eo
         from zzaimy.app import webhwp_write as _ww
-        doc = _eo._Doc(data)
+        import bisect
+        # 절 필드 자리는 문서를 한 번만 훑어 모은다 — 표마다 section_before 로 문서를 다시 열지 않게(보안 검토: 표 수만큼 되풀이 파싱)
+        marks: dict[str, tuple[list[int], list]] = {}
+        try:
+            _, secs_ = _ww._open(data)
+            last_ = None
+            for n in _ww._sec_order(secs_):
+                pos_, names_ = [], []
+                for m in _ww._BEGIN.finditer(secs_[n]):
+                    nm = _ww._unq(m.group(2))
+                    if nm.startswith("절:") and not _ww.is_cont(nm):
+                        pos_.append(m.start())
+                        names_.append(nm)
+                marks[n] = (pos_, names_, last_)
+                if names_:
+                    last_ = names_[-1]
+        except Exception:
+            marks = {}
+
+        def sec_at(n, off):
+            if n not in marks:
+                return None
+            pos_, names_, before = marks[n]
+            k = bisect.bisect_left(pos_, off)
+            return names_[k - 1] if k else before
+
         out, last = [], None
-        for x in _eo.list_tables(doc):
-            try:
-                xml = _eo._table_xml(doc, x)
-                tb = _eo._Table(xml)
-            except Exception:
-                continue
-            try:
-                sec = _ww.section_before(data, x["sec"], x["s"]) or "(장 밖·표지)"
-            except Exception:
-                sec = None
-            if sec and sec != last:
+        for x in _eo.list_tables(_eo._Doc(data)):                  # 행·열·첫 행은 목록이 이미 센 값 — 표마다 칸 짜임을 다시 풀지 않는다
+            sec = sec_at(x["sec"], x["s"]) or "(장 밖·표지)"
+            if sec != last:
                 out.append(f"[{sec[2:] if sec.startswith('절:') else sec}]")
                 last = sec
-            first = [_eo._text(c["xml"]).strip() for c in sorted((c for c in tb.cells if c["r"] == 0), key=lambda c: c["c"])]
-            head = " | ".join(first)[:60]
-            out.append(f"표{x['no']} — {tb.nr}행×{tb.nc}열{' (안에 표가 든 바깥 표)' if x.get('outer') else ''} · 첫 행: {head or '(빈 칸)'}")
+            out.append(f"표{x['no']} — {x['rows']}행×{x['cols']}열{' (안에 표가 든 바깥 표)' if x.get('outer') else ''} · 첫 행: {(x.get('head') or '')[:60] or '(빈 칸)'}")
         return "\n".join(out) or "표가 없다."
 
     def style(self, a: dict) -> str:
