@@ -3559,6 +3559,11 @@ def create_app(
             lead_start["filled"] = hw.filled_sections(hw.fid()) if hw is not None and hw.fid() else set()
         except Exception:
             lead_start["filled"] = set()
+        try:                                                    # 절마다 쓴 글 — 이미 채운 절에 이어 쓴 것(1.1 뒤 1.2)도 「이번에 쓴 절」 로 잡는다
+            _w0 = _webhwp.meta(db, hw.fid()).get("written") if hw is not None and hw.fid() else {}
+            lead_start["written"] = dict(_w0) if isinstance(_w0, dict) else {}
+        except Exception:
+            lead_start["written"] = {}
         gap_checked = {"done": False}                           # 이번에 채운 표에 남은 빈 칸 필드 되짚기 — 요청마다 한 번
         plan_checked = {"done": False}                          # 이번에 쓴 절의 자료 도식 계획 되짚기 — 요청마다 한 번
 
@@ -4659,6 +4664,11 @@ def create_app(
                 plan_checked["done"] = True
                 try:
                     new_p = hw.filled_sections(hw.fid()) - set(lead_start.get("filled") or set())
+                    # 이미 채운 절에 이어 쓴 절도 — 1.1 을 쓴 절에 1.2 를 이어 써 「새로 채운 절」 에서 빠져 도식 계획을 두고 끝냈다(12-25 v4 1225 요청 9)
+                    _w1 = _webhwp.meta(db, hw.fid()).get("written") or {}
+                    _w0 = lead_start.get("written") or {}
+                    if isinstance(_w1, dict):
+                        new_p |= {k for k, v in _w1.items() if v and v != _w0.get(k)}
                     miss_p = [(f_, t_) for f_, t_ in hw.planned_diagrams(hw.project_docs() or []) if f_ in new_p]
                 except Exception:
                     miss_p = []

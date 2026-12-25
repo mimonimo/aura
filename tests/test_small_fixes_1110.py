@@ -294,3 +294,12 @@ def test_answer_question_bounced_when_fix_was_requested_but_nothing_written():
     i = ans.index("고쳐|고치|수정")
     blk = ans[i - 200:i + 900]
     assert '<= lead_start["writes"]' in blk and "answer_bounced.append(True)" in blk and "hwp_table_edit" in blk
+
+
+def test_diagram_plan_gate_counts_sections_rewritten_this_request():
+    """이미 채운 절에 이어 쓴 절(1.1 뒤 1.2)도 도식 계획 되짚기에 든다 — 새로 채운 절만 보아 계획을 두고 끝냄(12-25 v4 1225 요청 9)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    assert 'lead_start["written"] = dict(_w0)' in src
+    i = src.index('new_p = hw.filled_sections(hw.fid()) - set(lead_start.get("filled") or set())')
+    assert "v != _w0.get(k)" in src[i:i + 600]
