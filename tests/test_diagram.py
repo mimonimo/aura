@@ -355,3 +355,13 @@ def test_stat_section_draws_big_number_cards():
     png = dg.render(spec)
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 3000
     assert "숫자:" in dg.GUIDE
+
+
+def test_three_part_item_uses_label_and_name_as_title():
+    """「- 세부프로그램① | 이름 | 설명」 은 머리표+이름이 제목, 나머지가 설명(12-25 v4 1225 요청 20: 이름과 설명이 한 문장처럼 붙음)."""
+    from zzaimy.app import diagram as dg, diagram_svg as ds
+    it = {"parts": ["세부프로그램①", "I²TDA 교육모델 개발·운영", "트랙·직무모듈 전환"], "points": []}
+    assert dg._desc(it) == ("세부프로그램① I²TDA 교육모델 개발·운영", "트랙·직무모듈 전환")
+    assert ds._desc(it)[0] == "세부프로그램① I²TDA 교육모델 개발·운영"
+    long_head = {"parts": ["코어기업 JD 기반 직무모듈화", "설명 하나", "설명 둘"], "points": []}
+    assert dg._desc(long_head) == ("코어기업 JD 기반 직무모듈화", "설명 하나 · 설명 둘")

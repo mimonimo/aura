@@ -611,8 +611,12 @@ def _card(p: _Pen, x, y, w, title, desc, points, dry, h=None, fill=None, bold_ti
 
 
 def _desc(it: dict) -> tuple[str, str]:
+    """상자 제목과 설명 — 「- 세부프로그램① | 이름 | 설명」 처럼 셋 넘게 나눈 줄은 짧은 머리표와 이름을 제목으로, 나머지를 설명으로.
+    조각을 빈칸으로만 이어 이름과 설명이 한 문장처럼 붙었다(12-25 v4 1225 요청 20 추진체계 도식)."""
     parts = it["parts"] or [""]
-    return parts[0], " ".join(parts[1:])
+    if len(parts) >= 3 and len(parts[0]) <= 8:
+        return f"{parts[0]} {parts[1]}", " · ".join(parts[2:])
+    return parts[0], " · ".join(parts[1:])
 
 
 def _sec_column(p: _Pen, sec, x, y, w, h, dry) -> int:
