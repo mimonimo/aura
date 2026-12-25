@@ -644,7 +644,9 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
         # 숫자와 띄어 쓴 다음 낱말(표 머리 단위 말고 글에 이어진 낱말)이 셈 단위 목록 밖이면 — 「과제3」 처럼 앞 이름에 붙은 번호이거나,
         # 근거에도 같은 수 뒤에 같은 낱말이 있을 때만 통과(12-23 v4 재회차 요청 20: 자료에 글자 그대로 있는 「과제3 인재육성」 이 막혀
         # 서브가 7분 쓴 과제1 전체가 버려짐). 그 밖은 단위로 보고 그대로 견준다 — 띄어 쓰기만으로 관문을 빠져나가지 않게(보안 검토)
-        label_ = m.start(1) > 0 and bool(re.match(r"[가-힣A-Za-z]", src[m.start(1) - 1]))
+        # 「자율성과지표-2 마이크로디그리」 처럼 줄표로 이은 번호도 앞 이름에 붙은 번호다(12-25 v4 1224b 요청 34: 표 제목이 「지표-[확인 필요]」 로)
+        label_ = m.start(1) > 0 and bool(re.match(r"[가-힣A-Za-z]", src[m.start(1) - 1])
+                                         or (m.start(1) > 1 and src[m.start(1) - 1] in "-–" and re.match(r"[가-힣A-Za-z]", src[m.start(1) - 2])))
         same_ = any(not o.unit and unit in o.words for o in occ.get(surface, []))
         if label_ or same_:
             return None

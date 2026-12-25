@@ -394,3 +394,11 @@ def test_table_and_figure_reference_numbers_are_not_values():
     assert mask_unsupported("표81과 같이 운영한다", ev, context=True)[1] == []
     for bad in ("증빙 500명 확보", "도표 95% 달성", "그림 300만 원", "증빙\n500명", "표 81 명"):
         assert mask_unsupported(bad, ev, context=True)[1], bad        # 단위가 붙거나 줄을 넘으면 수치
+
+
+def test_hyphen_index_after_name_is_not_a_quantity():
+    """「자율성과지표-2 마이크로디그리」 의 2 는 이름 번호 — 「지표-[확인 필요]」 로 가렸다(12-25 v4 1224b 요청 34). 띄어 쓴 진짜 단위는 그대로 견준다."""
+    from zzaimy.verify import numbers as nm
+    ev = ["자율성과지표-2 마이크로디그리 교육운영 지수", "3학년 대상 운영"]
+    assert nm.mask_unsupported("<표 98> 자율성과지표-2 마이크로디그리 교육운영 지수", ev, context=True)[1] == []
+    assert nm.mask_unsupported("과제-2 학년 대상 운영", ev, context=True)[1] != []
