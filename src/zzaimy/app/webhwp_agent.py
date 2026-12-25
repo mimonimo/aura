@@ -621,6 +621,20 @@ def _grams(k: str) -> set[str]:
     return {k[i:i + 3] for i in range(max(1, len(k) - 2))}
 
 
+_HEAD_MARK = re.compile(r"^\s*(?:\(\d{1,2}\)|\d{1,2}[.)]|\([가-하]\)|[가-하][.)]|[①-⑳]|[IVX]+\.|[ⅠⅡⅢⅣⅤ]+\.?)\s*")
+
+
+def _form_head(line: str) -> bool:
+    """번호 붙은 짧은 제목 줄(「(다) 1단계 추진일정 및 학과구조 개편 연계」「(2) 추진일정: 2026. 10.~2028. 02.」) — 프로그램마다 같은
+    양식 제목이 되풀이되는 것이 맞다. 되풀이 점검이 이 줄들을 같은 문장으로 세어 프로그램2 절 쓰기를 돌려보내다가 잇단 실패로 멈췄다
+    (12-26 v4 1225 요청 25). 문장 끝(~다.·~함.)이 있거나 긴 줄은 본문이다."""
+    m = _HEAD_MARK.match(line or "")
+    if not m:
+        return False
+    body = line[m.end():].strip()
+    return 0 < len(body) <= 40 and not re.search(r"[다함음임됨요]\s*[.。]?\s*$", body)
+
+
 def repeated_lines(text: str, others: list[str]) -> list[str]:
     """text 의 문장 가운데 others(다른 절 글)에 거의 같은 문장이 있는 것 — 앞 60자씩."""
     pool = []
@@ -634,7 +648,7 @@ def repeated_lines(text: str, others: list[str]) -> list[str]:
     hits = []
     for x in _sentences(text):
         k = _sent_key(x)
-        if len(k) < REPEAT_MIN:
+        if len(k) < REPEAT_MIN or _form_head(x):
             continue
         g = _grams(k)
         if any(len(g & pg) / max(1, len(g | pg)) >= (REPEAT_SIM if min(len(k), len(pk)) >= 30 else REPEAT_SIM_SHORT)

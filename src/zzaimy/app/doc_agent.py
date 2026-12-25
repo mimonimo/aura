@@ -1207,7 +1207,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
                             first_obs.pop(k_, None)
                         for k_ in [k_ for k_ in rejected if not _gathers_key(k_, tools)]:
                             rejected.pop(k_, None)
-                    else:
+                    elif SOFT_REFUSAL not in data:
+                        # 한 번 돌려주고 다시 쓰면 넣는 알림(되풀이 점검)은 실패로 세지 않는다 — 프로그램 둘의 절에 한 번씩 받은 알림이
+                        # 잇단 실패 셋으로 세여 세 번째 쓰기가 막혔다(12-26 v4 1225 요청 25)
                         noop_run[name] = noop_run.get(name, 0) + 1
                         noop_args.setdefault(name, []).append(_noop_target(args))
                 if getattr(tool, "refreshes", False):
@@ -1273,6 +1275,9 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
             return ep
     ep.stop = "steps"
     return ep
+
+
+SOFT_REFUSAL = "다시 쓰면 이번에는 넣는다"     # 쓰기 도구의 한 번만 돌려주는 알림 끝말(webhwp_agent 되풀이 점검)
 
 
 def _noop_target(args: dict) -> str:

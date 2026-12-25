@@ -846,3 +846,14 @@ def test_planned_diagrams_flags_sections_with_fewer_diagrams_than_planned(monkey
     assert [(f, t.split(" · ")[0]) for f, t in got] == [("절:2.3. 제도", "계획 2개 중 1개")]   # 계획 하나에 하나 그린 2.2 는 통과
     hw.diagram_counts = lambda: {"절:2.3. 제도": 2}
     assert hw.planned_diagrams([{"id": 1, "filename": "메모_Ⅱ 2.3. [과제 3] 제도.docx"}]) == []
+
+
+def test_repeat_check_skips_numbered_form_headings_and_soft_note_is_not_a_failure():
+    """프로그램마다 되풀이되는 양식 제목 줄은 되풀이로 세지 않고, 한 번 돌려주는 되풀이 알림은 잇단 실패로 세지 않는다
+    (12-26 v4 1225 요청 25: 프로그램2 기대성과 쓰기가 막힘)."""
+    from zzaimy.app import webhwp_agent as wa, doc_agent
+    other = ["(다) 1단계 추진일정 및 학과구조 개편 연계\n(2) 추진일정: 2026. 10.~2028. 02.\n교원 12명을 채용하여 트랙별로 배속하고 운영한다."]
+    new = "(다) 1단계 추진일정 및 학과구조 개편 연계\n(2) 추진일정: 2026. 10.~2028. 02.\n교원 12명을 채용하여 트랙별로 배속하고 운영한다."
+    assert wa.repeated_lines(new, other) == ["교원 12명을 채용하여 트랙별로 배속하고 운영한다."]
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
+    assert doc_agent.SOFT_REFUSAL in src
