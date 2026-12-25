@@ -322,37 +322,8 @@ _YEAR_LIKE = re.compile(r"^(?:19|20)\d{2}(?:\.(?:0?[1-9]|1[0-2]))?$")   # 연도
 def mask_unsupported(text: str, evidence_texts: list[str], context: bool = False) -> tuple[str, list[str]]:
     """근거에 없는 수치를 「○○」로 가린다(단위는 남긴다: 300명 → ○○명) — 절대 규칙 1(수치는 인출만).
     연도(2026)·목록 번호·10 이하의 구조 숫자(「2개년」「3대 전략」, % 가 붙으면 수치)는 그대로. 돌려주는 것은 (새 글, 가린 원래 수치).
-    context=True 면 수치 맥락 대조(아래 「수치 맥락」)를 더한다 — 같은 숫자가 근거 어딘가에 있는 것만으로는 통과하지 않는다.
-    근거 수치끼리 맞게 셈한 식(「104+6,436=6,540백만원」)은 그 결과도 근거 있는 값으로 본다(checked_calcs)."""
-    ev = list(evidence_texts or [])
-    return _rewrite_unsupported(text, ev + checked_calcs(text, ev), mark=False, context=context)
-
-
-def checked_calcs(text: str, evidence_texts: list[str]) -> list[str]:
-    """supported_calcs 가운데 셈이 맞는 것만 — 맨숫자끼리 셈해 결과의 맨숫자와 결과 자릿수 반올림 안에서 같을 때.
-    12-25 v4 1224b 요청 38: 「①+② 합산 6,540백만원(65.40%)」(104+6,436, 1.04+64.36) 이 근거에 없다며 가려졌고, 메인이 그 빈자리에
-    엉뚱한 연차 값(14/20/20/25/25)을 넣었다. 문서 쪽 관문은 셈 식을 보지 않았다(대화 답의 flag_unsupported 만 봄).
-    단위(백만원·%)는 식 양쪽이 같은 단위라 보고 맨숫자로 견준다 — 틀린 셈(=6,999)은 그대로 막는다."""
-    from fractions import Fraction
-    out = []
-    # 식의 항은 근거에 「온전한 수」 로 있어야 한다 — 글자 이어 붙인 근거 안 부분 문자열(「2010」 속 「10」)로 지어낸 식이 통과하지 않게
-    whole = {n.replace(",", "") for e in (evidence_texts or []) for n in _NUMBER.findall(e or "")}
-    for c in supported_calcs(text, evidence_texts):
-        lhs, _, rhs = re.split(r"\s*([=＝])\s*", c, maxsplit=1)
-        if not all(n.replace(",", "") in whole for n in _NUMBER.findall(lhs)):
-            continue
-        nums = re.findall(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?", rhs)
-        if not nums:
-            continue
-        bare = re.sub(r"(?<=\d)\s*(?:조|억|천만|백만|십만|만|천)?\s*(?:원|%|퍼센트|개월|월|년|명|일|배|회|주|시간|건|개|곳|팀|학점)?", "", lhs)
-        got = _eval_calc(bare)
-        if got is None:
-            continue
-        want = Fraction(nums[0].replace(",", ""))
-        dec = len(nums[0].split(".")[1]) if "." in nums[0] else 0
-        if abs(got - want) <= Fraction(1, 2 * 10 ** dec):
-            out.append(c)
-    return out
+    context=True 면 수치 맥락 대조(아래 「수치 맥락」)를 더한다 — 같은 숫자가 근거 어딘가에 있는 것만으로는 통과하지 않는다."""
+    return _rewrite_unsupported(text, evidence_texts, mark=False, context=context)
 
 
 # ---------------------------------------------------------------- 수치 맥락
@@ -1015,9 +986,10 @@ def _differences(src: str) -> list[tuple[int, int, str, str]]:
 _YEAR_RANGE_N = re.compile(r"((?:19|20)\d{2})\s*(?:년)?\s*[~∼〜\-–]\s*((?:19|20)?\d{2})\s*년?[^\d\n]{0,12}?(\d{1,2})\s*(?:년|개년)")
 
 
-def derived_spans(text: str, ev_years=None) -> tuple[list[tuple[int, int]], set[str]]:
+def derived_spans(text: str, ev_years=None, ev_units=None) -> tuple[list[tuple[int, int]], set[str]]:
     """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다.
     ev_years(근거에 있는 연도)를 주면 연도 범위 햇수는 범위 양 끝이 근거에 있을 때만 — 연도는 수치 대조에서 빠져 지어낸 범위로 통과하지 않게."""
+    from fractions import Fraction
     spans: list[tuple[int, int]] = []
     vals: set[str] = set()
     src = text or ""
@@ -1028,6 +1000,17 @@ def derived_spans(text: str, ev_years=None) -> tuple[list[tuple[int, int]], set[
         if abs(want - got) <= max(abs(got) / 200, 0.5):
             spans.append((m.start(2), m.end(2)))
             vals.add(_fmt(Decimal(want.numerator) / Decimal(want.denominator)))   # 결과 전체 값만(「1억 800만」 의 800 따로는 아니다)
+            continue
+        # 항은 맨숫자, 결과만 단위(「104+6,436=6,540백만원」「1.04+64.36=65.40%」 — 표 단위가 머리에 있는 값끼리의 셈). 12-25 v4 1224b 요청 38:
+        # 맞는 합산이 단위 크기 차이로 틀린 셈으로 읽혀 가려졌다. 결과는 수 하나, 단위는 % 이거나 근거에 나온 단위일 때만(부풀린 단위 「억원」 막기)
+        nums_ = _NUMBER.findall(m.group(2))
+        unit_ = re.sub(r"[\d,.\s]|약", "", m.group(2))
+        if (len(nums_) == 1 and unit_ and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", m.group(1).strip())
+                and (unit_ in ("%", "퍼센트") or (ev_units is not None and unit_ in ev_units))):
+            want_ = Fraction(nums_[0].replace(",", ""))
+            dec = len(nums_[0].split(".")[1]) if "." in nums_[0] else 0
+            if abs(want_ - got) <= max(Fraction(1, 2 * 10 ** dec), abs(got) / 200):
+                spans.append((m.start(2), m.end(2)))
     sp_, va_ = _row_ratios(src)
     spans += sp_
     vals |= va_
@@ -1299,6 +1282,14 @@ def _ev_index(evidence_texts: list[str]) -> dict:
     return v
 
 
+_EV_UNIT = re.compile(r"(?:\d\s*|단위\s*[:：]?\s*)((?:조|억|천만|백만|십만|만|천)?\s*(?:원|명|건|개|곳|회|점|시간|학점|%))")
+
+
+def _evidence_units(evidence_texts: list[str]) -> frozenset:
+    """근거에 나온 수치 단위(숫자 뒤나 「단위: 백만원」) — 맨숫자 항 셈의 결과 단위가 근거에 있는 것인지 볼 때(부풀린 단위 막기)."""
+    return frozenset(re.sub(r"\s+", "", m.group(1)) for e in (evidence_texts or []) for m in _EV_UNIT.finditer(e or ""))
+
+
 def _ev_get(idx: dict, name: str, make):
     if name not in idx:
         idx[name] = make()
@@ -1317,7 +1308,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         return occ_box[0]
     out, masked, last = [], [], 0
     src = text or ""
-    spans, derived = derived_spans(src, _ev_get(idx, "years", lambda: _evidence_years(evidence_texts)))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
+    spans, derived = derived_spans(src, _ev_get(idx, "years", lambda: _evidence_years(evidence_texts)),
+                                   _ev_get(idx, "units", lambda: _evidence_units(evidence_texts)))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
     for a_, b_, x_, y_ in _differences(src):             # 증감 폭 — 두 피연산자가 근거에 있을 때만 그 자리 하나
         if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (x_, y_)):
             spans.append((a_, b_))
