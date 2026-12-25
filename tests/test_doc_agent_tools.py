@@ -1025,3 +1025,12 @@ def test_read_found_from_zero_starts_at_document_head(tmp_path, monkeypatch):
     client.post("/chat/send", data={"question": f"{_TITLE}의 핵심 성과지표 알려 줘", "session_id": str(sid)}, follow_redirects=False)
     ep = _episodes(tmp_path)[-1]
     assert f"(문서 {did}) — 조각 1~" in ep["steps"][1]["observation"]
+
+
+def test_length_change_in_finish_is_not_a_document_value():
+    """「분량이 4,323자→5,377자로 확장」 은 문서 값이 아니다 — 고친 값으로 읽어 돌려보냄(12-25 v4 1225 요청 10)."""
+    from zzaimy.app import doc_agent as da
+    doc = "\n지금 문서 전체:\n충원율 100% 유지, 취업률 72.7%."
+    msg = "1.2 절을 보강했습니다. 분량이 4,323자→5,377자로 확장되었습니다."
+    assert da.unbacked_fixes(msg, doc) == [] and da.unbacked_figures(msg, doc) == []
+    assert da.unbacked_fixes("취업률을 75.0%로 바로잡았습니다.", doc) == ["75.0%"] or da.unbacked_fixes("취업률을 75.0%로 바로잡았습니다.", doc)

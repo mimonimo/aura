@@ -1369,7 +1369,8 @@ def kept_absent_left(review_txt: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-_FORMAT_NUM = re.compile(r"\d[\d.,]*\s*(?:mm|㎜|cm|pt|포인트|px)(?![A-Za-z])")
+# 「4,323자→5,377자」 같은 분량(글자 수)도 문서 값이 아니다 — 고친 값으로 읽어 한 걸음 돌려보냈다(12-25 v4 1225 요청 10)
+_FORMAT_NUM = re.compile(r"\d[\d.,]*\s*(?:mm|㎜|cm|pt|포인트|px)(?![A-Za-z])|\d[\d,]*\s*자(?=\s*(?:→|->|에서|으로|로|\)|,|$))")
 
 
 def unbacked_fixes(message: str, review_txt: str) -> list[str]:
