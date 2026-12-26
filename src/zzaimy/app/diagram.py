@@ -568,6 +568,9 @@ def _infer(src: str) -> dict | None:
     piped = [ln for ln in arrows if re.search(r"[|｜]", re.split(r"→|->|⇒|=>", ln)[0])]
     if len(arrows) >= 2 and len(piped) * 2 >= len(arrows):
         return _infer_steps(lines, arrows)
+    staged = _infer_staged(lines, arrows)
+    if staged:
+        return staged
     pairs = [ln for ln in arrows if len(re.split(r"\s*(?:→|->|⇒|=>)\s*", ln.strip())) == 2]
     if not pipes and not (len(arrows) >= 2 and len(pairs) == len(arrows)):
         return None                                    # 「상자 → 상자」 흐름만 있으면 한글에서 고치기 쉬운 옛 표 도식 그대로
@@ -609,7 +612,7 @@ def chain_spec(src: str) -> str | None:
     제목 띠로 잘못 읽거나(12-25 v4 1225 요청 17) 갈래 없음으로 거절됐다."""
     lines = [ln.strip() for ln in (src or "").split("\n") if ln.strip() and not re.match(r"`{3}", ln.strip())
              and not re.fullmatch(r"[↓⇓▼]+", ln.strip())]
-    lv_ = _level_tree(lines)
+    lv_ = _level_tree(lines) or _map_tree(lines)
     if lv_:
         return lv_
     merged: list[str] = []
@@ -764,6 +767,80 @@ def _infer_steps(lines: list[str], arrows: list[str]) -> dict | None:
     spec["sections"].append({"kind": "flow", "title": "", "points": [], "note": "", "items": [], "map": False, "lead": True,
                              "rows": rows})
     return spec
+
+
+def _infer_staged(lines: list[str], arrows: list[str]) -> dict | None:
+    """「1단계: 기반 구축 (2026~2027)」 같은 단계 머리 줄(화살표 없음) 아래 「학사구조: 가 → 나 → 다」 흐름 줄들 — 단계마다
+    흐름 묶음(줄 왼쪽 머리는 앞 상자로). 옛 화살표 칸 표로 남아 19행 표에 「↓」 줄이 끼고 일부 줄이 한 칸씩 밀렸다
+    (12-26 v4 1226 요청 14 단계별 로드맵). 머리 줄이 둘 못 되거나 머리 아래 흐름이 없으면 None."""
+    heads = [i for i, ln in enumerate(lines) if ln not in arrows and _GROUP_HEAD.match(ln)]
+    if len(heads) < 2 or heads[0] > 1:
+        return None
+    spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
+    if heads[0] == 1:
+        spec["title"] = {"head": _clean(lines[0].rstrip(":：")), "text": ""}
+    for k, i in enumerate(heads):
+        m = _GROUP_HEAD.match(lines[i])
+        title = _clean(m.group(1)) + (" " + _clean(m.group(2)) if _clean(m.group(2)) else "")
+        rows = []
+        for ln in lines[i + 1:(heads[k + 1] if k + 1 < len(heads) else len(lines))]:
+            if ln not in arrows:
+                return None                                   # 단계 아래 화살표 없는 줄 — 다른 꼴
+            ln = re.sub(r"^\s*[-*•·]\s+", "", ln)
+            lm = re.match(r"^([^:：→]{1,12})[:：]\s*(.+)$", ln)
+            lead, rest = (_clean(lm.group(1)), lm.group(2)) if lm else ("", ln)
+            boxes = [_clean(b) for b in _arrow_split(rest) if _clean(b)][:5]
+            if boxes:
+                rows.append([lead, *boxes])
+        if not rows:
+            return None
+        if not any(r[0] for r in rows):
+            rows = [r[1:] for r in rows]
+        spec["sections"].append({"kind": "flow", "title": title, "points": [], "note": "", "items": [], "map": False,
+                                 "lead": any(r and r[0] for r in rows) and all(len(r) >= 2 for r in rows), "tracks": True,
+                                 "rows": rows[:MAX_ITEMS]})
+    return spec if len(spec["sections"]) >= 2 else None
+
+
+def _map_tree(lines: list[str]) -> str | None:
+    """「총장 → 위원회 / 사업단 / 기획처」「사업단 → 참여학과 / 지원 부서」 — 줄마다 윗 상자 → 아래 상자들, 뒤 줄의 왼쪽이 앞 줄의
+    아래 상자(괄호 앞 이름이 같으면 같다)면 위계로. 두 칸 흐름 넷으로 그려 「/」 째 한 상자에 들어갔다(12-26 v4 1226 요청 14 전사 지원체계)."""
+    title_ = ""
+    rows = []
+    for ln in lines:
+        segs = [x.strip() for x in re.split(r"\s*(?:→|->|⇒|=>)\s*", ln)]
+        if len(segs) == 1 and not rows and not title_:
+            title_ = _clean(re.sub(r"^제목\s*[:：]\s*", "", ln).rstrip(":："))
+            continue
+        if len(segs) != 2:
+            return None
+        kids = [_clean(x) for x in re.split(r"\s*[/｜|]\s*|\s*,\s*(?![^()（）]*[)）])", segs[1]) if _clean(x)]
+        if len(kids) < 2 and len(rows) == 0:
+            return None
+        rows.append((_clean(segs[0]), kids))
+    if len(rows) < 2:
+        return None
+    key = lambda x: re.sub(r"\s*[(（].*$", "", x).strip()
+    children: dict[str, list[str]] = {}
+    seen = {key(rows[0][0])}
+    for par, kids in rows:
+        if rows.index((par, kids)) and key(par) not in seen:
+            return None                                       # 왼쪽이 앞에 나온 상자가 아니다 — 위계가 아니다
+        children.setdefault(key(par), []).extend(kids)
+        seen.update(key(k) for k in kids)
+    out = ["제목: " + title_] if title_ else []
+    out.append("위계:")
+
+    def walk(name: str, depth: int, guard: set):
+        out.append("  " * depth + "- " + name)
+        k_ = key(name)
+        if k_ in guard:
+            return
+        for c in children.get(k_, [])[:MAX_ITEMS]:
+            walk(c, depth + 1, guard | {k_})
+    walk(rows[0][0], 0, set())
+    text = "\n".join(out)
+    return text if parse(text) else None
 
 
 def _peers(line: str) -> list[str]:
@@ -1466,8 +1543,9 @@ def _sec_steps(p: _Pen, sec, x, y, w, h, dry, y0) -> int:
                 p.arrow(bx + bw + 6, y + rh / 2, bx + bw + ag - 6, y + rh / 2, p.t["main"], 14)
         y += rh
         if i < len(rows) - 1:
-            ax = x + (lead_w / 2 if lead_w else w / 2)
-            p.arrow(ax, y + 4, ax, y + vg - 4, p.t["main"], 14)
+            if not sec.get("tracks"):                         # 나란한 갈래(학사구조·교육모델·취업경로)는 줄 사이에 차례가 없다
+                ax = x + (lead_w / 2 if lead_w else w / 2)
+                p.arrow(ax, y + 4, ax, y + vg - 4, p.t["main"], 14)
             y += vg
     return h
 

@@ -577,3 +577,21 @@ def test_column_with_trailing_numbered_label_run_splits_in_two():
     cols = [s for s in sp["sections"] if s["kind"] == "column"]
     assert [c["title"] for c in cols] == ["발전계획(4대 방향)", "특성화 사업(3대 전략)"]
     assert [len(c["items"]) for c in cols] == [4, 3]
+
+
+def test_stage_headers_over_labeled_chains_become_stage_flows():
+    """「1단계: … (기간)」 머리 아래 「갈래: 가 → 나」 줄 — 단계마다 흐름 묶음(옛 칸 표가 한 칸씩 밀림, 12-26 v4 1226 요청 14)."""
+    sp = dg.parse("1단계: 기반 구축 (2026~2027)\n학사구조: TF 구성 → 규정 정비\n교육모델: 모듈 개발 → 시범 운영\n"
+                  "2단계: 확산 (2028~2030)\n학사구조: 안정화 → 집중도 달성\n교육모델: 전면 확산 → 이수 627명")
+    assert sp and [x["kind"] for x in sp["sections"]] == ["flow", "flow"]
+    assert sp["sections"][0]["title"].startswith("1단계") and sp["sections"][0]["rows"][0] == ["학사구조", "TF 구성", "규정 정비"]
+    assert sp["sections"][0]["tracks"]
+    dg.render(sp)
+
+
+def test_parent_child_arrow_lines_become_tree():
+    """「총장 → 위원회 / 사업단」「사업단 → 학과 / 부서」 — 위계로(12-26 v4 1226 요청 14 전사 지원체계)."""
+    out = dg.chain_spec("지원체계\n총장(이재용) → 위원회 / 사업단 / 기획처\n사업단 → 참여학과 6개(교원 42명) / 지원 부서\n참여학과 6개 → 기업 / 지자체")
+    assert out and out.startswith("제목: 지원체계\n위계:")
+    assert "    - 참여학과 6개(교원 42명)" in out and "      - 지자체" in out
+    assert dg.chain_spec("가 → 나 → 다\n라 → 마") is None or "위계" not in dg.chain_spec("가 → 나 → 다\n라 → 마")
