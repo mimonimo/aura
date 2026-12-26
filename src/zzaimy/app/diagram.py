@@ -247,6 +247,13 @@ def _normalize(spec: dict | None) -> dict | None:
     out = []
     for sec in secs:
         names = [_clean(x) for x in re.split(r"\s*\|\s*", sec.get("title") or "") if _clean(x)]
+        if len(names) >= 2:
+            # 다른 갈래 제목을 되풀이한 이름(「열: 운영주체 | 성과관리」 — 성과관리는 위 순환의 제목)은 열 이름에서 뺀다.
+            # 상자 둘이 이름 둘에 하나씩 나뉘어 같은 제목 칸이 둘 생겼다(12-26 v4 1226 요청 21)
+            others_ = {_clean(x.get("title") or "") for x in secs if x is not sec}
+            names = [n for n in names if n not in others_] or names
+            if len(names) == 1:
+                sec = dict(sec, title=names[0])
         its_ = sec.get("items") or []
         grp_ = _label_run_split(sec, spec.get("title") or {}) if sec.get("kind") == "column" and len(names) <= 1 else None
         if grp_:
@@ -260,6 +267,17 @@ def _normalize(spec: dict | None) -> dict | None:
             for j, nm in enumerate(names):
                 out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [],
                             "items": [{"parts": _parts(_cells_k(it["parts"][0], len(names))[j]), "points": [], "depth": 0} for it in its_][:MAX_ITEMS]})
+            continue
+        if (sec.get("kind") == "column" and len(names) >= 2 and len(its_) >= 2 * len(names) and len(its_) % len(names) == 0
+                and all(len(it.get("parts") or []) == 2 for it in its_)
+                and all(len(it["parts"][0]) <= 14 for it in its_)
+                and sum(len(it["parts"][1]) for it in its_) >= 2 * sum(len(it["parts"][0]) for it in its_)):
+            # 「열: 프로그램 1 — … | 프로그램 2 — …」 아래 「- 거버넌스 구축 | 설명」 머리·설명 줄 여섯 — 차례대로 열마다 나눈다.
+            # 칸 j 를 열 j 로 읽어 머리는 왼쪽, 설명은 오른쪽 열로 찢어졌다(12-26 v4 1226 요청 21 과제2 추진전략)
+            per = len(its_) // len(names)
+            for j, nm in enumerate(names):
+                out.append({"kind": "column", "title": nm, "points": [], "note": "", "rows": [],
+                            "items": [dict(it, depth=0) for it in its_[j * per:(j + 1) * per]][:MAX_ITEMS]})
             continue
         if (sec.get("kind") == "column" and len(names) >= 2 and len(its_) >= 2 and len(its_) != len(names)
                 and all(len(it.get("parts") or []) == len(names) for it in its_)):

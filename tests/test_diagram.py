@@ -637,3 +637,16 @@ def test_org_indent_before_after_stage_rows_and_caption_line():
     assert sec["items"][0]["parts"][1] == "기존 · 나열"
     sp = dg.parse("전환 구조 (As-Is → To-Be)\n제목: 역산설계\n- 영역: 교육모델 | As-Is: 기존 → To-Be: 채용")
     assert sp.get("caption") == "전환 구조 (As-Is → To-Be)" and all(x.get("items") for x in sp["sections"])
+
+
+def test_pipe_title_head_desc_rows_split_in_order_and_dup_names_dropped():
+    """「열: 프로그램 1 | 프로그램 2」 아래 머리·설명 줄 여섯은 차례로 셋씩, 다른 갈래 제목을 되풀이한 열 이름은 뺀다(12-26 v4 1226 요청 21)."""
+    t = ("열: 프로그램 1 | 프로그램 2\n- 거버넌스 | 거버넌스 1개 및 분과위원회 구성·운영\n- 수요검증 | 코어기업 매칭과 현장적합성 검증\n"
+         "- 성과공유 | 분과위원회 8회 이상 운영과 성과공유회\n- PBL | 기업연계 PBL 6건 운영과 참여학생 200명\n"
+         "- X+AI | 전공 기반 X+AI 직무역량 강화 운영\n- 공동평가 | 기업 공동지도·평가와 경진대회\n"
+         "순환: 성과관리\n- P 계획 | a\n- D 집행 | b\n- C 점검 | c\n- A 환류 | d\n열: 운영주체 | 성과관리\n- 코어기업 | 수요 제공\n- 지자체 | 확산 지원")
+    sp = dg.parse(t)
+    cols = [(s["title"], [it["parts"][0] for it in s["items"]]) for s in sp["sections"] if s["kind"] == "column"]
+    assert cols[0] == ("프로그램 1", ["거버넌스", "수요검증", "성과공유"])
+    assert cols[1] == ("프로그램 2", ["PBL", "X+AI", "공동평가"])
+    assert cols[2] == ("운영주체", ["코어기업", "지자체"])
