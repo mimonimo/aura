@@ -167,7 +167,8 @@ _ART_TITLE = re.compile(
 # 이 형태가 아니면 본문 첫 줄을 표제로 승격하지 않는다.
 _HEADING_MARK = re.compile(
     r"^(?:제\s*\d+\s*(?:조(?:\s*의\s*\d+)?|장|절|관|편)"
-    r"|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\s*[.、)]"
+    r"|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\s*[.、)|｜]"
+    r"|[\ue000-\uf8ff\U000f0000-\U000ffffd]\s*[가-힣A-Za-z]"
     r"|\d+(?:[.-]\d+)*\s*[.)]"
     r"|[가나다라마바사아자차카타파하]\s*[.)]"
     r"|[□○◦▪▶◆■●◇△▲]\s*\S"
@@ -217,9 +218,18 @@ def _is_cut_off(line: str) -> bool:
     return tag.startswith("J") or tag.startswith("E")
 
 
+# 표제 끝 개정 이력 표시 — 「1. 교육과정의 구성<개정 2012.11.15., 2013.12.17., …>」. 이것까지 길이로 세어 표제가 아니라고 보아
+# 교육과정 지침의 절 제목이 모두 버려지고 조각마다 「Ⅰ. 일반원칙」 이 붙었다(12-26 규정 QA 전수조사)
+_REV_NOTE = re.compile(r"\s*[<〈(（\[]\s*(?:전문\s*)?(?:개정|신설|본조\s*신설|삭제|이동)[^>〉)）\]]*(?:[>〉)）\]]|$)")
+
+
+def strip_rev_note(line: str) -> str:
+    return _REV_NOTE.sub("", line or "").strip()
+
+
 def looks_like_heading(line: str) -> bool:
     """이 줄을 표제로 써도 되는가 — 구조 표기가 있고, 문장도 파편도 아닐 것."""
-    s = (line or "").strip().strip("|").strip()
+    s = strip_rev_note((line or "").strip().strip("|").strip())
     if not s or _NOT_HEADING.search(s):
         return False
     # 제목 괄호가 붙은 조문 표제만 길게 허용한다. "제2조에 따른 …"은 조 참조이지
@@ -454,6 +464,70 @@ def _self_contained(text: str) -> bool:
     return bool(_COMPLETE_TAIL.search(t))  # 20~39자는 문장이 끝났을 때만
 
 
+# 별표·별지 서식 머리 줄 — 「[별표 1]」「〈별지 제2호 서식〉」「별표 3 여비 지급 구분표」. 마지막 조(대개 부칙 제1조(시행일)) 뒤에
+# 붙은 별표·서식이 그 조의 조각으로 들어가 금액표·채점표가 모두 「제1조(시행일)」 표제를 달았다(12-26 규정 QA 전수조사:
+# 교원업적평가·인증 지침·보건교사 실습 내규 등 여러 문서)
+_ANNEX_LINE = re.compile(
+    r"^\s*(?:[\[［〔<〈【(（]\s*(?:별\s*표|별\s*지|붙\s*임)[^\]］〕>〉】)）]{0,30}[\]］〕>〉】)）]"
+    r"|(?:별\s*표|별\s*지)\s*(?:제\s*)?\d+(?:\s*호)?(?:\s*서\s*식)?(?=\s|$|[(（]))")
+_SUPPL_LINE = re.compile(r"^\s*[<〈\[]?\s*부\s*칙\s*[>〉\]]?\s*(?:[(（<〈][^)）>〉]{0,20}[)）>〉])?\s*$")
+
+
+# 한 파일에 묶인 다음 규정의 시작 — 「교육과정운영위원회 심의일자 : 2019.01.17」「통과일자 : …」 줄(그 위 몇 줄이 규정 이름).
+# 앞 규정 부칙 「제1조(시행일)」 조각에 다음 규정(조문 없는 Ⅰ. 1. 가. 꼴) 전체가 붙어 모든 조각이 그 표제를 달았다(12-26 규정 QA, 묶음 파일)
+_DOC_START = re.compile(r"(?:통\s*과|심\s*의|제\s*정|공\s*포)\s*일\s*자?\s*[:：]")
+_DOC_TITLE = re.compile(r"(?:규\s*정|지\s*침|내\s*규|세\s*칙|규\s*칙|요\s*령)\s*(?:[(（][^)）]{0,20}[)）])?\s*$")
+
+
+def _new_doc_cut(lines: list[str]) -> int:
+    """다음 규정이 시작하는 줄 번호(규정 이름 줄) — 없으면 0."""
+    for i, ln in enumerate(lines):
+        if i and _DOC_START.search(ln) and len(ln.strip()) <= 60:
+            for j in range(i - 1, max(0, i - 4), -1):
+                t = lines[j].strip()
+                if t and len(t) <= 50 and _DOC_TITLE.search(t):
+                    return j
+            return i
+    return 0
+
+
+def _article_chunks(parts: list[str]) -> list[RegulationChunk]:
+    """조문 조각 — 조 안의 별표·서식 머리 줄에서 다시 나누고, 부칙 아래 조에는 표제 앞에 「부칙」 을 붙인다
+    (본칙 「제1조(목적)」 과 부칙 「제1조(시행일)」 이 같은 번호라 검색·답이 헷갈렸다)."""
+    out: list[RegulationChunk] = []
+    suppl = False
+    for p in parts:
+        lines = p.split("\n")
+        nd = _new_doc_cut(lines)
+        rest = ""
+        if nd:
+            # 다음 규정 앞까지만 이 조, 뒤는 그 규정 — 조문 꼴이 아니면 서술형으로 나눈다(제N조로 시작하면 다음 조각들이 이어 받는다)
+            rest, lines = "\n".join(lines[nd:]).strip(), lines[:nd]
+        cuts = [i for i, ln in enumerate(lines) if i and len(ln.strip()) <= 60 and _ANNEX_LINE.match(ln)]
+        pieces = []
+        prev = 0
+        for i in cuts:
+            pieces.append("\n".join(lines[prev:i]).strip())
+            prev = i
+        pieces.append("\n".join(lines[prev:]).strip())
+        for k, pc in enumerate(pieces):
+            if not pc:
+                continue
+            head = _heading_of(pc)
+            if k == 0 and suppl and head and re.match(r"제\s*\d+", head) and not head.startswith("부칙"):
+                head = ("부칙 " + head)[:_HEADING_MAX]
+            out.append(RegulationChunk(heading=head, content=pc))
+            if k > 0:
+                suppl = False                  # 별표·서식부터는 부칙이 끝났다
+        tail = [ln for ln in lines if ln.strip()][-3:]
+        if any(_SUPPL_LINE.match(ln) for ln in tail):
+            suppl = True                       # 이 조 끝에 「부 칙」 줄 — 다음 조부터 부칙
+        if rest:
+            suppl = False
+            out.extend(split_prose(rest))
+    return out
+
+
 def split_regulation(text: str) -> list[RegulationChunk]:
     """조문형이면 제N조 단위로, 아니면 문단 묶음(약 700자)으로 나눈다."""
     text = text.strip()
@@ -462,9 +536,7 @@ def split_regulation(text: str) -> list[RegulationChunk]:
 
     parts = [p.strip() for p in _ARTICLE.split(text) if p.strip()]
     if len(parts) >= 3:  # 조문 구조가 실제로 있다고 판단
-        return _finalize(
-            [RegulationChunk(heading=_heading_of(p), content=p) for p in parts]
-        )
+        return _finalize(_article_chunks(parts))
 
     def starts_section(para: str) -> bool:
         """이 문단이 새 절을 여는가.
@@ -505,7 +577,10 @@ def split_regulation(text: str) -> list[RegulationChunk]:
 #   하위: ○◦▪●·※ 불릿 — 절 안의 항목이라 끊지 않고, 조각이 목표 길이를 넘칠 때만 이 경계에서 나눈다
 _PROSE_HEADING = re.compile(
     r"^(?:제\s*\d+\s*[장절관조]"
-    r"|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\s*[.、\s]"
+    r"|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\s*[.、\s|｜]"
+    # 한글 문서의 사설 번호 글자(󰊱 󰊲 — 동그라미 숫자 꼴)로 연 절 제목. 표제로 보지 않아 「Ⅲ | 사업비 편성·집행」 아래
+    # 조각마다 앞 절 「바. 사업비 부정수급 대응」 이 표제로 붙었다(12-26 규정 QA 전수조사, RISE 사업비 지침)
+    r"|[\ue000-\uf8ff\U000f0000-\U000ffffd]\s*[가-힣A-Za-z]"
     r"|\d+(?:-\d+)?\s*[.)]\s"
     r"|[가나다라마바사아자차카타파하]\s*[.)]\s"
     r"|[□■◆▶◇]"
@@ -585,7 +660,7 @@ def split_prose(text: str, target: int = 700, hard_max: int = 1100) -> list[Regu
         s = ln.strip()
         if not s:
             continue
-        is_head = _PROSE_HEADING.match(s) and len(s) <= 60
+        is_head = _PROSE_HEADING.match(s) and len(strip_rev_note(s)) <= 60
         is_sub = (not is_head) and bool(_SUB_BULLET.match(s)) and len(s) <= 200
         is_question = bool(_QUESTION_LINE.search(s)) and len(s) <= 120
         if (is_head or is_question) and (heading or body):
@@ -611,8 +686,8 @@ def split_prose(text: str, target: int = 700, hard_max: int = 1100) -> list[Regu
     for head, body_lines in blocks:
         own = bool(head) and looks_like_heading(head)     # 이 블록이 스스로 연 표제인가
         if own:
-            current = head
-        label = (head if own else current)[:60]           # 문서 설명대로 '직전 표제를 heading 으로'
+            current = strip_rev_note(head)
+        label = (strip_rev_note(head) if own else current)[:60]           # 문서 설명대로 '직전 표제를 heading 으로'
         #                                                   (물려받지 않으면 표제 없는 조각이 많이 남는다)
         if _is_table_block(body_lines):
             # 표는 행이 단위다 — 문장으로 묶으면 행 중간에서 잘려 머리글과 값이 떨어진다

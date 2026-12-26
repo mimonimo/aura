@@ -295,3 +295,26 @@ def test_question_axis_joins_fusion_only_when_weighted(monkeypatch, tmp_path):
     monkeypatch.setenv("ZZAIMY_QUESTION_INDEX", str(tmp_path / "none.npz"))
     es._questions = es.QuestionIndex()
     assert es.question_search("무엇이든") == []
+
+
+def test_chunk_headings_annex_supplementary_bundle_and_rev_notes():
+    """조각 표제(12-26 규정 QA 전수조사): 별표는 앞 조(부칙 제1조(시행일))에서 떼고, 부칙 조는 「부칙」 을 붙이고,
+    한 파일에 묶인 다음 규정은 따로, 「<개정 …>」 이 붙은 절 제목도 표제, 「Ⅲ | …」·사설 번호 글자 절 제목도 표제."""
+    from zzaimy.app import regulations as rg
+    arts = "".join(f"제{n}조(조항{n}) 이 조는 여비 지급의 {n}번째 기준을 정하며 교원과 직원 모두에게 같이 적용한다.\n" for n in range(1, 5))
+    reg = (arts + "부 칙\n"
+           "제1조(시행일) 이 규정은 2022년 9월 22일부터 시행한다. 다만 제3조는 2023년 3월 1일부터 시행하며 그 전 출장은 종전 규정을 따른다.\n"
+           "제2조(경과조치) 이 규정 시행 전에 출발한 출장의 여비는 종전의 규정에 따라 지급하며 정산도 종전 규정에 따른다.\n"
+           "[별표 1]\n여비 지급 구분표\n구분 | 일비 | 숙박비 | 식비\n교원 | 25,000원 | 70,000원 | 25,000원\n"
+           "직원 | 25,000원 | 60,000원 | 25,000원\n조교 | 20,000원 | 50,000원 | 20,000원\n")
+    ch = rg.chunk_document(reg)
+    heads = [c.heading for c in ch]
+    assert "부칙 제2조(경과조치)" in heads
+    annex = [c for c in ch if "70,000원" in c.content]
+    assert annex and annex[0].heading.startswith("[별표 1]")
+    assert rg.strip_rev_note("1. 교과목 구성<개정 2012.11.15., 2013.12.17.>") == "1. 교과목 구성"
+    assert rg.looks_like_heading("1. 교육과정의 구성<개정 2012.11.15., 2013.12.17., 2014.12.11., 2016.2.29.>")
+    assert rg.looks_like_heading("Ⅲ | 사업비 편성·집행 및 변경")
+    assert rg.looks_like_heading("\U000f02b1 사업비 편성·집행")
+    lines = ["사업 지침 본문 첫 줄"] * 3 + ["영남이공대학교 캡스톤디자인 운영 지침", "교무위원회 통과일자 : 2019.01.28", "Ⅰ. 일반원칙"]
+    assert rg._new_doc_cut(lines) == 3
