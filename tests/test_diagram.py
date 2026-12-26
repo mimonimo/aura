@@ -595,3 +595,21 @@ def test_parent_child_arrow_lines_become_tree():
     assert out and out.startswith("제목: 지원체계\n위계:")
     assert "    - 참여학과 6개(교원 42명)" in out and "      - 지자체" in out
     assert dg.chain_spec("가 → 나 → 다\n라 → 마") is None or "위계" not in dg.chain_spec("가 → 나 → 다\n라 → 마")
+
+
+def test_inner_fence_starts_new_section_and_pipe_names_become_boxes():
+    """도식 글 가운데 「```도식」 울타리 — 「도식」 상자·열마다 흩어진 흐름 상자가 되었다(12-26 v4 1226 요청 17)."""
+    sp = dg.parse("제목: 추진 전략\n열: 정원 확대 | 비특성화 감축 | 표준절차 | 전담조직\n```도식\n위원회 → 이사회 → 학칙 개정\n```")
+    kinds = [(s["kind"], len(s["items"]), len(s["rows"])) for s in sp["sections"]]
+    assert kinds == [("column", 4, 0), ("flow", 0, 1)]
+    assert sp["sections"][1]["rows"][0] == ["위원회", "이사회", "학칙 개정"]
+
+
+def test_repeated_title_keyword_and_text_rows_in_chart():
+    """「제목: 제목: …」 은 한 번, 차트의 글 줄(「'27 | 개편 5건 시행」)은 막대가 아니라 아랫글(12-26 v4 1226 요청 17)."""
+    assert dg.parse("제목: 제목: 5단계 절차\n흐름:\nA → B")["title"]["head"] == "5단계 절차"
+    sp = dg.parse("막대: 정원 추이\n- 연도 | 전체 | 특성화\n- '26 | 2,161 | 576\n- '27 | 2,140 | 607\n- '27 | 개편 5건 시행 |\n- '28 | 감축 70명 확정 |")
+    bar = sp["sections"][0]
+    assert [it["parts"][0] for it in bar["items"]] == ["연도", "'26", "'27"]
+    assert "개편 5건 시행" in sp["footer"] and "감축 70명 확정" in sp["footer"]
+    dg.render(sp)

@@ -31,9 +31,9 @@ def test_table_text_renders_caption_rows_and_fills_spans():
     assert lines[1] == "구분 | 예산"                 # 가로 병합은 한 번만
     assert lines[2] == "국고 | 1,200 | 1,350"
     assert lines[-1] == "※ 집행 기준"
-    # 칸이 있으면 지금 규칙으로 다시 그린다(저장된 text 는 넣을 때 규칙 — 12-26 바뀌면 따라오기), 칸이 없으면 저장본. JSON이 아니면 원문 그대로
-    assert table_text(json.dumps({**payload, "text": "저장본"})) == text
-    assert table_text(json.dumps({**payload, "cells": [], "text": "저장본"})) == "저장본"
+    # 저장 글이 칸과 다르면(가린 글 등) 저장본, 같으면 칸에서 빈 자리를 살려 다시 그린다. JSON이 아니면 원문 그대로
+    assert table_text(json.dumps({**payload, "text": "저장본"})) == "저장본"
+    assert table_text(json.dumps({**payload, "text": text})) == text
     assert table_text(json.dumps(payload)) == text
     assert table_text("구분 | 값\n인건비 | 1,000") == "구분 | 값\n인건비 | 1,000"
 

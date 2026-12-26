@@ -188,38 +188,49 @@ def table_grid(data: dict, fill_spans: bool = False) -> list[list[str]]:
     return grid
 
 
-def _row_texts(data: dict) -> list[list[str]]:
+def _row_texts(data: dict, keep_blanks: bool = False) -> list[list[str]]:
     """행별 셀 글 — 병합 셀의 글은 한 번만 쓴다.
 
     가로 병합(colspan)은 첫 칸에만 쓴다. 칸마다 되풀이하면 'X | X | X'가 되어 본문·검색 조각이
     같은 말로 채워진다. 세로 병합(rowspan)은 아래 행에도 채운다 — '예산' 머리글 아래 수치 행이
     머리글 맥락을 잃지 않아야 근거로 쓰인다. 다만 아래 행에 새 글이 하나도 없으면(병합 칸의 되풀이뿐)
-    그 행은 내지 않는다. 행 가운데 빈 칸은 빈 자리로 남기고(가로 병합에 덮인 칸과 행 끝 빈 칸만 뺀다) — 빈 칸을 빼고 이으면
-    뒤 값이 앞 열로 당겨진다: 「전년 대비 감축 인원 | (빈 2027) | 70명 | 0명 | 0명」 이 「… | 70명 | 0명 | 0명」 으로 읽혀
-    2028학년도 감축 70명이 2027학년도 칸에 들어갔다(12-26 v4 1226 요청 16).
+    그 행은 내지 않는다. 빈 칸은 내지 않는다.
+
+    keep_blanks — 읽기용(table_text): 행 가운데 빈 칸을 빈 자리로 남긴다(가로 병합에 덮인 칸과 행 끝 빈 칸만 뺀다). 빈 칸을
+    빼고 이으면 뒤 값이 앞 열로 당겨진다: 「전년 대비 감축 인원 | (빈 2027) | 70명 | 0명 | 0명」 이 「… | 70명 | 0명 | 0명」 으로
+    읽혀 2028학년도 감축 70명이 2027학년도 칸에 들어갔다(12-26 v4 1226 요청 16). 넣을 때 쓰는 글(가리기 대상)은 옛 꼴 그대로 —
+    「성명 |  | 홍길동」 처럼 빈 자리가 끼면 라벨 뒤 이름 가리기가 놓친다(보안 점검).
     """
     n_rows, n_cols = int(data["n_rows"]), int(data["n_cols"])
+    n_rows, n_cols = max(0, min(n_rows, 2000)), max(0, min(n_cols, 200))
     grid = [["" for _ in range(n_cols)] for _ in range(n_rows)]
     fresh = [[False] * n_cols for _ in range(n_rows)]     # 이 칸이 병합의 첫 행인가
     covered = [[False] * n_cols for _ in range(n_rows)]   # 가로 병합의 둘째 칸부터 — 자리가 아니다
+    budget = n_rows * n_cols * 4 + 64                     # 겹친 큰 병합 칸이 많아도 일이 표 크기에 비례하게
     for r, c, rs, cs, _hd, txt in data["cells"]:
         r, c, rs, cs = int(r), int(c), int(rs), int(cs)
         if not (0 <= r < n_rows and 0 <= c < n_cols):
             continue
-        for dr in range(max(rs, 1)):
-            for dc in range(1, max(cs, 1)):
-                if r + dr < n_rows and c + dc < n_cols:
+        rs_ = max(1, min(rs, n_rows - r))
+        cs_ = max(1, min(cs, n_cols - c))
+        if keep_blanks and cs_ > 1 and budget > 0:
+            for dr in range(rs_):
+                for dc in range(1, cs_):
                     covered[r + dr][c + dc] = True
+                budget -= cs_
         t = " ".join(str(txt).split())
         if not t:
             continue
-        for dr in range(max(rs, 1)):
-            if r + dr < n_rows:
-                grid[r + dr][c] = t
-                fresh[r + dr][c] = dr == 0
+        for dr in range(rs_):
+            grid[r + dr][c] = t
+            fresh[r + dr][c] = dr == 0
+        budget -= rs_
     out = []
     for r in range(n_rows):
         if not any(fresh[r]):
+            continue
+        if not keep_blanks:
+            out.append([v for v in grid[r] if v])
             continue
         row = [v for c, v in enumerate(grid[r]) if not covered[r][c]]
         while row and not row[-1]:
@@ -228,7 +239,7 @@ def _row_texts(data: dict) -> list[list[str]]:
     return out
 
 
-def render_table_text(data: dict, max_chars: int = 6000) -> str:
+def render_table_text(data: dict, max_chars: int = 6000, keep_blanks: bool = False) -> str:
     """표 JSON(dict) → 검색·인용용 평문 — 캡션 줄, 행마다 ' | '로 이은 셀, 각주 줄.
 
     세로 병합 셀 값은 아래 행에도 채워 각 행이 머리글 맥락을 잃지 않게 한다
@@ -238,7 +249,7 @@ def render_table_text(data: dict, max_chars: int = 6000) -> str:
     caption = " ".join(str(data.get("caption") or "").split())
     if caption:
         lines.append(caption)
-    for row in _row_texts(data):
+    for row in _row_texts(data, keep_blanks):
         if any(v for v in row):
             lines.append(" | ".join(row))
     note = " ".join(str(data.get("note") or "").split())
@@ -258,16 +269,19 @@ def table_text(content: str) -> str:
         int(data["n_rows"])
     except (json.JSONDecodeError, KeyError, TypeError, ValueError):
         return content
-    # 칸(가린 뒤 값)이 있으면 지금 규칙으로 다시 그린다 — 넣을 때 붙인 text 는 그때 규칙이라, 그리는 규칙을 고쳐도 옛 문서는
-    # 낡은 글을 냈다(12-26 v4 1226 요청 16: 빈 칸을 빼던 옛 규칙의 글이 그대로 읽힘). 칸이 비면 저장된 글
+    # 읽을 때는 행 가운데 빈 칸을 빈 자리로 남긴 글을 낸다 — 넣을 때 붙인 text 는 빈 칸을 뺀 꼴이라 값이 앞 열로 당겨져
+    # 읽혔다(12-26 v4 1226 요청 16). 다만 칸이 저장 글과 같은 내용일 때만(빈 칸을 뺀 꼴로 그린 글이 저장 글과 같을 때):
+    # 저장 글만 가려진 조각(직렬 JSON 을 통째로 가린 경로)에서 칸으로 다시 그리면 가린 것이 풀린다(보안 점검)
+    stored = data.get("text")
     try:
         if data.get("cells"):
-            got = render_table_text(data)
-            if got.strip():
-                return got
+            flat = render_table_text(data)
+            if not (isinstance(stored, str) and stored.strip()) or flat == stored:
+                got = render_table_text(data, keep_blanks=True)
+                if got.strip():
+                    return got
     except Exception:
         pass
-    stored = data.get("text")
     if isinstance(stored, str) and stored.strip():
         return stored
     return render_table_text(data)

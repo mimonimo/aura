@@ -102,6 +102,21 @@ def _normalize(spec: dict | None) -> dict | None:
     if not spec:
         return spec
     secs = spec.get("sections") or []
+    for sec_ in secs:
+        if sec_.get("kind") in ("bar", "line") and sec_.get("items"):
+            # 차트 줄 가운데 값 칸이 수가 아닌 줄(「'27 | 개편 5건 시행」)은 막대가 아니라 아래 줄 글 — 「5건」「70명」 을 값으로 읽어
+            # 연도 축에 엉뚱한 막대 둘이 붙었다(12-26 v4 1226 요청 17 정원 추이 차트)
+            keep_, text_ = [], []
+            for k_, it in enumerate(sec_["items"]):
+                pp = [x for x in (it.get("parts") or [])]
+                vals = [x for x in pp[1:] if x.strip()]
+                if k_ and vals and not any(_NUM_CELL.fullmatch(v) for v in vals):
+                    text_.append(" ".join(x.strip() for x in pp if x.strip()))
+                else:
+                    keep_.append(it)
+            if text_ and len(keep_) >= 2:
+                sec_["items"] = keep_
+                spec["footer"] = " · ".join(([spec["footer"]] if spec.get("footer") else []) + text_)[:300]
     cols = [x for x in secs if x.get("kind") == "column" and x.get("items")]
     try:
         from zzaimy.app import diagram_svg as _ds
@@ -397,6 +412,13 @@ def _parse_raw(text: str) -> dict | None:
         line = raw.rstrip()
         if not line.strip() or re.fullmatch(r"\s*[↓⇓▼]+\s*", line):
             continue
+        if re.match(r"\s*```", line):
+            # 도식 글 가운데 끼운 울타리 줄(「```도식」) — 「도식」 이 상자가 되고 흐름 줄이 열 상자에 글로 들어갔다(12-26 v4 1226 요청 17)
+            rest_ = re.sub(r"^\s*```(?:[^\s:：]*(?=\s*$))?\s*", "", line)
+            cur = None                                       # 울타리 안 글은 앞 묶음의 상자가 아니라 새 묶음
+            if not rest_.strip():
+                continue
+            line = rest_
         kline = re.sub(r"^\s*#+\s*", "", re.sub(r"\*\*|__", "", line))       # 「## 열」「**[추진전략]**」 도 갈래 줄로
         m = _KW_RE.match(kline) or _KW_BARE.match(kline)
         if (m and m.re is _KW_RE and cur is not None and cur["items"] and cur["kind"] == "cycle"
@@ -409,6 +431,7 @@ def _parse_raw(text: str) -> dict | None:
             rest = _clean(m.group(3) if m.re is _KW_RE else "")
             seen_kw = seen_kw or kind not in ("color", "size", "footer", "template")
             if kind == "title":
+                rest = re.sub(r"^(?:(?:제목|머리|title)\s*[:：]\s*)+", "", rest, flags=re.I)   # 「제목: 제목: …」(12-26 v4 1226 요청 17)
                 p = _parts(rest)
                 word = m.group(1)
                 if p and len(p) == 1 and word.lower() not in ("제목", "머리", "띠", "제목띠", "머리띠", "title", "banner"):
@@ -519,6 +542,12 @@ def _parse_raw(text: str) -> dict | None:
             # 「열: S(반도체) | 코어기업 … 」 처럼 갈래 줄 하나에 제목과 내용을 함께 쓰고 항목 줄이 없는 묶음 — 빈 묶음으로 버려져
             # 열 넷이 사라지고 제목 띠만 남았다(12-23 v4 재회차 2.1 트랙 도식). 앞은 묶음 제목, 뒤는 상자 하나로
             p_ = _parts(sec["title"])
+            if len(p_) >= 3 and sec["kind"] == "column":
+                # 「열: 정원 확대 | 비특성화 감축 | 표준절차 | 전담조직」 — 셋 넘게 나란한 이름은 상자들(첫 이름이 묶음 제목, 나머지가
+                # 한 상자 글로 뭉쳤다, 12-26 v4 1226 요청 17)
+                sec["title"] = ""
+                sec["items"] = [{"parts": [x], "points": [], "depth": 0} for x in p_[:MAX_ITEMS]]
+                continue
             sec["title"] = p_[0] if p_ else ""
             if len(p_) > 1:
                 sec["items"] = [{"parts": p_[1:], "points": [], "depth": 0}]
@@ -1572,6 +1601,9 @@ def _sec_steps(p: _Pen, sec, x, y, w, h, dry, y0) -> int:
                 p.arrow(ax, y + 4, ax, y + vg - 4, p.t["main"], 14)
             y += vg
     return h
+
+
+_NUM_CELL = re.compile(r"\s*[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:[%％]|[가-힣]{1,3}|[A-Za-z]{1,3})?\s*(?:\([^()]{0,12}\))?\s*")
 
 
 def _num(s: str):
