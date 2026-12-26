@@ -610,7 +610,8 @@ def chain_spec(src: str) -> str | None:
     """갈래 낱말 없이 쓴 화살표 흐름(「A / → B / → C」·「A → B → C」)을 흐름 도식 글로 — 그림 도식(hwp_diagram)에서만 쓴다.
     본문 ```도식 블록의 단순 흐름은 한글에서 고치기 쉬운 옛 표로 두지만(_infer), 그림으로 그려 달라는 부름에서 같은 글이 첫 상자를
     제목 띠로 잘못 읽거나(12-25 v4 1225 요청 17) 갈래 없음으로 거절됐다."""
-    lines = [ln.strip() for ln in (src or "").split("\n") if ln.strip() and not re.match(r"`{3}", ln.strip())
+    src = "\n".join(ln[:MAX_LINE] for ln in str(src or "")[:MAX_SPEC].split("\n"))   # 정규식 전에 길이 상한(_parse_raw 와 같이)
+    lines = [ln.strip() for ln in src.split("\n") if ln.strip() and not re.match(r"`{3}", ln.strip())
              and not re.fullmatch(r"[↓⇓▼]+", ln.strip())]
     lv_ = _level_tree(lines) or _map_tree(lines)
     if lv_:
@@ -802,6 +803,23 @@ def _infer_staged(lines: list[str], arrows: list[str]) -> dict | None:
     return spec if len(spec["sections"]) >= 2 else None
 
 
+def _top_split(s: str) -> list[str]:
+    """「/」「|」 와 괄호 밖 쉼표로 나누기 — 한 번 훑기(괄호 깊이를 센다)."""
+    out, cur, depth = [], [], 0
+    for ch in s:
+        if ch in "(（":
+            depth += 1
+        elif ch in ")）":
+            depth = max(0, depth - 1)
+        if depth == 0 and ch in "/｜|,":
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur).strip())
+    return [x for x in out if x]
+
+
 def _map_tree(lines: list[str]) -> str | None:
     """「총장 → 위원회 / 사업단 / 기획처」「사업단 → 참여학과 / 지원 부서」 — 줄마다 윗 상자 → 아래 상자들, 뒤 줄의 왼쪽이 앞 줄의
     아래 상자(괄호 앞 이름이 같으면 같다)면 위계로. 두 칸 흐름 넷으로 그려 「/」 째 한 상자에 들어갔다(12-26 v4 1226 요청 14 전사 지원체계)."""
@@ -814,7 +832,7 @@ def _map_tree(lines: list[str]) -> str | None:
             continue
         if len(segs) != 2:
             return None
-        kids = [_clean(x) for x in re.split(r"\s*[/｜|]\s*|\s*,\s*(?![^()（）]*[)）])", segs[1]) if _clean(x)]
+        kids = [_clean(x) for x in _top_split(segs[1]) if _clean(x)]
         if len(kids) < 2 and len(rows) == 0:
             return None
         rows.append((_clean(segs[0]), kids))
@@ -831,14 +849,20 @@ def _map_tree(lines: list[str]) -> str | None:
     out = ["제목: " + title_] if title_ else []
     out.append("위계:")
 
-    def walk(name: str, depth: int, guard: set):
+    visited: set[str] = set()
+
+    def walk(name: str, depth: int):
+        # 상자 수 상한·한 번만 펼치기 — 같은 이름이 여러 곳 아래에 있어도 일이 지수로 늘지 않게
+        if len(out) >= MAX_ITEMS + 2 or depth > 8:
+            return
         out.append("  " * depth + "- " + name)
         k_ = key(name)
-        if k_ in guard:
+        if k_ in visited:
             return
-        for c in children.get(k_, [])[:MAX_ITEMS]:
-            walk(c, depth + 1, guard | {k_})
-    walk(rows[0][0], 0, set())
+        visited.add(k_)
+        for c in list(dict.fromkeys(children.get(k_, [])))[:MAX_ITEMS]:
+            walk(c, depth + 1)
+    walk(rows[0][0], 0)
     text = "\n".join(out)
     return text if parse(text) else None
 
