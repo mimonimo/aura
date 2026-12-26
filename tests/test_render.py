@@ -11,10 +11,17 @@ def test_row_texts_keep_interior_blank_cells_in_place():
     assert rd.render_table_text(d).split("\n")[0] == "감축 | 감축 | 70명 | 0명 | 0명"      # 넣을 때 글(가리기 대상)은 옛 꼴
     import json
     d["text"] = rd.render_table_text(d)
-    assert rd.table_text(json.dumps(d)).split("\n")[0] == "감축 | 감축 |  | 70명 | 0명 | 0명"   # 읽을 때는 빈 자리 살림
+    assert rd.table_text(json.dumps(d), keep_blanks=True).split("\n")[0] == "감축 | 감축 |  | 70명 | 0명 | 0명"   # 읽을 때는 빈 자리 살림
+    assert rd.table_text(json.dumps(d)) == d["text"]                 # 넣는 길(가리기 전)은 옛 꼴
     # 저장 글만 가려진 조각(칸과 내용이 다름)은 저장 글 그대로 — 칸에서 다시 그리면 가린 것이 풀린다
     d2 = {"n_rows": 1, "n_cols": 3, "cells": [[0, 0, 1, 1, 0, "성명"], [0, 1, 1, 1, 0, ""], [0, 2, 1, 1, 0, "홍길동"]], "text": "성명 | [KR_NAME]"}
-    assert rd.table_text(json.dumps(d2)) == "성명 | [KR_NAME]"
+    assert rd.table_text(json.dumps(d2), keep_blanks=True) == "성명 | [KR_NAME]"
     # 큰 병합 칸이 겹쳐도 일이 표 크기에 비례
     big = {"n_rows": 3, "n_cols": 3, "cells": [[0, 0, 10 ** 6, 10 ** 6, 0, "x"]] * 500}
     assert rd.render_table_text(big, keep_blanks=True).startswith("x")
+
+
+def test_ingest_md_path_keeps_flat_rows_for_masking():
+    """넣는 길(가리기 전 글)은 빈 칸을 뺀 꼴 — 「성명 |  | 홍길동」 이면 라벨 뒤 이름 가리기가 놓친다(보안 점검 12-26)."""
+    from zzaimy.app.pipeline import DocumentProcessor as P
+    assert P._md_to_text("| 성명 | | 홍길동 |\n|---|---|---|\n| 학번 | | 2437030 |") == "성명 | 홍길동\n학번 | 2437030"

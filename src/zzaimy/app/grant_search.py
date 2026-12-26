@@ -62,7 +62,7 @@ def _text(c: dict) -> str:
     if c.get("kind") == "table":
         from zzaimy.app.render import table_text
         try:
-            return table_text(c.get("content") or "")
+            return table_text(c.get("content") or "", keep_blanks=True)   # 가려 넣은 조각 읽기 — 빈 칸 자리 지킴
         except Exception:
             return str(c.get("content") or "")
     return str(c.get("content") or "")

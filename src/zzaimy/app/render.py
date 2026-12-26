@@ -258,7 +258,7 @@ def render_table_text(data: dict, max_chars: int = 6000, keep_blanks: bool = Fal
     return "\n".join(lines)[:max_chars]
 
 
-def table_text(content: str) -> str:
+def table_text(content: str, keep_blanks: bool = False) -> str:
     """표 조각 content → 평문. 저장된 text가 있으면 그것, 없으면 셀에서 만든다.
 
     JSON이 아니면(구버전·파이프 조각) 원문 그대로 돌려준다.
@@ -274,7 +274,9 @@ def table_text(content: str) -> str:
     # 저장 글만 가려진 조각(직렬 JSON 을 통째로 가린 경로)에서 칸으로 다시 그리면 가린 것이 풀린다(보안 점검)
     stored = data.get("text")
     try:
-        if data.get("cells"):
+        # 빈 자리 살린 글은 이미 가려 넣은 조각을 읽을 때만(keep_blanks) — 넣는 길(_md_to_text 뒤 가리기)·밖으로 보낼 글이
+        # 「성명 |  | 홍길동」 꼴이면 라벨 뒤 이름 가리기가 놓친다(보안 점검)
+        if keep_blanks and data.get("cells"):
             flat = render_table_text(data)
             if not (isinstance(stored, str) and stored.strip()) or flat == stored:
                 got = render_table_text(data, keep_blanks=True)

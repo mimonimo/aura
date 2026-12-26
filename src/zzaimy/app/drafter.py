@@ -33,7 +33,7 @@ def material_text(c: dict) -> str:
     if c["kind"] == "table":
         from zzaimy.app.render import table_text
 
-        return table_text(c["content"])[:900]
+        return table_text(c["content"], keep_blanks=True)[:900]
     return c["content"][:600]
 
 
