@@ -675,3 +675,24 @@ def test_pipe_title_long_second_part_is_subtitle_and_kindless_arrows_chain():
     t = "인력 전환: 부족 → 확보 → 확립\n역량 전환: 미흡 → 강화 → 정착"
     sp = dg.parse(dg.chain_spec(t))
     assert [r[0] for r in sp["sections"][0]["rows"]] == ["인력 전환", "역량 전환"]
+
+
+def test_pipes_inside_later_flow_boxes_become_middle_dots():
+    """흐름 둘째 상자부터의 「a | b | c」 나열은 가운뎃점으로, 첫 상자의 「|」 는 줄 이름 머리(12-26 v4 1226 비전 흐름)."""
+    sp = dg.parse("흐름:\n비전 → 3대 전략: 혁신 | 교육모델 | 취업경로 → 목표: 충원 100% | 취업 90%")
+    assert sp["sections"][0]["rows"][0][1:] == ["3대 전략: 혁신 · 교육모델 · 취업경로", "목표: 충원 100% · 취업 90%"]
+    sp = dg.parse("흐름:\n- 모집 전략 | 체험캠프 → 협력고교 → 등록")
+    assert sp["sections"][0]["rows"][0] == ["모집 전략", "체험캠프", "협력고교", "등록"]
+
+
+def test_bare_head_lines_split_columns_and_two_row_before_after():
+    """「열:」 아래 글머리 없는 머리 줄마다 「- 항목」 이 딸리면 열마다 나누고, 「틀: 전후」 두 줄(현재 | …, 바뀐 모습 | …)은
+    두 칸의 상자로(12-26 v4 1226 요청 29)."""
+    sp = dg.parse("열:\nP1 수요 DB\n- 기업 발굴\n- 수요 분석\nP2 매칭\n- 매칭데이\n- 유지취업 추적")
+    assert [(s["title"], len(s["items"])) for s in sp["sections"]] == [("P1 수요 DB", 2), ("P2 매칭", 2)]
+    sp = dg.parse("열:\n- 가\n- 나\n- 다")
+    assert len(sp["sections"]) == 1 and len(sp["sections"][0]["items"]) == 3
+    sp = dg.parse("틀: 전후\n제목: 전환\n- 현재: As-Is | 미스매치, 경로 부족\n- 바뀐 모습: To-Be | 매칭체계 구축, 연결 고도화")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["현재 As-Is", "바뀐 모습 To-Be"]
+    assert [i["parts"] for i in cols[1]["items"]] == [["매칭체계 구축"], ["연결 고도화"]]

@@ -156,6 +156,22 @@ def _normalize(spec: dict | None) -> dict | None:
                 i_ = secs.index(cols[0])
                 spec["sections"] = secs[:i_] + [groups_[0], groups_[-1]] + secs[i_ + 1:]
                 return spec
+    if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) == 2:
+        its2_ = cols[0]["items"]
+        hd2_ = [" ".join((it.get("parts") or [""])[:1]) for it in its2_]
+        if (re.search(r"as[\s-]*is|현재|현행|기존", hd2_[0], re.I) and re.search(r"to[\s-]*be|목표|미래|개선|바뀐", hd2_[1], re.I)
+                and all(len(it.get("parts") or []) >= 2 for it in its2_)):
+            # 「- 현재: As-Is | 미스매치, 경로 부족」「- 바뀐 모습: To-Be | 매칭체계, 연결 고도화」 두 줄 — 줄마다 한 칸, 설명은 상자로.
+            # 머리 쌍점을 세 조각으로 갈라 왼쪽 칸에 머리만, 오른쪽 칸에 설명이 몰렸다(12-26 v4 1226 요청 29)
+            def col_(it):
+                pp = [x.strip() for x in it["parts"] if x.strip()]
+                title = re.sub(r"\s*[:：]\s*", " ", pp[0]).strip()
+                body = [x.strip() for x in re.split(r"\s*[,，]\s*(?![^()]*\))", " · ".join(pp[1:])) if x.strip()]
+                return {"kind": "column", "title": title, "points": [], "note": "", "rows": [],
+                        "items": [{"parts": [b], "points": [], "depth": 0} for b in body][:MAX_ITEMS]}
+            i_ = secs.index(cols[0])
+            spec["sections"] = secs[:i_] + [col_(its2_[0]), col_(its2_[1])] + secs[i_ + 1:]
+            return spec
     if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 3:
         hd_ = [re.split(r"[:：|]", " ".join((it.get("parts") or [""])[:1]))[0] for it in cols[0]["items"]]
         if re.search(r"as[\s-]*is|현재|현행|기존", hd_[0], re.I) and re.search(r"to[\s-]*be|목표|미래|개선", hd_[-1], re.I):
@@ -571,6 +587,9 @@ def _parse_raw(text: str) -> dict | None:
             line = re.sub(r"^(\s*)(?:→|->|⇒)\s*", r"\1", line)
         if cur["kind"] == "flow" or ("→" in line or "->" in line) and cur["kind"] != "tree":
             boxes = [_clean(b) for b in _arrow_split(re.sub(r"^\s*[-*•·]\s+", "", line)) if _clean(b)]
+            # 둘째 상자부터 「3대 전략: 학사구조 혁신 | 채용직결형 | …」 — 상자 안 나열의 「|」 는 가운뎃점으로(세로줄째 찍혔다,
+            # 12-26 v4 1226 비전 흐름). 첫 상자의 「|」 는 줄 이름 머리라 그대로
+            boxes = boxes[:1] + [re.sub(r"\s*[|｜]\s*", " · ", b) for b in boxes[1:]]
             if boxes:
                 if cur["kind"] != "flow":
                     # 「  - 5개년 목표 | 1차 … → 2차 …」 — 「|」 머리·들여쓰기를 살린다(이름과 화살표 줄이 한 덩이 굵은 글이 됐다, 12-26 v4 1225 요청 26)
@@ -619,7 +638,20 @@ def _parse_raw(text: str) -> dict | None:
         elif is_point:
             cur["points"].append(_clean(body))
         else:
-            cur["items"].append({"parts": _parts(body), "points": [], "depth": depth})
+            cur["items"].append({"parts": _parts(body), "points": [], "depth": depth, "_bare": not im})
+    secs_ = []
+    for sec in spec["sections"]:
+        its_ = sec["items"]
+        heads_ = [i for i, it in enumerate(its_) if it.pop("_bare", False)]
+        if (sec["kind"] == "column" and not sec["title"] and len(heads_) >= 2 and heads_[0] == 0
+                and all(b - a >= 2 for a, b in zip(heads_, heads_[1:] + [len(its_)]))):
+            # 「열:」 아래 머리 줄(글머리 없음)마다 「- 항목」 이 딸린 꼴 — 머리 줄이 열 이름이다. 한 묶음 상자 열둘로 펼쳐져
+            # 「P2 매칭 및 유지취업 관리」 가 항목 사이에 끼었다(12-26 v4 1226 요청 29)
+            for a, b in zip(heads_, heads_[1:] + [len(its_)]):
+                secs_.append({**sec, "title": " · ".join(its_[a]["parts"]), "items": its_[a + 1:b], "points": []})
+            continue
+        secs_.append(sec)
+    spec["sections"] = secs_
     fp = spec.pop("_footer_pending", None)
     if fp:
         spec["footer"] = fp[1]
