@@ -609,3 +609,12 @@ def test_refused_main_writes_are_recorded_until_written():
     assert "절:가" in t.refused_writes
     t.write({"field": "절:가", "text": "x"})
     assert not t.refused_writes
+
+
+def test_pipe_list_items_become_list_lines_and_pass_body_gate():
+    """「- 1차 | a | b」 목록 줄은 「- 1차: a · b」 로 — 서브 글이 이 줄로 관문에서 통째 막혔다(12-26 v4 1226 요청 28)."""
+    from zzaimy.app import webhwp_agent as wa
+    t = "가) 추진계획\n- 1차 | 표준 마련 | 매핑 설계\n- 2차 | 상담 정착 | 시스템 운영\n```도식\n열: a | b\n- x | y\n```"
+    out = wa.tidy_lines(t)
+    assert "- 1차: 표준 마련 · 매핑 설계" in out and "- x | y" in out
+    assert wa.check_body(t, None, 100000) is None

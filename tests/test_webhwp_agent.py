@@ -665,7 +665,10 @@ def test_bare_markdown_table_gets_separator_and_passes_gate():
     assert "평문이 된다" not in (wa.check_body(t, [t], 5000, numbers=False) or "")
     out = wa.tidy_lines(t).split("\n")
     assert out[1] == "| 대상 그룹 | 주요 수단 |" and out[2] == "|---|---|" and out[3] == "| 구성원 | 성과공유회 |"
-    bad = "1) 단계\n- 1단계 | 구축 | 검증\n- 2단계 | 확산\n"
+    lst = "1) 단계\n- 1단계 | 구축 | 검증\n- 2단계 | 확산\n"        # 이어진 목록 세로줄 줄은 쓰기가 목록으로 고친다(12-26 v4 1226 요청 28)
+    assert "평문이 된다" not in (wa.check_body(lst, [lst], 5000, numbers=False) or "")
+    assert "- 1단계: 구축 · 검증" in wa.tidy_lines(lst)
+    bad = "1) 단계\n단계 | 구축 | 검증\n"
     assert "평문이 된다" in (wa.check_body(bad, [bad], 5000, numbers=False) or "")
     fenced = "```도식\n열:\n| 가 | 나 |\n| 다 | 라 |\n```"
     assert wa.tidy_lines(fenced) == fenced

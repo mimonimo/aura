@@ -161,7 +161,30 @@ def tidy_lines(text: str) -> str:
             continue                                  # 바로 겹친 같은 줄(제목이 두 번) — 표 줄은 그대로
         lines.append(ln)
         prev = key or prev
-    return "\n".join(_fence_diagrams(_circled_items(_table_sep(lines))))
+    return "\n".join(_pipe_list(_fence_diagrams(_circled_items(_table_sep(lines)))))
+
+
+_PIPE_ITEM = re.compile(r"^(\s*)([-•·*]|\d+[.)]|[가-하][.)])\s+([^|｜]+?)\s*[|｜]\s*(.+?)\s*[|｜]?\s*$")
+
+
+def _pipe_list(lines: list[str]) -> list[str]:
+    """「- 1차 | 역량데이터 표준 | 매핑 설계」 처럼 목록 머리표에 세로줄 칸을 이은 줄 — 표도 목록도 아니라 평문이 되므로 「- 1차: 역량데이터 표준 · 매핑 설계」
+    목록으로. 서브 글이 이 줄로 관문에서 통째 막혀 메인이 다시 썼다(12-26 v4 1226 요청 28). 도식 블록 안·마크다운 표 줄은 그대로."""
+    fence, ms = False, []
+    for ln in lines:
+        if ln.strip().startswith("```"):
+            fence = not fence
+        ms.append(None if fence or ln.lstrip().startswith("|") else _PIPE_ITEM.match(ln))
+    out = []
+    for i, ln in enumerate(lines):
+        m = ms[i]
+        # 둘 넘게 이어진 목록 줄만 — 홀로 선 「다) 단계 | 내용 | 비고」 는 표 머리만 쓴 것이라 관문이 그대로 막는다
+        if m and ((i > 0 and ms[i - 1]) or (i + 1 < len(lines) and ms[i + 1])):
+            cells = [c.strip() for c in re.split(r"\s*[|｜]\s*", m.group(4)) if c.strip()]
+            out.append(f"{m.group(1)}{m.group(2)} {m.group(3).rstrip(':： ')}: " + " · ".join(cells))
+        else:
+            out.append(ln)
+    return out
 
 
 _BAR_ROW = re.compile(r"^\s*\|(.*)\|\s*$")
@@ -561,7 +584,8 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
         # 표 제목만 쓰고 표가 없다(12-13 회차 12 요청 31·38 검수 「<표 105> 제목만 있고 본문이 없다」)
         return (f"표 제목 「{cap_.group(0).strip()[:40]}」 만 있고 표가 없다 — 표를 마크다운 표로 함께 쓰거나, 양식에 표 자리가 있으면 "
                 "그 표 칸에 채우고 이 제목 줄은 뺀다.")
-    pipes = _pipe_lines(body_)
+    # 쓰기가 고쳐 넣는 꼴(구분 줄·목록 세로줄·울타리 없는 도식)은 막지 않는다 — 쓰기와 같은 손질 뒤 도식 블록을 빼고 본다
+    pipes = _pipe_lines(re.sub(r"```.*?(?:```|$)", "", tidy_lines(body_), flags=re.S))
     if pipes:
         return ("세로줄(|)로 이은 줄 " + " / ".join(f"「{x[:40]}」" for x in pipes[:2]) + " 은 표로 들어가지 않고 평문이 된다 — "
                 "표면 머리줄 다음에 |---|---| 줄을 넣은 마크다운 표로, 아니면 - 목록으로 쓴다.")
