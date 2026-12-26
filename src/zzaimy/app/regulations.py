@@ -520,6 +520,11 @@ def _article_chunks(parts: list[str]) -> list[RegulationChunk]:
             if not pc:
                 continue
             head = _heading_of(pc)
+            if not head and len(pc) > _MAX_CHUNK and not suppl:
+                # 조 표제 없는 긴 덩이(본문이 「1. 목적」「가. …」 번호 절로 된 지침의 앞부분) — 서술형으로 나눠 절 표제를 붙인다
+                # (12-27 규정 QA: 세부지침 13567 조각 44개가 표제 없이 들어감)
+                out.extend(split_prose(pc))
+                continue
             if k == 0 and suppl and head and re.match(r"제\s*\d+", head) and not head.startswith("부칙"):
                 head = ("부칙 " + head)[:_HEADING_MAX]
             out.append(RegulationChunk(heading=head, content=pc))

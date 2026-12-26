@@ -331,3 +331,14 @@ def test_cross_reference_is_not_an_article_head_and_annex_heads_prose():
     assert sum(1 for c in chunk_document(text) if not c.heading) * 4 <= len(chunk_document(text))
     prose = split_prose("가. 앞 절\n" + "앞 절 본문은 충분히 길게 적어 실질 글자 수를 넘긴다. 담당 부서가 처리한다.\n" * 20 + "[별표2]\n특강료 지급 기준\n" + "교수급 최초 1시간 500,000원, 초과 1시간당 150,000원, 30분 이상은 1시간으로 인정한다.\n" * 4)
     assert any(c.heading == "[별표2]" for c in prose)
+
+
+def test_long_piece_without_article_heading_gets_section_headings():
+    """조문 경로 안의 조 표제 없는 긴 덩이(번호 절 본문)는 서술형으로 나눠 절 표제를 붙인다(12-27 세부지침 13567)."""
+    from zzaimy.app.regulations import chunk_document
+    secs = "\n".join(f"{i}. 절{i} 제목\n" + "이 절은 사업 관리의 세부 기준을 정하며 담당 부서와 처리 기한을 함께 적는다. " * 6 for i in range(1, 7))
+    text = "산학 공동기술개발 사업 세부지침 2007. 2 중소기업청 목차 목적 용어의 정의 추진체계\n" + secs + "\n제2조(사업의 수행) 사업을 수행한다. 본문.\n제9조(해석) 해석한다. 본문.\n제10조(기타) 기타 사항을 정한다."
+    text += "".join(f"\n[별표{n}]\n" + "평가 항목과 배점, 제출 서류와 기한을 표로 정한다. " * 30 for n in range(1, 9))   # 표제 있는 별표 조각이 많아 전체 비율 대체에 안 걸리게
+    cs = chunk_document(text)
+    heads = [c.heading for c in cs]
+    assert any(h.startswith("3. 절3") for h in heads) and sum(1 for h in heads if not h) <= 1
