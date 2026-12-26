@@ -232,11 +232,26 @@ def _row_texts(data: dict, keep_blanks: bool = False) -> list[list[str]]:
         if not keep_blanks:
             out.append([v for v in grid[r] if v])
             continue
+        flat_ = [v for v in grid[r] if v]
+        if _PII_ROW.search(" ".join(flat_)):
+            # 사람 정보 라벨이 든 행은 빈 자리를 넣지 않는다 — 「성명 |  | 홍길동」 꼴은 밖으로 보낼 때의 라벨 뒤 가리기가 놓친다(보안 점검)
+            out.append(flat_)
+            continue
         row = [v for c, v in enumerate(grid[r]) if not covered[r][c]]
         while row and not row[-1]:
             row.pop()
         out.append(row)
     return out
+
+
+# 사람 정보 라벨(ingest/pii 의 성명·직위·학번·생년월일 라벨과 연락처 낱말) — pii 모듈은 spacy 를 불러 무거워 여기 따로 둔다.
+# 시험(test_render)이 pii 목록을 모두 덮는지 확인한다
+_PII_LABELS = ("성명", "이름", "학생명", "성함", "대표자명", "담당자명", "담당자", "책임자", "작성자", "확인자", "신청인", "신청자",
+               "지원자", "대표자", "연구책임자", "학번", "수험번호", "사번", "응시번호", "군번", "생년월일", "출생일", "생일",
+               "연락처", "전화", "휴대", "이메일", "메일", "주소", "주민", "계좌",
+               "과장", "국장", "실장", "팀장", "부장", "사무관", "주무관", "서기관", "연구관", "교수", "부교수", "조교수", "강사",
+               "총장", "학장", "처장", "센터장", "원장", "소장", "대표", "차장", "계장", "주임")
+_PII_ROW = re.compile("|".join(r"\s*".join(re.escape(ch) for ch in w) for w in sorted(_PII_LABELS, key=len, reverse=True)))
 
 
 def render_table_text(data: dict, max_chars: int = 6000, keep_blanks: bool = False) -> str:

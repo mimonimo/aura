@@ -25,3 +25,16 @@ def test_ingest_md_path_keeps_flat_rows_for_masking():
     """넣는 길(가리기 전 글)은 빈 칸을 뺀 꼴 — 「성명 |  | 홍길동」 이면 라벨 뒤 이름 가리기가 놓친다(보안 점검 12-26)."""
     from zzaimy.app.pipeline import DocumentProcessor as P
     assert P._md_to_text("| 성명 | | 홍길동 |\n|---|---|---|\n| 학번 | | 2437030 |") == "성명 | 홍길동\n학번 | 2437030"
+
+
+def test_blank_slots_skip_rows_with_person_labels():
+    """사람 정보 라벨이 든 행은 빈 자리 없이 — 밖으로 보낼 때 라벨 뒤 가리기가 놓치지 않게(보안 점검 12-26)."""
+    import json
+    from zzaimy.app import render as rd
+    from zzaimy.ingest import pii
+    d = {"n_rows": 2, "n_cols": 3, "cells": [[0, 0, 1, 1, 0, "성명"], [0, 1, 1, 1, 0, ""], [0, 2, 1, 1, 0, "홍길동"],
+                                            [1, 0, 1, 1, 0, "감축"], [1, 1, 1, 1, 0, ""], [1, 2, 1, 1, 0, "70명"]]}
+    d["text"] = rd.render_table_text(d)
+    assert rd.table_text(json.dumps(d), keep_blanks=True).split("\n") == ["성명 | 홍길동", "감축 |  | 70명"]
+    for w in (*pii._NAME_LABELS, *pii._TITLES):
+        assert rd._PII_ROW.search(w), w
