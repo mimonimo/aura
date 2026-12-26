@@ -334,6 +334,15 @@ class _BlankKoreanNlpEngine(SpacyNlpEngine):
 # --- 마스커 ---
 
 
+_BLANK_CELLS = __import__("re").compile(r"\|(?:[ \t]*\|)+")
+
+
+def collapse_blank_cells(text: str) -> str:
+    """표 평문의 빈 칸 자리(「성명 |  | 홍길동」)를 한 칸 경계로 접는다 — 라벨 뒤 가리기가 빈 자리를 건너뛰지 못해 이름을 놓쳤다
+    (12-26 보안 점검: 읽기용 표 글이 행 가운데 빈 칸을 남긴다). 가리기 전에 늘 접는다."""
+    return _BLANK_CELLS.sub("|", text or "")
+
+
 @dataclass
 class PiiMasker:
     """문서 텍스트에서 PII를 탐지해 `[엔티티명]` 토큰으로 치환한다."""
@@ -352,6 +361,8 @@ class PiiMasker:
 
     def mask(self, doc: RawDocument, entities: list[str] | None = None) -> tuple[MaskedDocument, list[MaskEvent]]:
         """entities 를 주면 그 갈래만 가린다 — 문서 작성처럼 기관·담당자 연락처는 남겨야 하는 자리에서 쓴다."""
+        if _BLANK_CELLS.search(doc.text or ""):
+            doc = RawDocument(doc_id=doc.doc_id, text=collapse_blank_cells(doc.text))
         results = self._analyzer.analyze(
             text=doc.text, language="ko", score_threshold=SCORE_THRESHOLD, entities=entities
         )
@@ -392,6 +403,7 @@ class PiiMasker:
 
         반환 vault(토큰→원값)는 교내에만 두고 밖으로 보내지 않는다. 외부 모델에는 토큰본만 보낸다.
         """
+        text = collapse_blank_cells(text)
         vault: dict[str, str] = {}
         val2tok: dict[str, str] = {}
         counters: dict[str, int] = {}

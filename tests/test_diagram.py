@@ -613,3 +613,15 @@ def test_repeated_title_keyword_and_text_rows_in_chart():
     assert [it["parts"][0] for it in bar["items"]] == ["연도", "'26", "'27"]
     assert "개편 5건 시행" in sp["footer"] and "감축 70명 확정" in sp["footer"]
     dg.render(sp)
+
+
+def test_tree_glyphs_and_multi_block_spec_and_arrow_stage_lines():
+    """나무 글자 위계·한 부름 두 도식·「→ 전환: …」 단계 줄(12-26 v4 1226 요청 19)."""
+    sp = dg.parse("위계:\n의견수렴 체계\n├─ 교원 채널: 교수회\n├─ 직원 채널: 직원회\n│  └─ 하위: x\n└─ 심의: 위원회")
+    deps = [it["depth"] for it in sp["sections"][0]["items"]]
+    assert deps[0] < deps[1] == deps[2] < deps[3] and deps[4] == deps[1]
+    parts = dg.split_specs("의견수렴 체계\n```도식\n위계:\n가\n├─ 나\n└─ 다\n```\n추진전략\n```\\도식\n단계:\nAS-IS: a\n→ 전환: b\n→ TO-BE: c\n```")
+    assert len(parts) == 2 and parts[0].startswith("제목: 의견수렴 체계") and parts[1].startswith("제목: 추진전략")
+    st = dg.parse(parts[1])["sections"][0]
+    assert [it["parts"][0] for it in st["items"]] == ["AS-IS", "전환", "TO-BE"]
+    assert dg.split_specs("단계:\n- a\n- b") == ["단계:\n- a\n- b"]

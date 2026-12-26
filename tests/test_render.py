@@ -35,6 +35,24 @@ def test_blank_slots_skip_rows_with_person_labels():
     d = {"n_rows": 2, "n_cols": 3, "cells": [[0, 0, 1, 1, 0, "성명"], [0, 1, 1, 1, 0, ""], [0, 2, 1, 1, 0, "홍길동"],
                                             [1, 0, 1, 1, 0, "감축"], [1, 1, 1, 1, 0, ""], [1, 2, 1, 1, 0, "70명"]]}
     d["text"] = rd.render_table_text(d)
-    assert rd.table_text(json.dumps(d), keep_blanks=True).split("\n") == ["성명 | 홍길동", "감축 |  | 70명"]
+    assert rd.table_text(json.dumps(d), keep_blanks=True).split("\n") == ["성명 | 홍길동", "감축 | 70명"]   # 사람 라벨 든 표는 통째로
     for w in (*pii._NAME_LABELS, *pii._TITLES):
         assert rd._PII_ROW.search(w), w
+
+
+def test_masker_collapses_blank_cells_and_table_gate():
+    """밖으로 보낼 때 가리기는 빈 칸 자리를 접은 뒤 탐지 — 「성명 |  | 홍길동」·머리 행 다음 값 행(보안 점검 12-26)."""
+    import json
+    from zzaimy.app import render as rd
+    from zzaimy.ingest import pii
+    assert pii.collapse_blank_cells("성명 |  |  | 홍길동") == "성명 | 홍길동"
+    m = pii.PiiMasker()
+    out, _ = m.mask(pii.RawDocument(doc_id="t", text="성명 |  | 홍길동"))
+    assert "홍길동" not in out.text
+    tok, vault = m.tokenize("담당자 |  | 김철수")
+    assert "김철수" not in tok
+    # 머리 행에 사람 라벨이 있으면 표 전체를 빈 자리 없이
+    d = {"n_rows": 2, "n_cols": 3, "cells": [[0, 0, 1, 1, 0, "구분"], [0, 1, 1, 1, 0, ""], [0, 2, 1, 1, 0, "성명"],
+                                            [1, 0, 1, 1, 0, "1"], [1, 1, 1, 1, 0, ""], [1, 2, 1, 1, 0, "홍길동"]]}
+    d["text"] = rd.render_table_text(d)
+    assert "|  |" not in rd.table_text(json.dumps(d), keep_blanks=True)

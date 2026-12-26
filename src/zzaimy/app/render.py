@@ -225,6 +225,8 @@ def _row_texts(data: dict, keep_blanks: bool = False) -> list[list[str]]:
             grid[r + dr][c] = t
             fresh[r + dr][c] = dr == 0
         budget -= rs_
+    if keep_blanks and any(_PII_ROW.search(v) for row_ in grid for v in row_ if v):
+        keep_blanks = False                               # 사람 정보 라벨이 든 표는 통째로 빈 자리 없이(행을 건너는 가리기 대비, 보안 점검)
     out = []
     for r in range(n_rows):
         if not any(fresh[r]):

@@ -399,6 +399,7 @@ def _parse_raw(text: str) -> dict | None:
     # 울타리 뒤 낱말은 언어 이름(「```도식」)일 때만 뗀다 — 「```흐름:」「```단계: 제목」 처럼 갈래 줄이 울타리에 붙으면 그 갈래를 같이 떼어
     # 「갈래 줄이 없다」 로 거절되거나 단계 도식이 제목 띠를 잃었다(12-26 v4 1226 요청 13)
     src = re.sub(r"^```(?:[^\s:：]*(?=\s*$|\s*\n))?\s*|```\s*$", "", str(text or "").strip()).strip("\n")
+    src = _tree_glyphs(src)
     spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
     cur: dict | None = None
     seen_kw = False
@@ -489,6 +490,10 @@ def _parse_raw(text: str) -> dict | None:
                 continue
         if spec.get("_footer_pending"):
             spec.pop("_footer_pending", None)
+        if cur["kind"] in ("roadmap", "column", "cycle") and re.match(r"^\s*(?:→|->|⇒)\s*\S", line) and len([b for b in _arrow_split(line) if b.strip()]) <= 1:
+            # 「단계:」 아래 「→ 전환: …」 처럼 앞에만 화살표를 붙인 단계 줄 — 화살표를 떼고 「이름: 내용」 으로 읽는다. 화살표째
+            # 한 덩이 머리가 되어 밑글이 비었다(12-26 v4 1226 요청 19 추진전략)
+            line = re.sub(r"^(\s*)(?:→|->|⇒)\s*", r"\1", line)
         if cur["kind"] == "flow" or ("→" in line or "->" in line) and cur["kind"] != "tree":
             boxes = [_clean(b) for b in _arrow_split(re.sub(r"^\s*[-*•·]\s+", "", line)) if _clean(b)]
             if boxes:
@@ -686,6 +691,61 @@ def _label_run_split(sec: dict, title) -> list[dict] | None:
         names = [sec.get("title") or "", labs[k]]
     base = {"kind": "column", "points": [], "note": "", "rows": []}
     return [{**base, "title": names[0], "items": its_[:k]}, {**base, "title": names[1], "items": its_[k:]}]
+
+
+_GLYPH = re.compile(r"^([ \t│┃|]*)(?:├|└|┣|┗|┠|┖|\+|`)[─━-]*\s*(.*)$")
+
+
+def _tree_glyphs(src: str) -> str:
+    """「├─ 교원 채널」「│  └─ 하위」 처럼 나무 글자로 그린 위계 — 들여쓴 「- 」 항목으로. 나무 글자째 한 층 상자로 그려
+    위계가 없어졌다(12-26 v4 1226 요청 19 의견수렴 체계). 나무 글자 줄이 둘 못 되면 그대로."""
+    lines = src.split("\n")
+    if sum(1 for ln in lines if _GLYPH.match(ln) and re.search(r"[├└┣┗]", ln)) < 2:
+        return src
+    out = []
+    for i, ln in enumerate(lines):
+        m = _GLYPH.match(ln)
+        if m and re.search(r"[├└┣┗┠┖]", ln):
+            depth = len(re.findall(r"[│┃|]", m.group(1))) + 1 + (len(m.group(1).replace("│", "").replace("┃", "")) // 6)
+            out.append("  " * depth + "- " + m.group(2).strip())
+        elif (ln.strip() and not _KW_RE.match(ln.strip()) and not ln.lstrip().startswith(("-", "*", "•"))
+              and i + 1 < len(lines) and _GLYPH.match(lines[i + 1]) and re.search(r"[├└┣┗]", lines[i + 1])):
+            out.append("- " + ln.strip())                    # 나무 글자 바로 위 맨 글 줄은 뿌리
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def split_specs(spec: str) -> list[str]:
+    """한 부름에 울타리 도식 글이 둘 넘게 든 것 — 「의견수렴 체계 / ```도식 위계 … ``` / 추진전략 / ```도식 단계 … ```」. 앞 줄
+    이름은 그 도식의 제목으로. 둘째 도식만 그려지고 첫 도식이 사라졌다(12-26 v4 1226 요청 19). 하나면 [spec]."""
+    parts, cur, title, inside = [], [], "", False
+    blocks: list[tuple[str, list[str]]] = []
+    for ln in str(spec or "").split("\n"):
+        if re.match(r"^\s*```", ln):
+            if not inside:
+                inside, cur = True, []
+                rest_ = re.sub(r"^\s*```(?:[^\s:：]*(?=\s*$))?\s*", "", ln).lstrip("\\")
+                rest_ = re.sub(r"^도식\s*$", "", rest_)
+                if rest_.strip():
+                    cur.append(rest_)
+            else:
+                inside = False
+                blocks.append((title, cur))
+                title = ""
+            continue
+        if inside:
+            cur.append(ln)
+        elif ln.strip():
+            title = ln.strip().rstrip(":：")
+    if len(blocks) < 2:
+        return [spec]
+    for t_, body in blocks:
+        txt = "\n".join(body).strip()
+        if t_ and not re.search(r"^\s*제목\s*[:：]", txt, re.M):
+            txt = f"제목: {t_}\n" + txt
+        parts.append(txt)
+    return [x for x in parts if x.strip()]
 
 
 def _level_tree(lines: list[str]) -> str | None:

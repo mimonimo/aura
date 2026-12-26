@@ -6648,7 +6648,18 @@ def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes,
     """개념도 그리기(app/diagram) — which 가 있으면 그 도식을 새 글로 같은 자리에 다시 그리고, 없으면 at 자리에 새로 넣는다."""
     from zzaimy.app import diagram as dg
     spec = str(a.get("spec") or "").strip()
-    if re.search(r"^\s*(?:→|->|⇒)", spec, re.M) and dg.chain_spec(spec):
+    many = dg.split_specs(spec)
+    if len(many) > 1 and a.get("which") in (None, ""):
+        # 한 부름에 도식 글 둘 넘게 — 차례로 하나씩 넣는다(둘째만 그려지고 첫째가 사라졌다, 12-26 v4 1226 요청 19)
+        msgs = []
+        for sp_ in many[:4]:
+            data, m_ = diagram_op(data, {**a, "spec": sp_}, ledger)
+            msgs.append(m_.split(". 고칠 때")[0])
+        return data, " / ".join(msgs) + ". 고칠 때는 hwp_diagram {which: 번호, spec: 고친 글}."
+    kinds_ = [dg._KW.get(m_.group(1).lower()) for ln in spec.split("\n") if (m_ := dg._KW_RE.match(ln.strip()))]
+    if (re.search(r"^\s*(?:→|->|⇒)", spec, re.M) and not any(k not in (None, "title", "color", "size", "footer", "template", "flow", "tree")
+                                                           for k in kinds_) and dg.chain_spec(spec)):
+        # 「단계:」「위계:」 같은 갈래 줄이 있으면 그 갈래대로 — 단계 셋을 한 줄 흐름으로 바꿔 「AS-IS: …」 가 상자 글째 들어갔다(12-26 v4 1226 요청 19)
         spec = dg.chain_spec(spec)                         # 갈래 낱말 없는 화살표 흐름 — 첫 상자가 제목 띠가 되지 않게 흐름으로 읽는다
     if not dg.parse(spec):
         raise EditError("도식 글에 갈래 줄(제목·열·순환·단계·위계·흐름)이 없다. " + dg.GUIDE)
