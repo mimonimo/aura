@@ -740,6 +740,9 @@ _OPERAND = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?:조|억|천만|
 _BIG = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s?(?:조|억|천만|백만|십만|만|천)"
 _AMOUNT = r"(?:" + _BIG + r"\s?)*" + _OPERAND
 _OP = r"\s*[×xX*÷/+\-−]\s*"
+# 셈 앞에 같은 줄의 연산 기호(줄 머리 글머리표 「* 」「- 」는 아님, 사이에 「주」「/일」 같은 짧은 글)나 닫는 괄호가 붙어 있으면 그 셈은 앞에서 이어진 것이다 — 꼬리만 다시 셈해 맞는 값
+# (800,000·28·33.3)을 틀린 값(40·9·1)으로 바꿨다(12-27 규정 QA 전수조사)
+_CHAIN_TAIL = re.compile(r"(?:\S[ \t]*[×xX*÷/+\-−][ \t]*[가-힣/()（）]{0,6}|[)）][ \t]*|\d[ \t]*[가-힣]{0,3}의[ \t]*)$")   # 「9명의 1/2」 도 앞 수가 셈에 든다
 _CALC = re.compile(r"(" + _AMOUNT + r"(?:" + _OP + _AMOUNT + r")+)\s*[=＝]\s*(?:약\s*)?(" + _AMOUNT + r")")
 # 기간 셈 — 「2034년 3월 ~ 2035년 8월 = 18개월」
 _SPAN = re.compile(r"((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월(?:\s*\d{1,2}\s*일)?\s*(?:부터|~|∼|-|－|에서)\s*"
@@ -1217,6 +1220,10 @@ def fix_calculations(text: str) -> tuple[str, list[str]]:
     src = text or ""
     fixes: dict[str, str] = {}
     for m in _calc_iter(src):
+        if _CHAIN_TAIL.search(src[max(0, m.start() - 24):m.start()]):
+            continue                                         # 더 긴 셈의 꼬리만 잡았다(「20,000원/일 × 주5일 × 8주」「(60−40) × 1.0 + 40 × 0.2」) — 셈을 다 못 읽으면 고치지 않는다
+        if re.search(r"[만억조]", m.group(2)) and not re.search(r"[만억조천]", m.group(1)):
+            continue                                         # 「300+300+600=1,200만 원」 — 피연산자는 단위(만)를 뺀 수다, 자릿수가 달라 셈을 견줄 수 없다
         got, want = _eval_calc(m.group(1)), _amount_value(m.group(2))
         if got is None or want is None or "%" in m.group(2) or abs(want - got) <= max(abs(got) / 200, 0.5):
             continue
