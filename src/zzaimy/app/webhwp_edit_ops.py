@@ -1053,7 +1053,17 @@ class _Table:
         for i, r in enumerate(rows):
             ne = [v for v in r if v.strip()]
             fr = form.get(norm(r[0])) if r else None
-            if fr and len(ne) <= len(fr) and len(fr) < len(leaf):
+            if (fr and len(r) == nc and len(fr) < len(leaf)
+                    and all(not r[x].strip() or norm(r[x]) == norm(r[c_]) for c_, w_ in fr for x in range(c_ + 1, min(c_ + w_, nc)))):
+                # 열 수대로 준 행(「합 계 | 합 계 | 합 계 | 2,000 | …」)은 열 번호대로 — 서식 합친 칸 안의 되풀이 이름만 한 칸으로.
+                # 빈 칸을 뺀 값을 칸 차례로 넣으면 되풀이 이름이 뒤 칸을 차지해 값이 두 칸씩 밀렸다(12-27 v4 1226 요청 40 표183 합계 행)
+                row = [""] * nc
+                for c_, w_ in fr:
+                    row[c_] = r[c_]
+                    if w_ > 1:
+                        hsp.append((i, c_, w_))
+                out.append(row)
+            elif fr and len(ne) <= len(fr) and len(fr) < len(leaf):
                 row = [""] * nc
                 for (c_, w_), v in zip(fr, ne):
                     row[c_] = v

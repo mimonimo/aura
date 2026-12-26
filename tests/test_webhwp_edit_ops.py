@@ -1745,3 +1745,20 @@ def test_form_map_named_chapter_does_not_fall_back_to_table_text(monkeypatch):
     out = eo.form_map(_ok(d), {"under": "Ⅳ. 재정집행 계획"})
     assert f"표{tb}" not in out and "표가 없다" in out, out
     assert f"표{tb}" in eo.form_map(_ok(d), {"under": "Ⅰ. 개요"})
+
+
+def test_rebuild_full_width_total_row_keeps_values_in_their_columns():
+    """서식 합계 행(「합 계」 가 3열을 합침)에 열 수대로 「합 계 | 합 계 | 합 계 | 1 | 1 | 2 | 」 를 주면 값이 제 열에 —
+    빈 칸을 뺀 값을 칸 차례로 넣어 되풀이 이름이 뒤 칸을 차지하고 값이 두 칸씩 밀렸다(12-27 v4 1226 요청 40 표183)."""
+    rows = [["영역", "과제", "프로그램", "1년", "2년", "합계", "비고"], ["가", "나", "다", "1", "1", "2", ""],
+            ["합 계", "", "", "1", "1", "2", ""]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    d, _ = eo.table_edit(d, {"table": {"head": "프로그램"}, "op": "merge", "cells": [[3, 1, 3, 3]]})
+    d2, _ = eo.table_edit(d, {"table": {"head": "프로그램"}, "op": "rebuild", "head_rows": 1, "merge_cols": [],
+                              "values": [["가", "나", "다", "3", "4", "7", ""], ["합 계", "합 계", "합 계", "3", "4", "7", ""]]})
+    doc = eo._Doc(d2)
+    t = [t for t in eo.list_tables(doc) if "프로그램" in eo._shown(eo._table_xml(doc, t))][0]
+    tb = eo._Table(eo._table_xml(doc, t))
+    last = [(c["c"], c["cs"], eo._shown(c["xml"]).strip()) for c in sorted(tb.cells, key=lambda x: x["c"]) if c["r"] == 2]
+    assert last == [(0, 3, "합 계"), (3, 1, "3"), (4, 1, "4"), (5, 1, "7"), (6, 1, "")], last
+    _ok(d2)
