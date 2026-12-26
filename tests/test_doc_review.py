@@ -63,3 +63,13 @@ def test_review_table_numbers_match_table_tools():
     ft = dr.full_text(d, cap=None)
     t = next(x for x in tl if x["head"].startswith("가"))
     assert f"[표{t['no']}]\n| 가 | 나 |" in ft
+
+
+def test_stale_heading_name_flags_form_example_title():
+    """12-26 회차 1226 요청 34: 양식 예시 제목 「자율성과지표-2 : 특성화학과 중도탈락률」 아래 다른 지표를 씀 → 제목 바꾸기 후보."""
+    from zzaimy.app.doc_review import stale_heading_names as f
+    body = ["1) 지표 개요", "가) 마이크로디그리 교육운영 지수란 특성화학과 학생의 이수 완료율과 개발 운영률을 합친 지수로 " * 12]
+    out = f({"2.2.2. 자율성과지표-2 : 특성화학과 중도탈락률": body,
+             "2.1.2. 핵심성과지표-2 : 특성화학과 중도탈락률": ["특성화학과 중도탈락률 산식과 근거 " * 40],
+             "1. 추진배경 : 개요": ["다른 글 " * 200]}, [], None)
+    assert len(out) == 1 and "자율성과지표-2 : 특성화학과 중도탈락률" in out[0] and "마이크로디그리 교육운영 지수" in out[0]

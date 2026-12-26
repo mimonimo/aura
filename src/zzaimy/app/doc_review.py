@@ -707,6 +707,40 @@ def label_value_mismatches(tables: list, texts: list[tuple[str, str]] | None, li
     return out
 
 
+
+_HEAD_NAME = re.compile(r"^(?P<pre>.*?\S)\s*[:：]\s*(?P<name>[^:：]{3,40})$")
+_DEFINES = re.compile(r"(?:^|[)\]]\s*)([가-힣A-Za-z0-9·()\s]{3,30}?)(?:이)?란\s")
+
+
+def stale_heading_names(sec_paras: dict, tables: list, only=None) -> list[str]:
+    """절 제목 「…-2 : 이름」 의 이름이 그 절 본문·표에 한 번도 없다 — 양식의 예시 제목이 남고 본문은 다른 것을 다룬다(12-26 회차 1226
+    요청 34: 「자율성과지표-2 : 특성화학과 중도탈락률」 아래 마이크로디그리 교육운영 지수를 씀, 사람이 쓴 문서는 제목을 실제 지표 이름으로 바꿈)."""
+    out = []
+    tbl_txt: dict[str, list[str]] = {}
+    for label, _n, rows in tables:
+        tbl_txt.setdefault(label, []).extend(c for r in rows for c in r)
+    for label, paras in sec_paras.items():
+        m = _HEAD_NAME.match(label.strip())
+        if not m:
+            continue
+        if only:
+            m1 = re.match(r"(\d{1,2})\.", label)
+            if not (m1 and int(m1.group(1)) in only):
+                continue
+        body = " ".join([*paras, *tbl_txt.get(label, [])])
+        flat = re.sub(r"\s+", "", body)
+        name = m.group("name").strip()
+        if len(re.sub(r"\s+", "", name)) < 4 or len(flat) < 300 or re.sub(r"\s+", "", name) in flat:
+            continue
+        sub = next((x for x in (_DEFINES.search(p) for p in paras) if x), None)
+        topic = re.split(r"(?:\d{1,2}|[가-하])\)\s*", sub.group(1))[-1].strip() if sub else ""
+        old = label.strip()[len(m.group("pre")) - len(m.group("pre").lstrip()):]
+        out.append(f"절 제목 「{label}」 의 「{name}」 이(가) 그 절 본문·표에 한 번도 없다"
+                   + (f"(본문은 「{topic}」 을 다룬다)" if topic else "")
+                   + " — 양식의 예시 제목이 남았는지 본다. 자료 제목에 이 절의 실제 이름이 있으면 제목을 그 이름으로 바꾼다: "
+                   + f"hwp_replace {{find: 「{old}」, replace: 앞부분은 두고 이름만 바꾼 제목}} (절 이름도 함께 바뀐다).")
+    return out
+
 def review(data: bytes, request: str = "", ledger=None, known: set[str] | None = None, texts: list[tuple[str, str]] | None = None,
            recs: list[dict] | None = None, start=None, past=None) -> str:
     """다시 읽기 자료 — 요청한 절(짚지 않았으면 전체)의 글 + 절별 모습 + 코드가 본 문제 후보. 27B 가 읽고 판단한다.
@@ -854,7 +888,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                                                          *(" | ".join(r) for _l, _n, rows_ in all_tables for r in rows_)]))
     if only:
         gone_ = [x for x in gone_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
-    issues = issues + gone_
+    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only)
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
