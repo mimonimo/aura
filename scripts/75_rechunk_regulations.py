@@ -8,10 +8,12 @@
 조각 본문이 교정본이라(masked_text는 교정 전) 기존 조각을 이어 붙여 쓴다.
 reg_title·sector·dept는 기존 조각에서 그대로 가져온다.
 
-실행 전 DB 파일과 조각 표를 백업한다(되돌리기: 백업 DB를 제자리에 복사).
+실행 전 조각 표 전체를 JSON 으로 백업한다(되돌리기: 백업의 조각을 문서별로 add_regulation_chunks 로 다시 넣는다).
+DB 는 앱과 같은 연결(Database — PostgreSQL·SQLite 모두)로 읽는다 — 운영이 PostgreSQL 로 옮긴 뒤 sqlite3 로 직접 열면
+「file is not a database」 로 멈췄다(12-27).
 조각 id가 바뀌므로 임베딩·합성 질의 세트가 낡는다 → 66_reindex.sh를 이어서.
 
-실행(VM): env PYTHONPATH=src .venv/bin/python scripts/75_rechunk_regulations.py [--dry-run]
+실행(VM, .env.local 을 읽고): env PYTHONPATH=src .venv/bin/python scripts/75_rechunk_regulations.py [--dry-run] [--docs 1,2,3]
 """
 
 from __future__ import annotations
@@ -19,8 +21,6 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
-import shutil
-import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -41,6 +41,7 @@ def _source_text(row: dict, old_chunks: list[dict]) -> tuple[str, str]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--docs", default="", help="이 문서 번호들만(쉼표)")
     args = ap.parse_args()
 
     import sys
@@ -48,15 +49,20 @@ def main() -> int:
     from zzaimy.app.db import Database
     from zzaimy.app.regulations import chunk_document, index_ready
 
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
-    docs = [dict(r) for r in conn.execute(
-        "SELECT id, filename, parse_note, masked_text FROM documents"
-        " WHERE doc_type='regulation' ORDER BY id")]
-    old_all = [dict(r) for r in conn.execute(
-        "SELECT id, doc_id, reg_title, heading, content, sector, dept, access_level"
-        " FROM regulation_chunks ORDER BY id")]
-    conn.close()
+    if not DB.exists():
+        print(f"{DB} 없음 — 멈춤(없는 경로를 주면 빈 DB 파일이 생긴다)")
+        return 1
+    only = {int(x) for x in args.docs.split(",") if x.strip()}
+    db = Database(DB)
+    with db._conn() as conn:
+        docs = [dict(r) for r in conn.execute(
+            "SELECT id, filename, parse_note, masked_text FROM documents"
+            " WHERE doc_type='regulation' ORDER BY id")]
+        old_all = [dict(r) for r in conn.execute(
+            "SELECT id, doc_id, reg_title, heading, content, sector, dept, access_level"
+            " FROM regulation_chunks ORDER BY id")]
+    if only:
+        docs = [d for d in docs if int(d["id"]) in only]
     by_doc: dict[int, list[dict]] = {}
     for c in old_all:
         by_doc.setdefault(c["doc_id"], []).append(c)
@@ -64,13 +70,11 @@ def main() -> int:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if not args.dry_run:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(DB, BACKUP_DIR / f"platform-{stamp}.db")
         with gzip.open(BACKUP_DIR / f"regulation_chunks-{stamp}.json.gz", "wt",
                        encoding="utf-8") as f:
             json.dump(old_all, f, ensure_ascii=False)
-        print(f"백업: {BACKUP_DIR}/platform-{stamp}.db · regulation_chunks-{stamp}.json.gz")
+        print(f"백업: {BACKUP_DIR}/regulation_chunks-{stamp}.json.gz ({len(old_all)} 조각)")
 
-    db = Database(DB)
     tot_old = tot_new = 0
     for d in docs:
         old = by_doc.get(d["id"], [])
@@ -80,7 +84,7 @@ def main() -> int:
         chunks, dropped = index_ready(d["id"], chunk_document(text))
         tot_old += len(old)
         tot_new += len(chunks)
-        print(f"{d['id']:4d} {d['filename'][:34]:<34} {src:<10} {len(old):4d} → {len(chunks):4d}"
+        print(f"{d['id']:6d} {(d['filename'] or '')[:34]:<34} {src:<10} {len(old):4d} → {len(chunks):4d}"
               + (f" (잡음 {dropped} 제외)" if dropped else ""))
         if args.dry_run or not chunks:
             continue
