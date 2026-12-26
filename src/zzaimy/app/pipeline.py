@@ -303,6 +303,83 @@ def _clean_glyphs(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", text)
 
 
+_RUN_TAIL = re.compile(r"(?:\s+(?:\d+(?:/\d+)?|[()（）①-⑳,.<>/]))+\s*$")
+
+
+def _displaced_runs(text: str) -> int:
+    """글자층 순서가 어긋난 표시 — 숫자·괄호가 줄 끝으로 밀린 줄(「제 조 휴학 … 18 ( ) , 1/3 ①」)과 번호 빠진 「제 조」「제 장」 줄 수.
+    한글 PDF 변환본 가운데 숫자·기호를 다른 글자 묶음으로 나중에 쓰는 것이 있어, 내용 흐름 순서로 읽으면 이렇게 된다(12-27 규정 QA)."""
+    n = 0
+    for ln in (text or "").splitlines():
+        m = _RUN_TAIL.search(ln)
+        if re.search(r"[가-힣]", ln) and m and len(m.group(0).split()) >= 2:
+            n += 1
+    return n + len(re.findall(r"(?m)^제 [조장] ", text or ""))
+
+
+def _text_by_position(tp) -> str:
+    """쪽 글을 글자 좌표로 다시 세운다 — 줄은 세로 가운데로 묶고(글자 높이 절반 안), 줄 안은 가로 순서. 띄어쓰기는 그 줄의 보통 글자
+    간격보다 글자 높이의 0.18 넘게 벌어진 곳(양쪽 맞춤의 넓힌 글자 간격을 띄어쓰기로 읽지 않게)."""
+    import statistics as _st
+    chars = []
+    for i in range(tp.count_chars()):
+        ch = tp.get_text_range(i, 1)
+        if not ch or ch.isspace():
+            continue
+        l_, b_, r_, t_ = tp.get_charbox(i)
+        if r_ > l_ and t_ > b_:
+            chars.append((ch, l_, b_, r_, t_))
+    if not chars:
+        return ""
+    hs = _st.median([c[4] - c[2] for c in chars])
+    big = sorted((c for c in chars if c[4] - c[2] >= hs * 0.6), key=lambda c: (-(c[2] + c[4]) / 2, c[1]))
+    lines: list = []                                     # [가운데 y, 글자들, 아래, 위]
+    for c in big:
+        yc = (c[2] + c[4]) / 2
+        if lines and abs(lines[-1][0] - yc) <= hs * 0.5:
+            lines[-1][1].append(c)
+            lines[-1][2], lines[-1][3] = min(lines[-1][2], c[2]), max(lines[-1][3], c[4])
+        else:
+            lines.append([yc, [c], c[2], c[4]])
+    for c in chars:
+        if c[4] - c[2] >= hs * 0.6:
+            continue
+        # 쉼표·마침표 같은 작은 글자는 가운데가 아래로 처져 따로 한 줄이 된다 — 세로로 겹치는(조금 아래까지) 가장 가까운 줄에 붙인다
+        yc = (c[2] + c[4]) / 2
+        near = [ln for ln in lines if ln[2] - hs * 0.4 <= yc <= ln[3]]
+        if near:
+            min(near, key=lambda ln: abs(ln[0] - yc))[1].append(c)
+        else:
+            lines.append([yc, [c], c[2], c[4]])
+    lines.sort(key=lambda ln: -ln[0])
+    out = []
+    for _, cs, _b, _t in lines:
+        cs.sort(key=lambda c: c[1])
+        gaps = [b[1] - a[3] for a, b in zip(cs, cs[1:])]
+        base = max(_st.median(gaps), 0) if gaps else 0
+        hl = _st.median([c[4] - c[2] for c in cs])
+        s = cs[0][0]
+        for a, b in zip(cs, cs[1:]):
+            s += (" " if b[1] - a[3] > base + hl * 0.18 else "") + b[0]
+        out.append(s)
+    return "\n".join(out)
+
+
+def page_text(tp) -> str:
+    """글자층 한 쪽의 글 — 보통은 내용 흐름 순서(get_text_range, 다단 배치를 지킨다). 숫자·괄호가 줄 끝으로 밀린 쪽만 좌표로 다시 세우고,
+    다시 세운 글이 어긋남을 절반 아래로 줄이고 글자를 잃지 않았을 때만 쓴다."""
+    raw = tp.get_text_range() or ""
+    bad = _displaced_runs(raw)
+    if bad < 3:
+        return raw
+    try:
+        new = _text_by_position(tp)
+    except Exception:
+        return raw
+    keep = len(re.sub(r"\s", "", new)) >= 0.97 * len(re.sub(r"\s", "", raw))
+    return new if keep and _displaced_runs(new) * 2 < bad else raw
+
+
 _SENTENCE_END = re.compile(r"[.。!?」』)\]*]\s*$|(?:다|음|됨|임|함|요|음\.)\s*$")
 
 
@@ -712,7 +789,7 @@ class DocumentProcessor:
             out: list[str] = []
             per_page: list[tuple[int, str]] = []
             for i in range(pages):
-                text = _clean_glyphs(pdf[i].get_textpage().get_text_range() or "").strip()
+                text = _clean_glyphs(page_text(pdf[i].get_textpage())).strip()
                 if text:
                     out.append(text)
                     per_page.append((i + 1, text))
@@ -1593,7 +1670,7 @@ class DocumentProcessor:
                 for i in range(len(pdf)):
                     page = pdf[i]
                     tp = page.get_textpage()
-                    text = _clean_glyphs(tp.get_text_range() or "")
+                    text = _clean_glyphs(page_text(tp))
                     tp.close(); page.close()
                     if len(" ".join(text.split())) < DocumentProcessor.SPARSE_CHARS:
                         out.append(i + 1)
