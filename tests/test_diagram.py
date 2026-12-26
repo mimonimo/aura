@@ -664,3 +664,14 @@ def test_stage_group_name_lines_flow_row_names_and_before_after_headers():
     sp = dg.parse("틀: 전후\n- 현재 (As-Is)\n- 모집 | 체계 미비\n- 지속 | 8.1%\n- 전환동력\n- 공통 | 진로정보\n- 바뀐 모습 (To-Be)\n- 모집 | 전환관리\n- 지속 | 전주기")
     assert [(s["title"], len(s["items"])) for s in sp["sections"]] == [("현재 (As-Is)", 2), ("바뀐 모습 (To-Be)", 2)]
     assert "공통" in sp["footer"]
+
+
+def test_pipe_title_long_second_part_is_subtitle_and_kindless_arrows_chain():
+    """「열: 이름 | 긴 요지 문장」 은 이름 하나 + 밑줄 글, 갈래 줄 없는 「이름: a → b → c」 는 흐름으로 읽힌다(12-26 v4 1226 요청 24)."""
+    sp = dg.parse("열: 성과관리·환류 | 연수 성과 및 인력 운영 성과의 지속적 환류\n- P 계획 | 연차별 목표 설정 및 연수계획 수립\n"
+                  "- D 시행 | 전담인력 배치 및 프로그램 시행\n- C 점검 | 학기별 점검 및 성과관리 CQI\n- A 환류 | 교과목 환류와 표준화·확산")
+    assert [(s["title"], len(s["items"])) for s in sp["sections"]] == [("성과관리·환류", 4)]
+    assert sp["sections"][0]["note"].startswith("연수 성과")
+    t = "인력 전환: 부족 → 확보 → 확립\n역량 전환: 미흡 → 강화 → 정착"
+    sp = dg.parse(dg.chain_spec(t))
+    assert [r[0] for r in sp["sections"][0]["rows"]] == ["인력 전환", "역량 전환"]

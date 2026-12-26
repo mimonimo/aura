@@ -6661,6 +6661,9 @@ def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes,
                                                            for k in kinds_) and dg.chain_spec(spec)):
         # 「단계:」「위계:」 같은 갈래 줄이 있으면 그 갈래대로 — 단계 셋을 한 줄 흐름으로 바꿔 「AS-IS: …」 가 상자 글째 들어갔다(12-26 v4 1226 요청 19)
         spec = dg.chain_spec(spec)                         # 갈래 낱말 없는 화살표 흐름 — 첫 상자가 제목 띠가 되지 않게 흐름으로 읽는다
+    if (not dg.parse(spec) and any(len([b for b in dg._arrow_split(ln) if b.strip()]) >= 3 for ln in spec.split("\n"))
+            and dg.chain_spec(spec)):
+        spec = dg.chain_spec(spec)                         # 갈래 줄 없이 「이름: a → b → c」 줄만 — 흐름으로(12-26 v4 1226 요청 24 첫 부름이 막혔다)
     if not dg.parse(spec):
         raise EditError("도식 글에 갈래 줄(제목·열·순환·단계·위계·흐름)이 없다. " + dg.GUIDE)
     if a.get("which") not in (None, ""):

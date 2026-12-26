@@ -276,6 +276,12 @@ def _normalize(spec: dict | None) -> dict | None:
             names = [n for n in names if n not in others_] or names
             if len(names) == 1:
                 sec = dict(sec, title=names[0])
+        if (len(names) == 2 and len(names[1]) >= 14 and len(names[1]) >= 1.6 * len(names[0]) and len(names[1].split()) >= 3
+                and sec.get("kind") == "column"):
+            # 「열: 인력체계 구축 전략 | JA교원·MD전담교원… 3종 전담인력 확립」 — 「|」 뒤는 열 이름이 아니라 요지 문장. 이름 둘로 읽어
+            # 상자를 둘로 쪼개거나 「|」 째 긴 제목이 됐다(12-26 v4 1226 요청 24). 이름 하나 + 밑줄 글로
+            sec = dict(sec, title=names[0], note=(sec.get("note") or names[1]))
+            names = names[:1]
         its_ = sec.get("items") or []
         grp_ = _label_run_split(sec, spec.get("title") or {}) if sec.get("kind") == "column" and len(names) <= 1 else None
         if grp_:
