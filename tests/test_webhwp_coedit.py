@@ -1066,3 +1066,24 @@ def test_reload_by_aura_scrolls_to_changed_field_and_ignores_synthetic_input():
     edit = w[w.index("isTrusted === false"):w.index("isTrusted === false") + 200]
     assert "lastInput" not in edit.split("return;")[0]               # 꾸민 사건은 입력 시각을 올리지 않는다
     assert "ev.synthetic" in c and "typedIn[f] = true" in c and "op.user !== false" in c
+
+
+def test_file_edit_commits_pending_fields_first_so_diagram_survives(tmp_path, monkeypatch):
+    """아직 파일에 안 들어간 칸 글이 있는데 파일 도구(도식 넣기)로 그 칸을 고치면 — 뒤늦은 써 넣기가 칸을 옛 글로 덮어
+    도식(그림)이 사라졌다(12-26 v4 1226 요청 31 조직도). 파일 고치기 전에 밀린 칸 글부터 써 넣는다."""
+    from zzaimy.app import diagram as dg
+    from zzaimy.app import webhwp_edit_ops as eo
+    app, kim, park, fid = _doc(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    db.set_setting("coedit:commit_delay", "60")
+    db.set_setting("coedit:para_wrap_max", "0")
+    kim.post(f"/hwp/{fid}/ops", json={"client": "k1", "ops": [{"seq": 1, "field": "절:1. 변경 사유", "base": 0, "text": "사유 글"}]})
+    assert ce.dirty(db, fid)
+    spec = "위계:\n- 총장\n  - 위원회\n  - 사업단"
+    out = eo.apply(db, base, fid, lambda d: eo.diagram_op(d, {"spec": spec, "at": {"field": "절:1. 변경 사유", "where": "start"}}))
+    assert "넣었다" in out, out
+    assert ce.dirty(db, fid) == []                     # 고치기 전에 이미 써 넣었다 — 뒤늦은 써 넣기가 없다
+    ce.commit_now(db, base, fid)
+    data = Path(webhwp.get(db, fid)["path"]).read_bytes()
+    assert len(dg.find(data, {})) == 1
+    assert "사유 글" in ww.field_values(data)["절:1. 변경 사유"]

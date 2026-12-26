@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import logging
 import re
 import shutil
 import tempfile
@@ -5557,6 +5558,12 @@ def apply(db, base: Path, fid: int, fn, *, user: str = "AURA", sid: int | None =
     if webhwp.read_only(db, fid):
         return "공통 양식은 고칠 수 없다 — 원본(공통 양식·지난 사업 문서)은 복사해 쓴다."
     from zzaimy.app import webhwp_coedit as ce
+    # 아직 파일에 안 들어간 칸 글(칸 길로 쓴 절)부터 써 넣는다 — 그대로 고치면 뒤늦은 써 넣기가 그 칸을 옛 글로 다시 덮어 방금 넣은
+    # 도식(그림)·표 고침이 사라졌다(12-26 v4 1226 요청 31: 18:34 절 글 → 18:35 조직도 → 써 넣기가 칸을 덮어 그림 없음)
+    try:
+        ce.commit_now(db, base, fid)
+    except Exception:
+        logging.getLogger("zzaimy.app.webhwp").exception("고치기 전 칸 글 써 넣기 실패(문서 %s)", fid)
     # 읽고 고쳐 저장하는 사이 다른 저장(칸 글 써 넣기·칸 밖 글 살리기·문서 틀 저장)이 끼면 이 저장이 그 판을 옛 판으로 덮는다 —
     # 다른 파일 저장 길과 같은 파일 잠금 안에서 읽기부터 저장까지(11-13 동시 편집 유실 조사에서 찾은 빈틈)
     from contextlib import ExitStack
