@@ -329,5 +329,5 @@ def test_cross_reference_is_not_an_article_head_and_annex_heads_prose():
     body = "\n".join(f"{i}. 절{i} 제목\n이 절은 사업 관리의 세부 기준을 정하며 담당 부서와 처리 기한을 함께 적는다. " * 3 for i in range(1, 8))
     text = "제42조(세부지침의 제정)에 의거 이 지침을 정함\n" + body + "\n제2조(사업의 수행) 수행한다.\n제9조(해석) 해석한다.\n제10조(기타) 기타."
     assert sum(1 for c in chunk_document(text) if not c.heading) * 4 <= len(chunk_document(text))
-    prose = split_prose("가. 앞 절\n앞 절 본문은 충분히 길게 적어 실질 글자 수를 넘긴다. 담당 부서가 처리한다.\n[별표2]\n특강료 지급 기준\n" + "교수급 최초 1시간 500,000원, 초과 1시간당 150,000원, 30분 이상은 1시간으로 인정한다.\n" * 4)
+    prose = split_prose("가. 앞 절\n" + "앞 절 본문은 충분히 길게 적어 실질 글자 수를 넘긴다. 담당 부서가 처리한다.\n" * 20 + "[별표2]\n특강료 지급 기준\n" + "교수급 최초 1시간 500,000원, 초과 1시간당 150,000원, 30분 이상은 1시간으로 인정한다.\n" * 4)
     assert any(c.heading == "[별표2]" for c in prose)
