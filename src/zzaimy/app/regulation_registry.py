@@ -150,7 +150,8 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         cur = _pick_current(vs)
         for i, v in enumerate(vs):
             v["status"] = "현행" if i == cur else ("확인 필요" if i < cur else "구판")
-        g["_repeals"] = vs[cur].get("_repeals") or []
+        # 폐지 문장은 출처를 믿는 판(학교 원본·관리자)에서만 읽는다 — 아무나 올린 문서가 다른 규정을 「폐지」 로 표시하지 못하게(보안 검토 12-27)
+        g["_repeals"] = (vs[cur].get("_repeals") or []) if vs[cur].get("trusted") else []
         for v in vs:
             v.pop("_dates", None)
             v.pop("_grams", None)

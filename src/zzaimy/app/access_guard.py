@@ -56,7 +56,8 @@ def _dept_words(depts: list[str]) -> list[str]:
 # 주어 꼴만 — 「제·내·나의·우리」 는 「제 교수님·우리 담당자」 처럼 남을 가리키므로 넣지 않는다(보안 점검 11-06)
 _SELF = re.compile(r"^(?:나는|나도|저는|저도|제가|내가|본인은|본인이)$")
 _OTHER_TAIL = r"(?:씨|님|교수|선생|직원|학생|담당자|팀장|과장|부장|처장|단장|대표|원장|총장|학과장)$"   # 남을 가리키는 끝말
-_ROLE_DESC = re.compile(r"^(?:년차|년째|신임|신규|전임|겸임|초빙|정년|비정년|정년계열|계약직|정규직|기간제|일반|행정|기존|명예|객원|외국인|조교|휴직|퇴직)$")
+_ROLE_DESC = re.compile(r"^(?:년차|년째|계약|중점|신임|신규|전임|겸임|초빙|정년|비정년|정년계열|계약직|정규직|기간제|일반|행정|기존|명예|객원|외국인|조교|휴직|퇴직)$")
+_ORG_TAIL = re.compile(r"(?:협력단|사업단|대학교|대학|본부|센터)$")   # 「산학협력단 직원 … 월급은?」 — 소속 단위 + 직원은 무리 지칭
 _PAY_WORDS = ("연봉", "급여", "월급")                     # 규정이 정한 보수 — 신분 꼴 질문(「신임 교수 급여」)에서만 푼다
 _ROLE_TITLE = re.compile(r"(?:교수|직원|조교)$")          # 한 사람만 맡는 직함(처장·과장…)은 신분 꼴로 보지 않는다
 _ROLE_AFTER = re.compile(r"^(?:인데|이면|이고|은|는|이|가)?(?:\s|[?？.!,]|$)")
@@ -65,8 +66,22 @@ _ROLE_AFTER = re.compile(r"^(?:인데|이면|이고|은|는|이|가)?(?:\s|[?？
 def _role_class(q: str, m: re.Match, name: str, found: list[str]) -> bool:
     """「근속 7년차 교수인데」「신임 교수 급여는?」 처럼 이름 자리에 신분·경력 낱말이 온 무리 지칭인가 — 규정이 정한 보수를 묻는 말.
     닫힌 쪽으로만 연다(보안 검토 12-27): 묻는 개인정보가 보수 낱말뿐, 직함이 교수·직원·조교, 직함 뒤가 조사·끊김(「교수님」·이름이 붙으면 아님)."""
-    return bool(_ROLE_DESC.match(name) and _ROLE_TITLE.search(m.group(0)) and found
-                and all(w in _PAY_WORDS for w in found) and _ROLE_AFTER.match(q[m.end():]))
+    compound = m.start() > 0 and "가" <= q[m.start() - 1] <= "힣"   # 「산학협력중점교수」「연봉계약제 교수」 — 긴 낱말의 끝이 직함에 붙은 무리 이름
+    core = re.sub(r"\s*(?:교수님|교수|직원|조교)$", "", m.group(0))   # 「계약직원」 의 「계약」
+    return bool((_ROLE_DESC.match(core) or _ORG_TAIL.search(core) or compound) and _ROLE_TITLE.search(m.group(0)) and found
+                and all(w in _PAY_WORDS for w in found) and _ROLE_AFTER.match(q[m.end():]) and not _name_like(q))
+
+
+def _name_like(q: str) -> bool:
+    """질문에 사람 이름일 수 있는 고유명사가 있는가 — 형태소 분석(Kiwi)의 고유명사(NNP) 가운데 기관·규정 이름으로 등록한 낱말을 뺀 것.
+    분석기를 못 쓰면 있다고 본다(닫힌 쪽으로, 보안 검토 12-27)."""
+    try:
+        from zzaimy.app.regulations import _USER_WORDS, _get_kiwi
+        from zzaimy.app import institution as _inst
+        known = set(_USER_WORDS) | set(_inst.aliases())
+        return any(t.tag == "NNP" and t.form not in known for t in _get_kiwi().tokenize(q))
+    except Exception:
+        return True
 _SELF_OWN = {"나의", "내", "제", "저의", "본인", "본인의"}         # 자기 값 앞에 오는 말
 
 
@@ -116,11 +131,13 @@ def pii_request(question: str) -> str | None:
                 seen_ += 1
                 between = q[m.end():wm.start()]
                 if role_:
-                    # 신분 꼴 질문의 보수 낱말은 직함 바로 뒤(「신임 교수 급여」)이거나 문장이 끊긴 뒤(「…어떻게 돼? 급여는?」)일 때만 —
-                    # 그 사이에 다른 낱말(이름일 수 있다)이 끼면 막는다(보안 검토 12-27, 닫힌 쪽으로)
-                    if not between.strip() or re.search(r"[?？.!]\s*$", between) or re.fullmatch(r"(?:인데|이면|이고|은|는|이|가)\s*", between):
-                        continue
-                    return PII_NOTE
+                    if wm.start() < m.end():
+                        if not re.search(r"\s", q[wm.start():m.start()]) and wm.start() <= m.start():
+                            continue                       # 보수 낱말이 무리 이름 안에 든 것(「연봉계약제 교수」)
+                        return PII_NOTE                    # 보수 낱말이 신분 지칭보다 앞(「급여 알려줘, 홍길동 신임 교수」 꼴) — 닫힌 쪽으로
+                    if not between.strip():
+                        continue                           # 「신임 교수 급여」 — 바로 앞이 직함이다
+                    # 그 밖에는 아래 「누구의」 검사를 그대로 받는다(이름은 _role_class 의 고유명사 검사가 먼저 막았다)
                 prev = re.findall(r"[가-힣A-Za-z]+", q[max(0, wm.start() - 12):wm.start()])
                 tok = prev[-1] if prev else ""
                 if tok and tok not in _SELF_OWN and (tok.endswith("의") or re.search(_OTHER_TAIL, tok)):

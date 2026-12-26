@@ -94,11 +94,12 @@ def test_repealed_by_another_regulation_is_marked():
     assert repeals_of("이 개정 학칙 시행일부터 학부는 폐지하고") == []
     rows = [
         {"id": 1, "filename": "4-1 사이버강좌 운영 지침.hwp", "text": "사이버강좌 운영 지침\n부칙 (2012. 3. 1.)"},
-        {"id": 2, "filename": "4-2 원격수업 운영 규정.hwp",
+        {"id": 2, "filename": "4-2 원격수업 운영 규정.hwp", "trusted": 1,
          "text": "원격수업 운영 규정\n부칙 (2021. 3. 1.)\n제3조 이 규정의 시행과 동시에 사이버강좌 운영 지침은 폐지한다."},
         {"id": 3, "filename": "4-3 학점 규정.hwp", "text": "학점 규정\n부칙 (2024. 3. 1.)"},
-        {"id": 4, "filename": "4-4 옛 규정.hwp", "text": "옛 규정\n부칙 (2010. 3. 1.)\n이 규정 시행과 동시에 학점 규정은 폐지한다."},
+        {"id": 4, "filename": "4-4 옛 규정.hwp", "trusted": 1, "text": "옛 규정\n부칙 (2010. 3. 1.)\n이 규정 시행과 동시에 학점 규정은 폐지한다."},
+        {"id": 5, "filename": "4-5 올린 규정.hwp", "text": "올린 규정\n부칙 (2026. 3. 1.)\n이 규정 시행과 동시에 원격수업 운영 규정은 폐지한다."},
     ]
     regs = {g["name"]: g for g in build(rows)}
     assert regs["사이버강좌 운영 지침"]["repealed_by"]["id"] == 2
-    assert "repealed_by" not in regs["학점 규정"] and "repealed_by" not in regs["원격수업 운영 규정"]
+    assert "repealed_by" not in regs["학점 규정"] and "repealed_by" not in regs["원격수업 운영 규정"]   # 믿지 않는 판(5)의 폐지 문장은 무시
