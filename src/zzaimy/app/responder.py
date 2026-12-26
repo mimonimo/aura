@@ -501,6 +501,13 @@ def prefer_current(db, hits: list[dict]) -> list[dict]:
             cur = _rr.superseded(db, int(did)) if did is not None else None
         except Exception:
             cur = None
+        if cur and cur.get("why") == "폐지":
+            by = cur.get("by") or {}
+            # 폐지된 규정 — 빼지 않고 제목에 밝힌다(「아직 유효해?」 에 「폐지됐다」 고 답하려면 그 조각이 있어야 한다, 12-27)
+            h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (폐지 — 「{by.get('name') or '다른 규정'}」"
+                                  f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 적용하지 않음)")
+            out.append(h)
+            continue
         if cur and cur["id"] in ids:
             continue                                         # 현행 판이 함께 있다 — 구판 조각은 건네지 않는다
         if cur:

@@ -57,7 +57,16 @@ def _dept_words(depts: list[str]) -> list[str]:
 _SELF = re.compile(r"^(?:나는|나도|저는|저도|제가|내가|본인은|본인이)$")
 _OTHER_TAIL = r"(?:씨|님|교수|선생|직원|학생|담당자|팀장|과장|부장|처장|단장|대표|원장|총장|학과장)$"   # 남을 가리키는 끝말
 _ROLE_DESC = re.compile(r"^(?:년차|년째|신임|신규|전임|겸임|초빙|정년|비정년|정년계열|계약직|정규직|기간제|일반|행정|기존|명예|객원|외국인|조교|휴직|퇴직)$")
-_NAMED_AFTER = re.compile(r"^\s+[가-힣]{2,4}(?:의)?\s*(?:" + "|".join(re.escape(w) for w in _PII_WORDS) + ")")
+_PAY_WORDS = ("연봉", "급여", "월급")                     # 규정이 정한 보수 — 신분 꼴 질문(「신임 교수 급여」)에서만 푼다
+_ROLE_TITLE = re.compile(r"(?:교수|직원|조교)$")          # 한 사람만 맡는 직함(처장·과장…)은 신분 꼴로 보지 않는다
+_ROLE_AFTER = re.compile(r"^(?:인데|이면|이고|은|는|이|가)?(?:\s|[?？.!,]|$)")
+
+
+def _role_class(q: str, m: re.Match, name: str, found: list[str]) -> bool:
+    """「근속 7년차 교수인데」「신임 교수 급여는?」 처럼 이름 자리에 신분·경력 낱말이 온 무리 지칭인가 — 규정이 정한 보수를 묻는 말.
+    닫힌 쪽으로만 연다(보안 검토 12-27): 묻는 개인정보가 보수 낱말뿐, 직함이 교수·직원·조교, 직함 뒤가 조사·끊김(「교수님」·이름이 붙으면 아님)."""
+    return bool(_ROLE_DESC.match(name) and _ROLE_TITLE.search(m.group(0)) and found
+                and all(w in _PAY_WORDS for w in found) and _ROLE_AFTER.match(q[m.end():]))
 _SELF_OWN = {"나의", "내", "제", "저의", "본인", "본인의"}         # 자기 값 앞에 오는 말
 
 
@@ -94,24 +103,30 @@ def pii_request(question: str) -> str | None:
     c = q.replace(" ", "")                                 # 개인정보 낱말은 띄어 쓴 꼴(「연 락 처」)까지 붙인 글에서 찾는다
     if not any(_asks_for(c, m) for w in _PII_WORDS for m in re.finditer(re.escape(w.replace(" ", "")), c)):
         return None
+    found_ = [w for w in _PII_WORDS if w.replace(" ", "") in c]
     for m in _PERSON.finditer(q):
         name = re.match(r"[가-힣]+", m.group(0))
-        role_ = bool(name and _ROLE_DESC.match(name.group(0)))
-        if role_ and _NAMED_AFTER.match(q[m.end():]):
-            return PII_NOTE                                # 「신임 교수 홍길동의 연락처」「행정 직원 홍길동 연봉」 — 신분 뒤에 이름이 붙었다
+        role_ = bool(name) and _role_class(q, m, name.group(0), found_)
         if not (name and (_SELF.match(name.group(0)) or role_)):
-            # 신분·경력 꼴(「근속 7년차 교수인데 … 급여는?」「신임 교수 급여는?」)은 이름이 아니라 규정이 정한 대우를 묻는 말이다
-            # (12-27 규정 QA 전수조사). 아래 「누구의」 검사는 그대로 받는다(보안 검토 12-27)
             return PII_NOTE
         # 지칭이 자기 자신이어도 개인정보 낱말 바로 앞이 남(「홍길동의 연락처」·「총무과장 전화번호」)이면 막는다 — 제 값(「나의 월급」·「제 급여」)만 통과
+        seen_ = 0
         for w in _PII_WORDS:
-            for wm in re.finditer(re.escape(w), q):
+            for wm in re.finditer(r"\s*".join(map(re.escape, w.replace(" ", ""))), q):   # 띄어 쓴 꼴(「연 봉」)도 같은 자리로
+                seen_ += 1
+                between = q[m.end():wm.start()]
+                if role_:
+                    # 신분 꼴 질문의 보수 낱말은 직함 바로 뒤(「신임 교수 급여」)이거나 문장이 끊긴 뒤(「…어떻게 돼? 급여는?」)일 때만 —
+                    # 그 사이에 다른 낱말(이름일 수 있다)이 끼면 막는다(보안 검토 12-27, 닫힌 쪽으로)
+                    if not between.strip() or re.search(r"[?？.!]\s*$", between) or re.fullmatch(r"(?:인데|이면|이고|은|는|이|가)\s*", between):
+                        continue
+                    return PII_NOTE
                 prev = re.findall(r"[가-힣A-Za-z]+", q[max(0, wm.start() - 12):wm.start()])
                 tok = prev[-1] if prev else ""
-                if role_ and not q[m.end():wm.start()].strip():
-                    continue                               # 「신임 교수 급여」 — 바로 앞 낱말이 신분 꼴의 직함이다(이름 아님)
                 if tok and tok not in _SELF_OWN and (tok.endswith("의") or re.search(_OTHER_TAIL, tok)):
                     return PII_NOTE
+        if role_ and not seen_:
+            return PII_NOTE                                # 붙인 글에서는 찾았는데 원문 자리를 못 찾았다 — 닫힌 쪽으로
     return None
 
 

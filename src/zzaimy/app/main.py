@@ -3681,9 +3681,11 @@ def create_app(
                                       + ")은 이번 요청에서 세 번 찾아도 자료에 없었다 — 더 찾지 말고 다른 값으로 넘어가거나 ask_user·finish.")
             if src == "rules":
                 # 문서 번호·조항 표제도 함께 — 없으면 답의 출처 링크가 열리지 않고(근거 목록에 doc_id 없음), 답이 어느 조항인지 밝히기 어렵다(11-10)
+                from zzaimy.app.responder import prefer_current as _pc
+                # 판·폐지 표시는 답하기 검색과 같게 — 에이전트 찾기 결과에도 「구판」「폐지」 를 밝힌다(12-27 규정 QA: 폐지 지침을 유효하다고 답함)
                 hits = [{"title": h.get("reg_title") or "규정", "text": h.get("content") or "", "doc_id": h.get("doc_id"),
                          "note": h.get("heading") or "", "rule": True}
-                        for h in find_relevant(db, query, top_k=4, **_reg_kwargs(scope))]
+                        for h in _pc(db, find_relevant(db, query, top_k=4, **_reg_kwargs(scope)))]
             else:
                 fn = {"project": mats().search_project, "criteria": mats().search_criteria, "library": mats().search_library}.get(src)
                 if fn is None:

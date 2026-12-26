@@ -82,3 +82,23 @@ def test_untrusted_newer_version_needs_continuity():
     fake = [rows[0], {"id": 3, "filename": "근로장학 규정.hwp", "text": "통과일자 : 2026년 1월 1일 전혀 다른 내용", "trusted": 0}]
     g = rr.build(fake)[0]
     assert g["current"]["id"] == 1 and next(v for v in g["versions"] if v["id"] == 3)["status"] == "확인 필요"
+
+
+def test_repealed_by_another_regulation_is_marked():
+    """다른 규정 부칙의 「…은 폐지한다」 를 읽어 폐지된 규정에 표시한다(12-27 규정 QA: 폐지 지침을 유효하다고 답함).
+    폐지한 쪽이 더 늦은 판일 때만 — 옛 폐지 문장이 뒤에 새로 만든 같은 이름 규정을 덮지 않게."""
+    from zzaimy.app.regulation_registry import build, repeals_of
+    assert repeals_of("제3조(다른 규정의 폐지) 이 규정의 시행과 동시에 우리대학교 사이버강좌 운영 규정 및 사이버강좌 운영 지침은 폐지한다.") \
+        == ["사이버강좌 운영 규정", "사이버강좌 운영 지침"]
+    assert repeals_of("제 1 조(폐지일) 이 내규는 2018년 02월 22일자로 폐지한다.") == []
+    assert repeals_of("이 개정 학칙 시행일부터 학부는 폐지하고") == []
+    rows = [
+        {"id": 1, "filename": "4-1 사이버강좌 운영 지침.hwp", "text": "사이버강좌 운영 지침\n부칙 (2012. 3. 1.)"},
+        {"id": 2, "filename": "4-2 원격수업 운영 규정.hwp",
+         "text": "원격수업 운영 규정\n부칙 (2021. 3. 1.)\n제3조 이 규정의 시행과 동시에 사이버강좌 운영 지침은 폐지한다."},
+        {"id": 3, "filename": "4-3 학점 규정.hwp", "text": "학점 규정\n부칙 (2024. 3. 1.)"},
+        {"id": 4, "filename": "4-4 옛 규정.hwp", "text": "옛 규정\n부칙 (2010. 3. 1.)\n이 규정 시행과 동시에 학점 규정은 폐지한다."},
+    ]
+    regs = {g["name"]: g for g in build(rows)}
+    assert regs["사이버강좌 운영 지침"]["repealed_by"]["id"] == 2
+    assert "repealed_by" not in regs["학점 규정"] and "repealed_by" not in regs["원격수업 운영 규정"]

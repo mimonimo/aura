@@ -67,6 +67,30 @@ def is_rule(name: str, code: str, d: dict) -> bool:
     return bool(code or d.get("passed") or _RULE_NAME.search(re.sub(r"[\s)）\]]+$", "", name or "")))
 
 
+# 다른 규정을 폐지하는 문장 — 「이 규정의 시행과 동시에 우리대학교 사이버강좌 운영 규정 및 사이버강좌 운영 지침은 폐지한다」.
+# 폐지되는 이름은 「규정·지침·내규·세칙…」 으로 끝나는 것만 잡는다(「학부는 폐지하고」·「이 규정은 …자로 폐지한다」 는 빠짐)
+_REPEAL_SENT = re.compile(r"[^\n.。]{0,240}?폐지(?:한다|된다|하며|하고)")
+_REPEAL_LEAD = re.compile(r"^.*?(?:동시에|시행일부터|시행일로부터|시행\s*후|따라|부터)\s*")
+_REPEAL_SPLIT = re.compile(r"\s*(?:,|，|、|및|과\s|와\s)\s*")
+_REPEAL_SCHOOL = re.compile(r"^(?:우리\s*대학교?|영남이공대학교?|영남공업전문대학|영남학원|각급학교의)\s*")
+_REPEAL_NAME = re.compile(r"(?:규정|학칙|세칙|규칙|지침|요령|내규)$")
+
+
+def repeals_of(text: str) -> list[str]:
+    """이 규정이 폐지한다고 적은 다른 규정 이름들 — 본문의 폐지 문장에서 기계적으로만 읽는다(12-27 규정 QA 전수조사:
+    2021년 원격수업 운영 규정이 폐지한 사이버강좌 운영 지침을 아직 유효하다고 답함)."""
+    out: list[str] = []
+    for m in _REPEAL_SENT.finditer(text or ""):
+        body = re.sub(r"^\s*(?:제\s*\d+\s*조\s*(?:\([^)]{0,20}\))?|[①-⑳]|\d+\.)\s*", "", m.group(0))
+        body = _REPEAL_LEAD.sub("", body)
+        body = re.sub(r"\s*(?:은|는|을|를)?\s*(?:이를\s*)?폐지(?:한다|된다|하며|하고)$", "", body)
+        for part in _REPEAL_SPLIT.split(body):
+            name = _REPEAL_SCHOOL.sub("", re.sub(r"[“”\"'「」『』]", "", part).strip()).strip()
+            if 3 <= len(name) <= 40 and _REPEAL_NAME.search(name) and not name.startswith("이 "):
+                out.append(name)
+    return out
+
+
 OVERLAP_MIN = 0.3          # 새 판·이전 판 본문의 8글자 조각 겹침 하한 — 운영 실측: 같은 규정 개정판 0.37~0.72, 다른 규정 짝 p95 0.17(최대 0.46). 이름·개정 이력 상속이 주 판정이고 겹침은 보조
 
 
@@ -118,6 +142,7 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         g["versions"].append({"id": int(r["id"]), "filename": r.get("filename") or "", "latest": d["latest"], "passed": d["passed"],
                               "n_rev": len(d["revisions"]), "created_at": str(r.get("created_at") or "")[:10],
                               "trusted": bool(r.get("trusted")), "_dates": set(d["revisions"]),
+                              "_repeals": repeals_of(r.get("text") or ""),
                               "_grams": _grams(r.get("text") or "")})
     out = []
     for g in groups.values():
@@ -125,12 +150,24 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         cur = _pick_current(vs)
         for i, v in enumerate(vs):
             v["status"] = "현행" if i == cur else ("확인 필요" if i < cur else "구판")
+        g["_repeals"] = vs[cur].get("_repeals") or []
         for v in vs:
             v.pop("_dates", None)
             v.pop("_grams", None)
+            v.pop("_repeals", None)
         g["versions"] = [vs[cur]] + [v for i, v in enumerate(vs) if i != cur]
         g["current"] = vs[cur]
         out.append(g)
+    # 폐지 — 현행 판이 다른 규정을 폐지한다고 적었으면 그 규정(이름이 같은 묶음)에 「폐지」 와 폐지한 규정을 단다.
+    # 폐지한 쪽의 판 날짜가 폐지된 쪽의 현행 판보다 늦을 때만(옛 규정의 폐지 문장이 그 뒤에 다시 만든 같은 이름 규정을 덮지 않게)
+    by_key = {key_of(g["name"]): g for g in out}
+    for g in out:
+        for name in g.pop("_repeals", []):
+            t = by_key.get(key_of(name))
+            if t is None or t is g or t.get("repealed_by"):
+                continue
+            if (g["current"]["latest"] or "") > (t["current"]["latest"] or ""):
+                t["repealed_by"] = {"name": g["name"], "id": g["current"]["id"], "date": g["current"]["latest"]}
     out.sort(key=lambda g: (g["code"] == "", [int(x) for x in g["code"].split("-")] if g["code"] else [], g["name"]))
     return out
 
@@ -189,10 +226,13 @@ def trusted_sql(db) -> tuple[str, list]:
 
 def superseded(db, doc_id: int) -> dict | None:
     """이 규정 문서가 구판이면 현행 판 {id, filename, latest} — 답의 출처에 「구판」 을 밝히는 데 쓴다. 현행이거나 규정이 아니면 None.
+    다른 규정이 이 규정을 폐지했으면 why=「폐지」, by={name, id, date}.
     관리자가 올린 공통 규정 장부(shared_where) 안에서만 따진다."""
     where, args = shared_where(db)
     for g in registry(db, where, args):
         for v in g["versions"]:
             if v["id"] == int(doc_id):
+                if g.get("repealed_by"):
+                    return {**g["current"], "why": "폐지", "by": g["repealed_by"]}
                 return None if v["status"] == "현행" else {**g["current"], "why": v["status"]}
     return None
