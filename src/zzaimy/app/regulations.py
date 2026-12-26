@@ -220,11 +220,14 @@ def _is_cut_off(line: str) -> bool:
 
 # 표제 끝 개정 이력 표시 — 「1. 교육과정의 구성<개정 2012.11.15., 2013.12.17., …>」. 이것까지 길이로 세어 표제가 아니라고 보아
 # 교육과정 지침의 절 제목이 모두 버려지고 조각마다 「Ⅰ. 일반원칙」 이 붙었다(12-26 규정 QA 전수조사)
-_REV_NOTE = re.compile(r"\s*[<〈(（\[]\s*(?:전문\s*)?(?:개정|신설|본조\s*신설|삭제|이동)[^>〉)）\]]*(?:[>〉)）\]]|$)")
+_REV_NOTE = re.compile(r"[<〈(（\[][ \t]?(?:전문[ \t]?)?(?:개정|신설|본조[ \t]?신설|삭제|이동)[^>〉)）\]]{0,300}(?:[>〉)）\]]|$)")
 
 
 def strip_rev_note(line: str) -> str:
-    return _REV_NOTE.sub("", line or "").strip()
+    s = " ".join((line or "").split())
+    if len(s) > 400:                         # 표제 후보만 본다 — 긴 본문 줄은 그대로(정규식 상한, 보안 검토)
+        return s
+    return _REV_NOTE.sub("", s).strip()
 
 
 def looks_like_heading(line: str) -> bool:
@@ -470,7 +473,7 @@ def _self_contained(text: str) -> bool:
 _ANNEX_LINE = re.compile(
     r"^\s*(?:[\[［〔<〈【(（]\s*(?:별\s*표|별\s*지|붙\s*임)[^\]］〕>〉】)）]{0,30}[\]］〕>〉】)）]"
     r"|(?:별\s*표|별\s*지)\s*(?:제\s*)?\d+(?:\s*호)?(?:\s*서\s*식)?(?=\s|$|[(（]))")
-_SUPPL_LINE = re.compile(r"^\s*[<〈\[]?\s*부\s*칙\s*[>〉\]]?\s*(?:[(（<〈][^)）>〉]{0,20}[)）>〉])?\s*$")
+_SUPPL_LINE = re.compile(r"^(?:[<〈\[] ?)?부 ?칙(?: ?[>〉\]])?(?: ?[(（<〈][^)）>〉]{0,20}[)）>〉])?$")
 
 
 # 한 파일에 묶인 다음 규정의 시작 — 「교육과정운영위원회 심의일자 : 2019.01.17」「통과일자 : …」 줄(그 위 몇 줄이 규정 이름).
@@ -482,7 +485,7 @@ _DOC_TITLE = re.compile(r"(?:규\s*정|지\s*침|내\s*규|세\s*칙|규\s*칙|�
 def _new_doc_cut(lines: list[str]) -> int:
     """다음 규정이 시작하는 줄 번호(규정 이름 줄) — 없으면 0."""
     for i, ln in enumerate(lines):
-        if i and _DOC_START.search(ln) and len(ln.strip()) <= 60:
+        if i and len(ln.strip()) <= 60 and _DOC_START.search(ln):
             for j in range(i - 1, max(0, i - 4), -1):
                 t = lines[j].strip()
                 if t and len(t) <= 50 and _DOC_TITLE.search(t):
@@ -520,7 +523,7 @@ def _article_chunks(parts: list[str]) -> list[RegulationChunk]:
             if k > 0:
                 suppl = False                  # 별표·서식부터는 부칙이 끝났다
         tail = [ln for ln in lines if ln.strip()][-3:]
-        if any(_SUPPL_LINE.match(ln) for ln in tail):
+        if any(len(ln.strip()) <= 60 and _SUPPL_LINE.match(" ".join(ln.split())) for ln in tail):
             suppl = True                       # 이 조 끝에 「부 칙」 줄 — 다음 조부터 부칙
         if rest:
             suppl = False
