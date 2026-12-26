@@ -342,3 +342,26 @@ def test_long_piece_without_article_heading_gets_section_headings():
     cs = chunk_document(text)
     heads = [c.heading for c in cs]
     assert any(h.startswith("3. 절3") for h in heads) and sum(1 for h in heads if not h) <= 1
+
+
+def test_bundled_regulations_are_labelled_with_name_version_and_draft():
+    """한 파일에 묶인 규정은 규정마다 나눠 조각 첫 줄에 이름·판 날짜·안 여부·같은 문서의 더 늦은 판을 붙인다(12-27 LINC+ 단장 임기).
+    쪽마다 되풀이되는 머리글 줄과 문장 줄, 부칙의 「제1조(시행일)」은 규정의 시작이 아니다."""
+    from zzaimy.app.regulations import chunk_document, split_parts
+    body = "사업단의 운영에 필요한 사항을 정한다. 세부 기준과 절차를 함께 적어 실질을 채운다. " * 4
+
+    def reg(title, term, date, draft=False):
+        head = f"{title}{'(안)' if draft else ''}\n학과장회 통과일자 : {'0000년 00월 00일' if draft else date}\n"
+        return (head + f"제1조(목적) {body}\n제5조(단장) 단장의 임기는 {term}으로 하며 연임할 수 있다. {body}\n"
+                f"제6조(하부조직) 팀을 둔다. {body}\n부칙\n제1조(시행일) 이 규정은 {date}부터 시행한다.\n")
+
+    text = (reg("영남이공대학교 사업단 규정", "1년", "2017년 3월 1일", draft=True)
+            + reg("영남이공대학교 사업단 규정", "2년", "2018년 6월 21일")
+            + reg("영남이공대학교 현장실습 지침", "1년", "2018년 2월 22일"))
+    assert [n for n, _ in split_parts(text)] == ["영남이공대학교 사업단 규정(안)", "영남이공대학교 사업단 규정", "영남이공대학교 현장실습 지침"]
+    term1 = [c.content for c in chunk_document(text) if "임기는 1년" in c.content and "사업단 규정" in c.content.splitlines()[0]]
+    assert term1 and "안(案)" in term1[0].splitlines()[0] and "더 늦은 판(2018-06-21)" in term1[0].splitlines()[0]
+    # 한 규정 문서에서 쪽 머리글이 되풀이되고 부칙 제1조가 있어도 나누지 않는다
+    one = reg("영남이공대학교 학칙", "2년", "2018년 4월 5일")
+    paged = one.replace("제6조", "영남이공대학교 학칙\n제6조").replace("부칙", "영남이공대학교 학칙\n부칙") + "영남이공대학교 학칙\n제9조(해석) 정한다.\n"
+    assert split_parts(paged) == []

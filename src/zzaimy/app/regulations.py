@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import collections
 import re
 from dataclasses import dataclass
 
@@ -719,10 +720,85 @@ def split_prose(text: str, target: int = 700, hard_max: int = 1100) -> list[Regu
     return _finalize(chunks)
 
 
+_PART_TITLE = re.compile(
+    r"(?m)^[ \t]*(?:\d{1,2}(?:-\d{1,3}){1,3}[ \t]+)?(?!제\s*\d)([^\n]{2,50}?(?:규정|지침|세칙|규칙|내규|요령|정관|학칙)"
+    r"(?:[ \t]*[(（][ \t]*안[ \t]*[)）])?)[ \t]*$")
+_PART_START = re.compile(r"제\s*1\s*조\s*[(（]\s*목\s*적|통과\s*일자|제\s*1\s*장")   # 부칙의 「제1조(시행일)」은 시작이 아니다
+_PART_PROSE = re.compile(r"[가-힣](?:는|은|를|을|에서)\s|,")                         # 「…재적생에 대하여는 종전의 규정」 같은 문장 줄
+_PART_MIN = 300
+
+
+def split_parts(text: str) -> list[tuple[str, str]]:
+    """한 파일에 규정 여럿(또는 같은 규정의 여러 판)이 묶인 문서를 규정마다 [(규정 이름, 그 글)] 로 나눈다 — 둘 미만이면 [].
+
+    규정 이름 줄(「…규정」「…지침(안)」으로 끝나는 짧은 줄) 바로 뒤 500자 안에 제1조·통과일자·제1장이 있어야 규정의 시작으로 본다.
+    차례처럼 이름 줄만 이어지면 마지막 줄만 남고, 300자가 안 되는 토막은 앞 규정에 붙인다."""
+    starts: list[tuple[int, str]] = []
+    lines = collections.Counter(ln.strip() for ln in text.splitlines())
+    seen: set[str] = set()
+    for m in _PART_TITLE.finditer(text):
+        line = m.group(0).strip()
+        if _PART_PROSE.search(m.group(1)) or (lines[line] >= 3 and line in seen):
+            continue                                       # 문장 줄, 쪽마다 되풀이되는 머리글(두 번째부터)
+        seen.add(line)
+        if not _PART_START.search(text[m.end():m.end() + 500]):
+            continue
+        if starts and not _ARTICLE.search(text[starts[-1][0]:m.start()]):
+            starts.pop()                                   # 앞 후보와 사이에 조문이 없다 — 차례·표지 줄이었다
+        starts.append((m.start(), re.sub(r"\s+", " ", m.group(1)).strip()))
+    parts: list[tuple[str, str]] = []
+    pre = text[:starts[0][0]] if starts else ""
+    for i, (pos, name) in enumerate(starts):
+        body = text[pos:starts[i + 1][0] if i + 1 < len(starts) else len(text)]
+        if parts and len(body.strip()) < _PART_MIN:
+            parts[-1] = (parts[-1][0], parts[-1][1] + body)
+            continue
+        parts.append((name, body))
+    if len(parts) < 2:
+        return []
+    if pre.strip():
+        parts[0] = (parts[0][0], pre + parts[0][1])
+    return parts
+
+
+def _part_labels(parts: list[tuple[str, str]]) -> list[str]:
+    """규정마다 붙일 꼬리표 — 이름·판 날짜(본문의 통과일자·개정·부칙 날짜 중 가장 늦은 것)·안 여부, 같은 문서에 같은 규정의 더 늦은 판이 있으면 그 날짜.
+    묶음 문서의 조각은 어느 규정의 어느 판인지 모르면 안(案)이나 옛 판의 조문을 현행으로 읽는다(12-27 규정 QA: LINC+ 사업단장 임기)."""
+    from zzaimy.app.regulation_registry import dates_of, key_of
+
+    info = []
+    for name, body in parts:
+        d = dates_of(body)
+        draft = bool(re.search(r"[(（]\s*안\s*[)）]\s*$", name)) or bool(re.search(r"0000\s*년", body[:300]))
+        key = key_of(re.sub(r"^\s*영남이공대학교\s*", "", re.sub(r"[(（]\s*안\s*[)）]\s*$", "", name)))
+        info.append((name, d["latest"], draft, key))
+    out = []
+    for name, latest, draft, key in info:
+        bits = [name, (f"{latest} 판" if latest else "날짜 미기재") + (" · 안(案)" if draft else "")]
+        later = max((l2 for _, l2, _, k2 in info if k2 == key and l2 and l2 > (latest or "")), default="")
+        if later:
+            bits.append(f"같은 문서에 더 늦은 판({later}) 있음")
+        out.append("〔" + " · ".join(bits) + "〕")
+    return out
+
+
 def chunk_document(text: str) -> list[RegulationChunk]:
     """문서 성격을 판별해 청킹한다: 조문형(규정)이면 split_regulation, 그 외
-    서술형(공고·계획서)이면 split_prose. 인제스트가 문서마다 이걸 부른다."""
+    서술형(공고·계획서)이면 split_prose. 인제스트가 문서마다 이걸 부른다.
+    규정 여럿이 묶인 문서는 규정마다 나눠 청킹하고 조각 첫 줄에 어느 규정의 어느 판인지 꼬리표를 붙인다(split_parts)."""
     text = (text or "").strip()
+    if not text:
+        return []
+    parts = split_parts(text)
+    if parts:
+        out: list[RegulationChunk] = []
+        for (_, body), label in zip(parts, _part_labels(parts)):
+            out += [RegulationChunk(heading=c.heading, content=label + "\n" + c.content) for c in _chunk_one(body.strip())]
+        return out
+    return _chunk_one(text)
+
+
+def _chunk_one(text: str) -> list[RegulationChunk]:
     if not text:
         return []
     # 조문 구조(제N조 …)가 실제로 있을 때만 조문 경로. 그 밖의 서술형(공고·계획서)은 빈 줄이 있어도
