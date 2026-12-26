@@ -3790,7 +3790,32 @@ def create_app(
                 hint = (hint + "\n" if hint else "") + proj_note
             if outside_note:
                 hint = outside_note + ("\n" + hint if hint else "")
-            return (hint + "\n" + shown) if hint else shown        # 관찰은 길이 상한에서 잘리므로 일치 단서를 앞에 둔다
+            toc_ = _rule_toc(hits[:4]) if src == "rules" else ""
+            return ((hint + "\n" + shown) if hint else shown) + toc_   # 관찰은 길이 상한에서 잘리므로 일치 단서를 앞에, 조 목록은 뒤에
+
+        def _rule_toc(hits_: list[dict]) -> str:
+            """규정 찾기 결과에 그 규정의 조 목록을 붙인다 — 결과 조(제6조)만 보고 바로 다음 조(제7조 취업처변경 및 퇴직)나 총칙의
+            관련업무 처리 조(제2조)를 몰라 「규정에 없다」 고 답했다(12-27 규정 QA b1-12268-2·b4-22138-3). 결과에 든 문서(열람 범위 안)만."""
+            out_, seen_d = [], []
+            for h in hits_:
+                d_ = h.get("doc_id")
+                if d_ is None or int(d_) in seen_d or len(seen_d) >= 2:
+                    continue
+                seen_d.append(int(d_))
+                heads, keys = [], set()
+                for c in db.chunks_for_docs([int(d_)]):
+                    hd = re.sub(r"\s+", " ", str(c.get("heading") or "")).strip()[:40]
+                    k_ = re.sub(r"\s", "", hd)
+                    if hd and k_ not in keys:
+                        keys.add(k_)
+                        heads.append(hd)
+                if len(heads) >= 3:
+                    line_ = " · ".join(heads)
+                    out_.append(f"《{h.get('title') or '규정'}》 (문서 {int(d_)}) 조 목록: " + (line_[:900] + " …" if len(line_) > 900 else line_))
+            if not out_:
+                return ""
+            return ("\n\n같은 규정의 조 목록 — 묻는 사실이 위 결과 조에 없으면 여기서 맞는 조(총칙의 정의·관련 업무 처리·준용, 바로 다음 조, 별표 포함)를 "
+                    "골라 read_found {document: 문서 번호, around: \"제N조(표제)\"} 로 읽는다:\n" + "\n".join(out_))
 
         def found_texts(did: int) -> tuple[list[str], list[int]]:
             """찾은 문서의 조각 글(차례대로)과 조각 id — 검색이 조각을 건넬 때와 같은 글(접수 때 가린 조각, 표는 같은 평문 변환)."""

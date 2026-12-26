@@ -331,3 +331,13 @@ def test_ask_user_without_document_nudges_answer_question():
     blk = src[src.index("if (not ask_rule_q and not project"):]
     blk = blk[:blk.index("touched_a = ")]
     assert "answer_question" in blk and "ask_rule_q.append(True)" in blk and "_asks.DECISION" in blk
+
+
+def test_rules_search_appends_article_list_of_hit_regulation():
+    """규정 찾기 결과 뒤에 그 규정의 조 목록 — 결과 조 밖의 조(다음 조·총칙)를 골라 읽게(12-27 규정 QA)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    assert 'toc_ = _rule_toc(hits[:4]) if src == "rules" else ""' in src
+    blk = src[src.index("def _rule_toc("):]
+    blk = blk[:blk.index("def found_texts(")]
+    assert "db.chunks_for_docs" in blk and "read_found" in blk and "len(seen_d) >= 2" in blk
