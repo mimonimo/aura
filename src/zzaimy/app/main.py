@@ -3853,8 +3853,13 @@ def create_app(
         def t_read_found(a: dict) -> str:
             # 읽지 못한 경우는 Retry — 근거를 찾은 걸음으로 세지 않는다(먼저 찾기 관문을 건너뛰지 못하게)
             if not found_docs:
-                raise doc_agent.Retry("이번 요청에서 search 로 찾은 문서가 없다 — 먼저 search 로 찾은 뒤 그 결과의 문서를 읽는다.")
-            did, why = pick_found(str(a.get("document") or ""))
+                # 프로젝트 자료 제목을 그대로 짚으면 찾기 전이라도 읽는다 — 다시 읽기 후보가 《메모 Ⅲ 2.3.1. …》 을 이름으로 보였는데
+                # 「찾은 문서가 없다」 로 두 번 막혀 자료를 읽지 않고 도식을 그렸다(12-27 v4 1226 요청 36)
+                did, why = pick_found(str(a.get("document") or ""))
+                if did is None:
+                    raise doc_agent.Retry("이번 요청에서 search 로 찾은 문서가 없다 — 먼저 search 로 찾은 뒤 그 결과의 문서를 읽는다.")
+            else:
+                did, why = pick_found(str(a.get("document") or ""))
             if did is None:                                     # 문서 제목은 문서에서 온 글 — 안내가 아니라 자료로
                 raise doc_agent.Retry("이번 search 결과에 나온 문서 하나를 골라야 읽는다 — 위 자료를 보고 《제목》이나 문서 번호로 다시 고른다.",
                                       data=why)

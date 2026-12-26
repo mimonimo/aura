@@ -311,3 +311,13 @@ def test_hwp_fields_under_warns_when_request_number_points_elsewhere():
     src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/webhwp_agent.py").read_text(encoding="utf-8")
     body = src[src.index("    def fields(self, a: dict) -> str:"):src.index("    def section_order(self) -> str:")]
     assert "ref_note(data_, self.request, f0" in body and "[자리 확인]" in body
+
+
+def test_read_found_by_project_title_before_any_search():
+    """12-27 v4 1226 요청 36: 다시 읽기가 《메모 Ⅲ 2.3.1 …》 을 이름으로 보였는데 찾기 전이라 「찾은 문서가 없다」 로 두 번 막혔다 —
+    찾기 전에도 프로젝트 자료 제목으로 짚으면 pick_found 로 읽는다(못 찾으면 예전처럼 찾기부터)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    blk = src[src.index("        def t_read_found(a: dict)"):]
+    blk = blk[:blk.index("search 로 찾은 문서가 없다") + 40]
+    assert "if not found_docs:" in blk and "pick_found(" in blk and "if did is None:" in blk
