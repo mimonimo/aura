@@ -1773,3 +1773,14 @@ def test_sums_total_includes_group_without_subtotal_after_last_subtotal():
     t = [t for t in eo.list_tables(doc) if "비목" in eo._shown(eo._table_xml(doc, t))][0]
     rep = eo.sums_report(eo._Table(eo._table_xml(doc, t)), t["no"])
     assert "모두 맞음" in rep, rep
+
+
+def test_merge_many_skips_ranges_already_one_cell():
+    """여러 범위 합치기에 이미 한 칸인 범위가 섞여도 나머지는 합친다(12-27 v4 1226 요청 42)."""
+    rows = [["영역", "가", "나", "값"], ["소계", "", "", "1"], ["합계", "", "", "1"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    d, _ = eo.table_edit(d, {"table": {"head": "영역"}, "op": "merge", "cells": [[3, 1, 3, 3]]})
+    d2, msg = eo.table_edit(d, {"table": {"head": "영역"}, "op": "merge", "cells": [[2, 1, 2, 3], [3, 1, 3, 3]]})
+    assert "범위 1곳을 합쳤다" in msg and "이미 한 칸" in msg
+    with pytest.raises(eo.EditError, match="모두 이미 한 칸"):
+        eo.table_edit(d2, {"table": {"head": "영역"}, "op": "merge", "cells": [[3, 1, 3, 3]]})

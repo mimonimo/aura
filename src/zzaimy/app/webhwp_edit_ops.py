@@ -3060,16 +3060,27 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
     elif op == "merge" and isinstance(a.get("cells"), list) and a["cells"] and all(isinstance(x, list) for x in a["cells"]):
         # 범위 여럿을 한 번에 — 합치기는 행·열 수를 바꾸지 않아 처음 좌표 그대로 차례로 합친다. 한 칸씩 부르면 쓰기 한도(30)에
         # 닿았다(12-11 v4 10회차 요청 41: 산출내역 표의 영역·과제 열 합치기 25번에 한도, 남은 합치기를 못 함)
-        done_ = []
+        done_, same_ = [], []
         for v in a["cells"][:200]:
             rng = _range({"cells": v}, tb)
             if not rng or rng["rows"][0] == rng["rows"][1] and rng["cols"][0] == rng["cols"][1]:
                 continue
-            tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1], mix_ok=bool(a.get("overwrite")))
+            try:
+                tb.merge(rng["rows"][0], rng["cols"][0], rng["rows"][1], rng["cols"][1], mix_ok=bool(a.get("overwrite")))
+            except EditError as e_:
+                if "둘 이상" not in str(e_):
+                    raise
+                # 이미 한 칸으로 합친 범위 — 그것 하나로 나머지 범위까지 버려졌다(12-27 v4 1226 요청 42: 소계 행 4곳을 한 번에 합치려다
+                # 합계 행이 이미 합쳐져 있어 「바꾸지 않았다」, 한 곳씩 다시 불러 걸음 다섯을 씀)
+                same_.append(f"{rng['rows'][0] + 1},{rng['cols'][0] + 1}~{rng['rows'][1] + 1},{rng['cols'][1] + 1}")
+                continue
             done_.append(f"{rng['rows'][0] + 1},{rng['cols'][0] + 1}~{rng['rows'][1] + 1},{rng['cols'][1] + 1}")
+        if same_ and not done_:
+            raise EditError(f"바꾸지 않았다 — 준 범위가 모두 이미 한 칸이다({'; '.join(same_[:8])}).")
         if not done_:
             raise EditError("cells 는 [[첫 행, 첫 열, 끝 행, 끝 열], …](1부터)이다.")
-        msg = f"범위 {len(done_)}곳을 합쳤다({'; '.join(done_[:8])}{' …' if len(done_) > 8 else ''})"
+        msg = (f"범위 {len(done_)}곳을 합쳤다({'; '.join(done_[:8])}{' …' if len(done_) > 8 else ''})"
+               + (f" · 이미 한 칸이라 그대로 둔 범위 {len(same_)}곳({'; '.join(same_[:4])})" if same_ else ""))
     elif op in ("merge", "split"):
         rng = _range(a, tb)
         if not rng:
