@@ -2555,6 +2555,13 @@ def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False, fills: set 
             continue
         nc = c + cell["cs"]
         if nc >= tb.nc:
+            # 행 끝 라벨 칸은 오른쪽이 없어 그냥 지나갔다 — 머리 행 「… | 결손인원 | 모수」 의 「모수」 가 값 「2,161명」 으로 덮였다
+            # (12-26 v4 1226 요청 16). 바탕색 머리 칸이고 아래가 바탕색 없는 값 칸이면 막는다
+            br0 = cell["r"] + cell["rs"]
+            below0 = tb.covering(br0, cell["c"]) if br0 < tb.nr else None
+            if (not overwrite and r >= 1 and _bf(cell) in fills and below0 is not None and _bf(below0) not in fills
+                    and "fieldBegin" not in cell["xml"]):
+                bad.append(f"{r + 1}행 {c + 1}열 「{old[:12]}」(바탕색 서식 머리 칸 — 값 자리는 그 아래 {br0 + 1}행)")
             continue
         right = tb.covering(r, nc)
         if right is None or right is cell:

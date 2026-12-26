@@ -116,3 +116,17 @@ def test_single_value_onto_shaded_head_cell_is_refused():
         eo.table_edit(d, {"table": no, "op": "set_cells", "start": [12, 2], "values": [["권순혁"]]})
     d2, _ = eo.table_edit(d, {"table": no, "op": "set_cells", "start": [13, 2], "values": [["권순혁"]]})
     assert _row(_grid(d2, no), 13)[1] == "권순혁"
+
+
+
+def test_last_column_shaded_head_cell_is_refused():
+    """행 끝 머리 칸 「모수」 는 오른쪽 칸이 없어 지나갔다 — 아래가 값 행이면 막는다(12-26 v4 1226 요청 16)."""
+    rows = [["2026학년도 정원 현황", "", "", ""], ["입학정원", "모집인원", "미충원 인원", "모수"], ["명", "명", "명", "명"]]
+    d, _ = eo.table_insert(wt.build(wt.GRANT["budget_change"]), {"values": rows, "at": {"after_text": "변경 사유"}})
+    no = [x for x in eo.list_tables(eo._Doc(d)) if x["head"].startswith("2026학년도")][0]["no"]
+    d, _ = eo.table_edit(d, {"table": no, "op": "merge", "cells": [1, 1, 1, 4]})
+    d, _ = eo.table_edit(d, {"table": no, "op": "shade", "cells": [2, 1, 2, 4], "fill": "#D6D6D6"})
+    with pytest.raises(eo.EditError, match="바탕색 서식 머리 칸"):
+        eo.table_edit(d, {"table": no, "op": "set_cells", "start": [2, 4], "values": [["2,161명"]]})
+    d2, _ = eo.table_edit(d, {"table": no, "op": "set_cells", "start": [3, 4], "values": [["2,161명"]]})
+    assert _row(_grid(d2, no), 2)[3] == "모수" and _row(_grid(d2, no), 3)[3] == "2,161명"

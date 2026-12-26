@@ -194,15 +194,22 @@ def _row_texts(data: dict) -> list[list[str]]:
     가로 병합(colspan)은 첫 칸에만 쓴다. 칸마다 되풀이하면 'X | X | X'가 되어 본문·검색 조각이
     같은 말로 채워진다. 세로 병합(rowspan)은 아래 행에도 채운다 — '예산' 머리글 아래 수치 행이
     머리글 맥락을 잃지 않아야 근거로 쓰인다. 다만 아래 행에 새 글이 하나도 없으면(병합 칸의 되풀이뿐)
-    그 행은 내지 않는다. 빈 칸은 내지 않는다.
+    그 행은 내지 않는다. 행 가운데 빈 칸은 빈 자리로 남기고(가로 병합에 덮인 칸과 행 끝 빈 칸만 뺀다) — 빈 칸을 빼고 이으면
+    뒤 값이 앞 열로 당겨진다: 「전년 대비 감축 인원 | (빈 2027) | 70명 | 0명 | 0명」 이 「… | 70명 | 0명 | 0명」 으로 읽혀
+    2028학년도 감축 70명이 2027학년도 칸에 들어갔다(12-26 v4 1226 요청 16).
     """
     n_rows, n_cols = int(data["n_rows"]), int(data["n_cols"])
     grid = [["" for _ in range(n_cols)] for _ in range(n_rows)]
     fresh = [[False] * n_cols for _ in range(n_rows)]     # 이 칸이 병합의 첫 행인가
+    covered = [[False] * n_cols for _ in range(n_rows)]   # 가로 병합의 둘째 칸부터 — 자리가 아니다
     for r, c, rs, cs, _hd, txt in data["cells"]:
         r, c, rs, cs = int(r), int(c), int(rs), int(cs)
         if not (0 <= r < n_rows and 0 <= c < n_cols):
             continue
+        for dr in range(max(rs, 1)):
+            for dc in range(1, max(cs, 1)):
+                if r + dr < n_rows and c + dc < n_cols:
+                    covered[r + dr][c + dc] = True
         t = " ".join(str(txt).split())
         if not t:
             continue
@@ -214,7 +221,10 @@ def _row_texts(data: dict) -> list[list[str]]:
     for r in range(n_rows):
         if not any(fresh[r]):
             continue
-        out.append([v for v in grid[r] if v])
+        row = [v for c, v in enumerate(grid[r]) if not covered[r][c]]
+        while row and not row[-1]:
+            row.pop()
+        out.append(row)
     return out
 
 
@@ -248,6 +258,15 @@ def table_text(content: str) -> str:
         int(data["n_rows"])
     except (json.JSONDecodeError, KeyError, TypeError, ValueError):
         return content
+    # 칸(가린 뒤 값)이 있으면 지금 규칙으로 다시 그린다 — 넣을 때 붙인 text 는 그때 규칙이라, 그리는 규칙을 고쳐도 옛 문서는
+    # 낡은 글을 냈다(12-26 v4 1226 요청 16: 빈 칸을 빼던 옛 규칙의 글이 그대로 읽힘). 칸이 비면 저장된 글
+    try:
+        if data.get("cells"):
+            got = render_table_text(data)
+            if got.strip():
+                return got
+    except Exception:
+        pass
     stored = data.get("text")
     if isinstance(stored, str) and stored.strip():
         return stored
