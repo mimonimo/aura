@@ -1732,3 +1732,16 @@ def test_same_numbered_item_rename_stays_in_its_cell():
     view = eo.table_view(_ok(d), {"table": tb})
     assert "② 특성화학과 중도탈락률 | % | 8.1" in view.replace("  ", " "), view
     assert "라벨이라" not in msg
+
+
+def test_form_map_named_chapter_does_not_fall_back_to_table_text(monkeypatch):
+    """「Ⅳ. 재정집행 계획」 을 짚었는데 「Ⅳ」 글이 든 다른 장 표를 그 자리 표로 보였다 — 장·절 이름에 맞으면 표 안 글로 찾지 않고,
+    그 아래 표가 없으면 없다고 답한다(12-27 v4 1226 요청 38)."""
+    from zzaimy.app import webhwp_blocks as wb
+    d, msg = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"},
+                                      "values": [["장", "내용"], ["Ⅳ. 재정집행 계획", "다른 장 표 안 글"]]})
+    tb = re.search(r"표(\d+)", msg).group(1)
+    monkeypatch.setattr(wb, "field_paths", lambda data: {"절:1. 변경 사유": ["Ⅰ. 개요"], "절:9. 빈 절": ["Ⅳ. 재정집행 계획"]})
+    out = eo.form_map(_ok(d), {"under": "Ⅳ. 재정집행 계획"})
+    assert f"표{tb}" not in out and "표가 없다" in out, out
+    assert f"표{tb}" in eo.form_map(_ok(d), {"under": "Ⅰ. 개요"})

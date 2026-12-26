@@ -4863,10 +4863,16 @@ def form_map(data: bytes, a: dict | None = None) -> str:
         return (ch.split(".")[0] + " › " if ch and ch[0] in "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ" else "") + nm
     _nk = lambda t: re.sub(r"(?<=\d)년", "", re.sub(r"[’‘`´]", "'", re.sub(r"\s+", "", t)))   # 따옴표 꼴·연도 뒤 「년」 은 같게
     under = _nk(str((a or {}).get("under") or ""))
+    # 짚은 이름이 절 이름에 맞으면 표 안 글로 찾지 않는다 — 표가 없는 Ⅳ장 절을 짚었는데 「Ⅳ」 가 든 다른 장 표(4-4 표16)를
+    # 그 자리 표로 보였다(12-27 v4 1226 요청 38)
+    _hit = lambda sec: under in _nk(_label(sec)) or (sec in paths and under in _nk((paths.get(sec) or [""])[0]))   # 절 이름이나 장 이름
+    named_ = [k for k in paths if k.startswith("절:") and under and _hit(k)]
     out = []
     for sec in order:
         lines_ = rows[sec]
-        if under and under not in _nk(_label(sec)):
+        if under and not _hit(sec):
+            if named_:
+                continue
             # 절 이름에 없으면 표 안 글 전체에서 찾는다 — 표지·요약본처럼 절 필드가 없는 자리(11-13 6·8차: 「요약본」 아래 표가 없다)
             hit_ = [k for k, ln in enumerate(lines_) if under in _nk(ln[1])]
             # 찾은 표와 바로 다음 표 — 제목 상자(「… 사업계획 요약본」) 다음이 그 자리의 본 표인 서식이 많다
@@ -4877,6 +4883,9 @@ def form_map(data: bytes, a: dict | None = None) -> str:
         out.extend(ln[0] for ln in lines_[:12])
         if len(rows[sec]) > 12:
             out.append(f"  … 표 {len(rows[sec]) - 12}개 더")
+    if not out and named_:
+        return (f"「{(a or {}).get('under')}」 아래 절(" + ", ".join(f"「{_label(k)}」" for k in named_[:4])
+                + ")에는 표가 없다 — 양식에 표가 없는 자리다. 표가 필요하면 그 절에 새로 넣는다(hwp_write 마크다운 표나 hwp_table_insert).")
     if not out and under and order:
         # 짚은 절 이름이 어느 절에도 맞지 않았다 — 「표가 없다」 로 답하면 있는 표를 다시 넣는다(12-23 v4 재회차 요청 25)
         return (f"「{(a or {}).get('under')}」 에 맞는 절·표를 찾지 못했다(문서에는 표가 {sum(len(v) for v in rows.values())}개 있다) — "
