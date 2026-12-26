@@ -1762,3 +1762,14 @@ def test_rebuild_full_width_total_row_keeps_values_in_their_columns():
     last = [(c["c"], c["cs"], eo._shown(c["xml"]).strip()) for c in sorted(tb.cells, key=lambda x: x["c"]) if c["r"] == 2]
     assert last == [(0, 3, "합 계"), (3, 1, "3"), (4, 1, "4"), (5, 1, "7"), (6, 1, "")], last
     _ok(d2)
+
+
+def test_sums_total_includes_group_without_subtotal_after_last_subtotal():
+    """마지막 소계 뒤 소계 없는 묶음(「④ 사업관리」)도 합계에 든다 — 소계 합만 견줘 맞는 표를 「틀림」 으로 알렸다(12-27 v4 1226 요청 41)."""
+    rows = [["영역", "비목", "예산"], ["①", "가", "10"], ["①", "나", "4"], ["① 소계", "", "14"],
+            ["②", "다", "20"], ["②", "라", "6"], ["② 소계", "", "26"], ["④", "인건비", "30"], ["④", "간접비", "10"], ["합계", "", "80"]]
+    d, msg = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    doc = eo._Doc(d)
+    t = [t for t in eo.list_tables(doc) if "비목" in eo._shown(eo._table_xml(doc, t))][0]
+    rep = eo.sums_report(eo._Table(eo._table_xml(doc, t)), t["no"])
+    assert "모두 맞음" in rep, rep

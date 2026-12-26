@@ -3208,9 +3208,12 @@ def sums_report(tb: "_Table", no) -> str:
                 continue
             tot_run = sum(x for _, x in run)
             if k == "합계":
-                want = sum(subs) if subs and not gap_sub else sum(x for _, x in leaves)
+                # 마지막 소계 뒤 소계 없는 묶음(「④ 사업관리」 3행)도 합계에 든다 — 소계 합만 견줘 2,000 ≠ 1,340 「틀림」 으로 알려
+                # 모델이 맞는 표를 두고 끝맺음 글을 세 번 고쳤다(12-27 v4 1226 요청 41 표185)
+                want = sum(subs) + tot_run if subs and not gap_sub else sum(x for _, x in leaves)
                 if abs(v - want) > 0.011 * max(1, abs(want)) / 100 + 1e-6:
-                    notes.append(f"{r + 1}행 합계 {v:,.6g} ≠ " + ("소계 합" if subs and not gap_sub else "본문 행 합") + f" {want:,.6g}")
+                    notes.append(f"{r + 1}행 합계 {v:,.6g} ≠ " + (("소계 합" + (f" + 소계 없는 {len(run)}행" if run else "")) if subs and not gap_sub
+                                                                 else "본문 행 합") + f" {want:,.6g}")
                 else:
                     ok += 1
                 run, subs = [], []
