@@ -553,3 +553,27 @@ def test_strategy_template_declines_more_than_two_columns():
     from zzaimy.app import diagram_svg as ds
     spec = dg.parse("틀: 추진전략\n열: 가\n- a\n열: 나\n- b\n열: 다\n- c\n순환: 환류\n- P 계획\n- D 집행\n- C 점검\n- A 환류")
     assert ds._strategy(spec, ds._theme() if hasattr(ds, "_theme") else {}, 1600) is None
+
+
+def test_fence_glued_kind_line_is_kept():
+    """「```흐름:」「```단계: 제목」 — 울타리에 붙은 갈래 줄을 떼지 않는다(12-26 v4 1226 요청 13)."""
+    assert dg.parse("```흐름:\nA → B → C\n```")
+    sp = dg.parse("```단계: 수립 흐름\n- 1단계 | 여건 분석 | 대외\n- 2단계 | 의견수렴 | 3주체\n```")
+    assert sp["sections"][0]["kind"] == "roadmap" and sp["sections"][0]["title"] == "수립 흐름"
+    assert dg.parse("```도식\n열: a\n- x\n```")
+
+
+def test_stage_period_cell_must_be_mostly_period():
+    """「VISION2030 4대 전략방향 정렬」 은 시기 칸이 아니다(12-26 v4 1226 요청 13)."""
+    assert dg._stage_parts({"parts": ["4단계", "발전계획 연계", "VISION2030 4대 전략방향 정렬"]})[:2] == ("4단계 발전계획 연계", "")
+    assert dg._stage_parts({"parts": ["준비", "2026~2027", "내용"]})[1] == "2026~2027"
+    assert dg._stage_parts({"parts": ["준비", "1차년도(2026)", "내용"]})[1] == "1차년도(2026)"
+
+
+def test_column_with_trailing_numbered_label_run_splits_in_two():
+    """앞 상자 넷 + 「전략 1:」「전략 2:」「전략 3:」 — 두 열로, 제목 「A × B」 가 열 제목(12-26 v4 1226 요청 13)."""
+    sp = dg.parse("제목: 발전계획(4대 방향) × 특성화 사업(3대 전략) 연계 구조\n열: 기여\n- 가 혁신 | a\n- 나 혁신 | b\n- 다 협력 | c\n- 라 경영 | d\n"
+                  "- 전략 1: 학사구조 | e\n- 전략 2: 교육모델 | f\n- 전략 3: 취업경로 | g")
+    cols = [s for s in sp["sections"] if s["kind"] == "column"]
+    assert [c["title"] for c in cols] == ["발전계획(4대 방향)", "특성화 사업(3대 전략)"]
+    assert [len(c["items"]) for c in cols] == [4, 3]

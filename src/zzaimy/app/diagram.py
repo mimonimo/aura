@@ -209,6 +209,10 @@ def _normalize(spec: dict | None) -> dict | None:
     for sec in secs:
         names = [_clean(x) for x in re.split(r"\s*\|\s*", sec.get("title") or "") if _clean(x)]
         its_ = sec.get("items") or []
+        grp_ = _label_run_split(sec, spec.get("title") or {}) if sec.get("kind") == "column" and len(names) <= 1 else None
+        if grp_:
+            out += grp_
+            continue
         if (sec.get("kind") == "column" and len(names) >= 2 and len(its_) >= 2 and len(its_) != len(names)
                 and all(len(it.get("parts") or []) == 1 and len(_arrow_split(it["parts"][0])) >= len(names) for it in its_)
                 and sum(1 for it in its_ if len(_arrow_split(it["parts"][0])) == len(names)) >= 0.6 * len(its_)):
@@ -377,7 +381,9 @@ def _parse_raw(text: str) -> dict | None:
     """```도식 글 → spec. 갈래 낱말 줄(제목·열·순환·단계·위계·흐름)이 하나도 없으면 None(옛 「상자 → 상자」 표 도식으로)."""
     text = str(text or "")[:MAX_SPEC]
     text = "\n".join(ln[:MAX_LINE] for ln in text.split("\n"))   # 줄·전체 길이 상한(보안 검토)
-    src = re.sub(r"^```\S*\s*|```\s*$", "", str(text or "").strip()).strip("\n")
+    # 울타리 뒤 낱말은 언어 이름(「```도식」)일 때만 뗀다 — 「```흐름:」「```단계: 제목」 처럼 갈래 줄이 울타리에 붙으면 그 갈래를 같이 떼어
+    # 「갈래 줄이 없다」 로 거절되거나 단계 도식이 제목 띠를 잃었다(12-26 v4 1226 요청 13)
+    src = re.sub(r"^```(?:[^\s:：]*(?=\s*$|\s*\n))?\s*|```\s*$", "", str(text or "").strip()).strip("\n")
     spec: dict = {"title": None, "sections": [], "footer": "", "color": [], "size": 1.0}
     cur: dict | None = None
     seen_kw = False
@@ -620,6 +626,33 @@ def chain_spec(src: str) -> str | None:
     head = ("제목: " + _clean(rest[0].rstrip(":：")) + "\n") if len(rest) == 1 else ""
     out = head + "흐름:\n" + "\n".join(chains)
     return out if parse(out) else None
+
+
+_RUN_LABEL = re.compile(r"^(\S{1,6}?)\s*\d{1,2}\s*[:：.]?\s")
+
+
+def _label_run_split(sec: dict, title) -> list[dict] | None:
+    """한 열에 두 묶음이 이어진 꼴 — 앞 상자들은 번호 머리 없이, 뒤 상자들은 「전략 1: …」「전략 2: …」 처럼 같은 낱말+번호 머리.
+    두 묶음을 한 줄로 이어 그려 전략방향 넷과 전략 셋이 한 덩이 상자 일곱이 되었다(12-26 v4 1226 요청 13 연계 구조).
+    제목이 「A × B」 꼴이면 두 열 제목으로 쓴다."""
+    its_ = sec.get("items") or []
+    if len(its_) < 4:
+        return None
+    heads = [((it.get("parts") or [""])[0]) for it in its_]
+    labs = [(_RUN_LABEL.match(h + " ").group(1) if _RUN_LABEL.match(h + " ") else None) for h in heads]
+    k = next((i for i, l in enumerate(labs) if l), None)
+    if k is None or k < 2 or len(its_) - k < 2:
+        return None
+    if any(l != labs[k] for l in labs[k:]) or any(labs[:k]):
+        return None
+    t_ = (title.get("head") or title.get("text") or "") if isinstance(title, dict) else str(title or "")
+    pair = [x.strip() for x in re.split(r"\s+[×xX✕]\s+", t_) if x.strip()]
+    if len(pair) == 2:
+        names = [pair[0], re.sub(r"\s*(?:연계|정렬|매핑|대응)?\s*(?:구조|체계|관계)?\s*$", "", pair[1]) or pair[1]]
+    else:
+        names = [sec.get("title") or "", labs[k]]
+    base = {"kind": "column", "points": [], "note": "", "rows": []}
+    return [{**base, "title": names[0], "items": its_[:k]}, {**base, "title": names[1], "items": its_[k:]}]
 
 
 def _level_tree(lines: list[str]) -> str | None:
@@ -1168,7 +1201,9 @@ def _stage_parts(it: dict) -> tuple[str, str, str]:
         name, when = m.group(1).strip(), m.group(2).strip()
     if not when:
         for k, q in enumerate(parts):
-            if len(q) <= 24 and _PERIOD.search(q):
+            # 시기 칸은 시기가 거의 전부인 칸 — 「VISION2030 4대 전략방향 정렬」 이 2030 때문에 시기로 뽑혀 머리 밑에 붙고 내용과
+            # 자리가 바뀌었다(12-26 v4 1226 요청 13)
+            if len(q) <= 24 and _PERIOD.search(q) and len(re.sub(r"[\s\d.,~∼\-–()（）/·]", "", _PERIOD.sub("", q))) <= 6:
                 when = parts.pop(k)
                 break
     if re.fullmatch(r"\d+\s*단계|\d+\s*차(?:년도?)?|(?:phase|step)\s*\d+", name, re.I) and len(parts) >= 2:
