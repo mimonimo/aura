@@ -3600,6 +3600,7 @@ def create_app(
         own_told: dict[str, bool] = {}                          # 「일반」 으로 보낸 요청에서 문서함·규정 찾기를 한 번 알렸나
         searched_src: set[str] = set()                          # 이번 요청에서 찾아본 곳(project·criteria·library·rules)
         ask_gate: list[bool] = []                               # 묻기 전 지난 자료 찾기 안내 — 한 요청에 한 번
+        ask_rule_q: list[bool] = []                             # 작업 문서 없는 묻는 말 — 되묻기 전에 답하기 안내, 한 요청에 한 번
         ask_empty: list[bool] = []                              # 빈 절을 남긴 채 사실 값을 묻기 — 먼저 쓰라고 한 번 돌려보낸다
         answer_bounced: list[bool] = []                         # 작업본에 쓴 요청을 answer_question 으로 끝내기 — 한 번 돌려보낸다
         ask_done: list[bool] = []                               # 쓴 것을 알리지 않고 묻기만 하는 글 — 한 번 돌려보낸다
@@ -4363,6 +4364,13 @@ def create_app(
                 return "물었다(선택)."
             if not items:
                 return "items 가 비었다."
+            if (not ask_rule_q and not project and not (hw is not None and hw.fid()) and all(x["kind"] != _asks.DECISION for x in items)
+                    and re.search(r"\?|언제|어느|몇|며칠|무엇|뭐야|어떻게|되나|돼\b|되는지|인지|나요|까요|해야\s*해", q)):
+                # 작업 문서도 프로젝트도 없는 대화의 묻는 말 — 「실적자료집 만들어야 하는데 어느 기간 자료로, 언제까지 써야 해?」 를 문서 작성으로 읽고
+                # 규정을 찾지 않은 채 기간·기한을 담당자에게 되물었다(12-27 규정 QA 전수조사 b1-880-2, 답은 도서관 규정에 있음)
+                ask_rule_q.append(True)
+                raise doc_agent.Retry("작업 문서가 없는 대화의 묻는 말이다 — 담당자에게 되묻기 전에 answer_question 으로 규정·지침(공통 자료) 근거를 찾아 답한다. "
+                                      "규정에도 없으면 답에서 그렇다고 알린다(이 안내는 한 번만 나온다).")
             touched_a = hw is not None and hw.fid() and (hw.fid() != lead_start["fid"] or int(getattr(hw, "writes", 0) or 0) > lead_start["writes"]
                                                          or (start_tables.get("fid") == hw.fid() and _eo_tt(hw) != start_tables.get("t")))
             if (touched_a and not terms_checked and re.search(r"자료|메모|첨부|내용으로|바탕으로", q)):

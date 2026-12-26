@@ -321,3 +321,13 @@ def test_read_found_by_project_title_before_any_search():
     blk = src[src.index("        def t_read_found(a: dict)"):]
     blk = blk[:blk.index("search 로 찾은 문서가 없다") + 40]
     assert "if not found_docs:" in blk and "pick_found(" in blk and "if did is None:" in blk
+
+
+def test_ask_user_without_document_nudges_answer_question():
+    """작업 문서·프로젝트 없는 대화의 묻는 말은 되묻기 전에 answer_question 으로 — 규정 질문을 문서 작성으로 읽고 기간·기한을 되물었다
+    (12-27 규정 QA 전수조사 b1-880-2)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src/zzaimy/app/main.py").read_text(encoding="utf-8")
+    blk = src[src.index("if (not ask_rule_q and not project"):]
+    blk = blk[:blk.index("touched_a = ")]
+    assert "answer_question" in blk and "ask_rule_q.append(True)" in blk and "_asks.DECISION" in blk
