@@ -2942,8 +2942,11 @@ class HwpTools:
             hit = [n for n in sibs if under in _squash(_wb.path_text(paths[n], 999) + " " + n)]
             if len(hit) == 1:
                 return hit[0]
+            if field in hit:
+                return field                     # 「…#10」 처럼 칸을 짚어 왔고 under 안에 있다 — 그 칸. 같은 under 아래 칸이 둘이라고 막아
+                                                 # 기대성과를 못 넣고 「추가 완료」 로 끝냈다(12-26 v4 1226 요청 25)
             return (f"쓰지 않았다 — under 「{a.get('under')}」 에 맞는 「{base(field)}」 칸이 {len(hit)}개다. 칸들: "
-                    + "; ".join(f"「{n}」({where(n)})" for n in sibs[:8]))
+                    + "; ".join(f"「{n}」({where(n)})" for n in (hit or sibs)[:8]))
         refs = self._asked_refs()
         if not sibs:
             if not field.startswith("절:") or not refs:
@@ -3222,6 +3225,14 @@ class HwpTools:
                     raise doc_agent.Retry(note_)
         with self._gated():
             out = self._write(a, by=by)
+        if by == "메인" and isinstance(out, str):
+            # 막힌 쓰기 장부 — 끝낼 때 「추가 완료」 로 적지 않게(12-26 v4 1226 요청 25: 기대성과 쓰기가 세 번 막혔는데 보고에 「추가 완료」)
+            key_ = str(a.get("field") or "")
+            box_ = self.__dict__.setdefault("refused_writes", {})
+            if out.startswith(("쓰지 않았다", "같은 도구를")) and "쓰지 않았다" in out[:200]:
+                box_[key_] = out[:160]
+            elif key_ in box_:
+                box_.pop(key_, None)
         masked = self.__dict__.pop("_num_masked", None)
         if masked:
             out = (str(out) + f" (같은 본문이 수치 관문에 다시 와서 근거에 없는 수치 {', '.join(masked[:8])} 는 「확인 필요」 로 바꿔 넣었다 — "

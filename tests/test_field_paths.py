@@ -587,3 +587,25 @@ def test_number_hint_lists_same_name_sections_with_parents(monkeypatch):
     got = wa.number_hint(b"x", "(1) 5개년 추진계획#22")
     assert "「(1) 5개년 추진계획#21」(3.2.2 프로그램별 추진계획 › 2) 채용직결 매칭)" in got and "#18" in got
     assert wa.number_hint(b"x", "다른 절#2") == ""                         # 같은 이름이 하나뿐이면 예전 그대로
+
+
+def test_place_check_exact_numbered_field_inside_under_is_kept():
+    """「…#3」 처럼 칸을 짚고 under 가 그 칸을 덮으면(같은 under 아래 같은 이름 칸이 둘이어도) 그 칸에 쓴다(12-26 v4 1226 요청 25)."""
+    t = _tools("")
+    assert t.place_check("절:(1) 5개년 추진계획#3", {"under": "Ⅱ. 사업추진 계획"}) == "절:(1) 5개년 추진계획#3"
+    out = t.place_check("절:(1) 5개년 추진계획", {"under": "Ⅱ. 사업추진 계획"})
+    assert out.startswith("쓰지 않았다")
+
+
+def test_refused_main_writes_are_recorded_until_written():
+    """메인 쓰기가 막히면 refused_writes 에 남고, 같은 칸을 다시 써서 되면 지운다(12-26 v4 1226 요청 25 — 막힌 쓰기를 「추가 완료」 로 보고)."""
+    import contextlib
+    t = HwpTools.__new__(HwpTools)
+    outs = iter(["쓰지 않았다 — under 「x」 에 맞는 칸이 2개다.", "「절:가」 을 썼다(문단 1개)."])
+    t._write = lambda a, by="메인": next(outs)
+    t._gated = contextlib.nullcontext
+    t._target_field = lambda a: ""
+    t.write({"field": "절:가", "text": "x"})
+    assert "절:가" in t.refused_writes
+    t.write({"field": "절:가", "text": "x"})
+    assert not t.refused_writes

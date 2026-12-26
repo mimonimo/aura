@@ -4479,10 +4479,19 @@ def create_app(
         whole_checked: list = []
         nag_checked: list = []
 
+        refused_checked: list = []
+
         def t_finish(a: dict) -> str:
             if a.get("message"):
                 # 담당자 보고는 평문 — 굵은 글씨·이모지·제목 기호를 걷는다(12-13 마무리 검수가 요청마다 「AI 말투」 로 짚음)
                 a["message"] = _plain_report(str(a["message"]))
+            ref_ = dict(getattr(hw, "refused_writes", None) or {}) if hw is not None else {}
+            if ref_ and not refused_checked:
+                # 막힌 채 끝난 쓰기 — 다시 쓰거나, 보고에 「못 넣었다」 로 적는다. 막힌 기대성과를 「추가 완료」 로 보고했다(12-26 v4 1226 요청 25)
+                refused_checked.append(1)
+                raise doc_agent.Retry("끝내기 전에: 이번 요청에서 쓰기가 막힌 채 다시 쓰지 않은 칸이 있다 — 막힌 까닭대로 고쳐 다시 쓰거나, "
+                                      "못 쓴 것이면 finish 글에 「넣지 못했다」 와 까닭을 적는다(쓴 것처럼 적지 않는다).",
+                                      data=" / ".join(f"「{k}」: {v}" for k, v in list(ref_.items())[:4]))
             if not nag_checked and str(a.get("message") or "").strip():
                 # 앞 답에서 이미 알린 「확인 필요」 칸을 이번 요청과 관계없이 다시 묻는다 — 매 답 끝에 「학번 알려 주세요」(12-06 65~67차 A·G). 한 번 돌려보낸다
                 nag_checked.append(1)
