@@ -16,10 +16,13 @@ _HAN = re.compile(r"[㐀-䶿一-鿿豈-﫿]+")
 _QUOTED = re.compile(r"「[^」\n]*」|『[^』\n]*』|\"[^\"\n]*\"|'[^'\n]*'|`[^`\n]*`")
 _HANGUL = re.compile(r"[가-힣]")
 
-PROMPT = """다음 한국어 글에 중국어·한자 낱말이 섞였다. 낱말마다 앞뒤 글에 맞는 한국어 낱말 하나로 바꿔 JSON 객체 {{"낱말": "한국어"}} 만 답한다.
-한글로 읽히는 말(예: 규정, 작성, 입력)로 쓰고 설명은 붙이지 않는다.
+PROMPT = """다음 한국어 글에 중국어·한자 낱말이 섞였다. 낱말마다 앞뒤 글에 맞는 한국어 낱말 하나로 바꿔 JSON 객체 {{"섞인 낱말": "바꿀 한글 낱말"}} 만 답한다.
+한글로 읽히는 말(예: 規定 → 규정, 填入 → 입력)로 쓰고 설명은 붙이지 않는다. 앞뒤 글에 이미 뜻이 있어 빼야 맞으면 빈 글("")로 답한다.
 
 {items}"""
+
+
+_PLACEHOLDER = {"한국어", "한국어 낱말", "바꿀 한글 낱말", "한글 낱말", "낱말", "섞인 낱말"}
 
 
 _GLOSS = re.compile(r"([가-힣]+)\s?[(（]\s*[㐀-䶿一-鿿豈-﫿]+\s*[)）]")
@@ -83,8 +86,10 @@ def _ask(found: list[tuple[str, str]], client=None) -> dict[str, str]:
                 for (w, _c), (k, v) in zip(found, pairs):
                     if w not in got and k not in {x for x, _ in found}:
                         got[w] = v
+            # 지시문 자리 글(「한국어」「바꿀 한글 낱말」)을 값으로 그대로 내기도 한다 — 「위원장이 되며,한국어 위원은」(12-27 규정 QA 전수조사)
             ok = {w: str(got[w]).strip() for w, _ in found
-                  if isinstance(got.get(w), str) and got[w].strip() and not _HAN.search(got[w]) and len(got[w]) <= 20}
+                  if isinstance(got.get(w), str) and not _HAN.search(got[w]) and len(got[w]) <= 20
+                  and str(got[w]).strip() not in _PLACEHOLDER}
             if ok:
                 return ok
         except Exception as e:
@@ -105,9 +110,11 @@ def fix(text: str, client=None) -> str:
     def sub(m: re.Match) -> str:
         if any(a <= m.start() < b for a, b in quoted):
             return m.group(0)
-        k = rep.get(m.group(0))
-        if not k:
+        if m.group(0) not in rep:
             return m.group(0)
+        k = rep[m.group(0)]
+        if not k:
+            return ""                                       # 뺄 낱말(앞뒤 글에 이미 뜻이 있음)
         # 앞 글자가 한글이면 띄운다 — 「본문을填入했습니다」→「본문을 입력했습니다」, 「부서填入」→「부서 입력」
         return (" " + k) if m.start() > 0 and _HANGUL.match(m.string[m.start() - 1]) else k
 

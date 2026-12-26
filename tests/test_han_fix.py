@@ -47,3 +47,10 @@ def test_keys_written_in_hangul_are_matched_by_order():
     """모델이 열쇠를 한글로 적어도({"분석": "분석"}) 낱말 수와 짝 수가 같으면 차례로 맞춘다."""
     assert han_fix._ask([("分析", "…결과를 分析하여…")], Fake('{"분석": "분석"}')) == {"分析": "분석"}
     assert han_fix._ask([("分析", "…"), ("整理", "…")], Fake('{"분석": "분석"}')) == {}       # 수가 다르면 짐작하지 않는다
+
+
+def test_placeholder_reply_is_not_inserted_and_empty_drops_word():
+    """지시문 자리 글 「한국어」 를 값으로 내면 넣지 않는다 — 「위원장이 되며,한국어 위원은」(12-27 규정 QA). 빈 글은 그 낱말을 뺀다."""
+    t = "산학협력단장이 위원장이 되며,而 위원은 총장이 위촉한다."
+    assert han_fix.fix(t, Fake('{"而": "한국어"}')) == t
+    assert han_fix.fix(t, Fake('{"而": ""}')) == "산학협력단장이 위원장이 되며, 위원은 총장이 위촉한다."
