@@ -20,3 +20,10 @@ def test_supported_calcs_needs_readable_and_correct_formula():
     assert s("3 × 4 = 12", ev) == ["3 × 4 = 12"]
     assert s("3 × 4 = 13", ev) == []
     assert s("(9 - 3) × 3 × 4 = 72", ["3 4"]) == []
+
+
+def test_labelled_operand_chain_is_not_rewritten():
+    """「배점 50점 × 수행월 8 / 12 = 약 33.3점」 — 연산 기호 뒤 이름 말과 띄어쓰기가 있어도 긴 셈의 꼬리(8/12)만 셈해 고치지 않는다(12-27)."""
+    from zzaimy.verify.numbers import fix_calculations
+    s = "배점 50점 × 수행월 8 / 12 = 약 33.3점"
+    assert fix_calculations(s) == (s, [])
