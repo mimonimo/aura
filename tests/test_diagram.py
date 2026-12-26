@@ -650,3 +650,17 @@ def test_pipe_title_head_desc_rows_split_in_order_and_dup_names_dropped():
     assert cols[0] == ("프로그램 1", ["거버넌스", "수요검증", "성과공유"])
     assert cols[1] == ("프로그램 2", ["PBL", "X+AI", "공동평가"])
     assert cols[2] == ("운영주체", ["코어기업", "지자체"])
+
+
+def test_stage_group_name_lines_flow_row_names_and_before_after_headers():
+    """단계 뒤 「P2 …·… 전략:」 은 새 단계 묶음, 「P1 전략: a → b → c」 는 줄 이름, 전후 머리 줄은 묶음(12-26 v4 1226 요청 23)."""
+    sp = dg.parse("단계:\n- STEP 1 | 가 | a\n- STEP 2 | 나 | b\nP2 전공적응·기초역량 전략:\n- STEP 1 | 다 | c\n- STEP 2 | 라 | d")
+    assert [(s["kind"], len(s["items"])) for s in sp["sections"]] == [("roadmap", 2), ("roadmap", 2)]
+    assert sp["sections"][1]["title"] == "P2 전공적응·기초역량 전략"
+    sp = dg.parse("흐름:\nP1 모집 전략: 체험 → 전환 → 정착\nP2 학습 전략: 진단 → 보완 → 개입")
+    assert sp["sections"][0]["rows"][0][:2] == ["P1 모집 전략", "체험"] and sp["sections"][0].get("lead")
+    sp = dg.parse("흐름:\nAs-Is: 기존 → 전환: 역산 → To-Be: 채용")
+    assert sp["sections"][0]["rows"][0][0].startswith("As-Is")
+    sp = dg.parse("틀: 전후\n- 현재 (As-Is)\n- 모집 | 체계 미비\n- 지속 | 8.1%\n- 전환동력\n- 공통 | 진로정보\n- 바뀐 모습 (To-Be)\n- 모집 | 전환관리\n- 지속 | 전주기")
+    assert [(s["title"], len(s["items"])) for s in sp["sections"]] == [("현재 (As-Is)", 2), ("바뀐 모습 (To-Be)", 2)]
+    assert "공통" in sp["footer"]

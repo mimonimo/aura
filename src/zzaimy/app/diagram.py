@@ -134,6 +134,28 @@ def _normalize(spec: dict | None) -> dict | None:
             if len({it.get("depth", 0) for it in x["items"]}) >= 2:
                 x["kind"] = "tree"                       # 「틀: 조직」 에 들여 쓴 「- 」 항목 — 위계로. 들여쓰기를 버린 격자가 됐다(12-26 v4 1226 요청 20)
                 break
+    if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 4:
+        its0_ = cols[0]["items"]
+        hdr_ = [k for k, it in enumerate(its0_) if len(it.get("parts") or []) == 1
+                and re.search(r"as[\s-]*is|to[\s-]*be|현재|바뀐|목표|전환|미래|개선", it["parts"][0], re.I) and len(it["parts"][0]) <= 20]
+        if len(hdr_) >= 2 and hdr_[0] == 0:
+            # 「- 현재 (As-Is)」「- 전환동력」「- 바뀐 모습 (To-Be)」 머리 줄 아래 「항목 | 내용」 — 머리마다 묶음. 머리 줄이 상자 하나가 되어
+            # 머리·항목이 한 격자에 뒤섞였다(12-26 v4 1226 요청 23). 처음·끝 묶음이 두 칸, 가운데(전환동력)는 밑줄 글로
+            groups_ = []
+            for k, it in enumerate(its0_):
+                if k in hdr_:
+                    groups_.append({"kind": "column", "title": it["parts"][0], "points": [], "note": "", "rows": [], "items": []})
+                else:
+                    groups_[-1]["items"].append(dict(it, depth=0))
+            groups_ = [g for g in groups_ if g["items"]]
+            if len(groups_) >= 2:
+                mid_ = groups_[1:-1]
+                if mid_:
+                    spec["footer"] = " · ".join([x for x in [spec.get("footer") or ""] + [
+                        f"{g['title']}: " + " / ".join(" — ".join(it["parts"]) for it in g["items"]) for g in mid_] if x])[:300]
+                i_ = secs.index(cols[0])
+                spec["sections"] = secs[:i_] + [groups_[0], groups_[-1]] + secs[i_ + 1:]
+                return spec
     if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 3:
         hd_ = [re.split(r"[:：|]", " ".join((it.get("parts") or [""])[:1]))[0] for it in cols[0]["items"]]
         if re.search(r"as[\s-]*is|현재|현행|기존", hd_[0], re.I) and re.search(r"to[\s-]*be|목표|미래|개선", hd_[-1], re.I):
@@ -507,7 +529,12 @@ def _parse_raw(text: str) -> dict | None:
                 continue
             cur = new_section(kind, rest)
             continue
-        hm_ = re.fullmatch(r"\s*([^:：|→\-*•·]{1,20}?)\s*[:：]\s*", kline)
+        hm_ = re.fullmatch(r"\s*(?![-*•·])([^:：|→]{1,24}?)\s*[:：]\s*", kline)
+        if hm_ and cur is not None and cur.get("kind") == "roadmap" and cur.get("items") and len(spec["sections"]) < MAX_SECTIONS:
+            # 단계 묶음 뒤 「P2 전공적응·기초역량 강화 전략:」 — 같은 갈래 새 묶음. 가운뎃점 때문에 이름 줄로 못 읽어 여섯째 단계 상자가
+            # 됐다(12-26 v4 1226 요청 23)
+            cur = new_section("roadmap", hm_.group(1))
+            continue
         if hm_ and cur is not None and len(spec["sections"]) < MAX_SECTIONS:
             # 묶음 안의 「주체:」 처럼 갈래 낱말이 아닌 이름만 쓴 줄은 새 묶음(열)의 제목 — 순환 단계 넷 뒤에 「주체:」 와 조직 넷이
             # 순환 상자로 들어가 8단계 순환이 됐다(12-26 v4 1225 요청 36 성과관리 체계 도식)
@@ -549,6 +576,12 @@ def _parse_raw(text: str) -> dict | None:
                     cur["items"].append({"parts": pp_, "points": [], "depth": _indent(im_.group(1)) if im_ else 0})
                 else:
                     hp_ = _parts(boxes[0]) if re.search(r"[|｜]", boxes[0]) else [boxes[0]]
+                    lb_ = re.match(r"^([^:：]{1,20})[:：]\s*(.+)$", boxes[0])
+                    if (len(hp_) == 1 and lb_ and len(boxes) >= 3
+                            and not any(re.match(r"^[^:：]{1,20}[:：]\s*\S", b) for b in boxes[1:])):
+                        # 「P1 모집·충원 전략: 체험캠프 → 전환관리 → 정착」 — 쌍점 앞은 줄 이름(왼쪽 머리). 이름이 첫 상자 글에 붙었다
+                        # (12-26 v4 1226 요청 23). 다른 상자에도 「이름:」 이 있으면 상자마다 머리라 그대로 둔다
+                        hp_ = [lb_.group(1).strip(), lb_.group(2).strip()]
                     if len(hp_) > 1:
                         # 「- 학생 모집 전략 | 체험캠프 → 협력고교 → …」 — 「|」 앞은 줄 이름(왼쪽 머리 상자). 첫 상자에 이름이 붙어
                         # 「전략 | 체험캠프 개발」 한 상자가 됐다(12-26 v4 1225 요청 23)

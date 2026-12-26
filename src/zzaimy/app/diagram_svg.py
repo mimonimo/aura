@@ -378,6 +378,8 @@ def _steps(spec: dict, th: dict, width: int) -> str | None:
     sec = next((x for x in spec.get("sections") or [] if x["kind"] in ("roadmap", "column", "flow") and x.get("items")), None)
     if not sec or len(sec["items"]) < 2:
         return None
+    if sum(1 for x in spec.get("sections") or [] if x.get("items") or x.get("rows")) > 1:
+        return None                                  # 단계 묶음이 둘 넘으면 기본 그림이 다 그린다 — 첫 묶음만 그려 둘째가 사라졌다(12-26 v4 1226 요청 23)
     items = sec["items"][:6]
     n = len(items)
     s = _Svg(th)
