@@ -318,3 +318,16 @@ def test_chunk_headings_annex_supplementary_bundle_and_rev_notes():
     assert rg.looks_like_heading("\U000f02b1 사업비 편성·집행")
     lines = ["사업 지침 본문 첫 줄"] * 3 + ["영남이공대학교 캡스톤디자인 운영 지침", "교무위원회 통과일자 : 2019.01.28", "Ⅰ. 일반원칙"]
     assert rg._new_doc_cut(lines) == 3
+
+
+def test_cross_reference_is_not_an_article_head_and_annex_heads_prose():
+    """「제42조(세부지침의 제정)에 의거 …」 는 참조 — 조문 머리가 아니다. 번호 절 지침은 서술형으로 절 표제를 붙이고,
+    서술형 경로에서도 「[별표2]」 는 절 표제다(12-27 규정 QA: 세부지침 13567, 특강료 7397)."""
+    from zzaimy.app.regulations import _ARTICLE, chunk_document, split_prose
+    assert not _ARTICLE.search("제42조(세부지침의 제정)에 의거 사업을 관리한다")
+    assert _ARTICLE.search("제2조(관련업무처리) 사무가 둘 이상의 부서에 관련되면")
+    body = "\n".join(f"{i}. 절{i} 제목\n이 절은 사업 관리의 세부 기준을 정하며 담당 부서와 처리 기한을 함께 적는다. " * 3 for i in range(1, 8))
+    text = "제42조(세부지침의 제정)에 의거 이 지침을 정함\n" + body + "\n제2조(사업의 수행) 수행한다.\n제9조(해석) 해석한다.\n제10조(기타) 기타."
+    assert sum(1 for c in chunk_document(text) if not c.heading) * 4 <= len(chunk_document(text))
+    prose = split_prose("가. 앞 절\n앞 절 본문은 충분히 길게 적어 실질 글자 수를 넘긴다. 담당 부서가 처리한다.\n[별표2]\n특강료 지급 기준\n" + "교수급 최초 1시간 500,000원, 초과 1시간당 150,000원, 30분 이상은 1시간으로 인정한다.\n" * 4)
+    assert any(c.heading == "[별표2]" for c in prose)

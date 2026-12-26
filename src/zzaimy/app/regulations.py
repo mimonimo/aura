@@ -25,9 +25,12 @@ from zzaimy.app.db import Database
 # 두 형태만 경계로 본다: ① 줄 머리의 제N조/장/절 ② 어디서든 '제N조(제목)' — 제목 괄호가
 # 붙은 조 표기는 조문 머리에만 쓰이고 참조("제3조에", "제3조제1항")엔 안 붙는다. ②가 있어
 # 줄바꿈이 사라진 텍스트(OCR·한 줄 붙임)에서도 조문을 나눈다.
+# 「제42조(세부지침의 제정)에 의거 …」 처럼 표제 괄호 바로 뒤에 조사가 붙으면 다른 법령 조를 가리키는 참조다 — 조문 머리로 보면 그 표제가
+# 뒤 조각 81개에 붙었다(12-27 규정 QA: 번호 절로 된 세부지침 13567)
+_REF_TAIL = r"[^)）\n]{0,40}[)）](?:에서|에|의|및|을|를|과|와)(?![가-힣])"
 _ARTICLE = re.compile(
-    r"(?m)(?=^[ \t]*제\s*\d+\s*(?:조(?:\s*의\s*\d+)?|장|절)(?![가-힣])"
-    r"|제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（])"
+    r"(?m)(?=^[ \t]*제\s*\d+\s*(?:조(?:\s*의\s*\d+)?(?!\s*[(（]" + _REF_TAIL + r")|장|절)(?![가-힣])"
+    r"|제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[(（](?!" + _REF_TAIL + r"))"
 )
 _TOKEN = re.compile(r"[가-힣A-Za-z0-9]{2,}")
 _CHUNK_SIZE = 700
@@ -663,7 +666,8 @@ def split_prose(text: str, target: int = 700, hard_max: int = 1100) -> list[Regu
         s = ln.strip()
         if not s:
             continue
-        is_head = _PROSE_HEADING.match(s) and len(strip_rev_note(s)) <= 60
+        # 별표·별지 머리 줄(「[별표2]」)도 절 표제 — 서술형 경로에서 특강료 표 조각들이 표제 없이 들어갔다(12-27 규정 QA b7-7397-2)
+        is_head = (_PROSE_HEADING.match(s) or _ANNEX_LINE.match(s)) and len(strip_rev_note(s)) <= 60
         is_sub = (not is_head) and bool(_SUB_BULLET.match(s)) and len(s) <= 200
         is_question = bool(_QUESTION_LINE.search(s)) and len(s) <= 120
         if (is_head or is_question) and (heading or body):
@@ -721,7 +725,10 @@ def chunk_document(text: str) -> list[RegulationChunk]:
     # 두 급 경계는 split_prose 에만 있다.
     if len([p for p in _ARTICLE.split(text) if p.strip()]) >= 3:
         reg = split_regulation(text)
-        if len(reg) >= 3 and max((len(c.content) for c in reg), default=0) <= 1600:
+        # 조문 경로인데 표제 없는 조각이 넷에 하나를 넘으면 본문이 번호 절(「1. 목적」「가. …」)로 된 지침이다 — 서술형 경로가 절 표제를
+        # 붙인다(12-27 규정 QA: 세부지침 13567 조각 44개가 표제 없이 들어가 검색에 거의 걸리지 않음)
+        if (len(reg) >= 3 and max((len(c.content) for c in reg), default=0) <= 1600
+                and sum(1 for c in reg if not c.heading) * 4 <= len(reg)):
             return reg
     return split_prose(text)
 
