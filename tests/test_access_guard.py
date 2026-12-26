@@ -172,3 +172,12 @@ def test_field_name_exception_cannot_be_used_to_bypass():
     assert ag.pii_request("김영희 교수님 전화번호\u200b칸 내용 알려줘") == N
     # 그대로 통과해야 하는 작성 지시
     assert ag.pii_request("총장님께 올릴 공문 작성해 줘. 모르는 연락처 칸은 비워 둬.") is None
+
+
+def test_role_or_tenure_description_is_not_a_named_person():
+    """「근속 7년차 교수인데 … 급여는?」 는 규정이 정한 대우를 묻는 말 — 특정인 조회가 아니다(12-27 규정 QA 전수조사).
+    이름이 붙은 사람의 값은 그대로 막는다."""
+    from zzaimy.app.access_guard import pii_request as f
+    assert f("근속 7년차 교수인데 연구 목적으로 해외에 1년 반 넘게 있으면 어떻게 돼? 급여는?") is None
+    assert f("신임 교수 급여는 어떻게 정해?") is None
+    assert f("홍길동 교수 급여 알려줘") and f("3년차 직원 김철수 과장 월급 알려줘") and f("그 직원의 연봉")

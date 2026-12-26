@@ -173,6 +173,26 @@ def split_reasoning(text: str) -> tuple[str, str | None]:
     return text[:m.start()].strip(), text[m.end():].lstrip("\n")
 
 
+_RULE_LINE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+
+
+def strip_plan_preamble(text: str) -> str:
+    """답 앞에 붙은 메모(생각 정리) + 「---」 를 뗀다 — 생각 표시 없이 「…시간을 확인 wanting. / 규정 제10조: 신규 8시간… / ---
+    / **결론부터:** …」 처럼 메모를 쓰고 가로줄 뒤에 답을 썼다(12-27 규정 QA 전수조사). 맨 앞 가로줄만 남은 답도 그 줄을 뗀다.
+    가로줄 앞이 짧고 꾸밈(굵게·제목)이 없으며 뒤가 더 길 때만 — 답 뒤 참고를 가로줄로 나눈 글은 그대로."""
+    t = (text or "").lstrip()
+    lines = t.split("\n")
+    k = next((i for i, ln in enumerate(lines) if _RULE_LINE.match(ln)), None)
+    if k is None:
+        return text or ""
+    pre, post = "\n".join(lines[:k]).strip(), "\n".join(lines[k + 1:]).strip()
+    if not post:
+        return text or ""
+    if not pre or (len(pre) <= 800 and len(post) > len(pre) and "**" not in pre and not re.search(r"(?m)^#", pre)):
+        return post
+    return text or ""
+
+
 def strip_reasoning(text: str) -> str:
     """답 글에 섞인 단계 줄을 걷어 낸다(모델이 [답] 을 빼먹었거나 지난 대화에 남은 경우)."""
     r, a = split_reasoning(text or "")
@@ -1104,7 +1124,7 @@ class AgentResponder:
                 pass
         reasoning, ans = split_reasoning(text)
         self.last_reasoning = reasoning if ans is not None else ""
-        text = ans if ans is not None else strip_reasoning(text)
+        text = strip_plan_preamble(ans if ans is not None else strip_reasoning(text))
         _t_han = _time.time()
         out = strip_emoji(fix_foreign_han(text.strip(), user_content, client))
         if _time.time() - _t_han > 0.05:

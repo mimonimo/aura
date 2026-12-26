@@ -56,6 +56,7 @@ def _dept_words(depts: list[str]) -> list[str]:
 # 주어 꼴만 — 「제·내·나의·우리」 는 「제 교수님·우리 담당자」 처럼 남을 가리키므로 넣지 않는다(보안 점검 11-06)
 _SELF = re.compile(r"^(?:나는|나도|저는|저도|제가|내가|본인은|본인이)$")
 _OTHER_TAIL = r"(?:씨|님|교수|선생|직원|학생|담당자|팀장|과장|부장|처장|단장|대표|원장|총장|학과장)$"   # 남을 가리키는 끝말
+_ROLE_DESC = re.compile(r"^(?:년차|년째|신임|신규|전임|겸임|초빙|정년|비정년|정년계열|계약직|정규직|기간제|일반|행정|기존|명예|객원|외국인|조교|휴직|퇴직)$")
 _SELF_OWN = {"나의", "내", "제", "저의", "본인", "본인의"}         # 자기 값 앞에 오는 말
 
 
@@ -94,6 +95,10 @@ def pii_request(question: str) -> str | None:
         return None
     for m in _PERSON.finditer(q):
         name = re.match(r"[가-힣]+", m.group(0))
+        if name and (_ROLE_DESC.match(name.group(0)) or (m.start() and q[m.start() - 1].isdigit())):
+            # 이름이 아니라 신분·경력 꼴(「근속 7년차 교수인데 … 급여는?」「신임 교수」) — 규정이 정한 대우를 묻는 말이지 특정인 조회가
+            # 아니다(12-27 규정 QA 전수조사: 해외 연구 중 급여 규정 질문을 개인정보로 막음). 사람 이름 앞 숫자는 없다
+            continue
         if not (name and _SELF.match(name.group(0))):
             return PII_NOTE
         # 지칭이 자기 자신이어도 개인정보 낱말 바로 앞이 남(「홍길동의 연락처」·「총무과장 전화번호」)이면 막는다 — 제 값(「나의 월급」·「제 급여」)만 통과
