@@ -117,12 +117,36 @@ def _normalize(spec: dict | None) -> dict | None:
             if text_ and len(keep_) >= 2:
                 sec_["items"] = keep_
                 spec["footer"] = " · ".join(([spec["footer"]] if spec.get("footer") else []) + text_)[:300]
+    if (len(secs) >= 2 and secs[0].get("kind") == "flow" and not secs[0].get("items")
+            and len(secs[0].get("rows") or []) == 1 and len(secs[0]["rows"][0]) == 1 and any(x.get("items") for x in secs[1:])):
+        # 「제목:」 앞 맨 글 한 줄이 괄호 속 화살표(「(As-Is → To-Be)」) 때문에 한 칸 흐름이 됐다 — 그림 뜻(caption)으로.
+        # 왼쪽에 외딴 상자로 그려졌다(12-26 v4 1226 요청 20)
+        spec.setdefault("caption", _clean(secs[0]["rows"][0][0])[:60])
+        secs = spec["sections"] = secs[1:]
     cols = [x for x in secs if x.get("kind") == "column" and x.get("items")]
     try:
         from zzaimy.app import diagram_svg as _ds
         tpl = _ds.template_of(spec.get("template") or "")
     except Exception:
         tpl = None
+    if tpl == "org" and not any(x.get("kind") == "tree" for x in secs):
+        for x in cols:
+            if len({it.get("depth", 0) for it in x["items"]}) >= 2:
+                x["kind"] = "tree"                       # 「틀: 조직」 에 들여 쓴 「- 」 항목 — 위계로. 들여쓰기를 버린 격자가 됐다(12-26 v4 1226 요청 20)
+                break
+    if tpl == "beforeafter" and len(cols) == 1 and len(cols[0]["items"]) >= 3:
+        hd_ = [re.split(r"[:：|]", " ".join((it.get("parts") or [""])[:1]))[0] for it in cols[0]["items"]]
+        if re.search(r"as[\s-]*is|현재|현행|기존", hd_[0], re.I) and re.search(r"to[\s-]*be|목표|미래|개선", hd_[-1], re.I):
+            # 줄 머리가 「현재(As-Is)·전환동력·목표(To-Be)」 — 줄이 단계다. 전후 두 칸에 같은 세 머리가 되풀이됐다(12-26 v4 1226 요청 20)
+            its_ = []
+            for it in cols[0]["items"]:
+                pp = [x.strip() for x in it.get("parts") or [] if x.strip()]
+                m_ = re.match(r"^([^:：]{1,16})[:：]\s*(.+)$", pp[0]) if pp else None
+                head, rest = (m_.group(1), [m_.group(2), *pp[1:]]) if m_ else (pp[0] if pp else "", pp[1:])
+                its_.append({"parts": [head.strip(), " · ".join(rest)] if rest else [head.strip()], "points": [], "depth": 0})
+            cols[0].update(kind="roadmap", items=its_)
+            spec["template"] = ""
+            return spec
     if tpl == "beforeafter" and len(cols) == 1:
         # 「- 산학협력: 현재 | 바뀐 모습」 — 머리를 쌍점으로 붙인 꼴은 세 조각으로, 「|」 없는 「- 전환동력: …」 줄은 밑줄 글로
         # (12-26 v4 1225 요청 29: 머리와 현재가 한 덩이 제목이 되고 전환동력이 셋째 상자가 됨)

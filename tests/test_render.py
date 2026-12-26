@@ -56,3 +56,11 @@ def test_masker_collapses_blank_cells_and_table_gate():
                                             [1, 0, 1, 1, 0, "1"], [1, 1, 1, 1, 0, ""], [1, 2, 1, 1, 0, "홍길동"]]}
     d["text"] = rd.render_table_text(d)
     assert "|  |" not in rd.table_text(json.dumps(d), keep_blanks=True)
+
+
+def test_outbound_vault_collapses_blank_cells():
+    """밖으로 보내는 가림(Vault.mask)도 빈 칸 자리를 접은 뒤 탐지(보안 점검 12-26)."""
+    from zzaimy.generate import outbound
+    v = outbound.Vault()
+    out = v.mask("성명 |  | 홍길동")
+    assert "홍길동" not in out

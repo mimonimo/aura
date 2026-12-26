@@ -50,6 +50,8 @@ class Vault:
         if not text:
             return text
         try:
+            from zzaimy.ingest.pii import collapse_blank_cells
+            text = collapse_blank_cells(text)        # 표 빈 칸 자리(「성명 |  | 홍길동」)를 접은 뒤 탐지 — 같은 글에서 잘라 낸다(보안 점검 12-26)
             spans = _get_masker()._spans(text)
         except Exception as e:  # 가림 도구가 없거나 실패 — 원문을 내보내지 않는다
             raise OutboundBlocked(f"개인정보 가림을 하지 못해 외부 연결로 보내지 않았습니다({type(e).__name__})") from e

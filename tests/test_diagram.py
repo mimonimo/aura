@@ -625,3 +625,15 @@ def test_tree_glyphs_and_multi_block_spec_and_arrow_stage_lines():
     st = dg.parse(parts[1])["sections"][0]
     assert [it["parts"][0] for it in st["items"]] == ["AS-IS", "전환", "TO-BE"]
     assert dg.split_specs("단계:\n- a\n- b") == ["단계:\n- a\n- b"]
+
+
+def test_org_indent_before_after_stage_rows_and_caption_line():
+    """「틀: 조직」 들여쓰기는 위계, 줄 머리가 현재·전환·목표인 「틀: 전후」 는 단계, 괄호 속 화살표 맨 글 줄은 그림 뜻(12-26 v4 1226 요청 20)."""
+    sp = dg.parse("틀: 조직\n제목: 추진체계\n- 사업단 | 총괄\n  - 학사운영처 | 주관\n    - 참여학과 | 전환\n    - 코어기업 | 검증")
+    assert sp["sections"][0]["kind"] == "tree"
+    sp = dg.parse("틀: 전후\n- 현재(As-Is): 기존 | 나열\n- 전환동력: 역산설계 | LXP\n- 목표(To-Be): 채용직결 | 12MD")
+    sec = sp["sections"][0]
+    assert sec["kind"] == "roadmap" and [it["parts"][0] for it in sec["items"]] == ["현재(As-Is)", "전환동력", "목표(To-Be)"]
+    assert sec["items"][0]["parts"][1] == "기존 · 나열"
+    sp = dg.parse("전환 구조 (As-Is → To-Be)\n제목: 역산설계\n- 영역: 교육모델 | As-Is: 기존 → To-Be: 채용")
+    assert sp.get("caption") == "전환 구조 (As-Is → To-Be)" and all(x.get("items") for x in sp["sections"])

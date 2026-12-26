@@ -480,7 +480,7 @@ def _org(spec: dict, th: dict, width: int) -> str | None:
         sides.append([k["label"] for k in kids if _SIDE.search(k["label"])])
         nxt = next((k for k in main if k.get("children")), None)
         if nxt is None:
-            bottom = [k["label"] for k in main]
+            bottom = [(k["label"], k.get("sub") or "") for k in main]      # 아래 단위는 하는 일(sub)까지 — 이름만 남아 역할이 사라졌다(12-26 v4 1226 요청 20)
             break
         sides[-1] += [k["label"] for k in main if k is not nxt]
         cur = nxt
@@ -513,12 +513,14 @@ def _org(spec: dict, th: dict, width: int) -> str | None:
         x0 = cx - tot / 2
         s.line(cx, y, cx, y + 30, th["main"], sw=4)
         s.line(x0 + bw / 2, y + 30, x0 + tot - bw / 2, y + 30, th["main"], sw=4)
-        bh = max(_Svg.h(b, 24, bw - 20, True) for b in bottom) + 24
-        for i, b in enumerate(bottom):
+        bh = max(_Svg.h(b, 24, bw - 20, True) + (_Svg.h(d, 20, bw - 20) + 6 if d else 0) for b, d in bottom) + 24
+        for i, (b, d) in enumerate(bottom):
             x = x0 + i * (bw + 20)
             s.line(x + bw / 2, y + 30, x + bw / 2, y + 50, th["main"], sw=4)
             s.rect(x, y + 50, bw, bh, th["head"], r=8)
-            s.text(x + 10, y + 62, bw - 20, b, 24, th["main"], True)
+            ty = y + 62 + s.text(x + 10, y + 62, bw - 20, b, 24, th["main"], True)
+            if d:
+                s.text(x + 10, ty + 6, bw - 20, d, 20, SUB)
         y += 50 + bh
     y += GAP
     y = _footer(s, spec.get("footer") or "", y, width)
