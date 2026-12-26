@@ -11,3 +11,12 @@ def test_fix_calculations_leaves_tail_of_longer_chain_alone():
         assert f(t) == (t, []), t
     assert f("월 500만 원 × 75% × 12개월 = 6,750만 원")[1] == ["6,750만 → 4,500만"]
     assert f("3 × 4 = 13")[1] == ["13 → 12"]
+
+
+def test_supported_calcs_needs_readable_and_correct_formula():
+    """끝까지 못 읽은 셈·틀린 셈의 결과는 근거 있는 값으로 보지 않는다(보안 검토 12-27)."""
+    from zzaimy.verify.numbers import supported_calcs as s
+    ev = ["단가 3명, 4개 기준"]
+    assert s("3 × 4 = 12", ev) == ["3 × 4 = 12"]
+    assert s("3 × 4 = 13", ev) == []
+    assert s("(9 - 3) × 3 × 4 = 72", ["3 4"]) == []

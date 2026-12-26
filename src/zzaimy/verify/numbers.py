@@ -1214,16 +1214,22 @@ def _won_text(v, like: str) -> str:
     return f"{n:,}"
 
 
+def _unreadable_calc(src: str, m: re.Match) -> bool:
+    """이 셈을 끝까지 읽지 못했는가 — 더 긴 셈의 꼬리만 잡았거나(앞에 같은 줄 연산 기호·닫는 괄호·「9명의」, 「20,000원/일 × 주5일 × 8주」),
+    피연산자는 단위(만·억)를 뺀 수인데 결과만 단위가 붙었다(「300+300+600=1,200만 원」). 이런 셈은 고치지도, 근거로 삼지도 않는다(12-27)."""
+    if _CHAIN_TAIL.search(src[max(0, m.start() - 24):m.start()]):
+        return True
+    return bool(re.search(r"[만억조]", m.group(2)) and not re.search(r"[만억조천]", m.group(1)))
+
+
 def fix_calculations(text: str) -> tuple[str, list[str]]:
     """틀린 셈(「500만 원 × 75% × 12개월 = 6,750만 원」)의 결과를 다시 셈한 값으로 바꾼다 — 같은 틀린 값을 글의 다른 곳(결론)에 쓴 것도.
     돌려주는 것은 (새 글, 「틀린 값 → 바른 값」 목록). 날짜·기간은 손대지 않는다(점검 표시만)."""
     src = text or ""
     fixes: dict[str, str] = {}
     for m in _calc_iter(src):
-        if _CHAIN_TAIL.search(src[max(0, m.start() - 24):m.start()]):
-            continue                                         # 더 긴 셈의 꼬리만 잡았다(「20,000원/일 × 주5일 × 8주」「(60−40) × 1.0 + 40 × 0.2」) — 셈을 다 못 읽으면 고치지 않는다
-        if re.search(r"[만억조]", m.group(2)) and not re.search(r"[만억조천]", m.group(1)):
-            continue                                         # 「300+300+600=1,200만 원」 — 피연산자는 단위(만)를 뺀 수다, 자릿수가 달라 셈을 견줄 수 없다
+        if _unreadable_calc(src, m):
+            continue                                         # 셈을 다 못 읽었다(긴 셈의 꼬리·단위 다름) — 고치지 않는다
         got, want = _eval_calc(m.group(1)), _amount_value(m.group(2))
         if got is None or want is None or "%" in m.group(2) or abs(want - got) <= max(abs(got) / 200, 0.5):
             continue
@@ -1244,7 +1250,13 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
     셈이 맞는지는 fix_calculations 가 먼저 바로잡는다. 근거 수치끼리 셈한 값(만 나이·합계)에 「근거 확인 필요」가 붙던 일(11-10)."""
     joined = re.sub(r"[,\s]", "", "\n".join(evidence_texts or []))
     out = []
-    for m in _calc_iter(text or ""):
+    src = text or ""
+    for m in _calc_iter(src):
+        if _unreadable_calc(src, m):
+            continue                                         # 끝까지 읽지 못한 셈의 결과는 근거로 보지 않는다(닫힌 쪽으로, 보안 검토 12-27)
+        got, want = _eval_calc(m.group(1)), _amount_value(m.group(2))
+        if got is None or want is None or abs(want - got) > max(abs(got) / 200, 0.5):
+            continue                                         # 셈이 맞을 때만 그 결과를 근거 있는 값으로
         nums = [n.replace(",", "") for n in _NUMBER.findall(m.group(1))]
         if nums and all(n in joined for n in nums):
             out.append(m.group(0))
