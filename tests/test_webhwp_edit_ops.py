@@ -1719,3 +1719,16 @@ def test_sums_report_handles_missing_subtotal_and_words_ending_in_gye():
     no = [t for t in eo.list_tables(doc) if "진로경로" in eo._shown(eo._table_xml(doc, t))][0]["no"]
     v = eo.table_view(d, {"table": no, "sums": True})
     assert "모두 맞음" in v and "맞음 3곳" in v, v
+
+
+def test_same_numbered_item_rename_stays_in_its_cell():
+    """요약표처럼 머리줄 없는 표에서 「② 이름」 을 「② 다른 이름」 으로 고치면 그 칸에 — 옆 단위 칸 「%」 으로 옮기지 않는다
+    (12-26 v4 1226 요청 35)."""
+    d, msg = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"},
+                                      "values": [["성과관리계획", "① 특성화분야 집중도", "%", "23.7"],
+                                                 ["성과관리계획", "② 마이크로디그리 교육운영 지수", "%", "8.1"]]})
+    tb = int(re.search(r"표(\d+)", msg).group(1))
+    d, msg = eo.table_edit(_ok(d), {"table": tb, "op": "set_cells", "cells": [[2, 2, "② 특성화학과 중도탈락률"]], "overwrite": True})
+    view = eo.table_view(_ok(d), {"table": tb})
+    assert "② 특성화학과 중도탈락률 | % | 8.1" in view.replace("  ", " "), view
+    assert "라벨이라" not in msg

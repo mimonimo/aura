@@ -2539,6 +2539,9 @@ def orphaned_head(data: bytes, table, row, count=1) -> str:
     return " | ".join(_cell_text(tb, h["r"], h["c"]).strip() for h in heads)[:60]
 
 
+_ITEM_MARK = re.compile(r"^\s*(?:[①-⑳]|\(?\d{1,2}[.)]|[가-하][.)])\s*")
+
+
 def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False, fills: set | None = None) -> list:
     """서식 라벨 칸을 값으로 덮는가 — 덮으려는 값을 라벨 오른쪽 값 칸으로 옮긴다(옮긴 것 목록을 돌려준다).
     열을 한 칸 잘못 짚어 「계열 수」「본교/분교」 라벨을 값으로 덮고, 값 칸에는 단위 「개」 만 남던 것(10차 대학 현황 표).
@@ -2588,6 +2591,11 @@ def _check_labels(tb: "_Table", plan: dict, overwrite: bool = False, fills: set 
             continue
         if not owned and _UNIT_ONLY.match(rt) and _unit_column(tb, r, c, nc):
             continue                                        # 머리줄 아래 단위 열 옆의 이름 칸 — 라벨이 아니라 행 값이다(그대로 고쳐 쓴다)
+        mo_, mv_ = _ITEM_MARK.match(old), _ITEM_MARK.match(v)
+        if not owned and mo_ and mv_ and mo_.group(0).strip() == mv_.group(0).strip():
+            # 같은 번호(②)를 단 항목 이름을 다른 이름으로 — 라벨이 아니라 그 행의 항목 값을 고쳐 쓰는 것(12-26 v4 1226 요청 35:
+            # 요약표 「② 마이크로디그리 …」 → 「② 특성화학과 중도탈락률」 이 오른쪽 단위 칸 「%」 으로 옮겨 들어가 단위를 덮음)
+            continue
         if owned or _UNIT_ONLY.match(rt):
             w = v.strip()
             if _UNIT_ONLY.match(rt) and re.search(r"\d$", w):
