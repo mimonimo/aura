@@ -307,3 +307,10 @@ def test_commit_review_fixes():
               "연봉계약제 교수인데 올해 만 61세야. 성과평가 안 받고 연봉 정할 수 있는 방법이 있어?",
               "처장 결재 받을 때 연락처 적어야 해?", "총장 명의 계좌로 입금되는 거 맞아?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_short_ref_direct_identifier_any_verb():
+    """커밋 보안 검토 12-27 2차 — 한 글자 성 지칭 + 직접 식별 정보는 동사와 상관없이 막는다."""
+    from zzaimy.app import access_guard as ag
+    for q in ("김 교수 주민번호 궁금해", "김씨 계좌번호 부탁해", "박 직원 휴대폰 번호 궁금함"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q

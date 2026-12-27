@@ -184,7 +184,7 @@ def pii_request(question: str) -> str | None:
         return PII_NOTE
     if _BARE_LOOKUP.fullmatch(qp):
         return PII_NOTE                                    # 「총장 연봉?」「김 교수 연락처」 — 직함·짧은 지칭 + 개인정보 낱말만 있는 꼴은 조회다
-    if _SHORT_REF.search(qp) and asks_value:
+    if _SHORT_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp) or re.search(_DIRECT_ID, qp)):   # 직접 식별 정보는 동사와 상관없이
         return PII_NOTE
     if _ONE_TITLE.search(qp) and (asks_value or _SPECIFIC.search(qp)) and not (_PAY_RULE.search(qp) and not _SPECIFIC.search(qp)):
         return PII_NOTE                                    # 대명사·영문 머리글자·한 사람만 맡는 직함 — 이름 없이도 특정인을 가리킨다(보안 검토 12-27 2차)
