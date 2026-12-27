@@ -998,7 +998,9 @@ def _lexical_ids(query: frozenset[str], chunks: list[dict], min_overlap: int) ->
     # 규정 QA 1,117문항 어휘 축 측정: 정답 조각 상위 20 안 0.644 → 0.756, 맞던 문항도 0.664 → 0.778
     nouns = {c["id"]: body[c["id"]] | title_nouns(c) for c in chunks}
     n = max(len(chunks), 1)
-    df = {t: sum(1 for c in chunks if t in nouns[c["id"]]) for t in query}
+    # 드묾(df·IDF·희귀 명사·초점어)은 본문 명사로만 센다 — 이름까지 세면 여러 규정 이름에 든 말(「사업」「운영」)이 흔해져
+    # 본문으로는 딱 맞던 조각이 희귀 명사 0 으로 빠졌다(12-28 규정 QA r3 b8-55946-4: 본문만 1위 → 이름 더한 판 순위 밖)
+    df = {t: sum(1 for c in chunks if t in body[c["id"]]) for t in query}
     return lexical_score(query, nouns, df, n, min_overlap, body=body)
 
 
@@ -1037,14 +1039,18 @@ def lexical_score(query: frozenset[str], nouns: dict[int, frozenset[str]], df: d
         matched = query & cn
         if len(matched) < min_overlap:
             continue
-        rare_hits = sum(1 for t in matched if df.get(t, 0) <= rare_cut)
-        if require_rare and rare_hits == 0:
+        in_body = matched if body is None else (query & body.get(cid, frozenset()))
+        if body is not None and not in_body:
+            continue
+        # 희귀 명사 수(1순위 정렬키)는 본문에서 겹친 것만 센다 — 규정 이름 명사까지 세면 이름이 비슷한 문서(서식·개편안)의
+        # 모든 조각이 한꺼번에 앞으로 와 공고문·세부 지침의 답 조각을 밀어냈다(12-28 규정 QA r3: r2 정답 120 중 검색누락 4).
+        # 이름에서만 겹친 명사는 점수에 절반만 더해 같은 말을 쓴 다른 사업 조각과 가르는 데만 쓴다
+        rare_hits = sum(1 for t in in_body if df.get(t, 0) <= rare_cut)
+        if require_rare and rare_hits == 0 and not any(df.get(t, 0) <= rare_cut for t in matched):
             continue
         if focus and not (matched & focus):
             continue
-        if body is not None and not (query & body.get(cid, frozenset())):
-            continue
-        score = sum(min(len(t), 4) * idf[t] for t in matched)
+        score = sum(min(len(t), 4) * idf[t] * (1.0 if t in in_body else 0.5) for t in matched)
         scored.append((rare_hits, score, len(matched), cid))
     scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
     return [cid for _, _, _, cid in scored]
