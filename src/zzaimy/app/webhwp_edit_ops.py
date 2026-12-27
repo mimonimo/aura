@@ -894,6 +894,8 @@ class _Table:
     def set_text(self, r: int, c: int, text: str, ids, ink=None) -> None:
         """칸 글 바꾸기. ink(글자 모양 id → id)를 주면 넣는 값의 글자 모양을 그것으로 — 견본 글의 파랑·빨강을 물려받지 않게(char_black)."""
         self._check_rc(r, c)
+        # 모델이 줄바꿈을 글자 「\n」 으로 두 번 감싸 보내면 칸에 「…지속\n· 코어기업…」 이 그대로 찍혔다(12-28 v4 1228 요청 25) — 칸 줄바꿈으로
+        text = str(text).replace("\\r\\n", "\n").replace("\\n", "\n") if "\\n" in str(text) else text
         cell = self.covering(r, c)
         x, memos = _mask_memos(cell["xml"])
         if memos:

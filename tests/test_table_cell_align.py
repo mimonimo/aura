@@ -72,3 +72,14 @@ def test_bare_number_does_not_overwrite_template_label():
         eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 1], "values": [["①"]]})
     out, _ = eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 2], "values": [["①"]]})
     assert "①" in zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
+
+
+def test_literal_backslash_n_in_cell_becomes_line_break():
+    """모델이 줄바꿈을 글자 「\\n」 으로 보내도 칸에 「\\n」 이 찍히지 않고 칸 줄바꿈이 된다(12-28 v4 1228 요청 25)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    data = _doc_with_table([["구분", "내용"], ["정량", ""]])
+    n = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode().count("<hp:tbl ")
+    out, _ = eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 2],
+                                  "values": [["· JA교원 12명 채용\\n· 실습코디네이터 10명 채용"]]})
+    sec = zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
+    assert "\\n" not in sec and "12명 채용" in sec and "코디네이터 10명" in sec
