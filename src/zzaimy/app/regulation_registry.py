@@ -182,6 +182,8 @@ def _merge_renamed(groups: dict[str, dict]) -> dict[str, dict]:
             if 2 * len(bg[a] & bg[b]) / (len(bg[a]) + len(bg[b])) < NAME_SIM or len(bg[a] ^ bg[b]) > NAME_DIFF_MAX:
                 continue
             na, nb = newest(groups[a]), newest(groups[b])
+            if not (na.get("trusted") and nb.get("trusted")):
+                continue                                          # 믿을 판(관리자 등록 규정)끼리만 — 아무나 올린 문서가 이름을 비슷하게 지어 규정을 대신하지 못하게(커밋 보안 검토)
             if not (na["latest"] and nb["latest"]) or na["latest"] == nb["latest"]:
                 continue
             if _overlap(na["_grams"], nb["_grams"]) < RENAMED_OVERLAP:

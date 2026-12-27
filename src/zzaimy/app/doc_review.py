@@ -138,11 +138,12 @@ def _rows(tbl: str) -> list[list[str]]:
             t = _txt(c)
             cells.append((col, t))
             if a and sp and int(sp.group(1)) > 1:
-                cover[col] = (row_no + int(sp.group(1)) - 1, t)
+                cover[col] = (row_no + min(int(sp.group(1)), 500) - 1, t)
         have = {col for col, _ in cells}
         for col, (last, t) in list(cover.items()):
             if col not in have and row_no <= last:
-                cells.append((col, "" if re.fullmatch(r"[\d,.\s%()+\-]*", t) else t))
+                # 덮인 자리에는 짧은 묶음 이름만 되풀이 — 긴 글·수는 빈칸(긴 글을 행마다 불려 읽지 않게, 커밋 보안 검토)
+                cells.append((col, "" if (re.fullmatch(r"[\d,.\s%()+\-]*", t) or len(t) > 60) else t))
             if row_no >= last:
                 cover.pop(col, None)
         out.append([t for _, t in sorted(cells, key=lambda x: x[0])])

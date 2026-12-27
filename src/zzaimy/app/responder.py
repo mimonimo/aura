@@ -490,7 +490,7 @@ def pick_evidence(evidence: list[dict]) -> list[dict]:
     return out
 
 
-def prefer_current(db, hits: list[dict]) -> list[dict]:
+def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[dict]:
     """규정 근거는 현행 판을 먼저 — 같은 규정의 현행 판 조각이 함께 잡혔으면 구판 조각은 빼고, 구판만 잡혔으면 그 조각 제목에
     「구판」 과 현행 판(최종 개정일)을 밝혀 답이 옛 규정을 지금 규정처럼 말하지 않게 한다(regulation_registry, 11-16)."""
     try:
@@ -516,13 +516,18 @@ def prefer_current(db, hits: list[dict]) -> list[dict]:
             continue
         if cur and cur["id"] in ids:
             continue                                         # 현행 판이 함께 있다 — 구판 조각은 건네지 않는다
-        if cur and cur.get("why") == "구판" and (cur.get("latest") or "") > (cur.get("of") or ""):
+        if (cur and cur.get("why") == "구판" and scope_kw is not None and cur.get("trusted")
+                and (cur.get("latest") or "") > (cur.get("of") or "")):
             # 구판 조각만 잡혔다 — 현행 판에서 같은 조항 조각을 찾아 그 자리에 건넨다(12-27 규정 QA 옛판본: 2012 판 수치로 답함).
             # 「구판」 표시만 달면 답이 그 수치를 그대로 옮겼다. 못 찾으면 아래처럼 표시만 단다. 날짜가 같은 두 판(같은 규정의 다른 파일)은 바꾸지 않는다
             # 현행 판은 장부(관리자가 올린 공통 공개 규정, shared_where) 안의 문서라 열람 범위를 넓히지 않는다
             try:
                 if cur["id"] not in cur_chunks:
-                    cur_chunks[cur["id"]] = db.chunks_for_docs([int(cur["id"])])
+                    # 묻는 사람의 검색 범위(학생=학생 공개 규정만·부서·등급)와 같은 조회로만 현행 판 조각을 가져온다 — 범위 밖 판이면
+                    # 빈 목록이라 바꾸지 않고 「구판」 표시만 단다. 믿을 판(관리자 등록 규정)일 때만 바꾼다(커밋 보안 검토)
+                    cur_chunks[cur["id"]] = [c for c in db.list_regulation_chunks(**{k: v for k, v in scope_kw.items()
+                                                                                       if k in ("dept", "user", "levels")})
+                                             if str(c.get("doc_id")) == str(cur["id"])]
                 twin = _rr.counterpart(h, cur_chunks[cur["id"]])
             except Exception:
                 twin = None
@@ -881,7 +886,7 @@ class AgentResponder:
                 self.last_timing["rule_queries"] = qs
                 more = [find_relevant(db, x, **kw_) for x in qs]
                 merged = merge_rule_hits(first, more)
-                return prefer_current(db, merged + follow_refs(db, merged)), _time.time()
+                return prefer_current(db, merged + follow_refs(db, merged), scope_kw=kw_), _time.time()
             _reg_future = _pool.submit(_find_rules)
             _t1 = _time.time()
             blocks = []

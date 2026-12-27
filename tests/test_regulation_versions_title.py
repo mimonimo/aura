@@ -97,18 +97,36 @@ def test_counterpart_prefers_same_article_then_overlap():
 
 
 def test_prefer_current_swaps_old_hit_for_current_article(monkeypatch):
+    """구판만 잡히면 현행 판 같은 조항으로 — 묻는 사람 범위로 조회한 현행 판이고 믿을 판일 때만(커밋 보안 검토). 범위 밖·믿지 못할 판·범위 모름이면 구판 표시만."""
     from zzaimy.app import responder
-    cur = {"id": 2, "latest": "2024-09-26", "why": "구판", "of": "2012-02-23"}
+    cur = {"id": 2, "latest": "2024-09-26", "why": "구판", "of": "2012-02-23", "trusted": True}
     monkeypatch.setattr(rr, "superseded", lambda db, i: cur if i == 1 else None)
     cur_chunks = [{"id": 21, "doc_id": 2, "reg_title": "전공심화과정 운영 규정", "heading": "제11조(입학자격)",
                    "content": "관련분야 산업체 근무경력이 9개월 이상인 자로 한다."}]
-    db = SimpleNamespace(chunks_for_docs=lambda ids: cur_chunks if ids == [2] else [])
+    seen = {}
+
+    def scoped(**kw):
+        seen.update(kw)
+        return [] if kw.get("levels") == ("student",) else cur_chunks
+    db = SimpleNamespace(list_regulation_chunks=scoped)
     old = {"id": 5, "doc_id": 1, "reg_title": "전공심화과정 운영 규정", "heading": "제11조(입학자격)",
            "content": "관련분야 산업체 근무경력이 1년 이상인 자 또는 9개월 이상인 자."}
-    out = responder.prefer_current(db, [old, {"id": 7, "doc_id": 3, "reg_title": "학칙", "content": "다른 규정"}])
-    assert [h["doc_id"] for h in out] == [2, 3]
+    out = responder.prefer_current(db, [old, {"id": 7, "doc_id": 3, "reg_title": "학칙", "content": "다른 규정"}],
+                                   scope_kw={"dept": "기획처", "user": "u1", "levels": ("public",)})
+    assert [h["doc_id"] for h in out] == [2, 3] and seen == {"dept": "기획처", "user": "u1", "levels": ("public",)}
     assert "현행 판" in out[0]["reg_title"] and "2024-09-26" in out[0]["reg_title"] and "9개월" in out[0]["content"]
-    # 현행 판에 맞는 조항이 없으면 예전처럼 구판 표시만
-    db2 = SimpleNamespace(chunks_for_docs=lambda ids: [])
-    out2 = responder.prefer_current(db2, [old])
-    assert out2[0]["doc_id"] == 1 and "구판" in out2[0]["reg_title"]
+    for kw in ({"levels": ("student",)}, None):                        # 범위 밖이거나 범위를 모르면 바꾸지 않는다
+        o = responder.prefer_current(db, [old], scope_kw=kw)
+        assert o[0]["doc_id"] == 1 and "구판" in o[0]["reg_title"]
+    cur["trusted"] = False                                             # 믿지 못할 판으로는 바꾸지 않는다
+    o = responder.prefer_current(db, [old], scope_kw={"levels": ("public",)})
+    assert o[0]["doc_id"] == 1 and "구판" in o[0]["reg_title"]
+
+
+def test_renamed_merge_needs_both_trusted():
+    """이름이 비슷해도 한쪽이 믿지 못할 문서면 판으로 묶지 않는다(커밋 보안 검토)."""
+    rows = [
+        {"id": 1, "filename": "사회맞춤형 LINC(plus)사업단 운영규정.hwp", "text": "통과일자 : 2017년 3월 1일 " + _BODY * 3, "trusted": 1},
+        {"id": 2, "filename": "4-88 사회맞춤형 LINC＋사업단 규정.hwp", "text": "통과일자 : 2021년 4월 28일 " + _BODY * 3, "trusted": 0},
+    ]
+    assert all(len(g["versions"]) == 1 for g in rr.build(rows))

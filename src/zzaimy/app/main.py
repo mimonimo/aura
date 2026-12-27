@@ -3685,7 +3685,7 @@ def create_app(
                 # 판·폐지 표시는 답하기 검색과 같게 — 에이전트 찾기 결과에도 「구판」「폐지」 를 밝힌다(12-27 규정 QA: 폐지 지침을 유효하다고 답함)
                 hits = [{"title": h.get("reg_title") or "규정", "text": h.get("content") or "", "doc_id": h.get("doc_id"),
                          "note": h.get("heading") or "", "rule": True}
-                        for h in _pc(db, find_relevant(db, query, top_k=4, **_reg_kwargs(scope)))]
+                        for h in _pc(db, find_relevant(db, query, top_k=4, **_reg_kwargs(scope)), scope_kw=_reg_kwargs(scope))]
             else:
                 fn = {"project": mats().search_project, "criteria": mats().search_criteria, "library": mats().search_library}.get(src)
                 if fn is None:
