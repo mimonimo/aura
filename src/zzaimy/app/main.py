@@ -503,6 +503,17 @@ def _mark_absent_values(kept: list[str], texts: list, hw) -> list[str]:
         out.append(k)
     return out
 
+def _plan_label(t: str) -> str:
+    """도식 계획 후보의 자료 이름 표시 — 「계획 N개 중 M개」 셈은 《》 밖에, 자료 제목은 하나씩 자르지 않고 《》 에.
+    셈까지 《계획 7개 중 4개 · 메모 Ⅰ 1.3. 특성화 분야 및 특성화 학과 선》 처럼 한 《》 에 넣고 40자에서 잘라, 모델이 그 글을 문서 이름으로
+    read_found 에 넘겨 읽지 못했다(12-28 v4 1228 요청 30)."""
+    m = re.match(r"(계획 \d+개 중 \d+개) · (.*)", t or "", re.S)
+    head, rest = (m.group(1), m.group(2)) if m else ("", t or "")
+    names = [x.strip() for x in rest.split(", ") if x.strip()] or [rest]
+    body = ", ".join(f"《{storage.clip(x, 80)}》" for x in names[:4])
+    return f"{head} {body}" if head else body
+
+
 def _add_review_issue(text: str, issue: str) -> str:
     """다시 읽기 글의 「코드가 본 문제 후보」 목록 맨 앞에 후보 하나를 더한다(목록이 없으면 만든다)."""
     head = "코드가 본 문제 후보(참고 — 실제 문제인지는 직접 읽고 판단한다):\n"
@@ -622,7 +633,7 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         if plan_:
             # 자료 글(계획 줄 내용)은 지시 자리에 넣지 않는다 — 어느 절·어느 자료인지만 알리고, 내용은 read_found 로 읽는다
             out_ = _add_review_issue(out_, "자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식·그림이 없거나 계획한 수보다 적은 곳 " + str(len(plan_)) + "곳: "
-                                     + "; ".join(f"「{f_.split(':', 1)[-1]}」(《{t_[:40]}》)" for f_, t_ in plan_[:12])
+                                     + "; ".join(f"「{f_.split(':', 1)[-1]}」({_plan_label(t_)})" for f_, t_ in plan_[:12])
                                      + " — 그 자료를 read_found 로 읽어 계획이 이 절에 맞으면 빠진 도식을 hwp_diagram {spec, at: {field: 절}} 으로 그린다"
                                        "(칸 내용은 근거로). 계획이 맞지 않거나 그릴 단계·구조가 없으면 그대로 둔다.")
     except Exception:
