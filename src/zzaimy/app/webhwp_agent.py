@@ -70,6 +70,14 @@ def _tpl_known(name: str) -> bool:
         return False
 
 
+def _kind_name(name: str) -> str | None:
+    try:
+        from zzaimy.app import diagram
+        return diagram._KW.get(name.strip().lower())
+    except Exception:
+        return None
+
+
 def _kind_word(name: str) -> bool:
     """틀 이름 자리에 쓴 말이 도식 갈래 이름(단계·순환·흐름·위계…)인가 — 그림 틀 이름(전후·추진전략)이 아니라."""
     try:
@@ -99,10 +107,14 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
             while j < len(lines) and lines[j].strip() and not _BODY_NO.match(lines[j]) and not lines[j].strip().startswith("```"):
                 j += 1
             kind_ = _kind_word(tpl_.group(1))
-            if kind_ and j - i >= 3 and not _DIAG_ITEM.match(lines[i + 1]) and sum(bool(_DIAG_ITEM.match(x)) for x in lines[i + 2:j]) >= 2:
-                # 「틀: 단계」 + 제목 줄 + 「- 1차년도 | …」 — 틀 이름 자리에 갈래 이름(단계·순환·흐름…)을 쓴 도식 글. 갈래 줄로 바꿔 그린다
-                # (12-27 v4 1227 요청 21: 본문 글로 남음, 「단계: 제목」 으로 고치면 3단 로드맵으로 그려진다)
-                out += ["```도식", f"{tpl_.group(1)}: {lines[i + 1].strip()}", *lines[i + 2:j], "```"]
+            titled_ = j - i >= 3 and not _DIAG_ITEM.match(lines[i + 1])
+            body_ = lines[i + 2:j] if titled_ else lines[i + 1:j]
+            # 갈래 이름이 위계(조직)면 들여쓰기 없는 항목은 나무가 아니라 한 줄 상자로 그려져 짜임이 사라진다 — 그때는 아래 옛 길(빼고 다시 그리기)로
+            flat_tree_ = _kind_name(tpl_.group(1)) == "tree" and not any(re.match(r"^\s{2,}[-·•]", x) for x in body_)
+            if kind_ and not flat_tree_ and sum(bool(_DIAG_ITEM.match(x)) for x in body_) >= 2:
+                # 「틀: 단계」 (+ 제목 줄) + 「- 1차년도 | …」 — 틀 이름 자리에 갈래 이름(단계·순환·흐름…)을 쓴 도식 글. 갈래 줄로 바꿔 그린다
+                # (12-27 v4 1227 요청 21·23: 본문 글로 남음, 「단계: 제목」 으로 고치면 로드맵으로 그려진다)
+                out += ["```도식", f"{tpl_.group(1)}: {lines[i + 1].strip() if titled_ else ''}".rstrip(), *body_, "```"]
                 i = j
                 continue
             if j - i >= 3:

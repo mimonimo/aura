@@ -1518,15 +1518,33 @@ def _sec_cycle(p: _Pen, sec, x, y, w, h, dry) -> int:
     return h
 
 
-def _stage_parts(it: dict) -> tuple[str, str, str]:
-    """로드맵 단계 — (이름, 시기, 내용). 시기는 연도·연차·학기 꼴인 칸, 이름 괄호 안 시기도."""
+def _when_like(q: str) -> bool:
+    return len(q) <= 24 and bool(_PERIOD.search(q)) and len(re.sub(r"[\s\d.,~∼\-–()（）/·]", "", _PERIOD.sub("", q))) <= 6
+
+
+def _when_col(items: list[dict]) -> int | None:
+    """단계들에서 시기 칸 자리 — 칸마다 따로 고르면 「'28년: 환류」 처럼 짧은 내용 칸만 시기로 뽑혀 그 단계만 이름·내용 자리가 바뀌었다
+    (12-27 v4 1227 요청 23). 이름 뒤 칸 가운데 절반 넘는 단계에서 시기 꼴인 자리 하나만 쓴다."""
+    from collections import Counter
+    c = Counter(k for it in items for k, q in enumerate((it.get("parts") or [""])[1:]) if _when_like(q))
+    if not c:
+        return None
+    k, n = c.most_common(1)[0]
+    return k if n * 2 > len(items) else None
+
+
+def _stage_parts(it: dict, when_col: int | None = -1) -> tuple[str, str, str]:
+    """로드맵 단계 — (이름, 시기, 내용). 시기는 연도·연차·학기 꼴인 칸, 이름 괄호 안 시기도. when_col 이 주어지면(-1 이 아니면) 그 자리만 시기 칸."""
     parts = list(it["parts"] or [""])
     name = parts.pop(0)
     when = ""
     m = re.match(r"^(.*?)\s*[(（]\s*([^()（）]+)\s*[)）]\s*$", name)
     if m and _PERIOD.search(m.group(2)):
         name, when = m.group(1).strip(), m.group(2).strip()
-    if not when:
+    if not when and when_col != -1:
+        if when_col is not None and when_col < len(parts) and _when_like(parts[when_col]):
+            when = parts.pop(when_col)
+    elif not when:
         for k, q in enumerate(parts):
             # 시기 칸은 시기가 거의 전부인 칸 — 「VISION2030 4대 전략방향 정렬」 이 2030 때문에 시기로 뽑혀 머리 밑에 붙고 내용과
             # 자리가 바뀌었다(12-26 v4 1226 요청 13)
@@ -1550,8 +1568,10 @@ def _sec_roadmap(p: _Pen, sec, x, y, w, h, dry) -> int:
     fh, fw, fd = p.f(28, True), p.f(23, True), p.f(25)
     note_h = p.text_h(sec["note"], p.f(23), w) + 8 if sec["note"] else 0
 
+    wc = _when_col(items)
+
     def heads(it):
-        name, when, desc = _stage_parts(it)
+        name, when, desc = _stage_parts(it, wc)
         hh = p.text_h(name, fh, cw - 2 * 12) + (p.text_h(when, fw, cw - 2 * 12) + 2 if when else 0) + 2 * 12
         bb = sum(p.text_h(t_, fd, cw - 2 * PAD) for t_ in [desc] + ["· " + q for q in it["points"]] if t_) + 2 * 14
         return hh, bb
@@ -1566,7 +1586,7 @@ def _sec_roadmap(p: _Pen, sec, x, y, w, h, dry) -> int:
     for r, (hh, bb) in zip(rows, rh):
         bb += extra
         for j, it in enumerate(r):
-            name, when, desc = _stage_parts(it)
+            name, when, desc = _stage_parts(it, wc)
             cx = x + j * (cw + ag)
             col = _mix(p.t["main"], (255, 255, 255), 0.55 * (1 - k / max(total - 1, 1)))   # 뒤 단계일수록 진하게
             p.box(cx, y, cw, hh + bb, p.t["box"], r=10)

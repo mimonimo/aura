@@ -710,3 +710,23 @@ def test_basic_plan_eval_items_are_meta_talk():
     assert wa._EVAL_TALK.search('(1) 기본계획은 "제도 개선 계획의 적정성"을 평가 항목으로 명시하고 있음.')
     assert wa._EVAL_TALK.search("다) 기본계획 평가항목 요구")
     assert not wa._EVAL_TALK.search("나) 자체 평가 지표를 개발하여 학기별로 점검함.")
+
+
+def test_template_kind_line_without_title_and_flat_org():
+    """「틀: 단계」 바로 뒤 항목(제목 없음)도 도식으로, 들여쓰기 없는 「틀: 조직」 은 그리지 않고 뺀다(12-27 v4 1227 요청 22·23)."""
+    from zzaimy.app import webhwp_agent as wa
+    t = "④ 추진단계는 아래와 같음.\n틀: 단계\n- 1단계 | 설계 | '26년: 수립\n- 2단계 | 정착 | '27년: 이행\n- 3단계 | 확대 | '28년: 환류\n(다) 연차별 추진계획"
+    out = wa.tidy_lines(t)
+    assert "```도식\n단계:\n- 1단계 | 설계" in out and "틀: 단계" not in out
+    t2 = "가) 추진체계\n틀: 조직\n- 총장\n- 위원회: 가 · 나\n- 사업단\n나) 다음"
+    out2 = wa.tidy_lines(t2)
+    assert "틀: 조직" not in out2 and "- 총장" not in out2 and "나) 다음" in out2
+
+
+def test_roadmap_period_column_is_chosen_per_section():
+    """단계마다 시기 칸을 따로 고르지 않는다 — 짧은 내용 칸(「'28년: 환류」)만 시기로 뽑혀 그 단계만 자리가 바뀌었다."""
+    from zzaimy.app import diagram as d
+    items = [{"parts": ["1단계", "설계", "'26년: 수렴 절차 수립"], "points": []}, {"parts": ["2단계", "정착", "'27년: 사전 수렴 이행"], "points": []},
+             {"parts": ["3단계", "확대", "'28년: 환류"], "points": []}]
+    wc = d._when_col(items)
+    assert [d._stage_parts(it, wc)[0] for it in items] == ["1단계 설계", "2단계 정착", "3단계 확대"]
