@@ -744,3 +744,13 @@ def test_internal_table_number_becomes_caption(monkeypatch):
     tools = SimpleNamespace(db=None)
     out = wa.HwpTools._table_refs(tools, 1, "전환 구조는 표101 참조임. 목표는 (표102 참조). <표 3> 은 그대로.")
     assert out == "전환 구조는 〈표 71〉 참조임. 목표는 (표102 참조). <표 3> 은 그대로."
+
+
+def test_tidy_drops_parenthesized_check_arithmetic():
+    """괄호 속 검산식만 지운다 — 결과 수와 일반 괄호 글은 그대로(12-27 v4 1227 격차 분석)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert wa.tidy_lines("91명(2,161−2,070=91) 순감함.") == "91명 순감함."
+    assert wa.tidy_lines("104백만원 중 50%(52÷104×100=50)를 차지함.") == "104백만원 중 50%를 차지함."
+    assert wa.tidy_lines("합계 96,000천원(84,000+12,000=96,000천원)임.") == "합계 96,000천원임."
+    assert wa.tidy_lines("정원 627명(2028학년도 기준)임.") == "정원 627명(2028학년도 기준)임."
+    assert wa.tidy_lines("중도탈락률 = 174/2,139×100 = 8.1%") == "중도탈락률 = 174/2,139×100 = 8.1%"

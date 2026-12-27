@@ -195,18 +195,25 @@ def unify_subheads(text: str, form: str) -> str:
     return _SUBHEAD.sub(lambda m: f"{m.group(1)}{m.group(2)}{sep}{m.group(4)}{tail} ", text)
 
 
+# 본문 괄호 속 검산식 「91명(2,161−2,070=91)」「50%(52÷104×100=50)」 — 결과는 이미 앞에 적었고 계산 과정은 문서 말이 아니다
+# (12-27 v4 1227 격차 분석: 문서 전체 여러 곳). 괄호 안이 수·연산 기호·「=」 뿐일 때만 지운다
+_CALC_PAREN = re.compile(r"[ \t]?[(（]\s*\d[\d,.]{0,14}(?:\s*[−\-+×÷*/x]\s*\d[\d,.]{0,14}){1,6}\s*=\s*\d[\d,.]{0,14}\s*[가-힣%]{0,3}\s*[)）]")
+
+
 def tidy_lines(text: str) -> str:
     """쓰기 전 글자 손질 — 뜻은 건드리지 않는 것만(12-10 v4 10회차에서 본 것).
     · 「확인 필요명」: 모르는 수를 「확인 필요」 로 바꾸며 단위가 붙어 남은 것 → 단위 떼고 조사 맞춤(1.1 절)
     · 줄머리 「-정부는」·「가)영남이공대학교」 → 부호 뒤 한 칸(1.1·2.3 절)
     · 「### 2.3. …」 마크다운 제목 표시, 바로 겹친 같은 줄, 「<2.4. 사업수행 의지>」 꺾쇠 제목(2.3·2.4 절)
-    · 울타리 없이 쓴 도식 글 → ```도식(2.3 절 로드맵)"""
+    · 울타리 없이 쓴 도식 글 → ```도식(2.3 절 로드맵)
+    · 본문 괄호 속 검산식 「(2,161−2,070=91)」 지움"""
     t = _UNIT_AFTER_TBD.sub(lambda m: "확인 필요" + _TBD_PARTICLE.get(m.group(1) or "", ""), text or "")
     t = _MD_ESC.sub(r"\1", t)
     t = _MARK_GAP.sub(r"\1 ", t)
     t = _DASH_TIGHT.sub(r"\1- ", t)
     t = _MARK_TIGHT.sub(r"\1\2 ", t)
     t = _MD_HEAD.sub("", t)
+    t = _CALC_PAREN.sub("", t)
     t = _ANGLE_HEAD.sub(r"\1", t)
     lines, prev = [], None
     for ln in t.split("\n"):

@@ -802,6 +802,14 @@ def cumulative_mismatches(paras: list[str]) -> list[str]:
     return out
 
 
+_DOUBLED = re.compile(r"[가-힣](?:히히|됨됨|을을|를를|에서에서|으로으로|하여하여)(?![가-힣])")
+
+
+def doubled_endings(paras: list[str]) -> list[str]:
+    """끝말이 겹친 낱말 — 「밀접히히」「추진함함」(12-27 v4 1227 격차 분석)."""
+    return [m.group(0) for p in paras for m in _DOUBLED.finditer(p)][:5]
+
+
 def raw_spec_lines(paras: list[str]) -> list[str]:
     """그림이 되지 않고 본문에 남은 도식 꼴 줄(「틀: 단계」「매핑: …」)."""
     return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S", p)]
@@ -948,6 +956,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         for cm_ in cumulative_mismatches(paras)[:2]:
             # 누적 값과 연차 값이 어긋남 — 근거 자료에서 연차 값과 누적 값을 다시 찾아 둘 중 틀린 쪽을 고친다
             spec_issues.append(f"「{label}」 {cm_} — 자료에서 연차 값과 누적 값을 다시 찾아 틀린 쪽을 고친다(hwp_replace).")
+        dbl_ = doubled_endings(paras)
+        if dbl_:
+            spec_issues.append(f"「{label}」 본문에 끝말이 겹친 낱말이 있다: " + ", ".join(f"「{x}」" for x in dbl_[:3]) + " — 겹친 글자를 지운다(hwp_replace).")
         bad_sub_ = skipped_sub_items(paras)
         if bad_sub_:
             issues.append(f"「{label}」 의 「{bad_sub_[0][0][:20]}」 아래 하위 항목이 「{bad_sub_[0][1]})」 부터 시작한다(「가)」 가 없다) — 번호를 「가)」 부터 다시 매긴다.")

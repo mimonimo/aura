@@ -115,3 +115,9 @@ def test_cumulative_check_is_fast_on_long_text():
     t0 = time.time()
     dr.cumulative_mismatches(["누적 " + "가" * 5000 + " 1" * 3000])
     assert time.time() - t0 < 1.0
+
+
+def test_doubled_endings():
+    """「밀접히히」 같은 겹친 끝말을 짚는다 — 「포함함」「책임임」 같은 낱말+끝말은 아니다(12-27 v4 1227 격차 분석)."""
+    from zzaimy.app import doc_review as dr
+    assert dr.doubled_endings(["두 사업은 밀접히히 연계됨.", "의의가 큼.", "예산을 포함함.", "운영 책임임."]) == ["접히히"]
