@@ -2,7 +2,8 @@
 
 규정 문서(doc_type=regulation)마다 본문 첫머리의 「학과장회 통과일자 : 2016년 3월 17일」, 조문의 「<개정 2012.2.23>」,
 부칙의 「(2020. 3. 1.)」 같은 날짜를 읽어 가장 늦은 날짜를 그 판의 최종 개정일로 둔다. 규정 이름은 파일 이름·본문 첫 줄에서
-규정 번호(「5-24-1」)·학교 이름·뒤에 붙은 날짜를 뗀 것이고, 같은 이름(공백 무시)이면 같은 규정의 판이다.
+규정 번호(「5-24-1」)·학교 이름·뒤에 붙은 날짜를 뗀 것이고, 같은 이름 열쇠(기준 등록의 rule_key)면 같은 규정의 판이다.
+이름이 조금 다른 판(오타·「운영규정」/「규정」·영문 약칭 괄호)은 이름 글자 겹침·본문 겹침·날짜 차이로 합친다(_merge_renamed).
 판 가운데 최종 개정일이 가장 늦은 것(같으면 나중에 들어온 것)이 현행, 나머지는 구판이다. 판정은 기계적으로 읽은 값뿐이라
 본문에 날짜가 없으면 들어온 차례로만 가린다(「날짜 없음」 표시).
 """
@@ -137,6 +138,72 @@ def _pick_current(vs: list[dict]) -> int:
     return len(vs) - 1
 
 
+def _group_key(filename: str, name: str) -> str:
+    """판을 묶는 열쇠 — 기준 등록(regulation_register.rule_key)과 같은 열쇠(규정집 번호 「7-3.」·날짜 괄호 「(2026.02.27.)」·
+    훈령 번호·학교 이름·영문 약칭 괄호를 뗀 이름). 그 열쇠가 비면 예전 열쇠(key_of)."""
+    from zzaimy.app.regulation_register import rule_key
+    return rule_key(filename) or key_of(name)
+
+
+NAME_SIM = 0.75            # 이름이 조금 다른 같은 규정(「업저평가」 오타, 「학교법인」 머리, 「운영규정」/「규정」)의 두 글자 묶음 겹침(Dice) 하한
+# 다른 두 글자 묶음 수 상한 — 사업 이름이 바뀐 지침(「특성화전문대학육성사업 … 지침」 → 「사회맞춤형 산학협력선도전문대학 육성사업 … 지침」)은
+# 끝말이 같아 겹침 비율은 높아도 서로 다른 사업의 지침이라(둘 다 그 사업에는 유효) 합치지 않는다. 오타·「학교법인」·「운영」 차이는 4개 안팎
+NAME_DIFF_MAX = 6
+RENAMED_OVERLAP = 0.6      # 그때 본문 8글자 조각 겹침 하한 — 이 표본에서 다른 규정 짝(위원회 규정 틀 등)은 0.61 아래, 판 짝은 0.61~0.97
+
+
+def _bigrams(k: str) -> set[str]:
+    return {k[i:i + 2] for i in range(max(0, len(k) - 1))}
+
+
+def _merge_renamed(groups: dict[str, dict]) -> dict[str, dict]:
+    """이름 열쇠가 조금 달라 갈라진 같은 규정의 판을 합친다 — 이름 두 글자 묶음 겹침 NAME_SIM 이상, 두 묶음의 가장 새 판 최종 개정일이
+    서로 다르고(같은 날 함께 만든 자매 규정 「기계기술·전기기술 …학위과정 운영지침」 은 합치지 않는다), 본문 겹침 RENAMED_OVERLAP 이상일 때만.
+    다른 글자 묶음이 NAME_DIFF_MAX 를 넘으면(사업 이름이 바뀐 지침) 합치지 않는다.
+    판정은 이름·날짜·본문만 본다(12-27 규정 QA 옛판본: 「LINC＋사업단 규정」 과 「LINC(plus)사업단 운영규정」 이 따로 현행이 되어
+    2018 판 위원 수로 답함)."""
+    keys = list(groups)
+    parent = {k: k for k in keys}
+
+    def find(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    def newest(g):
+        return max(g["versions"], key=lambda v: (v["latest"] or "", v["id"]))
+
+    bg = {k: _bigrams(k) for k in keys}
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            if not bg[a] or not bg[b]:
+                continue
+            if 2 * len(bg[a] & bg[b]) / (len(bg[a]) + len(bg[b])) < NAME_SIM or len(bg[a] ^ bg[b]) > NAME_DIFF_MAX:
+                continue
+            na, nb = newest(groups[a]), newest(groups[b])
+            if not (na["latest"] and nb["latest"]) or na["latest"] == nb["latest"]:
+                continue
+            if _overlap(na["_grams"], nb["_grams"]) < RENAMED_OVERLAP:
+                continue
+            parent[find(b)] = find(a)
+    merged: dict[str, dict] = {}
+    for k in keys:
+        root = find(k)
+        if root == k:
+            merged[k] = groups[k]
+    for k in keys:
+        root = find(k)
+        if root == k:
+            continue
+        m, g = merged[root], groups[k]
+        if (newest(g)["latest"] or "") > (newest(m)["latest"] or ""):
+            m["name"] = g["name"]                                    # 묶음 이름은 가장 새 판의 이름
+        m["code"] = m["code"] or g["code"]
+        m["versions"] = m["versions"] + g["versions"]
+    return merged
+
+
 def build(rows: list[dict], others: list | None = None) -> list[dict]:
     """rows: [{id, filename, created_at, text}] → 규정마다 {name, code, current(판), versions(판 목록, 새것 먼저)}.
     판: {id, filename, latest, passed, n_rev, status(현행|구판), created_at}."""
@@ -148,7 +215,7 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
             if others is not None:
                 others.append({"id": int(r["id"]), "filename": r.get("filename") or ""})
             continue
-        k = key_of(name)
+        k = _group_key(r.get("filename") or "", name)
         g = groups.setdefault(k, {"name": name, "code": code, "versions": []})
         if code and not g["code"]:
             g["code"] = code
@@ -157,6 +224,7 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
                               "trusted": bool(r.get("trusted")), "_dates": set(d["revisions"]),
                               "_repeals": repeals_of(r.get("text") or ""),
                               "_grams": _grams(r.get("text") or "")})
+    groups = _merge_renamed(groups)
     out = []
     for g in groups.values():
         vs = sorted(g["versions"], key=lambda v: (v["latest"] or "", v["id"]), reverse=True)
@@ -248,5 +316,44 @@ def superseded(db, doc_id: int) -> dict | None:
             if v["id"] == int(doc_id):
                 if g.get("repealed_by"):
                     return {**g["current"], "why": "폐지", "by": g["repealed_by"]}
-                return None if v["status"] == "현행" else {**g["current"], "why": v["status"]}
+                return None if v["status"] == "현행" else {**g["current"], "why": v["status"], "of": v["latest"]}
     return None
+
+
+_ART_NO = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
+COUNTERPART_MIN = 0.2      # 조 번호로 못 찾을 때 구판 조각과 현행 판 조각의 6글자 조각 겹침 하한 — 이보다 낮으면 같은 조항으로 보지 않는다
+
+
+def _art_no(heading: str) -> str:
+    m = _ART_NO.search(heading or "")
+    return f"{m.group(1)}-{m.group(2) or ''}" if m else ""
+
+
+def _g6(text: str) -> set[str]:
+    t = re.sub(r"\s+", "", text or "")[:4000]
+    return {t[i:i + 6] for i in range(max(0, len(t) - 5))}
+
+
+def counterpart(old: dict, current_chunks: list[dict]) -> dict | None:
+    """구판 조각에 맞는 현행 판 조각 — 같은 조 번호(제11조·제5조의2)의 조각 가운데 본문이 가장 많이 겹치는 것, 조 번호가 없거나
+    현행 판에서 번호가 바뀌었으면 본문 겹침이 가장 큰 조각(COUNTERPART_MIN 이상일 때만). 못 찾으면 None.
+    구판 조각만 검색에 잡히고 현행 판 조각은 순위에 못 들어 옛 수치로 답하던 것(12-27 규정 QA 옛판본: 전공심화과정 입학자격·졸업학점을
+    2012 판으로 답함)을 막는다 — 같은 규정의 판끼리라 조항이 대응한다."""
+    if not current_chunks:
+        return None
+    og = _g6(old.get("content") or "")
+    if not og:
+        return None
+
+    def score(c: dict) -> float:
+        return len(og & _g6(c.get("content") or "")) / len(og)
+
+    best = max(current_chunks, key=score)
+    no = _art_no(old.get("heading") or "")
+    same = [c for c in current_chunks if no and _art_no(c.get("heading") or "") == no]
+    if same:
+        top = max(same, key=score)
+        # 같은 번호라도 본문이 딴판이면(부칙 「제1조(시행일)」 머리 아래 붙은 별표처럼 머리가 잘못 붙은 조각) 겹침이 큰 쪽
+        if score(top) >= 0.5 * score(best):
+            return top
+    return best if score(best) >= COUNTERPART_MIN else None

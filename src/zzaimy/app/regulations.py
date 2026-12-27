@@ -110,6 +110,22 @@ def chunk_nouns(chunk: dict) -> frozenset[str]:
     return got
 
 
+_title_cache: dict[str, frozenset[str]] = {}
+
+
+def title_nouns(chunk: dict) -> frozenset[str]:
+    """조각이 속한 규정 이름(reg_title)의 명사 — 규정 이름은 조각마다 같아 본문에는 잘 안 나온다. 「혁신융합대학 사업 회의비」 처럼
+    사업·규정 이름을 든 질문이 본문만 보는 어휘 축에서는 다른 사업 조각(같은 「회의비」)과 구별되지 않았다(규정 QA 대상혼동).
+    제목 수는 문서 수만큼이라 메모리 캐시만 둔다."""
+    t = (chunk.get("reg_title") or "").strip()
+    if not t:
+        return frozenset()
+    got = _title_cache.get(t)
+    if got is None:
+        got = _title_cache[t] = extract_nouns(t)
+    return got
+
+
 def warm_nouns(db) -> int:
     """서비스가 뜰 때 뒤에서 — 규정 조각 명사를 미리 세어(파일에 없던 것만) 첫 질문이 기다리지 않게. 센 조각 수."""
     with db._conn() as conn:
@@ -975,20 +991,24 @@ def _lexical_ids(query: frozenset[str], chunks: list[dict], min_overlap: int) ->
     점수 = 겹친 명사의 길이 합 × IDF (긴·드문 명사가 더 정보량이 크다). 조각 명사는
     프로세스 내 캐시로 재계산을 피한다.
     """
-    nouns = {c["id"]: chunk_nouns(c) for c in chunks}
+    body = {c["id"]: chunk_nouns(c) for c in chunks}
     if _noun_file_state["dirty"] > 200:                     # 많이 새로 셌으면 파일에도 — 다음 시작 때 다시 세지 않게
         save_noun_cache()
+    # 규정 이름의 명사도 그 조각의 말로 친다 — 다만 본문과 하나도 겹치지 않는 조각(이름만 맞은 조각)은 후보로 올리지 않는다(body).
+    # 규정 QA 1,117문항 어휘 축 측정: 정답 조각 상위 20 안 0.644 → 0.756, 맞던 문항도 0.664 → 0.778
+    nouns = {c["id"]: body[c["id"]] | title_nouns(c) for c in chunks}
     n = max(len(chunks), 1)
     df = {t: sum(1 for c in chunks if t in nouns[c["id"]]) for t in query}
-    return lexical_score(query, nouns, df, n, min_overlap)
+    return lexical_score(query, nouns, df, n, min_overlap, body=body)
 
 
 def lexical_score(query: frozenset[str], nouns: dict[int, frozenset[str]], df: dict[str, int], n: int,
-                  min_overlap: int) -> list[int]:
+                  min_overlap: int, body: dict[int, frozenset[str]] | None = None) -> list[int]:
     """점수 본체 — 조각별 명사 집합(nouns)과 전체 조각 수(n)·명사별 등장 조각 수(df)로 순위를 낸다.
 
     _lexical_ids 는 조각을 받아 nouns·df 를 직접 세고, 사업 문서 색인(grant_lex)은 DB 색인으로 센 df 와
-    후보 조각만 넘긴다 — 같은 규칙(IDF·희귀 명사·초점어)으로 점수가 나온다."""
+    후보 조각만 넘긴다 — 같은 규칙(IDF·희귀 명사·초점어)으로 점수가 나온다.
+    body 를 주면(조각 본문만의 명사) 본문과 질의가 하나도 겹치지 않는 조각은 뺀다 — nouns 에 규정 이름 명사를 더한 경우."""
     import math
 
     n = max(n, 1)
@@ -1021,6 +1041,8 @@ def lexical_score(query: frozenset[str], nouns: dict[int, frozenset[str]], df: d
         if require_rare and rare_hits == 0:
             continue
         if focus and not (matched & focus):
+            continue
+        if body is not None and not (query & body.get(cid, frozenset())):
             continue
         score = sum(min(len(t), 4) * idf[t] for t in matched)
         scored.append((rare_hits, score, len(matched), cid))

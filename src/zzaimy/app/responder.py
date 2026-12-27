@@ -499,6 +499,8 @@ def prefer_current(db, hits: list[dict]) -> list[dict]:
         return hits
     ids = {int(h["doc_id"]) for h in hits if h.get("doc_id") is not None}
     out = []
+    cur_chunks: dict = {}                                    # 현행 판 문서 → 조각(한 번만 읽는다)
+    swapped: set = set()
     for h in hits:
         did = h.get("doc_id")
         try:
@@ -514,6 +516,23 @@ def prefer_current(db, hits: list[dict]) -> list[dict]:
             continue
         if cur and cur["id"] in ids:
             continue                                         # 현행 판이 함께 있다 — 구판 조각은 건네지 않는다
+        if cur and cur.get("why") == "구판" and (cur.get("latest") or "") > (cur.get("of") or ""):
+            # 구판 조각만 잡혔다 — 현행 판에서 같은 조항 조각을 찾아 그 자리에 건넨다(12-27 규정 QA 옛판본: 2012 판 수치로 답함).
+            # 「구판」 표시만 달면 답이 그 수치를 그대로 옮겼다. 못 찾으면 아래처럼 표시만 단다. 날짜가 같은 두 판(같은 규정의 다른 파일)은 바꾸지 않는다
+            # 현행 판은 장부(관리자가 올린 공통 공개 규정, shared_where) 안의 문서라 열람 범위를 넓히지 않는다
+            try:
+                if cur["id"] not in cur_chunks:
+                    cur_chunks[cur["id"]] = db.chunks_for_docs([int(cur["id"])])
+                twin = _rr.counterpart(h, cur_chunks[cur["id"]])
+            except Exception:
+                twin = None
+            if twin is not None:
+                key = (twin.get("doc_id"), twin.get("id"))
+                if key not in swapped:
+                    swapped.add(key)
+                    out.append(dict(twin, reg_title=f"{twin.get('reg_title') or h.get('reg_title') or '규정'} (현행 판 — 최종 개정 "
+                                                    f"{cur.get('latest') or '날짜 미상'}, 검색에 잡힌 구판 조항 대신)"))
+                continue
         if cur:
             tag = "개정 이력 확인 필요" if cur.get("why") == "확인 필요" else "구판"
             h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} ({tag} — 현행 판은 최종 개정 {cur['latest'] or '날짜 미상'})")
