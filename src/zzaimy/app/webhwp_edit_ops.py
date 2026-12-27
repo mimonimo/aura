@@ -5286,6 +5286,13 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
                            if ids_ else ". 지울 곳만 짚는다 — 앞뒤 글을 붙여 찾거나 scope {field: 절 이름 또는 「표N:행,열」} 로 범위를 좁힌다.")
                         + (" 「확인 필요」 는 값이 빠진 자리라 지우면 문장에 구멍이 남는다 — 근거에서 값을 찾아 자리마다 그 값으로 바꾸거나"
                            "(앞뒤 낱말을 붙여 find), 값을 모르면 그 문장을 값 없이 고쳐 쓴다(hwp_write)." if "확인" in find else ""))
+    f_, r_ = find.strip(), rep.strip()
+    if total > 1 and f_ and r_ != f_ and (r_.startswith(f_) or r_.endswith(f_)) and not str(a.get("all") or ""):
+        # 덧붙이기 바꾸기가 여러 곳에 — 「재정사업」→「재정사업(23개 230억 원 확보, …)」 를 7곳에 넣어 같은 덧말이 소제목·문장마다
+        # 되풀이되고 「재정사업(23개 230억 원…) 23개·총 230억 원」 처럼 바로 뒤 글과 겹쳤다(12-27 v4 1227 요청 10). 한 곳만 짚게 돌려보낸다
+        raise EditError(f"바꾸지 않았다 — 「{f_[:30]}」 뒤(앞)에 글을 덧붙이는 바꾸기가 {total}곳에 걸린다. 같은 덧말이 소제목·문장마다 되풀이되고 "
+                        "앞뒤 글과 겹친다. 덧붙일 한 곳을 앞뒤 낱말까지 넣어 찾거나, 그 문장을 hwp_revise·hwp_write 로 고쳐 쓴다"
+                        "(정말 모든 곳에 넣을 것이면 all: true).")
     only_ = ""
     if a.get("_head"):
         sc2 = _norm_scope(a.get("scope") or "all")

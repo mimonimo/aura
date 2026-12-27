@@ -1839,3 +1839,12 @@ def test_picture_remove_takes_its_caption_line_with_it():
     d2, msg = eo.picture_remove(d1, {"which": "혁신 선포식"})
     _ok(d2)
     assert "<hp:pic " not in _sec(d2) and "혁신 선포식 행사" not in _sec(d2) and "설명 줄" in msg
+
+
+def test_replace_refuses_appending_gloss_in_many_places():
+    # 「재정사업」→「재정사업(23개 230억 원 확보, …)」 가 7곳에 들어가 소제목·문장마다 같은 덧말이 되풀이됐다(12-27 v4 1227 요청 10)
+    d, _ = eo.table_insert(_doc(), {"values": [["구분", "내용"], ["가", "주요 재정사업 확보"], ["나", "기존 재정사업 현황은 아래와 같음"]], "at": {"after_text": "변경 사유"}})
+    with pytest.raises(eo.EditError, match="덧붙이는"):
+        eo.replace_text(d, {"find": "재정사업", "replace": "재정사업(23개 확보)"})
+    d2, msg = eo.replace_text(d, {"find": "재정사업 현황", "replace": "재정사업(23개 확보) 현황"})
+    assert "1곳" in msg
