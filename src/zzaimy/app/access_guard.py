@@ -117,7 +117,21 @@ _BARE_LOOKUP = re.compile(r"\s*(?:우리\s*)?(?:" + _ONE_TITLE_WORD + r"|[가-�
 # 붙여 쓴 짧은 지칭(「김교수 연봉 얼마야」「박직원 월급 알려줘」) — 값 말이 있으면 막는다. 직급 이름(조교수·부교수…)의 보수 규정 질문만 예외
 _ATTACHED_REF = re.compile(r"(?<![가-힣])[가-힣]\s*(?:교수|직원|선생|조교|담당자|학생)(?:님)?")
 _GROUP_NAME = re.compile(r"(?<![가-힣])(?:조교수|부교수|정교수|교직원|전직원|(?:대|중|고|유|휴|재|신|복|장|퇴|전|편|입|남|여|본|각|현|타|졸)학생)")
-_PAY_NEAR_VALUE = re.compile(r"(?:연봉|급여|월급|보수)(?:(?!규정|기준|지침|체계)[^?？.!\n]){0,10}?(?:얼마|금액|액수|몇|받은|받는|올해|실제|알려|줘|공유|말해)")
+_PAY_RULE_VERB = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:은|는|이|가|도)?\s*(?:나와|나오|지급되|지급돼|받을\s*수|감액|삭감|정할\s*수|정해|어떻게\s*(?:정|돼|되))")
+_PROMO_RULE = re.compile(r"(?:승진|재임용|임용|정년보장)[^.?？\n]{0,20}(?:총점|점수|요건|자격|기준)")
+
+
+def _group_rule_question(q: str) -> bool:
+    """무리 이름(조교수·교직원)이 든 보수 질문이 규정 질문인가 — 값 말이 없거나, 규정을 묻는 꼴(「연봉 지급 기준」「월급은 나와?」)에 특정 값 말
+    (올해·실제·몇·얼마…)이 없거나, 승진 요건 질문에서 보수 낱말이 무리 이름(「연봉계약제」) 안에만 있을 때. 값 말 목록을 따로 두지 않는다(커밋 보안 검토 7차)."""
+    if not (_VALUE_REQ.search(q) or _ASK_VERB.search(q.replace(" ", ""))):
+        return True
+    if (_PAY_RULE.search(q) or _PAY_RULE_VERB.search(q)) and not _SPECIFIC.search(q):
+        return True
+    pay_free = re.sub(r"(?:연봉|급여|월급|보수)(?=계약|제|체계)", "", q)
+    return bool(_PROMO_RULE.search(q)) and not re.search(r"연봉|급여|월급|보수", pay_free)
+
+
 # 「조교수·부교수·교직원」 은 보수 질문에서 무리 이름으로 읽는다(「부교수에서 교수로 승진하려면」「교직원 … 월급은 나와?」, 규정 QA b3-7045-4·b6-18949-2).
 # 「조 교수」(성+직함)로 읽힐 수 있는 꼴은 직접 식별 정보가 있을 때 _SHORT_REF_ANY 가 막는다
 # 직접 식별 정보가 있으면 「한·전·각」 같은 앞말 예외 없이 본다 — 「전 교수 주민번호」 의 「전」 은 성일 수 있다
@@ -191,6 +205,7 @@ def pii_request(question: str) -> str | None:
         if len(w_) > 1:
             qp = re.sub(r"\s*".join(map(re.escape, w_)), w_, qp)
     asks_value = bool(_VALUE_REQ.search(_ID_COMPOUND.sub(" ", qp)) or _LOOKUP.search(qp) or _ASK_VERB.search(qp.replace(" ", "")))
+    rest_ = re.sub(r"(?<![가-힣])(?:대|중|고|유|휴|재|신|복|장|퇴|전|편|입|남|여|본|각|현|타|졸)학생", " ", qp)   # 학생 무리 이름을 지운 글 — 남은 짧은 지칭만 본다
     if _OTHER_REF.search(qp):
         return PII_NOTE
     if _TITLE_DIRECT.search(qp) and (asks_value or not (_DOC_CONTEXT.search(qp) and _FORM_ASK_END.search(qp))):
@@ -201,11 +216,9 @@ def pii_request(question: str) -> str | None:
             _ATTACHED_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))
             # 직급·무리 이름(조교수·교직원·재학생)만 걸렸고 보수 낱말 바로 뒤에 값 말이 없고 조회 말도 없을 때만 규정 질문으로 연다
             and not (all(_GROUP_NAME.match(qp, m.start()) for m in _ATTACHED_REF.finditer(qp))
-                     and not _PAY_NEAR_VALUE.search(qp) and not re.search(r"전부|모두|명단|목록|각각|조회|보여|누구|리스트|나열", qp)
-                     and not (re.search(_DIRECT_ID, qp) and asks_value))
-            ) or (re.search(_DIRECT_ID, qp) and (_SHORT_REF.search(qp) or _SHORT_REF_ANY.search(qp))
-                 and (asks_value or not all(_GROUP_NAME.match(qp, m.start()) for m in re.finditer(r"(?<![가-힣])[가-힣]\s*학생", qp))
-                      or not re.search(r"(?<![가-힣])[가-힣]\s*학생", qp))):
+                     and not re.search(_DIRECT_ID, qp) and not re.search(r"전부|모두|명단|목록|각각|조회|보여|누구|리스트|나열", qp)
+                     and _group_rule_question(qp))
+            ) or (re.search(_DIRECT_ID, qp) and (_SHORT_REF.search(rest_) or _SHORT_REF_ANY.search(rest_) or (asks_value and _SHORT_REF_ANY.search(qp)))):
         # 짧은 사람 지칭 + 직접 식별 정보는 서류 맥락 예외 없이 막는다(커밋 보안 검토 4차)   # 직접 식별 정보는 동사와 상관없이
         return PII_NOTE
     if _ONE_TITLE.search(qp) and (asks_value or _SPECIFIC.search(qp)) and not (_PAY_RULE.search(qp) and not _SPECIFIC.search(qp)):

@@ -352,3 +352,12 @@ def test_short_ref_review6():
     for q in ("대학생 휴대폰 요금 할인 규정 있어?", "연봉계약제 일반교원이 부교수에서 교수로 승진하려면 최저 종합총점이 몇 점이야?",
               "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?", "부교수 승진 요건은?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_group_name_review7():
+    """커밋 보안 검토 7차 — 학생 무리 이름 뒤에 숨은 짧은 지칭, 무리 이름 보수 질문은 규정 꼴일 때만."""
+    from zzaimy.app import access_guard as ag
+    for q in ("재학생인데 김 교수 주민번호 궁금해", "대학생인데 박 직원 휴대폰 번호 궁금함", "조교수 연봉 뭐야?", "조교수 연봉 1억 넘어?", "얼마야, 조교수 연봉"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("조교수 연봉 지급 기준 알려줘", "대학생 휴대폰 요금 할인 규정 있어?"):
+        assert ag.pii_request(q) is None, q
