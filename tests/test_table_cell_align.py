@@ -48,3 +48,15 @@ def test_long_text_cells_are_left_not_justified():
     assert al["소방개론, 소방관계법령 등 NCS 기반 교육"] == "LEFT"
     assert al["프로그램명"] == "CENTER"                         # 머리 행은 가운데
     assert not any(v in ("JUSTIFY", "DISTRIBUTE") for v in al.values())
+
+
+def test_number_into_unit_placeholder_cell_is_refused():
+    """글이 「단위」 뿐인 칸에 수를 넣지 않는다 — 머리줄이 표 가운데라 열 머리로는 못 알아봤다(12-27 v4 1227 요청 35: 「단위」→「23.7」, 값이 한 칸씩 밀림)."""
+    import pytest
+    from zzaimy.app import webhwp_edit_ops as eo
+    data = _doc_with_table([["구분", "지표명", "자리", "기준값", "1차년도"], ["핵심", "① 집중도", "단위", "확인 필요", "확인 필요"]])
+    n = sec_tables = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode().count("<hp:tbl ")
+    with pytest.raises(eo.EditError, match="단위 칸"):
+        eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 3], "values": [["23.7"]]})
+    out, _ = eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 4], "values": [["23.7"]]})
+    assert "23.7" in zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()

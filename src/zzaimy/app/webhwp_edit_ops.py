@@ -2101,7 +2101,7 @@ def _check_unit_columns(tb: "_Table", r0: int, c0: int, values: list) -> None:
         return
     plain = lambda cv: _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cv["xml"], flags=re.S)).strip()
     bad = []
-    for row in values:
+    for i_row, row in enumerate(values):
         for j, v in enumerate(row if isinstance(row, list) else [row]):
             c = c0 + j
             if v is None or c >= tb.nc:
@@ -2109,6 +2109,13 @@ def _check_unit_columns(tb: "_Table", r0: int, c0: int, values: list) -> None:
             hc = tb.covering(0, c)
             h = plain(hc) if hc is not None else ""
             near = re.sub(r"\s", "", (_col_head(tb, r0, c) or "").split("›")[-1])
+            cur_c = tb.covering(r0 + i_row, c)
+            cur_ = re.sub(r"\s", "", plain(cur_c)) if cur_c is not None else ""
+            if cur_ == "단위" and \
+                    re.fullmatch(r"[-−+]?\s*\d[\d,.]*\s*%?", str(v or "")):
+                # 「단위」 자리표시 칸에 수(「명」 처럼 단위만 든 칸은 값과 합쳐 살리는 길이 따로 있다) — 머리줄이 표 가운데 있어 열 머리로는 못 알아봤다(12-27 v4 1227 요청 35: 요약표 「단위」→「23.7」, 값이 한 칸씩 밀림)
+                raise EditError(f"{r0 + i_row + 1}행 {c + 1}열은 단위 칸(「{cur_}」)인데 「{str(v)[:20]}」 는 값이다. "
+                                "값은 그 오른쪽 열(기준값·연차 값)부터 넣는다 — hwp_table_view {table, cell: [행, 열]} 로 그 행의 칸과 머리를 보고 열을 다시 짚는다.")
             if near == "단위" and re.fullmatch(r"[-−+]?\s*\d[\d,.]*\s*", str(v or "")):
                 # 가운데 머리줄(표 안 작은 표)의 「단위」 열에 숫자 — 첫 행 머리만 보아 지나쳤다(12-25 v4 1225 요청 4: 「-」 단위 칸에 기준값 23.7 → 「- 23.7」)
                 raise EditError(f"넣지 않았다 — {r0 + 1}행 {c + 1}열은 「단위」 열인데 「{str(v)[:20]}」 는 단위가 아니라 값이다. "
