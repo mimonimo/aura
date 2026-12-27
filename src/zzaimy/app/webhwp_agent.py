@@ -3340,7 +3340,7 @@ class HwpTools:
 
     def _table_refs(self, fid, text: str) -> str:
         """본문의 「표101 참조」 — 도구가 보여 준 편집기 안쪽 표 번호를 에이전트가 본문에 옮겨 적었다. 읽는 사람이 보는 번호는 표 제목의
-        〈표 N〉 이라 찾을 수 없었다(12-27 v4 1227 요청 24). 그 표 바로 앞 표 제목의 번호로 바꾸고, 제목이 없으면 「관련 표」 로."""
+        〈표 N〉 이라 찾을 수 없었다(12-27 v4 1227 요청 24). 그 표 바로 앞 표 제목의 번호로 바꾼다(제목이 없으면 그대로)."""
         if not re.search(r"(?<![<〈;\w])표\d{1,3}(?=\s*(?:\)|참조|을\s*참조|를\s*참조|와\s*같|과\s*같|에\s*제시|에\s*정리))", text):
             return text
         try:
@@ -3353,11 +3353,11 @@ class HwpTools:
         def cap_(m):
             t = tabs.get(int(m.group(1)))
             if not t:
-                return "관련 표"
+                return m.group(0)                            # 없는 번호 — 건드리지 않는다
             prev_end = max([x["e"] for x in tabs.values() if x["sec"] == t["sec"] and x["e"] <= t["s"]] or [0])
             xml = doc.secs[t["sec"]][max(prev_end, t["s"] - 4000):t["s"]]          # 앞 표 끝과 이 표 사이의 글 — 표 제목은 표 바로 앞 문단
             caps = re.findall(r"(?:&lt;|<|〈)\s*표\s*(\d{1,3})\s*(?:&gt;|>|〉)", xml)
-            return f"〈표 {caps[-1]}〉" if caps else "관련 표"
+            return f"〈표 {caps[-1]}〉" if caps else m.group(0)           # 표 제목이 없으면 그대로 — 고칠 근거가 없다
 
         return re.sub(r"(?<![<〈;\w])표(\d{1,3})(?=\s*(?:\)|참조|을\s*참조|를\s*참조|와\s*같|과\s*같|에\s*제시|에\s*정리))", cap_, text)
 
