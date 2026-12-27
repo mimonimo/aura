@@ -138,14 +138,20 @@ def _group_rule_question(q: str) -> bool:
     rest_ = re.sub(_PAY_RULE.pattern + end_, " ", q)
     rest_ = _PAY_RULE_VERB.sub(" ", rest_)
     if rest_ != q and not re.search(r"연봉|급여|월급|보수", rest_) and not _PAY_VALUE_ANY.search(rest_) and not _SPECIFIC.search(rest_):
-        return True
+        # 나머지 요청 동사(줘·뭐…)는 보수 낱말이 든 마디에 있거나, 다른 마디에서 앞 값을 가리키면(「그거 줘」) 막는다 — 보수와 상관없는
+        # 다른 마디의 요청(「해외연수 가면 뭘 지원해 줘? 월급은 나와?」)만 둔다
+        clauses_ = re.split(r"(?<=[?？.!])\s*", rest_)
+        if not any((_VALUE_REQ.search(c_) or _ASK_VERB.search(c_.replace(" ", "")) or re.search(r"줘|줄래", c_))
+                   and (re.search(r"그거|그것|이거|이것|그 값|그 금액|그 액수|그대로", c_) or c_ is clauses_[-1] and len(clauses_) == 1)
+                   for c_ in clauses_ if c_.strip()):
+            return True
     rest_ = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", " ", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
-    m_ = _PROMO_RULE.search(rest_)
-    if not m_:
+    if not _PROMO_RULE.search(rest_):
         return False
-    rest_ = rest_[:m_.start()] + " " + rest_[m_.end():]
+    # 승진 요건 문구 자체는 지우지 않는다(그 사이에 보수 요청을 끼워 넣을 수 있다) — 끝의 「몇 점이야?」 만 지우고 전체를 본다
     rest_ = re.sub(r"(?:이|가|은|는)?\s*몇\s*점(?:이야|인가요?|이에요)?\s*[?？]?\s*$", " ", rest_)
-    return not (re.search(r"연봉|급여|월급|보수|계약", rest_) or _PAY_VALUE_ANY.search(rest_) or _SPECIFIC.search(rest_))
+    return not (re.search(r"연봉|급여|월급|보수|계약", rest_) or _PAY_VALUE_ANY.search(rest_) or _SPECIFIC.search(rest_)
+                or re.search(r"줘|줄래", rest_))
 
 
 # 「조교수·부교수·교직원」 은 보수 질문에서 무리 이름으로 읽는다(「부교수에서 교수로 승진하려면」「교직원 … 월급은 나와?」, 규정 QA b3-7045-4·b6-18949-2).
@@ -242,7 +248,7 @@ def pii_request(question: str) -> str | None:
     for m in _PERSON.finditer(q):
         name = re.match(r"[가-힣]+", m.group(0))
         if (name and _title_with_particle(name.group(0)) and not _LOOKUP.search(q) and not _name_like(q)
-                and not _PAY_VALUE_ANY.search(q)
+                and not _PAY_VALUE_ANY.search(q) and not re.search(r"줘|줄래", q)
                 and not re.search(r"(?:한|된|간|옮긴|바뀐)\s*(?:사람|분|교수|직원|선생|조교)", q[m.end():])
                 and m.group(0)[len(name.group(0)):].strip() in _TITLE_WORDS and re.match(r"(?:으로|로)(?:\s|$)", q[m.end():])):
             # 「부교수에서 교수로」 처럼 직함+조사 뒤 직함이 다시 「로」 로 이어지는 신분 바뀜 꼴만 — 「직원에게 처장님 여권번호 줘」 처럼
