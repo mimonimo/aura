@@ -702,3 +702,11 @@ def test_eval_criteria_demand_is_meta_talk():
     from zzaimy.app import webhwp_agent as wa
     assert wa._EVAL_TALK.search('기본계획 평가 지표가 "산학협력 체계 구축 계획의 구체성"을 요구함에 따라, 체계 구축이 필수적임.')
     assert not wa._EVAL_TALK.search("산업체가 현장 실무 역량을 요구함에 따라 교육과정을 개편함.")
+
+
+def test_basic_plan_eval_items_are_meta_talk():
+    """기본계획의 평가 항목을 본문에서 말하는 꼴(「…을 평가 항목으로 명시」「다) 기본계획 평가항목 요구」, 12-27 v4 1227 요청 22)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert wa._EVAL_TALK.search('(1) 기본계획은 "제도 개선 계획의 적정성"을 평가 항목으로 명시하고 있음.')
+    assert wa._EVAL_TALK.search("다) 기본계획 평가항목 요구")
+    assert not wa._EVAL_TALK.search("나) 자체 평가 지표를 개발하여 학기별로 점검함.")
