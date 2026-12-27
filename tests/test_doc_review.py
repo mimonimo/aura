@@ -165,6 +165,8 @@ def test_money_unit_mix_and_same_number_other_unit():
     assert "100억" not in got[0]              # 괄호로 바꿔 보인 「(100억 원)」 은 섞임으로 세지 않는다
     assert "「52억」" in got[1] and "「52백만원」" in got[1]
     assert "10,000" not in got[1]             # 「총사업비 10,000백만원」 과 「교원 연수 10,000천원」 은 앞말이 달라 우연히 같은 수로 본다
+    # 고칠 것은 단위 글자 — 수를 곱하거나 표 칸을 바꾸라는 뜻으로 읽히지 않게(12-28 v4 1228 요청 17: 표 17 → 1,700)
+    assert "단위 글자만" in got[1] and "표 칸의 수" in got[1] and "표 칸의 수" in got[0]
     one = {"1. 재정 계획": ["(단위 : 백만원)", "총사업비는 10,000백만원(100억 원)임.", "인건비 500백만원."]}
     assert dr.money_unit_mix(one, []) == []
     # 이번에 쓴 절(2절)만 보면 그 절의 섞인 단위만 센다

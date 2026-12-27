@@ -998,8 +998,9 @@ def money_unit_mix(sec_paras: dict[str, list[str]], tables: list, only=None) -> 
         conv = "; ".join(f"{u}→{main}: " + (f"÷{_MONEY_SCALE[main] // _MONEY_SCALE[u]:,}" if _MONEY_SCALE[u] < _MONEY_SCALE[main] else f"×{_MONEY_SCALE[u] // _MONEY_SCALE[main]:,}")
                          for u in other)
         out.append(f"금액 단위가 섞였다 — {'표 단위 표시는 「' + main + '」' if declared else '주로 「' + main + '」'}인데 " + ", ".join(_show(u) for u in other)
-                   + f". 한 문서의 금액은 「{main}」 하나로 맞춘다({conv}): hwp_replace {{items: [{{find: 「본래 글」, replace: 「{main} 으로 바꾼 글」}}]}}. "
-                   "다른 사업의 전체 규모처럼 단위가 달라야 뜻이 사는 곳만 그대로 둔다.")
+                   + f". 한 문서의 금액은 「{main}」 하나로 맞춘다({conv}): 본문 글만 hwp_replace {{items: [{{find: 「본래 글」, replace: 「{main} 으로 바꾼 글」}}]}}. "
+                   "바꾸기 전에 그 금액을 자료에서 찾아 원래 단위를 확인한다 — 자료와 같은 수에 단위만 틀렸으면 단위만 고치고 수는 두며, 표 칸의 수와 단위 표시는 "
+                   "이 점검으로 바꾸지 않는다. 다른 사업의 전체 규모처럼 단위가 달라야 뜻이 사는 곳만 그대로 둔다.")
     pairs, df = [], None
     for num, us in by_num.items():
         if len(us) < 2:
@@ -1019,7 +1020,9 @@ def money_unit_mix(sec_paras: dict[str, list[str]], tables: list, only=None) -> 
             pairs.append(f"「{x[1]}」({x[0][:16]}) / 「{y[1]}」({y[0][:16]}), 앞말 「{w[0]}」")
     if pairs:
         out.append("같은 수에 다른 돈 단위가 붙었다: " + "; ".join(pairs[:3]) + (f" 외 {len(pairs) - 3}곳" if len(pairs) > 3 else "")
-                   + " — 같은 돈이면 한쪽은 단위가 틀려 금액이 크게 다르다. 표의 값·단위 표시와 대 보고 틀린 쪽을 hwp_replace 로 고친다(우연히 같은 수면 그대로).")
+                   + " — 같은 돈이면 한쪽은 단위가 틀렸다. 수는 그대로 두고 자료에서 그 금액의 단위를 찾아 틀린 쪽의 단위 글자만 hwp_replace 로 고친다"
+                   "(「52억원」 → 「52백만원」). 수에 100·1,000 을 곱하거나 나눠 바꾸지 않고, 표 칸의 수와 단위 표시는 바꾸지 않는다(우연히 같은 수면 그대로). "
+                   "(12-28 v4 1228 요청 17: 이 안내를 보고 표의 17 을 1,700 으로, 머리를 억원으로 바꿨다 — 자료 값은 17·52백만원)")
     return out
 
 
