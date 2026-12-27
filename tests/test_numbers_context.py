@@ -705,7 +705,7 @@ def test_security_review_1228c_count_row_under_money_word_column():
 
 
 _EV_1228_29 = ["산업체 DB 등록기업 15개사('26) → 30개사('27) → 40개사('28) → 45개사('29) → 50개사('30)",
-               "교육인프라: 특화공간·기자재·AI 플랫폼·실습운영", "단위 백만원"]
+               "교육인프라: 특화공간·기자재·AI 플랫폼·실습운영", "메모: 채용직결 매칭, 멘토링, 취업역량, 정주 관리, 교원 연수, 기업 협력", "단위 백만원"]
 
 
 def test_list_count_matches_items_listed_right_before():
@@ -766,12 +766,12 @@ def test_security_review_1228d_ambiguous_cells_keep_candidate_readings():
     from zzaimy.verify.numbers import mask_unsupported
     amb = "| 구분 단위: 천원 | 예산 | 비고 단위: 백만원 |\n| 특강 | 8 | - |\n"
     ev = [amb, "단위 백만원"]
-    assert nm._bare_units_map(ev)["8"] == {"8000", "8000000"}
+    assert nm._bare_units_map(ev)["8"][1] == {"8000", "8000000"}
     assert mask_unsupported("특강 8억원", ev, context=True)[1] == ["8억"]
     assert mask_unsupported("특강 8백만원", ev, context=True)[1] == []          # 표면 8 이 근거, 후보 단위 중 하나
     # 다른 표의 확정된 읽기(백만원)는 애매한 칸 때문에 지워지지 않는다
     ev2 = [amb, "<표 2> 내역 (단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 캠프 | 8 | - |\n"]
-    assert "8000000" in nm._bare_units_map(ev2)["8"]
+    assert "8000000" in nm._bare_units_map(ev2)["8"][1]
     assert mask_unsupported("캠프 8억원", ev2, context=True)[1] == ["8억"]
 
 
@@ -811,3 +811,109 @@ def test_huge_digit_run_is_masked_not_crashing():
     from zzaimy.verify.numbers import mask_unsupported
     out, bad = mask_unsupported("기간은 " + "9" * 20000 + "개월이다.", ["기간은 3개월"], context=True)
     assert "9" * 31 not in out and bad and "○○" in out
+
+
+def test_security_review_1228e_list_count_allowlist_and_evidence_items():
+    """보안 검토(12-28 5차) 1: 나열 개수는 숫자 사이 쉼표(1,234)를 나열로 세지 않고, 개수 말은 구조 명사 허용 목록(축·영역·전략·단계·
+    가지·종…)만, 나열 항목마다 내용 낱말이 근거에 있을 때만 받는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["메모: 특화공간, 기자재, 플랫폼, 실습운영"]
+    ok = "특화공간 구축, 기자재 확충, 플랫폼 구축, 실습운영의 4대축으로 추진함"
+    assert mask_unsupported(ok, ev, context=True)[1] == []
+    # 숫자 사이 쉼표 — 「1,234」 를 두 항목으로 세면 3 이 된다
+    assert "3대축" in mask_unsupported("특화공간 1,234, 기자재의 3대축으로 추진함", ev, context=True)[1]
+    # 허용 목록 밖 개수 말(「4대학」「4개사」「4개월」)은 나열 개수로 받지 않는다
+    for w in ("4대학", "4개사", "4개월"):
+        assert mask_unsupported(f"특화공간 구축, 기자재 확충, 플랫폼 구축, 실습운영의 {w}과 협력함", ev, context=True)[1] != [], w
+    # 근거에 낱말이 없는 항목이 섞이면 받지 않는다
+    bad = "우주항공 거점, 기자재 확충, 플랫폼 구축, 실습운영의 4대축으로 추진함"
+    assert mask_unsupported(bad, ev, context=True)[1] == ["4대축"]
+
+
+def test_security_review_1228e_arrow_chain_values_pass_full_gate():
+    """보안 검토(12-28 5차) 2: 화살표 사슬 값은 소수까지 한 값으로 보고, 값마다 본 관문(근거·단위·맥락 대조)을 지나야 한다.
+    금액 단위 사슬은 값마다 근거 금액이 있어야 하고, 배수 사슬은 받지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["등록기업 15개사 30개사 50개사", "집중도 23.7%에서 27.8%로", "사업비 100백만원, 200백만원", "참여 인원 15명 50명"]
+    assert mask_unsupported("등록기업 15개사 → 30개사 → 50개사로 35개사 확대", ev, context=True)[1] == []
+    # 소수 사슬 — 23.7 의 「.7」 을 떼어 23 으로 대조·셈하지 않는다
+    assert mask_unsupported("집중도 23.7% → 27.8%로 4.1% 높임", ev, context=True)[1] == []
+    assert mask_unsupported("집중도 23.9% → 27.8%로 3.9% 높임", ev, context=True)[1] == ["23.9", "3.9"]
+    # 맥락이 다른 값(근거의 15·50 은 명)으로 만든 개사 사슬 — 사슬 값이 맥락 대조에 걸리면 차이도 받지 않는다
+    bad = mask_unsupported("협약기업 15개사 → 50개사로 35개사 확대", ["참여 인원 15명 50명"], context=True)[1]
+    assert "35개사" in bad or "35" in bad, bad
+    # 금액 사슬 — 근거 금액이 있는 값끼리만
+    assert mask_unsupported("사업비 100백만원 → 200백만원으로 100백만원 증액", ev, context=True)[1] == []
+    ev2 = ev + ["참여 350명"]
+    from zzaimy.verify import numbers as nm
+    line = "사업비 200백만원 → 350백만원으로 150백만원 확대"
+    assert nm._arrow_change_spans(line, lambda mm: True, {"200000000", "350000000"}) != []
+    assert nm._arrow_change_spans(line, lambda mm: True, {"200000000"}) == []           # 350 은 금액 근거가 없다
+    assert mask_unsupported("사업비 100백만원 → 200백만원으로 100백만원 확대", ev2, context=True)[1] == []
+    # 배수 사슬은 받지 않는다
+    assert nm._arrow_change_spans("배율 1.5배 → 3배로 1.5배 확대", lambda mm: True, set()) == []
+    # 사슬 값 하나라도 본 관문에 걸리면 받지 않는다
+    seen = []
+    assert nm._arrow_change_spans("15개사 → 30개사 → 50개사로 35개사 확대",
+                                  lambda mm: seen.append(mm.group(1)) or mm.group(1) != "30", set()) == []
+    assert seen[:2] == ["15", "30"]
+
+
+def test_security_review_1228e_huge_number_in_evidence():
+    """보안 검토(12-28 5차) 6: 근거에 아주 긴 숫자 덩이(2만 자리)가 들어도 관문이 멈추지 않고, 그 덩이는 근거 값이 되지 않는다."""
+    import time
+    from zzaimy.verify import numbers as nm
+    huge = "9" * 20000
+    ev = ["사업비 " + huge + "원, 참여 12명", "| 구분 | 예산 |\n| 특강 | " + huge + " |\n", nm.given("요청 " + huge)]
+    t0 = time.time()
+    assert nm.mask_unsupported("참여 12명", ev, context=True)[1] == []
+    assert nm.mask_unsupported("참여 12명", ev, context=False)[1] == []
+    assert nm.verify_numbers("참여 12명", ev).ok
+    assert not nm.verify_numbers("값 " + huge, ev).ok
+    assert nm.flag_unsupported("참여 12명", ev)[1] == []
+    assert isinstance(nm.scaled_values(ev[0]), set) and isinstance(nm.canonical_values(ev[0]), set)
+    nm.scale_slips(["12,000천"], ev)
+    nm.unsupported_dates("3월 2일", ev)
+    nm._bare_money(ev)
+    assert len(nm._fmt(__import__("decimal").Decimal(huge))) == 20000
+    assert time.time() - t0 < 10
+
+
+def test_security_review_1228e_row_names_left_of_first_number():
+    """보안 검토(12-28 5차) 3: 행 이름은 첫 수 칸 왼쪽의 글 칸 전부(여러 층 이름), 그 칸들 모두에 사람 수·비율 말 거르기 — 뒤쪽 비고 열은 빼고.
+    「…수」 는 「우수·교수」 같은 낱말에 걸리지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    t = "| 구분 | 세부 | 1차년도 | 비고 |\n| 사업비 | 참여 인원 | 7 | - |\n"
+    assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == ["7,000천"]
+    t = "| 구분 | 예산 | 비고 |\n| 운영비 | 7 | 참여율 제고 |\n"
+    assert mask_unsupported("운영비 7,000천원", [t, "단위 백만원"], context=True)[1] == []
+    t = "| 구분 | 세부 | 예산 |\n| 5. 우수 교원 확보 | 교수 역량 강화 | 29 |\n"
+    assert mask_unsupported("교수 역량 강화 29,000천원", [t, "단위 백만원"], context=True)[1] == []
+    t = "| 구분 | 세부 | 예산 |\n| 교원 | 참여 학생수 | 29 |\n"
+    assert mask_unsupported("29,000천원", [t, "단위 백만원"], context=True)[1] == ["29,000천"]
+
+
+def test_security_review_1228e_every_number_cell_judged():
+    """보안 검토(12-28 5차) 4: 소수·쉼표 든 연도꼴 값까지 표 수 칸은 모두 _bare_cells 가 판정하고(쉼표 없는 연도꼴만 연도), 판정 없는 표 칸
+    (글 섞인 칸)은 덩이 선언으로 금액이 되지 않는다."""
+    from zzaimy.verify import numbers as nm
+    sv = nm.scaled_values("(단위: 천원)\n| 구분 | 인원(명) | 비율(%) |\n| 특강 | 2,026 | 0.6 |\n")
+    assert "2026000" not in sv and "600" not in sv
+    assert "500000" in nm.scaled_values("| 구분 | 예산(백만원) |\n| 특강 | 0.5 |\n")
+    assert "7000000" not in nm.scaled_values("(단위: 백만원)\n| 구분 | 내용 |\n| 특강 | 약 7 |\n")
+    assert "7000000" in nm.scaled_values("(단위: 백만원)\n| 구분 | 예산 |\n| 특강 | 7 |\n")
+    assert "7000000" in nm.scaled_values("단위 백만원 사업비 7 을 쓴다")                    # 표 밖 문단 선언은 그대로
+
+
+def test_security_review_1228e_non_money_cells_only_signal():
+    """보안 검토(12-28 5차) 5: 단위 대조에서 금액 칸 읽기(확정·애매 후보)만 불일치를 푼다. 금액 아닌 칸(사람 수)은 그 수를 금액으로 쓰면
+    틀림이라는 신호로만 — 사람 수 칸 12 에 캡션 단위(백만원)를 붙여 「12백만원」 으로 쓰면 가린다."""
+    from zzaimy.verify import numbers as nm
+    from zzaimy.verify.numbers import mask_unsupported
+    people = "(단위: 백만원)\n| 구분 | 인원(명) | 비고 |\n| 특강 | 12 | - |\n"
+    assert nm._bare_units_map([people])["12"] == [False, set(), False, True]
+    assert mask_unsupported("특강 12백만원", [people], context=True)[1] == ["12백만"]
+    assert mask_unsupported("특강 12명", [people], context=True)[1] == []
+    # 같은 수의 금액 칸이 따로 있으면 그 칸의 읽기로 푼다
+    both = people + "\n<표 2> 내역 (단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 캠프 | 12 | - |\n"
+    assert mask_unsupported("캠프 12백만원", [both], context=True)[1] == []
