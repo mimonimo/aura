@@ -195,3 +195,13 @@ def test_cut_titles_and_kana():
     assert dr._HAN.search("추진 기반として 마련").group(0) == "として"
     import time
     t0 = time.time(); dr.cut_titles({"a": ["1. " + "가" * 100000]}, [("a", 1, [["1. " + "나 " * 50000]])]); assert time.time() - t0 < 1
+
+
+def test_unbacked_glosses():
+    """자료에 있는 약어에 자료에 없는 풀이를 붙이면 짚는다 — 자료의 풀이·두 글자 약어·자료에 없는 약어는 넘긴다(12-28 v4 1228 요청 10)."""
+    from zzaimy.app import doc_review as dr
+    texts = [("메모", "실적: NCSI 13년 연속 1위, REPA(제조설비정비) 과정, JD 기반")]
+    sec = {"1.2": ["NCSI(전문대학 교육역량 지수)에서 13년 연속 1위", "REPA(제조설비정비) 운영", "JD(직무기술서) 반영", "ABC(아무 풀이) 없음"]}
+    out = dr.unbacked_glosses(sec, [], texts)
+    assert len(out) == 1 and "NCSI(전문대학 교육역량 지수)" in out[0]
+    assert dr.unbacked_glosses(sec, [], None) == []

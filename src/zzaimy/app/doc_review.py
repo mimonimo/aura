@@ -539,6 +539,29 @@ def cut_titles(sec_paras: dict, all_tables: list) -> list[str]:
     return out[:3]
 
 
+_GLOSS = re.compile(r"(?<![A-Za-z])([A-Z][A-Z0-9&]{2,9})[ \t]?\(([가-힣][가-힣 \t·]{2,29})\)")
+
+
+def unbacked_glosses(sec_paras: dict, all_tables: list, texts) -> list[str]:
+    """자료에 있는 약어(대문자 셋 이상)에 자료에 없는 한글 풀이를 붙임 — 「NCSI(전문대학 교육역량 지수)」: 자료는 「NCSI 13년 연속 1위」 뿐이고
+    풀이는 모델이 지어냈다(실제는 국가고객만족도, 12-28 v4 1228 요청 10). 「LXP(앵커 예산 기반 지원체계)」 도 같은 꼴(1227).
+    두 글자 약어(P2·JD)는 자료의 짧은 이름 붙임이 많아 보지 않는다."""
+    if not texts:
+        return []
+    ev = " ".join(t for _n, t in texts)
+    evs = re.sub(r"\s+", "", ev)
+    body = "\n".join(p for ps in sec_paras.values() for p in ps) + "\n" + "\n".join(c for _l, _n, rows in all_tables for r in rows for c in r)
+    out, seen = [], set()
+    for m in _GLOSS.finditer(body[:300000]):
+        ab, gl = m.group(1), m.group(2).strip()
+        if (ab, gl) in seen or ab not in ev or re.sub(r"\s+", "", gl) in evs:
+            continue
+        seen.add((ab, gl))
+        out.append(f"「{ab}({gl})」 의 풀이가 자료에 없다 — 자료에 쓰인 대로 「{ab}」 만 쓰거나 자료의 풀이로 바꾼다: "
+                   f"hwp_replace {{items: [{{find: \"{ab}({gl})\", replace: \"{ab}\"}}]}}.")
+    return out[:2]
+
+
 def whole_count_conflicts(sec_paras: dict, all_tables: list, only=None) -> list[str]:
     """대학 전체의 학과·계열 수가 문서 안에서 다르게 적힌 곳 — 현황표 「학과 수 | 27개」 와 본문 「전체 32개 학과」(12-27 v4 1227 요청 9:
     개편 뒤 학과 수를 지금 입학정원과 한 문장에 적음). 시점이 다른 값일 수 있어 판단은 27B 가 — 어느 시점 값인지 밝히거나 하나로 맞춘다."""
@@ -1193,7 +1216,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         form_issues = form_issues[:2] + ["그 밖에 " + ", ".join(rest_[:6]) + (" 외" if len(rest_) > 6 else "")
                                          + " 에도 양식 작성요령 글이 남았다 — 위와 같이 지우거나 내용으로 바꾼다."]
     issues = form_issues + money_unit_mix(sec_paras, all_tables, only) + issues   # 작성요령 잔재·금액 단위 섞임은 확실한 결함 쪽 — 표 합 후보에 밀려 잘리지 않게
-    issues = cut_titles(sec_paras, all_tables)[:2] + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
+    issues = cut_titles(sec_paras, all_tables)[:2] + unbacked_glosses(sec_paras, all_tables, texts) + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)
