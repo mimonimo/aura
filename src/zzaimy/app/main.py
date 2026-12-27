@@ -3904,7 +3904,14 @@ def create_app(
                        max(0, int(a.get("line") or 1) - 1))
             except (TypeError, ValueError):
                 at_ = None
-            if not (at_ is not None and fd.get("next") == at_):
+            nx_ = fd.get("next")
+            # 앞 읽기가 조각 중간(「from: 7, line: 8」)에서 끊겼는데 다음 조각(「from: 8」)을 짚으면 그 조각의 나머지가 통째로 빠진다 —
+            # 과제5 자료 표7 의 소요예산 열(425,000·비예산)을 못 읽어 예산 칸이 모두 「확인 필요」 로 남았다(12-28 v4 1228 요청 24).
+            # 바로 다음 조각을 줄 없이 짚은 것은 이어 읽기로 보고 끊긴 자리부터 보인다(더 멀리 건너뛰는 것은 그대로)
+            skip_rest = bool(at_ is not None and nx_ and nx_[1] > 0 and at_ == (nx_[0] + 1, 0))
+            if skip_rest:
+                at_ = nx_
+            if not (at_ is not None and nx_ == at_):
                 fd["reads"] = fd.get("reads", 0) + 1
             if fd.get("reads", 0) > doc_agent.READ_PER_DOC:
                 raise doc_agent.Retry(f"이 문서는 이번 요청에서 이미 {doc_agent.READ_PER_DOC}번 읽었다 — 찾는 내용이 여기 없으면 다른 걸음을 고른다"
@@ -3921,6 +3928,9 @@ def create_app(
                     start = 0                                   # 「from: 0」 은 문서 처음 — 검색에 걸린 조각(2)만 네 번 되풀이해 보였다(12-25 v4 1224b 요청 29)
             except (TypeError, ValueError):
                 start, line = -1, 0
+            if skip_rest and nx_[0] < len(texts):
+                start, line = nx_
+                note_ = f"앞 읽기가 조각 {nx_[0] + 1} 의 {nx_[1] + 1}째 줄에서 끊겼다 — 건너뛰지 않게 그 자리부터 이어 보인다.\n"
             if start < 0 or start >= len(texts):
                 start, line = -1, 0
                 around = str(a.get("around") or "").strip()

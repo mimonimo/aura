@@ -515,6 +515,33 @@ def test_read_found_continues_a_truncated_table_and_answers_from_it(tmp_path, mo
     assert "가상지표 목록을 정리했습니다" in page and _TITLE in page                     # 답과 출처 목록
 
 
+def test_read_found_does_not_skip_rest_of_cut_chunk(tmp_path, monkeypatch):
+    """앞 읽기가 조각 중간에서 끊겼는데 모델이 줄 없이 다음 조각을 짚어도 끊긴 나머지를 건너뛰지 않는다
+    (12-28 v4 1228 요청 24: 표7 소요예산 열을 못 읽어 예산 칸이 모두 확인 필요로 남음)."""
+    from zzaimy.app import doc_agent
+    from zzaimy.generate import client as _gc
+
+    app, client = _answer_app(tmp_path, monkeypatch)
+    db = app.state.db
+    did, cid = _kpi_doc(db, tmp_path)
+    sid = db.create_chat_session("지표 질문", owner="zzaimy")
+    monkeypatch.setattr(drafting.Materials, "search_library", lambda self, query, k=4: [_truncated_hit(db, did, cid)])
+    texts = [c["content"] for c in db.list_doc_chunks(did)]
+    _t, _e, nxt = doc_agent.read_window(texts, 1, 0)
+    assert nxt and nxt[1] > 0                                           # 시험 전제: 조각 중간에서 끊긴다
+    fake = _WriterAndAnswer([_step("search", source="library", query="핵심 성과지표 목표값"),
+                             _step("read_found", document=_TITLE),
+                             _step("read_found", document=str(did), **{"from": nxt[0] + 2}),   # 줄 없이 다음 조각
+                             _step("answer_question", question="핵심 성과지표와 목표값은?")])
+    monkeypatch.setattr(_gc, "VllmClient", lambda *a, **k: fake)
+    client.post("/chat/send", data={"question": f"{_TITLE}의 핵심 성과지표와 목표값 알려 줘", "session_id": str(sid)},
+                follow_redirects=False)
+    ep = _episodes(tmp_path)[-1]
+    obs1, obs2 = ep["steps"][1]["observation"], ep["steps"][2]["observation"]
+    assert "건너뛰지 않게" in obs2
+    assert all(ln in obs1 + obs2 for ln in _KPI_ROWS)
+
+
 def test_read_found_refuses_documents_that_were_not_in_the_results(agent_app, tmp_path, monkeypatch):
     app, client = agent_app
     db = app.state.db
