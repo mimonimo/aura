@@ -2119,6 +2119,11 @@ def _check_unit_columns(tb: "_Table", r0: int, c0: int, values: list) -> None:
             near = re.sub(r"\s", "", (_col_head(tb, r0, c) or "").split("›")[-1])
             cur_c = tb.covering(r0 + i_row, c)
             cur_ = re.sub(r"\s", "", plain(cur_c)) if cur_c is not None else ""
+            if re.fullmatch(r"\s*(?:[①-⑳\U000F02B1-\U000F02C4]|\d{1,2}[.)]?|[가-하][.)])\s*", str(v or "")) and \
+                    len(re.findall(r"[가-힣]", re.sub(r"확인필요|입력|내용|기재", "", cur_))) >= 4:
+                # 양식 이름이 든 칸을 번호만으로 덮음 — 「󰊱 정원 감축 및 학과구조 개편」 영역 칸이 「①」 이 되어 영역 이름이 사라졌다(12-27 v4 1227 요청 40)
+                raise EditError(f"{r0 + i_row + 1}행 {c + 1}열에는 양식 이름 「{plain(cur_c)[:30]}」 이 있다 — 번호 「{str(v).strip()}」 만으로 덮지 않는다. "
+                                "번호를 넣을 칸이면 그 오른쪽 칸을 짚고, 이 칸이 맞으면 이름과 번호를 함께 넣는다.")
             if cur_ == "단위" and \
                     re.fullmatch(r"[-−+]?\s*\d[\d,.]*\s*%?", str(v or "")):
                 # 「단위」 자리표시 칸에 수(「명」 처럼 단위만 든 칸은 값과 합쳐 살리는 길이 따로 있다) — 머리줄이 표 가운데 있어 열 머리로는 못 알아봤다(12-27 v4 1227 요청 35: 요약표 「단위」→「23.7」, 값이 한 칸씩 밀림)

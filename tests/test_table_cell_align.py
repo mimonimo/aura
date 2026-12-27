@@ -60,3 +60,15 @@ def test_number_into_unit_placeholder_cell_is_refused():
         eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 3], "values": [["23.7"]]})
     out, _ = eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 4], "values": [["23.7"]]})
     assert "23.7" in zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
+
+
+def test_bare_number_does_not_overwrite_template_label():
+    """양식 이름이 든 칸(「정원 감축 및 학과구조 개편」)을 「①」 만으로 덮지 않는다 — 빈 칸·「확인 필요」 칸엔 넣는다(12-27 v4 1227 요청 40)."""
+    import pytest
+    from zzaimy.app import webhwp_edit_ops as eo
+    data = _doc_with_table([["영역", "과제", "1차년도"], ["정원 감축 및 학과구조 개편", "", "확인 필요"]])
+    n = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode().count("<hp:tbl ")
+    with pytest.raises(eo.EditError, match="양식 이름"):
+        eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 1], "values": [["①"]]})
+    out, _ = eo.table_edit(data, {"table": n, "op": "set_cells", "start": [2, 2], "values": [["①"]]})
+    assert "①" in zipfile.ZipFile(io.BytesIO(out)).read("Contents/section0.xml").decode()
