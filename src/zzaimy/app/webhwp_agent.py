@@ -186,7 +186,41 @@ def tidy_lines(text: str) -> str:
             continue                                  # 바로 겹친 같은 줄(제목이 두 번) — 표 줄은 그대로
         lines.append(ln)
         prev = key or prev
-    return "\n".join(_pipe_list(_fence_diagrams(_circled_items(_table_sep(lines)))))
+    return "\n".join(_pipe_list(_fence_diagrams(_nest_numbers(_circled_items(_table_sep(lines))))))
+
+
+_NUM_PAREN = re.compile(r"^(\s*)(\d{1,2})\)\s+(\S.*)$")
+_HAN_PAREN = re.compile(r"^\s*[가-하]\)\s*\S")
+
+
+def _is_head_line(body: str) -> bool:
+    """번호 뒤 글이 소제목인가 — 짧고 문장 끝(함·임·음·다·.)이 없다."""
+    b = body.strip()
+    return len(b) <= 40 and not re.search(r"(?:함|임|음|됨|다|요)[.。]?$|[.。]$", b)
+
+
+def _nest_numbers(lines: list[str]) -> list[str]:
+    """「1) 소제목 → 가) 소제목 → 1) 문장」 처럼 바깥 번호(1))를 가) 아래 항목에 다시 쓴 글 — 가) 아래 문장 항목을 (1) 로.
+    개조식 단계는 1) → 가) → (1) 인데 가) 아래 문장이 1)·2) 로 적혀 차례가 1) 2) 가) 1) 2) 가) … 로 얽혔다(12-27 v4 1227 요청 17).
+    1) 이 소제목으로도 쓰인 글에서만, 가) 소제목 바로 아래 이어진 문장 항목만 바꾼다(소제목 1) 은 그대로)."""
+    if not any((m := _NUM_PAREN.match(x)) and _is_head_line(m.group(3)) for x in lines):
+        return lines
+    out, under_han, inside = [], False, False
+    for ln in lines:
+        if ln.strip().startswith("```"):
+            inside = not inside
+        if inside or ln.lstrip().startswith("|"):
+            out.append(ln)
+            continue
+        m = _NUM_PAREN.match(ln)
+        if _HAN_PAREN.match(ln):
+            under_han = True
+        elif m and _is_head_line(m.group(3)):
+            under_han = False                                 # 바깥 소제목 1) 2) — 그대로, 가) 묶음이 끝남
+        elif m and under_han:
+            ln = f"{m.group(1)}({m.group(2)}) {m.group(3)}"
+        out.append(ln)
+    return out
 
 
 _PIPE_ITEM = re.compile(r"^(\s*)([-•·*]|\d+[.)]|[가-하][.)])\s+([^|｜]+?)\s*[|｜]\s*(.+?)\s*[|｜]?\s*$")

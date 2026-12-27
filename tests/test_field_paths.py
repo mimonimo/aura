@@ -655,3 +655,14 @@ def test_self_judging_requirement_sentence_is_eval_talk():
     from zzaimy.app import webhwp_agent as wa
     assert wa._EVAL_TALK.search("다) 본 사업계획은 이 요건을 충족함.")
     assert not wa._EVAL_TALK.search("다) 본 사업은 6개 학과에 집중 지원함.")
+
+
+def test_numbered_sentences_under_han_heading_become_parenthesised():
+    """「1) 소제목 / 가) 소제목 / 1) 문장」 — 가) 아래 문장 항목은 (1) 로(12-27 v4 1227 요청 17). 1) 소제목이 없는 글은 그대로."""
+    from zzaimy.app.webhwp_agent import _nest_numbers
+    got = _nest_numbers(["1) 추진배경 및 필요성", "가) 대외 정책 여건", "1) 학령인구가 감소할 것으로 전망됨.", "2) 교육부는 사업을 추진함.",
+                         "2) 학과구조 개편 연계", "가) 로드맵 연계", "1) 본 과제는 단계적으로 추진됨."])
+    assert got == ["1) 추진배경 및 필요성", "가) 대외 정책 여건", "(1) 학령인구가 감소할 것으로 전망됨.", "(2) 교육부는 사업을 추진함.",
+                   "2) 학과구조 개편 연계", "가) 로드맵 연계", "(1) 본 과제는 단계적으로 추진됨."]
+    plain = ["가) 확정 근거", "1) 메가프로젝트는 핵심 산업임.", "2) 지역 수요가 큼."]
+    assert _nest_numbers(plain) == plain
