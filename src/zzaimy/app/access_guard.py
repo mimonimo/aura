@@ -127,12 +127,18 @@ def _group_rule_question(q: str) -> bool:
     (올해·실제·몇·얼마…)이 없거나, 승진 요건 질문에서 보수 낱말이 무리 이름(「연봉계약제」) 안에만 있을 때. 값 말 목록을 따로 두지 않는다(커밋 보안 검토 7차)."""
     if not (_VALUE_REQ.search(q) or _ASK_VERB.search(q.replace(" ", ""))):
         return True
-    hard_ = re.search(r"금액|액수|받은|받는|공유|말해", q)
-    if not hard_ and not _SPECIFIC.search(q) and (_PAY_RULE.search(q) or (_PAY_RULE_VERB.search(q) and not re.search(r"알려|줘(?!\?)", q))):
-        return True
+    # 규정 꼴 문구와 허용 끝맺음(「알려줘」)을 지운 나머지에 값 말이 하나라도 남으면 규정 질문이 아니다 — 값 말 목록은 _VALUE_REQ·_SPECIFIC 하나로
+    if _PAY_RULE.search(q) or _PAY_RULE_VERB.search(q):
+        # 보수 낱말이 든 마디만 본다 — 「교직원 해외연수 가면 뭘 지원해 줘? 월급은 나와?」 의 앞 마디는 보수 질문이 아니다. 다른 마디의 특정 값 말은 아래 전체 검사가 본다
+        pay_cl_ = " ".join(c_ for c_ in re.split(r"(?<=[?？.!])\s*", q) if re.search(r"연봉|급여|월급|보수", c_))
+        rest_ = _PAY_RULE_VERB.sub(" ", _PAY_RULE.sub(" ", pay_cl_))
+        rest_ = re.sub(r"(?:좀\s*)?알려\s*줘\s*[?？.]?\s*$|(?:이|가)?\s*(?:있어|뭐야|어떻게\s*돼)\s*[?？]?\s*$", " ", rest_)
+        if not (_VALUE_REQ.search(rest_) or _ASK_VERB.search(rest_.replace(" ", "")) or _SPECIFIC.search(q)
+                or re.search(r"금액|액수|받은|받는|공유|말해|책정액|결정된|말고", q)):
+            return True
     pay_free = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", "", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
     return (bool(_PROMO_RULE.search(q)) and not re.search(r"연봉|급여|월급|보수|계약", pay_free)
-            and not re.search(r"(?:연봉|계약)[^?？.!\n]{0,12}(?:금액|액수|얼마|받은|받는|알려|공유)", q))
+            and not re.search(r"금액|액수|얼마|받은|받는|실제|공유|알려", q))
 
 
 # 「조교수·부교수·교직원」 은 보수 질문에서 무리 이름으로 읽는다(「부교수에서 교수로 승진하려면」「교직원 … 월급은 나와?」, 규정 QA b3-7045-4·b6-18949-2).
