@@ -258,7 +258,55 @@ def _allowed_one(ev: str) -> tuple[frozenset, frozenset, frozenset]:
     return frozenset(extract_numbers(ev)), frozenset(canonical_values(ev)), frozenset(scaled_values(ev))
 
 
-def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str]) -> bool:
+_BARE_NEXT = re.compile(r"[ \t]*(?:[가-힣%A-Za-z]|[.,]\d)")
+
+
+@lru_cache(maxsize=64)
+def _bare_one(ev: str) -> frozenset:
+    """근거 글 하나의 표 칸 단위 없는 정수(사업비 표 「… | 8 | 0.4 | 11 |」 의 8·11) — 표 줄(「|」 로 칸을 나눈 줄)에서, 뒤에 셈 단위·%·글자가
+    붙지 않고 앞이 이름(「표1」)이 아닌 1 이상 정수. 연도 꼴(2026)은 뺀다. 단위가 붙은 수(「2,030명」)·문장 속 수는 들지 않는다 —
+    사람 수·건수나 글 속 번호를 금액으로 바꿔 맞추지 않게."""
+    out = set()
+    for line_ in _LIST_MARKER.sub("\n", ev).split("\n"):          # 줄마다 한 번 — 줄 하나가 수십만 자인 작업본 글에서도 글 길이에 선형
+        if not (line_.lstrip().startswith("|") or line_.count(" | ") >= 2):
+            continue
+        for m in _NUM_UNIT.finditer(line_):
+            if m.group(2) or "." in m.group(1) or _BARE_NEXT.match(line_, m.end()):
+                continue
+            if m.start() and re.match(r"[가-힣A-Za-z'’‘\-]", line_[m.start() - 1]):
+                continue
+            v = m.group(1).replace(",", "")
+            if not _YEAR_LIKE.match(v) and int(v) >= 1:
+                out.add(v)
+    return frozenset(out)
+
+
+_ANY_DECL = re.compile(r"단위\s*[:：]?\s*(" + _UNIT_ALT + r")|[(（]\s*(" + _UNIT_ALT + r")\s*[)）]")
+
+
+@lru_cache(maxsize=64)
+def _declared_one(ev: str) -> frozenset:
+    """근거 글 하나에 적힌 금액 단위(「단위 백만원」「(단위: 천원)」「소요예산(천원)」)의 배수."""
+    return frozenset(_MONEY_UNIT[re.sub(r"\s", "", m.group(1) or m.group(2))] for m in _ANY_DECL.finditer(ev))
+
+
+def _bare_money(evidence_texts: list[str]) -> frozenset:
+    """근거 표 칸의 단위 없는 정수를 금액(원)으로 읽은 값 — 그 근거 글에 금액 단위가 적혀 있으면 그 단위로만, 없으면(엑셀 표만 읽은 자료)
+    다른 근거 글에 적힌 금액 단위(자료 메모 「단위 백만원」)로. 어디에도 금액 단위가 없으면 금액으로 읽지 않는다.
+    보안: 단위가 적힌 표(「소요예산(천원)」 의 8,000)를 다른 글의 단위(백만원)로 읽으면 천 배 부풀린 「8,000,000천원」 이 맞게 된다 — 자기 단위가 먼저다."""
+    texts = [str(ev or "") for ev in evidence_texts]
+    every = frozenset().union(*(_declared_one(t) for t in texts)) if texts else frozenset()
+    out: set = set()
+    for t in texts:
+        units = _declared_one(t) or every
+        if not units:
+            continue
+        for n in _bare_one(t):
+            out |= {str(int(n) * u) for u in units}
+    return frozenset(out)
+
+
+def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str], bare_ok=frozenset()) -> bool:
     """근거에 있는 값인가 — 표면형·단위 환산(조·억·만…) 비교는 전처럼, 금액 단위 바꿈(500(백만원)=5억 원)은
     초안 쪽도 금액으로 읽힐 때만, 근거의 금액 값과만 견준다(사람 수·건수 같은 값과 단위 바꿈으로 맞추지 않게)."""
     s = m.group(1).replace(",", "")
@@ -271,7 +319,14 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
         return False
     if s in surface_ok or s in canon_ok or _fmt(Decimal(s) * _UNIT_VALUE.get(unit or "", 1)) in canon_ok:
         return True
-    return bool(v) and v in money_ok
+    if v and v in money_ok:
+        return True
+    # 같은 금액을 다른 금액 단위로 옮겨 쓴 것 — 사업비 표 칸 「8」(자료 메모 「단위 백만원」)을 양식 열 「소요예산(천원)」 에 맞춰
+    # 「8,000천원」 으로 쓰자 「8백만원」 이면 통과하던 같은 금액이 자릿수가 달라 가려졌다(12-28 v4 1228 요청 18). 금액으로 읽히는 수만,
+    # 근거 표 칸을 근거에 적힌 금액 단위로 읽은 값과 원 단위로 꼭 같을 때만(_bare_money) — 근거에 없는 단위로 읽어 부풀린 값은 막는다
+    if v and bare_ok and _fmt(Decimal(v)) in bare_ok:
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -374,6 +429,25 @@ def _strip_particle(w: str) -> str:
     return w
 
 
+# 이어진 조사의 첫 조각이 될 수 있는 말 — 셈 단위와 겹치지 않는 것만(「도」(도수)·「만」·「째」 는 단위일 수 있어 뺀다)
+_CHAIN_HEAD = ("에서", "에게", "으로", "부터", "까지", "과", "와", "에", "로")
+
+
+@lru_cache(maxsize=4096)
+def _particle_chain(w: str) -> bool:
+    """조사 둘 이상이 이어진 끝말인가(「과의」「와는」「에서의」「으로는」) — 첫 조각은 단위가 될 수 없는 조사(_CHAIN_HEAD)."""
+    head = next((p for p in _CHAIN_HEAD if w.startswith(p) and len(w) > len(p)), None)
+    if head is None:
+        return False
+    rest = w[len(head):]
+    while rest:
+        p = next((p for p in _PARTICLES if rest.endswith(p)), None)
+        if p is None:
+            return False
+        rest = rest[:-len(p)]
+    return True
+
+
 # 단위 뒤 서술 끝말(이다·이었으며·였고·입니다·임 …) — 떼면 단위만 남는다
 _COPULA_END = re.compile(r"(?:(?:이었|였)(?:으며|으나|으므로|으니|고|지만|는데|던|음|다|습니다|어요)?|입니다|이며|이고|이다|이나|이지만|인데|임|이라(?:는|고|서|도|면|며)?|이므로|이면|이어서)$")   # 「무박 2일이라는」(12-06 69차 C)
 
@@ -435,6 +509,15 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         base_ = _strip_particle(raw)
         if raw in _PARTICLES or (len(base_) >= 2 and base_ in _GENERIC_WORDS):   # 한 글자 일반어(명·회·년)는 셈 단위다
             return ""
+        if _particle_chain(raw):
+            # 조사가 둘 이어진 끝말(「프로그램3과의」「과제2와는」「단계 3에서의」)도 셈 단위가 없다 — 앞 조사만 남아 단위 「과」 로 읽혀
+            # 「프로그램1·[확인 필요] 연계성」 이 됐다(12-28 v4 1228 요청 18)
+            return ""
+        # 「별」(마다)은 단위를 바꾸지 않는다 — 「3주체별」 은 3주체. 근거 「교원·직원·학생 3주체 채널」 과 단위가 다르다며 가렸다(요청 19).
+        # 수에 바로 붙은 덩이만(「51,000\n트랙별 …」 처럼 빈칸·줄바꿈 너머 낱말은 단위가 아니어서 예전대로 둔다)
+        by_ = re.match(r"(.+?)별(?:로는|로도|로|의|은|는|이|가|을|를|과|와|에서|에)?$", raw) if end and not text[end - 1].isspace() else None
+        if by_:
+            raw = by_.group(1)
         t = _counter_word(raw)
         # 동안을 뜻하는 「간」 — 「3일간」「2주간」「6개월간」 은 3일·2주·6개월(12-05 53차 D: 자료의 「3일」 을 「3일간」 으로 써 막혔다)
         t3 = re.sub(r"간$", "", t)
@@ -738,12 +821,17 @@ FLAG = "(근거 확인 필요)"
 _OPERAND = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?:조|억|천만|백만|십만|만|천)?\s*(?:원|%|퍼센트|개월|월|년|명|일|배|회|주|시간|건|개|곳|팀|학점)?"
 # 이어진 금액(「1억 800만」)은 앞 덩이가 큰 단위로 끝날 때만 잇는다 — 숫자를 여러 갈래로 나눠 보는 되짚기 폭주(ReDoS)를 막는다
 _BIG = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s?(?:조|억|천만|백만|십만|만|천)"
-_AMOUNT = r"(?:" + _BIG + r"\s?)*" + _OPERAND
+# 항 앞 연도 이름표 — 「'26년 8백만원 + '27년 11백만원 = 19백만원」「1차년도 8 + 2차년도 11」. 이름표 때문에 식으로 읽지 못해 맞는 합계가
+# 가려졌다(12-28 v4 1228 요청 18). 이름표 바로 뒤(빈칸·쌍점 뒤)는 수여야 한다(「2026년+3년」 같은 날짜 셈은 이름표가 아니다). 셈할 때는 지운다(_unlabel)
+_CALC_LABEL = r"(?:['’‘]\d{2}[ \t]?년도?|(?:19|20)\d{2}[ \t]?년도?|\d{1,2}[ \t]?차[ \t]?년도?)[ \t]*(?:[:：][ \t]*)?(?=\d)"
+_CALC_LABEL_RX = re.compile(_CALC_LABEL)
+_RESULT = r"(?:" + _BIG + r"\s?)*" + _OPERAND           # 셈 결과(「= 19백만원」)에는 이름표를 붙이지 않는다
+_AMOUNT = r"(?:" + _CALC_LABEL + r")?" + _RESULT
 _OP = r"\s*[×xX*÷/+\-−]\s*"
 # 셈 앞에 같은 줄의 연산 기호(줄 머리 글머리표 「* 」「- 」는 아님, 사이에 「주」「/일」 같은 짧은 글)나 닫는 괄호가 붙어 있으면 그 셈은 앞에서 이어진 것이다 — 꼬리만 다시 셈해 맞는 값
 # (800,000·28·33.3)을 틀린 값(40·9·1)으로 바꿨다(12-27 규정 QA 전수조사)
 _CHAIN_TAIL = re.compile(r"(?:\S[ \t]*[×xX*÷/+\-−][ \t]*[가-힣/()（）]{0,6}[ \t]*|[)）][ \t]*|\d[ \t]*[가-힣]{0,3}의[ \t]*)$")   # 「9명의 1/2」 도 앞 수가 셈에 든다
-_CALC = re.compile(r"(" + _AMOUNT + r"(?:" + _OP + _AMOUNT + r")+)\s*[=＝]\s*(?:약\s*)?(" + _AMOUNT + r")")
+_CALC = re.compile(r"(" + _AMOUNT + r"(?:" + _OP + _AMOUNT + r")+)\s*[=＝]\s*(?:약\s*)?(" + _RESULT + r")")
 # 기간 셈 — 「2034년 3월 ~ 2035년 8월 = 18개월」
 _SPAN = re.compile(r"((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월(?:\s*\d{1,2}\s*일)?\s*(?:부터|~|∼|-|－|에서)\s*"
                    r"((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월(?:\s*\d{1,2}\s*일)?\s*(?:까지)?\s*[=＝:]?\s*(?:약\s*)?(\d+)\s*개월")
@@ -769,9 +857,15 @@ def wrong_dates(text: str) -> list[tuple[int, int]]:
     return bad
 
 
+def _unlabel(s: str) -> str:
+    """셈 글에서 항 앞 연도 이름표(「'26년 」「1차년도 」)를 지운 것 — 이름표의 수는 항이 아니다."""
+    return _CALC_LABEL_RX.sub(" ", s)
+
+
 def _amount_value(s: str):
     """「3억 3,750만 원」·「75%」·「18개월」 의 값(Fraction) — 이어진 단위는 합산, % 는 100 으로 나눈다."""
     from fractions import Fraction
+    s = _unlabel(s)
     total, pct, any_ = Fraction(0), False, False
     for m in _NUM_UNIT.finditer(s):
         total += Fraction(m.group(1).replace(",", "")) * _UNIT_VALUE.get(m.group(2) or "", 1)
@@ -785,7 +879,7 @@ def _amount_value(s: str):
 
 def _eval_calc(expr: str):
     from fractions import Fraction
-    parts = re.split(r"\s*([×xX*÷/+\-−])\s*", expr.strip())
+    parts = re.split(r"\s*([×xX*÷/+\-−])\s*", _unlabel(expr).strip())
     vals, ops = [], []
     for i, p in enumerate(parts):
         if i % 2:
@@ -1057,8 +1151,9 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
         unit_ = re.sub(r"[\d,.\s]|약", "", m.group(2))
         # 보안 검토: 항은 모두 근거의 온전한 수여야 한다(작은 수·연도는 뒤 대조에서 빠져 「9×10=90%」 가 통과할 수 있었다),
         # 허용 오차는 보인 자릿수의 반올림만(「약」 이 붙을 때만 0.5%)
-        if (len(nums_) == 1 and unit_ and ev_nums is not None and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", m.group(1).strip())
-                and all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(m.group(1)))
+        terms_ = _unlabel(m.group(1))
+        if (len(nums_) == 1 and unit_ and ev_nums is not None and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", terms_.strip())
+                and all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(terms_))
                 and (unit_ in ("%", "퍼센트") or (ev_units is not None and unit_ in ev_units))):
             want_ = Fraction(nums_[0].replace(",", ""))
             dec = len(nums_[0].split(".")[1]) if "." in nums_[0] else 0
@@ -1257,7 +1352,7 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
         got, want = _eval_calc(m.group(1)), _amount_value(m.group(2))
         if got is None or want is None or abs(want - got) > max(abs(got) / 200, 0.5):
             continue                                         # 셈이 맞을 때만 그 결과를 근거 있는 값으로
-        nums = [n.replace(",", "") for n in _NUMBER.findall(m.group(1))]
+        nums = [n.replace(",", "") for n in _NUMBER.findall(_unlabel(m.group(1)))]
         if nums and all(n in joined for n in nums):
             out.append(m.group(0))
     return out
@@ -1398,6 +1493,38 @@ def _worded_arith_spans(src: str, ok) -> list[tuple[int, int]]:
     return out
 
 
+_PER_UNIT = re.compile(r"([가-힣A-Za-z]{1,8})당[ \t]*(\d{1,3}(?:,\d{3})+|\d+)(?![\d.,])")
+
+
+def _per_unit_spans(src: str, ok, ev_join: str) -> list[tuple[int, int]]:
+    """「…당」 으로 적은 몫의 자리 — 「코어기업 12개사(트랙당 3개사)」 의 3. 같은 줄에 근거 있는 같은 단위 수 A(12개사)가 있고, A 를 이 수로
+    나눈 몫 K 가 「K트랙」「K개 트랙」 꼴로(당 앞 낱말과 함께) 쓴 글이나 근거에 있을 때만(나누어떨어질 때만). 12-28 v4 1228 요청 20:
+    「코어기업 12개사(트랙당 [확인 필요])」. 근거 없는 몫(나누어떨어지지 않음·그 수의 「트랙」 이 어디에도 없음)은 그대로 막는다.
+    당 자리는 글마다 40 개까지만 본다(검사 시간 상한)."""
+    out: list[tuple[int, int]] = []
+    hay = src + "\n" + ev_join
+    for n_, pm in enumerate(_PER_UNIT.finditer(src)):
+        if n_ >= 40:
+            break
+        word, raw = pm.group(1), pm.group(2).replace(",", "")
+        per = int(raw)
+        unit = _counter_at(src, pm.end(2))
+        if per < 1 or not unit:
+            continue
+        ls, le = _line_bounds(src, pm.start(2))
+        for am in _PLAIN_NUM.finditer(src, ls, le):
+            if am.start() == pm.start(2):
+                continue
+            a = int(am.group(1).replace(",", ""))
+            if a <= per or a % per or not ok(am.group(1).replace(",", "")) or not _same_counter(_counter_at(src, am.end()), unit):
+                continue
+            k = a // per
+            if re.search(r"(?<![\d.,])" + str(k) + r"[ \t]*(?:개[ \t]*)?" + re.escape(word), hay):
+                out.append((pm.start(2), pm.end(2)))
+                break
+    return out
+
+
 def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, context: bool = False) -> tuple[str, list[str]]:
     # 줄 머리 절 번호(「2.2 분야별 추진 실적」)는 값의 근거가 아니다 — 「달성률 2.2%」 가 절 번호 2.2 로 통과했다(11-23)
     idx = _ev_index(evidence_texts)
@@ -1420,6 +1547,9 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     # 셈 결과로 보지 못하고 「확인 필요」 로 바꿔 문장이 깨졌다(12-28 v4 1228 요청 17). 같은 줄에 셈 말이 있고, 그 줄의 근거 있는 두 수의
     # 합·차와 같을 때만(맨숫자, 줄마다 수 12개까지)
     spans = spans + _worded_arith_spans(src, lambda z: _fmt(Decimal(z)) in allowed_canonical or z in allowed_surface)
+    # 「…당」 으로 적은 몫(「12개사(트랙당 3개사)」) — 같은 줄의 근거 있는 수를 근거·글에 있는 개수로 나눈 값일 때만
+    spans = spans + _per_unit_spans(src, lambda z: _fmt(Decimal(z)) in allowed_canonical or z in allowed_surface,
+                                    _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts))))
     spans = spans + code_spans(src)                      # 코드(``` 블록·`글`)의 숫자는 수치가 아니다 — 「range(1, 101(근거 확인 필요))」(11-28)
     # 「(표81 참조)」「<표 3>」「그림 2」「[증빙 1]」 — 문서 안 표·그림·증빙을 가리키는 번호는 수치가 아니다. 겹친 표를 코드가 「(표81 참조)」 로
     # 바꿔 넣자 81 이 근거에 없는 수치로 막혀 서브 글이 버려졌다(12-24 v4 회차 요청 24). 뒤가 닫는 괄호·참조·조사·줄 끝일 때만 번호로 본다
@@ -1508,7 +1638,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             ctx_label = _context_fail(src, m, occ(), small=True)
             if ctx_label is None:
                 continue
-        elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money):
+        elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money,
+                        _ev_get(idx, "bare", lambda: _bare_money(evidence_texts))):
             ctx_label = _context_fail(src, m, occ(), small=False) if context else None
             if ctx_label is None:
                 continue
