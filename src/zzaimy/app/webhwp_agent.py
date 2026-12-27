@@ -576,7 +576,8 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
                 "자료에 그대로 있는 이름(기관·제품·약어)이면 자료 표기대로 쓴다.")
     meta_ = _EVAL_TALK.search(body_)
     if meta_ and not _EVAL_TALK.search(ev_):
-        return (f"평가자에게 하는 말(「{meta_.group(0)}」)은 계획서 본문에 쓰지 않는다 — 본교가 무엇을 어떻게 하는지만 쓴다.")
+        return (f"평가자에게 하는 말·글 자체를 설명하는 말(「{meta_.group(0)}」)은 계획서 본문에 쓰지 않는다 — 어느 자료로 썼는지·평가 지표에 맞는지는 "
+                "적지 않고, 본교가 무엇을 어떻게 하는지만 쓴다.")
     # 「<표> 핵심성과지표 총괄표(표144 참조)」 처럼 이미 있는 표를 가리키는 줄은 제목이 아니다 — 막혀 세 번 고쳐 씀(12-23 v4 재회차 요청 32)
     cap_ = next((m_ for m_ in re.finditer(r"(?m)^\s*[<〈＜]\s*표\s*[\dA-Za-z\-]*\s*[>〉＞][^\n]*", body_)
                  if not re.search(r"표\s*\d+\s*(?:참조|참고)", m_.group(0))), None)
@@ -1436,7 +1437,11 @@ CHECK_NOTE = ("점검 요청이다 — 담당자는 고치라고 하지 않았�
 
 
 _LATIN_OK = re.compile(r"^(?:https?|www|html|json|hwpx?|pdf|xlsx?|docx?|pptx?)$", re.I)
-_EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)(?:에|을|를)\s*(?:부합|충족|맞추|맞도록)|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)")
+# 평가자에게 하는 말과 글 자체를 설명하는 말 — 「평가 지표(대내·외 여건 분석의 적절성 …)에도 부합하며」(괄호가 끼면 비켜 갔다),
+# 「본 분석은 「…기본계획」 및 「메모 …」 자료를 근거로 작성함」(작업 자료 이름을 본문에, 12-27 v4 1227 요청 8)
+_EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)[^.\n]{0,60}?(?:에도|에|을|를)\s*(?:부합|충족|맞추|맞도록)"
+                        r"|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)"
+                        r"|(?:자료|문서|메모|계획)[」』》]?\s*(?:들?을|를)\s*(?:근거|바탕|참고)로\s*(?:하여\s*)?(?:작성|정리|기술)")
 
 
 def strip_eval_talk(text: str, evidence: str = "") -> str:

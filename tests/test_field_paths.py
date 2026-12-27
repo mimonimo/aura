@@ -618,3 +618,15 @@ def test_pipe_list_items_become_list_lines_and_pass_body_gate():
     out = wa.tidy_lines(t)
     assert "- 1차: 표준 마련 · 매핑 설계" in out and "- x | y" in out
     assert wa.check_body(t, None, 100000) is None
+
+
+def test_meta_talk_about_sources_and_criteria_is_stripped():
+    """괄호가 낀 「평가 지표(…)에도 부합」 과 「…자료를 근거로 작성함」 도 본문에서 덜어 낸다(12-27 v4 1227 요청 8). 사업 내용 줄은 남긴다."""
+    from zzaimy.app import webhwp_agent as wa
+    text = ("1) 반도체+피지컬AI 분야를 특성화분야로 선정함이 타당함\n"
+            "2) 이는 기본계획 평가 지표(대내·외 여건 분석의 적절성, 정책 연계성)에도 부합하며, 다음 절의 기반이 됨\n"
+            "본 분석은 「2026년 기본계획」 및 「메모 Ⅰ 1.1」 자료를 근거로 작성함")
+    got = wa.strip_eval_talk(text)
+    assert got == "1) 반도체+피지컬AI 분야를 특성화분야로 선정함이 타당함"
+    assert wa.check_body(text, None, 100000) and "글 자체를 설명" in wa.check_body(text, None, 100000)
+    assert wa.strip_eval_talk("산업체 의견을 바탕으로 교육과정을 개편함") == "산업체 의견을 바탕으로 교육과정을 개편함"
