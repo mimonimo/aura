@@ -730,3 +730,9 @@ def test_roadmap_period_column_is_chosen_per_section():
              {"parts": ["3단계", "확대", "'28년: 환류"], "points": []}]
     wc = d._when_col(items)
     assert [d._stage_parts(it, wc)[0] for it in items] == ["1단계 설계", "2단계 정착", "3단계 확대"]
+
+
+def test_eval_item_response_heading_is_meta_talk():
+    """「나) 대외 정책 여건 및 평가항목 대응」 처럼 평가 항목에 맞춘다는 소제목도 평가자 말(12-27 v4 1227 요청 27)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert wa._EVAL_TALK.search("나) 대외 정책 여건 및 평가항목 대응")
