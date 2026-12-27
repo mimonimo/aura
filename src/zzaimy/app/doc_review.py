@@ -786,6 +786,21 @@ def skipped_sub_items(paras: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+def cumulative_mismatches(paras: list[str]) -> list[str]:
+    """「누적 627명(1차 150명 → 2차 150명 → … 5차 250명)」 처럼 누적 값 바로 뒤 연차 값의 합도 마지막 값도 누적 값과 다른 문장
+    (12-27 v4 1227 요청 34: 합 930 인데 누적 627 이라 적음). 누적 값과 연차 값이 같은 단위일 때만."""
+    out = []
+    for p in paras:
+        for m in re.finditer(r"누적\s*(?:[가-힣A-Za-z()]+\s*){0,3}?([\d,]+)\s*(명|개|건|개사|회|팀)\s*\(([^()]{0,200})\)", p):
+            total, unit, inner = int(m.group(1).replace(",", "")), m.group(2), m.group(3)
+            if not re.search(r"→|->|, ", inner):
+                continue
+            vals = [int(x.replace(",", "")) for x in re.findall(r"([\d,]+)\s*" + unit + r"(?![가-힣])", inner)]
+            if len(vals) >= 3 and sum(vals) != total and vals[-1] != total:
+                out.append(f"「{m.group(0)[:70]}」 — 연차 값 합 {sum(vals):,}{unit}·마지막 값 {vals[-1]:,}{unit} 어느 쪽도 누적 {total:,}{unit} 과 맞지 않는다")
+    return out
+
+
 def raw_spec_lines(paras: list[str]) -> list[str]:
     """그림이 되지 않고 본문에 남은 도식 꼴 줄(「틀: 단계」「매핑: …」)."""
     return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S", p)]
@@ -929,6 +944,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             # 도식 꼴 글이 그림이 되지 않고 본문에 남음 — 빠진 도식을 채워 달라는 요청에도 그대로 둔 채 새 도식만 넣었다(12-27 v4 1227 요청 30, 남은 줄 24)
             spec_issues.append(f"「{label}」 본문에 그림이 되지 않은 도식 꼴 글이 {len(raw_spec_)}줄 남았다(「{raw_spec_[0][:30]}」 등) — 그 줄과 아래 「- 」 항목으로 "
                           f"hwp_diagram {{spec, at: {{field: 절}}}} 을 넣고, 남은 글은 hwp_replace items 로 지운다(replace 를 빼면 지움).")
+        for cm_ in cumulative_mismatches(paras)[:2]:
+            # 누적 값과 연차 값이 어긋남 — 근거 자료에서 연차 값과 누적 값을 다시 찾아 둘 중 틀린 쪽을 고친다
+            spec_issues.append(f"「{label}」 {cm_} — 자료에서 연차 값과 누적 값을 다시 찾아 틀린 쪽을 고친다(hwp_replace).")
         bad_sub_ = skipped_sub_items(paras)
         if bad_sub_:
             issues.append(f"「{label}」 의 「{bad_sub_[0][0][:20]}」 아래 하위 항목이 「{bad_sub_[0][1]})」 부터 시작한다(「가)」 가 없다) — 번호를 「가)」 부터 다시 매긴다.")

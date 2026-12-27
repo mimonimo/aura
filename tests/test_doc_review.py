@@ -97,3 +97,12 @@ def test_sub_items_must_start_at_ga():
     from zzaimy.app import doc_review as dr
     assert dr.skipped_sub_items(["2) 실무 조직", "가) 배치함.", "나) 둠.", "3) 전담조직 운영도", "나) 위계 구조는 아래와 같음."]) == [("3) 전담조직 운영도", "나")]
     assert dr.skipped_sub_items(["1) 근거", "가) 요건", "(1) 본부", "나) 활용"]) == []
+
+
+def test_cumulative_total_vs_yearly_values():
+    """누적 값 뒤 연차 값의 합도 마지막 값도 누적과 다르면 짚는다(12-27 v4 1227 요청 34). 합이 맞거나 마지막 값이 누적이면 조용히."""
+    from zzaimy.app import doc_review as dr
+    bad = "(1) 정량적 기대효과: 5개년 누적 MD 이수 627명(1차 150명 → 2차 150명 → 3차 180명 → 4차 200명 → 5차 250명)을 달성하며"
+    assert dr.cumulative_mismatches([bad])
+    assert not dr.cumulative_mismatches(["누적 이수 930명(1차 150명 → 2차 150명 → 3차 180명 → 4차 200명 → 5차 250명)"])
+    assert not dr.cumulative_mismatches(["연도별 누적 기업 50개사('26년 15개사 → '27년 30개사 → '28년 40개사 → '30년 50개사)"])
