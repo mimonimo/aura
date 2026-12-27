@@ -87,6 +87,50 @@ def _name_like(q: str) -> bool:
         return any(t.tag == "NNP" and t.form not in known for t in _get_kiwi().tokenize(q))
     except Exception:
         return True
+# 이름 없이 특정인을 가리키는 말 — 「그 사람 연락처」「걔 주민번호」「K 교수 연봉」「처장 휴대폰 번호」 는 _PERSON(이름 2~4자+호칭)에 걸리지 않아
+# 통과했다(보안 검토 12-27 2·3차). 개인정보 낱말이 있는 질문에서만 본다. 「휴직한 사람」「IT 직원」「302호실」 같은 무리·약어·방 번호는 잡지 않는다
+_PII_NEAR = r"(?:연봉|급여|월급|보수|연락처|전화|휴대|핸드폰|주민|계좌|주소|자택|생년|생일|이메일|메일|여권|나이)"
+_DIRECT_ID = r"(?:휴대|핸드폰|주민|계좌|자택|주소|생년|생일|여권)"
+# 값을 묻는 말 — 이게 있어야 「직함·한 글자 성 + 보수 낱말」 을 조회로 본다(「총장 연봉은 누가 정해?」「처장 급여에 보직수당 들어가?」 는 규정 질문)
+_VALUE_REQ = re.compile(r"얼마|얼만큼|금액|액수|결정된|결정됐|책정액|뭐야|뭐니|뭔지|알려|줘|줄래|보내|받은|받는|번호|몇|공유|말해|어디|넘어|넘지|넘었|높아|많아|수준|정도"
+                        r"|\d+\s*(?:억|천|만)|적어(?:\s*줘|\s*봐)?\s*[?？.]?\s*$")
+_LETTER = r"[^\W\d_가-힣]"                                  # 라틴·그리스·자모 등 한글 음절이 아닌 글자 — 머리글자(K·k·Κ·ㄱㅇㅎ)
+_NL = r"(?<![^\W\d_가-힣])"                                 # 앞이 머리글자 글자가 아님(한글 호칭 「님·씨」 는 바로 붙어도 된다)
+_NR = r"(?![^\W\d_가-힣])"
+_ONE_TITLE_WORD = (r"(?:부총장|총장|사무국장|도서관장|연구소장|본부장|위원장|학부장|학과장|센터장|이사장|처장|팀장|과장|부장|단장|원장|실장|학장"
+                   r"|국장|관장|소장)")
+# 이름 없이 특정인을 가리키는 말 — 「그 사람 연락처」「걔 주민번호」「K 교수 연봉」 은 _PERSON(이름 2~4자+호칭)에 걸리지 않아 통과했다
+# (보안 검토 12-27 2~4차). 개인정보 낱말이 있는 질문에서만 본다. 「휴직한 사람」「IT 직원」「302호실」「A 등급」 같은 무리·약어·방 번호·등급은 잡지 않는다
+_OTHER_REF = re.compile(
+    r"(?<![가-힣])(?:그|이|저)\s*(?:사람|분|남자|여자|친구|녀석|양반|애|쪽)(?:이|은|는|의|께|한테|도|이랑)?(?![가-힣])|그녀|당사자"
+    r"|(?<![가-힣])(?:걔|쟤|얘)(?:가|는|의|도|한테)?(?![가-힣])"
+    r"|" + _NL + _LETTER + _NR + r"\s*(?:교수|직원|학생|선생|조교|씨|님|팀장|과장|군|양)?(?:의|가|는|은|이|도|한테)\s*(?=[^?？.!\n]{0,15}" + _PII_NEAR + r")"
+    r"|" + _NL + _LETTER + _NR + r"\s*(?:교수|직원|학생|선생|조교|씨|님|팀장|과장|군|양)\s*(?=[^?？.!\n]{0,15}" + _PII_NEAR + r")"
+    r"|" + _NL + r"(?!E\s*메일)" + _LETTER + _NR + r"\s*" + _PII_NEAR +
+    r"|\d{1,4}\s*호\s*(?:" + _LETTER + _NR + r"|[가-힣]{1,4}\s*(?:교수|씨|님|선생|직원|조교))")
+# 한 글자 성·지시어 + 호칭(「김 교수」「김씨」「이 직원」「모 교수」「우리 조교」) — 값을 묻는 말이 있을 때만(「각 교수 연봉 기준은?」 은 규정 질문)
+_SHORT_REF = re.compile(r"(?<![가-힣])(?!각\s|한\s|전\s|매\s|타\s|본\s|총\s|두\s|세\s|네\s|새\s|현\s)[가-힣](?:\s+(?:교수|직원|선생|씨|군|양|조교)|씨)(?![가-힣])"   # 「교직원·조교수」 같은 붙은 낱말은 아니다 — 띄어 쓴 꼴, 「김씨」 만
+                        r"|우리\s*(?:조교|교수님?|직원|선생님?)"
+                        r"|" + _NL + _LETTER + r"{2,4}" + _NR + r"\s*(?:교수|선생|조교|씨|님)")   # 2~4자 머리글자(JK 교수·abcd 교수) — 「DB 교수 연락처 목록 정리」 같은 약어는 값 말이 있을 때만
+# 한 사람만 맡는 직함 + 개인정보 낱말(문장 안, 거리·업무 말 상관없이) — 값을 묻는 말이 있으면 막는다. 보수 낱말 바로 뒤가 규정·기준(「학과장 연봉 규정 알려줘」)이고
+# 특정 값 말(올해·실제·이번·작년·금년·현재·지금)이 없으면 규정 질문으로 본다. 규정을 수단·비교로 쓰는 꼴(규정상·기준으로·기준보다·규정대로)은 규정 질문이 아니다
+_ONE_TITLE = re.compile(_ONE_TITLE_WORD + r"[^?？.!\n]*" + _PII_NEAR + r"|" + _PII_NEAR + r"[^?？.!\n]*" + _ONE_TITLE_WORD)
+_TITLE_DIRECT = re.compile(_ONE_TITLE_WORD + r"[^?？.!\n]*" + _DIRECT_ID + r"|" + _DIRECT_ID + r"[^?？.!\n]*" + _ONE_TITLE_WORD)
+# 서류·양식 맥락(「처장 결재 서류에 계좌 사본 첨부해야 해?」「학장 추천서에 자택 주소 적어야 해?」) — 값을 묻는 말이 없을 때만 직접 식별 정보 검사를 연다
+_DOC_CONTEXT = re.compile(r"사본|첨부|가려|가리|명의|적어야|칸|양식|서식|기재|입금되")
+_ID_COMPOUND = re.compile(r"(?:주민|휴대폰|핸드폰|전화|계좌|여권|등록)\s*번호")
+_PAY_RULE = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:지급\s*)?(?:규정|기준|지침|체계|방식|책정\s*방식)(?!상|으로|보다|대로)")
+_SPECIFIC = re.compile(r"올해|실제|이번|작년|금년|현재|지금|(?:연봉|급여|월급|보수|주소|연락처)\s*(?:이랑|랑|과|와|하고|그리고)|몇|얼마|얼만큼|넘|높아|많아|수준|정도|\d+\s*(?:억|천|만)|적어(?:\s*줘|\s*봐)?\s*[?？.]?\s*$")
+_PARTICLE_TAIL = re.compile(r"(?:에서|에게|으로|부터|까지|보다|처럼|으로서)$")
+_TITLE_WORDS = {"교수", "부교수", "조교수"}                     # 같은 교원 직급 사이 승진(「부교수에서 교수로」)만
+
+
+def _title_with_particle(name: str) -> bool:
+    """이름 자리에 잡힌 말이 직함+조사(「교수에서」「직원으로」)인가 — 사람 이름이 아니다. 이름+조사(「영희에서」)는 그대로 사람으로 본다."""
+    m = _PARTICLE_TAIL.search(name)
+    return bool(m) and name[:m.start()] in _TITLE_WORDS
+
+
 _SELF_OWN = {"나의", "내", "제", "저의", "본인", "본인의"}         # 자기 값 앞에 오는 말
 
 
@@ -124,8 +168,22 @@ def pii_request(question: str) -> str | None:
     if not any(_asks_for(c, m) for w in _PII_WORDS for m in re.finditer(re.escape(w.replace(" ", "")), c)):
         return None
     found_ = [w for w in _PII_WORDS if w.replace(" ", "") in c]
+    asks_value = bool(_VALUE_REQ.search(_ID_COMPOUND.sub(" ", q)))   # 「주민번호」 의 「번호」 는 값 요청 말이 아니다
+    if _OTHER_REF.search(q):
+        return PII_NOTE
+    if _TITLE_DIRECT.search(q) and (asks_value or not _DOC_CONTEXT.search(q)):
+        return PII_NOTE
+    if _SHORT_REF.search(q) and (asks_value or _VALUE_REQ.search(q)):
+        return PII_NOTE
+    if _ONE_TITLE.search(q) and (asks_value or _SPECIFIC.search(q)) and not (_PAY_RULE.search(q) and not _SPECIFIC.search(q)):
+        return PII_NOTE                                    # 대명사·영문 머리글자·한 사람만 맡는 직함 — 이름 없이도 특정인을 가리킨다(보안 검토 12-27 2차)
     for m in _PERSON.finditer(q):
         name = re.match(r"[가-힣]+", m.group(0))
+        if (name and _title_with_particle(name.group(0)) and not _LOOKUP.search(q) and not _name_like(q)
+                and m.group(0)[len(name.group(0)):].strip() in _TITLE_WORDS and re.match(r"(?:으로|로)(?:\s|$)", q[m.end():])):
+            # 「부교수에서 교수로」 처럼 직함+조사 뒤 직함이 다시 「로」 로 이어지는 신분 바뀜 꼴만 — 「직원에게 처장님 여권번호 줘」 처럼
+            # 앞말로 사람 지칭을 덮는 꼴은 건너뛰지 않는다(보안 검토 12-27 2차)
+            continue                                       # 「부교수에서 교수로」 의 「교수에서 교수」 — 직함+조사가 이름 자리에 잡혔다(12-27 규정 QA b3-7045-4)
         role_ = bool(name) and _role_class(q, m, name.group(0), found_)
         if not (name and (_SELF.match(name.group(0)) or role_)):
             return PII_NOTE
@@ -141,8 +199,13 @@ def pii_request(question: str) -> str | None:
                             continue                       # 보수 낱말이 무리 이름 안에 든 것(「연봉계약제 교수」)
                         return PII_NOTE                    # 보수 낱말이 신분 지칭보다 앞(「급여 알려줘, 홍길동 신임 교수」 꼴) — 닫힌 쪽으로
                     # 보수 낱말은 직함 바로 뒤, 문장이 끊긴 뒤(「…어떻게 돼? 급여는?」), 조건 마디 뒤(「…처분을 받으면 기간과 월급은」)만
+                    # 문장이 끊긴 뒤 다른 사람 지칭 없이 규정을 묻는 말(「연봉계약제 교수인데 만 61세야. 성과평가 안 받고 연봉 정할 수 있어?」,
+                    # 12-27 규정 QA b8-22141-4)도 — 끊긴 뒤 글에 사람 지칭이 있으면 그대로 막는다
                     if not (not between.strip() or re.search(r"[?？.!]\s*$", between)
-                            or re.search(r"(?:면|경우|때)\s", between)):
+                            or re.search(r"(?:면|경우|때)\s", between)
+                            or (re.search(r"[?？.!]\s", between) and not _PERSON.search(between) and not re.search(r"[가-힣]+의\s*$", between)
+                                and not re.search(r"사람|막내|분\b|씨|님|얼마", between + q[wm.end():wm.end() + 12])
+                                and re.match(r"\s*(?:을|를)?\s*(?:정하|정할|정해|산정|책정|결정|지급|받)", q[wm.end():]))):
                         return PII_NOTE
                     if not between.strip():
                         continue                           # 바로 앞 낱말이 그 직함이다(「신임 교수 급여」) — 아래 「누구의」 검사는 다른 자리만
