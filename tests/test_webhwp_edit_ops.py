@@ -1827,3 +1827,15 @@ def test_same_picture_in_same_section_is_detected_and_cover_picture_kept():
     assert _sec(d3).count("<hp:pic ") == 1
     d4, _ = eo.picture_remove(d1, {"which": "대학 상징", "_keep_pics": keep})  # 설명 글로 짚으면 뺀다
     assert _sec(d4).count("<hp:pic ") == 1
+
+
+def test_picture_remove_takes_its_caption_line_with_it():
+    """표 밖 그림을 빼면 그림만 든 문단과 바로 아래 설명 줄도 함께 뺀다 — 설명이 홀로 남았다(12-27 v4 1227 요청 7). 설명 글로도 짚는다."""
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (200, 100), (10, 20, 30)).save(b, "PNG")
+    d1, _ = eo.picture(_doc(), b.getvalue(), {"width_mm": 60, "at": {"field": "1. 변경 사유", "where": "end"}, "captions": ["혁신 선포식 행사"]})
+    assert "혁신 선포식 행사" in _sec(d1)
+    d2, msg = eo.picture_remove(d1, {"which": "혁신 선포식"})
+    _ok(d2)
+    assert "<hp:pic " not in _sec(d2) and "혁신 선포식 행사" not in _sec(d2) and "설명 줄" in msg

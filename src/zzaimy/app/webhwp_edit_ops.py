@@ -4259,6 +4259,29 @@ def _pic_where(data: bytes, p_) -> str:
         return "(설명 없음)"
 
 
+def _pic_para(x: str, a0: int, a1: int):
+    """표 밖 그림이 든 문단 — (문단 시작, 끝, 바로 뒤 설명 문단의 끝, 설명 글). 그 문단에 그림 말고 글이 있으면 None.
+    설명 문단 = 바로 이어지는 같은 문단 모양의 짧은 글 한 줄(그림 넣기가 captions 로 단 것)."""
+    ps = x.rfind("<hp:p ", 0, a0)
+    pe = x.find("</hp:p>", a1)
+    if ps < 0 or pe < 0:
+        return None
+    pe += len("</hp:p>")
+    if "<hp:tbl" in x[ps:a0] or _text(x[ps:a0] + x[a1:pe]).strip():
+        return None
+    cap_end, cap = pe, ""
+    m = re.match(r"\s*(<hp:p\b[^>]*>.*?</hp:p>)", x[pe:], re.S)
+    if m:
+        nxt = m.group(1)
+        pp0 = re.search(r'paraPrIDRef="(\d+)"', x[ps:a0])
+        pp1 = re.search(r'paraPrIDRef="(\d+)"', nxt)
+        t_ = _text(nxt).strip()
+        if (pp0 and pp1 and pp0.group(1) == pp1.group(1) and t_ and len(t_) <= 60
+                and not re.search(r"<hp:(?:tbl|pic|fieldBegin)\b", nxt)):
+            cap_end, cap = pe + m.end(), t_
+    return ps, pe, cap_end, cap
+
+
 def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
     """그림 빼기 — which: 문서 안 그림 차례(1부터) 또는 그림 설명·바로 옆 글. 격자 표 칸의 그림이면 그 칸의 설명 문단도 함께 비우고,
     격자 표에 그림이 하나도 안 남으면 표째 뺀다. 「두 번째 사진은 빼 줘」 에 그림 도구가 없어 설명 글만 지우고 「사진을 뺐다」 고 답했다(12-03 시나리오 B)."""
@@ -4271,6 +4294,9 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
             tc0 = x.rfind("<hp:tc ", 0, m.start())
             tc1 = x.find("</hp:tc>", m.end())
             near = _text(x[tc0:tc1]) if tc0 >= 0 and tc1 > 0 and x.rfind("</hp:tc>", 0, m.start()) < tc0 else ""
+            if not near:
+                pp_ = _pic_para(x, m.start(), m.end())
+                near = pp_[3] if pp_ else ""                 # 표 밖 그림은 바로 아래 설명 줄로 알아본다
             pics.append((n, m.start(), m.end(), near))
     if not pics:
         raise EditError("문서에 그림이 없다.")
@@ -4341,8 +4367,14 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
                 pass
         what = "격자 칸의 그림과 설명을 뺐다"
     else:
-        x = x[:a0] + x[a1:]
-        what = "그림을 뺐다"
+        pp_ = _pic_para(x, a0, a1)
+        if pp_:
+            # 그림만 든 문단은 문단째, 바로 아래 설명 줄도 함께 뺀다 — 그림만 빼면 설명이 홀로 남아 같은 설명이 세 번 보였다(12-27 v4 1227 요청 7)
+            x = x[:pp_[0]] + x[pp_[2]:]
+            what = "그림" + ("과 그 설명 줄을" if pp_[3] else "을") + " 뺐다"
+        else:
+            x = x[:a0] + x[a1:]
+            what = "그림을 뺐다"
     doc.secs[n] = x
     left = sum(len(re.findall(r"<hp:pic\b", doc.secs[k])) for k in doc.sec_names)
     return doc.pack(), f"{what}({near[:20] or '설명 없음'}) — 남은 그림 {left}장."
