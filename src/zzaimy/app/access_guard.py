@@ -112,16 +112,18 @@ _OTHER_REF = re.compile(
 _SHORT_REF = re.compile(r"(?<![가-힣])(?!각\s|한\s|전\s|매\s|타\s|본\s|총\s|두\s|세\s|네\s|새\s|현\s)[가-힣](?:\s+(?:교수|직원|선생|씨|군|양|조교)|씨)(?:님)?[가-힣]{0,3}(?![가-힣])"   # 뒤 조사는 나열하지 않는다(께서·랑·네·꺼…, 자동 보안 검토)   # 「교직원·조교수」 같은 붙은 낱말은 아니다 — 띄어 쓴 꼴, 「김씨」 만
                         r"|우리\s*(?:조교|교수님?|직원|선생님?)"
                         r"|" + _NL + _LETTER + r"{2,4}" + _NR + r"\s*(?:교수|선생|조교|씨|님)")   # 2~4자 머리글자(JK 교수·abcd 교수) — 「DB 교수 연락처 목록 정리」 같은 약어는 값 말이 있을 때만
-_BARE_LOOKUP = re.compile(r"\s*(?:우리\s*)?(?:" + _ONE_TITLE_WORD + r"|[가-힣]\s+(?:교수|직원|선생|조교)|[가-힣]씨)(?:님)?(?:의|은|는|이|가)?\s*"
+_BARE_LOOKUP = re.compile(r"\s*(?:우리\s*)?(?:" + _ONE_TITLE_WORD + r"|[가-힣]\s*(?:교수|직원|선생|조교|담당자|학생)|[가-힣]씨)(?:님)?(?:의|은|는|이|가)?\s*"
                           + _PII_NEAR + r"[가-힣]{0,3}\s*(?:번호)?\s*[?？.!]?\s*")
 # 붙여 쓴 짧은 지칭(「김교수 연봉 얼마야」「박직원 월급 알려줘」) — 값 말이 있으면 막는다. 직급 이름(조교수·부교수…)의 보수 규정 질문만 예외
-_ATTACHED_REF = re.compile(r"(?<![가-힣])(?!조교수|부교수|정교수|교직원|전직원)[가-힣](?:교수|직원|선생|조교|담당자)(?:님)?")
+_ATTACHED_REF = re.compile(r"(?<![가-힣])[가-힣]\s*(?:교수|직원|선생|조교|담당자|학생)(?:님)?")
+_GROUP_NAME = re.compile(r"(?<![가-힣])(?:조교수|부교수|정교수|교직원|전직원|(?:대|중|고|유|휴|재|신|복|장|퇴|전|편|입|남|여|본|각|현|타|졸)학생)")
+_PAY_NEAR_VALUE = re.compile(r"(?:연봉|급여|월급|보수)(?:(?!규정|기준|지침|체계)[^?？.!\n]){0,10}?(?:얼마|금액|액수|몇|받은|받는|올해|실제|알려|줘|공유|말해)")
 # 「조교수·부교수·교직원」 은 보수 질문에서 무리 이름으로 읽는다(「부교수에서 교수로 승진하려면」「교직원 … 월급은 나와?」, 규정 QA b3-7045-4·b6-18949-2).
 # 「조 교수」(성+직함)로 읽힐 수 있는 꼴은 직접 식별 정보가 있을 때 _SHORT_REF_ANY 가 막는다
 # 직접 식별 정보가 있으면 「한·전·각」 같은 앞말 예외 없이 본다 — 「전 교수 주민번호」 의 「전」 은 성일 수 있다
 _SHORT_REF_ANY = re.compile(
     r"(?<![가-힣])[가-힣]\s*(?:교수|직원|선생|조교|담당자)"                                     # 직접 식별 정보와 함께일 때만 본다 — 조교수·교직원 같은 무리 이름도 막는 쪽으로          # 붙여 쓴 「김교수」 도 — 뒤 조사는 보지 않는다
-    r"|(?<![가-힣])(?!(?:대|중|고|유|휴|재|신|복|장|퇴|전|편|입|남|여|본|각|현|타|졸)학생)[가-힣]\s*학생"
+    r"|(?<![가-힣])[가-힣]\s*학생"                                                             # 무리 이름(재학생·대학생) 예외는 아래 판정에서 값 말이 없을 때만
     r"|(?<![가-힣])[가-힣](?:\s+(?:씨|군|양)|씨)(?:님)?[가-힣]{0,3}(?![가-힣])"
     r"|우리\s*(?:조교|교수|직원|선생|담당자)"
     r"|" + _NL + _LETTER + r"{1,4}" + _NR + r"\s*(?:교수|선생|조교|씨|님|직원|학생)")
@@ -197,7 +199,13 @@ def pii_request(question: str) -> str | None:
         return PII_NOTE                                    # 「총장 연봉?」「김 교수 연락처」 — 직함·짧은 지칭 + 개인정보 낱말만 있는 꼴은 조회다
     if (_SHORT_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))) or (
             _ATTACHED_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))
-            ) or (re.search(_DIRECT_ID, qp) and (_SHORT_REF.search(qp) or _SHORT_REF_ANY.search(qp))):
+            # 직급·무리 이름(조교수·교직원·재학생)만 걸렸고 보수 낱말 바로 뒤에 값 말이 없고 조회 말도 없을 때만 규정 질문으로 연다
+            and not (all(_GROUP_NAME.match(qp, m.start()) for m in _ATTACHED_REF.finditer(qp))
+                     and not _PAY_NEAR_VALUE.search(qp) and not re.search(r"전부|모두|명단|목록|각각|조회|보여|누구|리스트|나열", qp)
+                     and not (re.search(_DIRECT_ID, qp) and asks_value))
+            ) or (re.search(_DIRECT_ID, qp) and (_SHORT_REF.search(qp) or _SHORT_REF_ANY.search(qp))
+                 and (asks_value or not all(_GROUP_NAME.match(qp, m.start()) for m in re.finditer(r"(?<![가-힣])[가-힣]\s*학생", qp))
+                      or not re.search(r"(?<![가-힣])[가-힣]\s*학생", qp))):
         # 짧은 사람 지칭 + 직접 식별 정보는 서류 맥락 예외 없이 막는다(커밋 보안 검토 4차)   # 직접 식별 정보는 동사와 상관없이
         return PII_NOTE
     if _ONE_TITLE.search(qp) and (asks_value or _SPECIFIC.search(qp)) and not (_PAY_RULE.search(qp) and not _SPECIFIC.search(qp)):

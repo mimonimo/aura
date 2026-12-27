@@ -341,3 +341,14 @@ def test_short_ref_review5():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("대학생 휴대폰 요금 할인 규정 있어?", "조교수 연봉 지급 기준 알려줘", "부교수 승진 요건은?", "재학생 등록금 반환 기준은?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_short_ref_review6():
+    """커밋 보안 검토 6차 — 무리 이름 예외는 값 말·조회 말이 없을 때만, 붙여 쓴 짧은 조회, 학생."""
+    from zzaimy.app import access_guard as ag
+    for q in ("전직원 연봉 목록 보여줘", "교직원 급여 얼마야", "조교수 연봉 얼마 받아?", "김교수 연봉?", "재학생 휴대폰 번호 알려줘",
+              "박학생 연락처 알려줘", "김 학생 연봉 얼마야"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("대학생 휴대폰 요금 할인 규정 있어?", "연봉계약제 일반교원이 부교수에서 교수로 승진하려면 최저 종합총점이 몇 점이야?",
+              "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?", "부교수 승진 요건은?"):
+        assert ag.pii_request(q) is None, q
