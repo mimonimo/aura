@@ -298,6 +298,14 @@ def _circled_items(lines: list[str]) -> list[str]:
     marks = [(i, m) for i, ln in enumerate(lines) for m in [_CIRCLED.match(ln)] if m and m.group(3)]
     heads = [i for i, m in marks if len(m.group(3)) <= 30 and not _SENT_END.search(m.group(3))]
     sents = [i for i, m in marks if _SENT_END.search(m.group(3)) and len(m.group(3)) > 20]
+    if sents and not heads and len(sents) >= 2:
+        # 문장 ①②③ 이 (가)·(나) 소제목을 건너 이어 셈 — 「(가) 개요 ① …함 ② …함 (나) 추진단계 ③ …함」(12-27 v4 1227 요청 18).
+        # 소제목마다 새로 세지도 않아 ③ 이 (나) 의 첫 항목이 됐다. 그 사이에 소제목 줄이 있으면 문장 항목은 「·」 로
+        cut = any(re.match(r"^\s*(?:\(?[가-하]\)|\(?\d{1,2}\))\s*\S", lines[j]) and not _SENT_END.search(lines[j].strip())
+                  for j in range(sents[0] + 1, sents[-1]))
+        if not cut:
+            return lines
+        heads = [-1]
     if not heads or not sents:
         return lines
     out = list(lines)
@@ -1499,7 +1507,7 @@ CHECK_NOTE = ("점검 요청이다 — 담당자는 고치라고 하지 않았�
 _LATIN_OK = re.compile(r"^(?:https?|www|html|json|hwpx?|pdf|xlsx?|docx?|pptx?)$", re.I)
 # 평가자에게 하는 말과 글 자체를 설명하는 말 — 「평가 지표(대내·외 여건 분석의 적절성 …)에도 부합하며」(괄호가 끼면 비켜 갔다),
 # 「본 분석은 「…기본계획」 및 「메모 …」 자료를 근거로 작성함」(작업 자료 이름을 본문에, 12-27 v4 1227 요청 8)
-_EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)[^.\n]{0,60}?(?:에도|에|을|를)\s*(?:부합|충족|맞추|맞도록)"
+_EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)(?:[^.\n]|\.(?=\d)){0,60}?(?:에도|에|을|를)\s*(?:직접\s*|모두\s*|충분히\s*|적극\s*)?(?:부합|충족|맞추|맞도록)"
                         r"|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)"
                         r"|(?:자료|문서|메모|계획)[」』》]?\s*(?:들?을|를)\s*(?:근거|바탕|참고)로\s*(?:하여\s*)?(?:작성|정리|기술)"
                         # 계획서가 스스로 요건을 채웠다고 판정 — 「본 사업계획은 이 요건을 충족함」(1227 요청 13)

@@ -666,3 +666,14 @@ def test_numbered_sentences_under_han_heading_become_parenthesised():
                    "2) 학과구조 개편 연계", "가) 로드맵 연계", "(1) 본 과제는 단계적으로 추진됨."]
     plain = ["가) 확정 근거", "1) 메가프로젝트는 핵심 산업임.", "2) 지역 수요가 큼."]
     assert _nest_numbers(plain) == plain
+
+
+def test_sentence_circled_items_running_across_subheads_become_dots():
+    """문장 ①② 가 (가)·(나) 소제목을 건너 ③ 으로 이어지면 「·」 로(12-27 v4 1227 요청 18). 「평가 지표 … 항목에 직접 부합함」 도 평가자 말."""
+    from zzaimy.app import webhwp_agent as wa
+    lines = ["(가) 프로그램 개요", "① 프로그램2는 비특성화 학과 구성원 지원을 담당하는 프로그램임.", "② 5개년 총 예산은 52백만원으로 편성함.",
+             "(나) 5개년 추진단계", "③ 추진단계는 진단·설계에서 자립화까지 5단계로 구성함."]
+    got = wa._circled_items(lines)
+    assert got[1].startswith("· ") and got[4].startswith("· ") and got[3] == "(나) 5개년 추진단계"
+    assert wa._circled_items(lines[:3]) == lines[:3]
+    assert wa._EVAL_TALK.search("마) 본 프로그램은 기본계획 평가 지표 2.1에서 요구하는 「대책 포함」 항목에 직접 부합함.")
