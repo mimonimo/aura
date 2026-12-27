@@ -771,6 +771,21 @@ def stale_heading_names(sec_paras: dict, tables: list, only=None) -> list[str]:
                    + f"hwp_replace {{find: 「{old}」, replace: 앞부분은 두고 이름만 바꾼 제목}} (절 이름도 함께 바뀐다).")
     return out
 
+def skipped_sub_items(paras: list[str]) -> list[tuple[str, str]]:
+    """「3) 전담조직 운영도」 아래 첫 하위 항목이 「나)」 처럼 「가)」 를 건너뛴 곳 — (윗 항목 글, 첫 하위 글자)(12-27 v4 1227 요청 31)."""
+    out, parent, first = [], None, True
+    for p in paras:
+        if _ITEM.match(p):
+            parent, first = p.strip(), True
+            continue
+        m = re.match(r"\s*([가-하])\)\s", p)
+        if m and parent is not None:
+            if first and m.group(1) != "가":
+                out.append((parent, m.group(1)))
+            first = False
+    return out
+
+
 def raw_spec_lines(paras: list[str]) -> list[str]:
     """그림이 되지 않고 본문에 남은 도식 꼴 줄(「틀: 단계」「매핑: …」)."""
     return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S", p)]
@@ -914,6 +929,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             # 도식 꼴 글이 그림이 되지 않고 본문에 남음 — 빠진 도식을 채워 달라는 요청에도 그대로 둔 채 새 도식만 넣었다(12-27 v4 1227 요청 30, 남은 줄 24)
             spec_issues.append(f"「{label}」 본문에 그림이 되지 않은 도식 꼴 글이 {len(raw_spec_)}줄 남았다(「{raw_spec_[0][:30]}」 등) — 그 줄과 아래 「- 」 항목으로 "
                           f"hwp_diagram {{spec, at: {{field: 절}}}} 을 넣고, 남은 글은 hwp_replace items 로 지운다(replace 를 빼면 지움).")
+        bad_sub_ = skipped_sub_items(paras)
+        if bad_sub_:
+            issues.append(f"「{label}」 의 「{bad_sub_[0][0][:20]}」 아래 하위 항목이 「{bad_sub_[0][1]})」 부터 시작한다(「가)」 가 없다) — 번호를 「가)」 부터 다시 매긴다.")
         nums = [int(m.group(1)) for m in (_ITEM.match(p) for p in paras) if m]
         if nums and nums[0] != 1:
             issues.append(f"「{label}」 의 번호 항목이 {nums[0]}) 부터 시작한다(1) 이 없다).")

@@ -90,3 +90,10 @@ def test_raw_diagram_spec_left_in_body_is_flagged():
     from zzaimy.app import doc_review as dr
     paras = ["④ 5개년 추진단계는 아래 5단계로 구성함.", "틀: 단계", "- 1단계 | 진단 | '26년: 착수", "매핑: 트랙별 코어기업", "틀을 갖춘 운영 체계임."]
     assert dr.raw_spec_lines(paras) == ["틀: 단계", "매핑: 트랙별 코어기업"]
+
+
+def test_sub_items_must_start_at_ga():
+    """「3) 전담조직 운영도」 바로 아래가 「나)」 로 시작하면 짚는다(12-27 v4 1227 요청 31). 「가)」 부터면 조용히."""
+    from zzaimy.app import doc_review as dr
+    assert dr.skipped_sub_items(["2) 실무 조직", "가) 배치함.", "나) 둠.", "3) 전담조직 운영도", "나) 위계 구조는 아래와 같음."]) == [("3) 전담조직 운영도", "나")]
+    assert dr.skipped_sub_items(["1) 근거", "가) 요건", "(1) 본부", "나) 활용"]) == []
