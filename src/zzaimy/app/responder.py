@@ -502,10 +502,9 @@ def pick_evidence(evidence: list[dict]) -> list[dict]:
 
 
 def _swap_ok(cur: dict | None) -> bool:
-    """현행 판으로 바꿔 건네도 되는가 — 믿을 판(학교 원본·관리자 등록)이거나, 믿을 판의 개정 이력을 이어받아 현행이 된 판(basis
-    「이어받음」: 기준 등록으로 올린 새 판). 그 밖의 판으로는 바꾸지 않는다(커밋 보안 검토 12-27)."""
-    # 「이어받음」(본문 글에서 읽은 개정 이력)은 꾸밀 수 있어 믿음 근거가 아니다 — 믿을 판(올린 사람 권한으로 서버가 정한 trusted)만 바꿔 건넨다.
-    # 믿지 못할 새 판이 있으면 구판 조각은 그대로 두고 「구판」 표시만 단다(보안 검토 12-28)
+    """현행 판으로 바꿔 건네도 되는가 — 믿을 판(학교 원본·관리자 등록, 올린 사람 권한으로 서버가 정한 trusted)일 때만.
+    「이어받음」(본문 글에서 읽은 개정 이력)은 꾸밀 수 있어 믿음 근거가 아니다 — 믿지 못할 새 판이 있으면 구판 조각은 그대로 두고
+    「개정 이력 확인 필요」 표시만 단다(보안 검토 12-27·12-28)."""
     return bool(cur) and bool(cur.get("trusted"))
 
 
@@ -590,14 +589,18 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
             if twin is not None:
                 put_twin(twin, cur, cur.get("why") or "구판")
                 continue
-        if cur and cur["id"] in ids and not cur.get("part"):
+        if cur and _swap_ok(cur) and cur["id"] in ids and not cur.get("part"):
             continue                                         # 현행 판이 함께 있다 — 구판 조각은 건네지 않는다(현행 판이 묶음 문서 조각이면 다른 규정 조각일 수 있어 남긴다)
         if cur and cur.get("why") == "같은 판":
             out.append(h)                                    # 같은 판의 다른 파일 — 표시 없이 그대로
             continue
         if cur:
             tag = {"확인 필요": "개정 이력 확인 필요", "확정 전": "확정 전 안"}.get(cur.get("why"), "구판")
-            h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} ({tag} — 현행 판은 최종 개정 {cur['latest'] or '날짜 미상'})")
+            if _swap_ok(cur):
+                h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} ({tag} — 현행 판은 최종 개정 {cur['latest'] or '날짜 미상'})")
+            else:
+                # 더 늦은 판이 믿지 못할 판(꾸밀 수 있는 올림)이면 「구판」 「현행 판」 으로 단정하지 않는다(보안 검토 12-28)
+                h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (개정 이력 확인 필요 — 더 늦은 날짜 {cur['latest'] or '미상'} 의 판이 따로 올라와 있음)")
         out.append(h)
     return out
 

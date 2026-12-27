@@ -340,7 +340,7 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         if code and not g["code"]:
             g["code"] = code
         g["versions"].append(_version(r, r.get("filename") or "", r.get("text") or "", d))
-        ps = parts_of(r.get("text") or "")
+        ps = parts_of(r.get("text") or "") if r.get("trusted") else []   # 다른 규정 묶음에 판을 보태는 묶음 문서는 믿을 판만(보안 검토 12-28)
         if ps:
             bundles.append((r, ps, k))
     groups = _merge_renamed(groups)
@@ -495,6 +495,8 @@ def rule_copy(db, filename: str, text: str = "") -> dict | None:
         if k not in g.get("keys", ()):
             continue
         cur = g["current"]
+        if not cur.get("trusted"):
+            return None                                     # 믿지 못할 판을 현행 근거로 사본에 「구판」 을 달지 않는다(보안 검토 12-28)
         fd = [_date(*m.groups()) for m in _FN_DATE.finditer(filename or "")]
         mine = max([x for x in [dates_of(text or "")["latest"], *fd] if x], default="")
         if mine and cur.get("latest"):

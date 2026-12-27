@@ -4,7 +4,7 @@
 - 「(안)」·빈 통과일자처럼 확정 전 판은 확정 판보다 현행이 될 수 없다.
 - 이름의 사업 세대 표시(LINC / LINC+)가 다르면 이름이 비슷해도 한 규정으로 합치지 않는다.
 - 한 파일에 여러 규정이 든 묶음 문서는 규정마다 조각으로 나눠 이름이 같은 규정의 판으로 따진다.
-- 믿을 판의 이력을 이어받아 현행이 된 판(기준 등록)으로도 구판 조각을 바꿔 건넨다. 아무 근거 없는 판으로는 바꾸지 않는다.
+- 구판 조각은 믿을 판으로만 바꿔 건넨다. 믿지 못할 더 늦은 판(본문 이력만 이은 기준 등록 포함)이 있으면 「개정 이력 확인 필요」 표시만.
 - 사업 문서 색인에 든 옛 규정 사본에는 「구판 사본」 을 밝힌다.
 """
 from __future__ import annotations
@@ -97,7 +97,10 @@ def test_prefer_current_swaps_only_trusted(monkeypatch):
     db = _db([{"id": 21, "doc_id": 2, "reg_title": "전공심화", "heading": "제30조(졸업)", "content": "졸업에 필요한 최저 이수학점은 2년제 과정은 60학점 이상으로 한다."}])
     old = {"id": 5, "doc_id": 1, "reg_title": "전공심화", "heading": "제30조(졸업)", "content": "졸업에 필요한 최저 이수학점은 140학점 이상으로 한다."}
     out = responder.prefer_current(db, [old], scope_kw={"levels": ("public",)})
-    assert out[0]["doc_id"] == 1 and "구판" in out[0]["reg_title"]          # 이어받음(믿지 못할 판)으로는 바꾸지 않는다
+    assert out[0]["doc_id"] == 1 and "개정 이력 확인 필요" in out[0]["reg_title"] and "현행" not in out[0]["reg_title"]   # 믿지 못할 판으로는 바꾸지도 단정하지도 않는다
+    cur_hit = {"id": 21, "doc_id": 2, "reg_title": "전공심화", "heading": "제11조(입학자격)", "content": "근무경력이 9개월 이상인 자"}
+    out = responder.prefer_current(db, [cur_hit, old], scope_kw={"levels": ("public",)})
+    assert [h["id"] for h in out] == [21, 5]                            # 믿지 못할 판이 함께 잡혀도 믿을 판 조각을 빼지 않는다
     cur["trusted"] = True
     out = responder.prefer_current(db, [old], scope_kw={"levels": ("public",)})
     assert out[0]["doc_id"] == 2 and "60학점" in out[0]["content"]
@@ -150,3 +153,25 @@ def test_rule_copy_in_grant_index_is_labeled(tmp_path):
     assert "구판 사본" in out[0]["path"][-1] and "2012-07-12" in out[0]["path"][-1]
     assert "구판 사본" in out[1]["path"][-1]                               # 날짜가 없으면 훈령 번호로(511 < 553)
     assert out[2]["path"] == ["p"]
+
+
+def test_untrusted_bundle_cannot_add_versions():
+    """믿지 못할 묶음 문서의 조각은 다른 규정 묶음의 판이 되지 않는다(보안 검토 12-28)."""
+    text = _bundle("영남이공대학교 사업단 규정", "2030년 6월 21일", "영남이공대학교 교육과정 운영 지침", "2030년 1월 28일")
+    rows = [
+        {"id": 1, "filename": "사업단 규정.hwp", "text": "학과장회 통과일자 : 2021년 4월 28일 " + _BODY * 3, "trusted": 1},
+        {"id": 2, "filename": "학사운영 관련 개정 규정.hwp", "text": text, "trusted": 0},
+    ]
+    g = next(x for x in rr.build(rows) if any(v["id"] == 1 for v in x["versions"]))
+    assert g["current"]["id"] == 1 and not any(v.get("part") for v in g["versions"])
+
+
+def test_rule_copy_not_labeled_from_untrusted_current(monkeypatch):
+    """사업 문서 사본의 「구판 사본」 표시는 믿을 현행 판에 대해서만(보안 검토 12-28)."""
+    g = {"name": "사업단 규정", "keys": (rr._group_key("사업단 규정 · 2012년 2월 23일", "사업단 규정"),),
+         "current": {"id": 9, "latest": "2030-01-01", "trusted": False, "filename": "사업단 규정"}}
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: [g])
+    monkeypatch.setattr(rr, "shared_where", lambda db: ("", ()))
+    assert rr.rule_copy(None, "사업단 규정 · 2012년 2월 23일", "제1조") is None
+    g["current"]["trusted"] = True
+    assert rr.rule_copy(None, "사업단 규정 · 2012년 2월 23일", "제1조")["why"] == "구판"

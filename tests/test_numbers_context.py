@@ -485,7 +485,7 @@ def test_same_amount_in_smaller_money_unit_matches_bare_budget_cell():
     # 근거에 금액 단위가 적혀 있지 않으면 단위 없는 칸을 금액으로 읽지 않는다
     assert mask_unsupported("1차년도 8,000천원 배분", _EV_1228[:1], context=True)[1] == ["8,000천"]
     # 「35백만원」 을 천 배로 부풀린 「35,000백만원」 — 표 칸 350 을 억원으로 읽으면 맞지만 근거의 단위는 백만원뿐이다
-    ev = _EV_1228 + ["③ 특성화 학과 확대 지원 | 5 | 0.25 | 350 | 3.5"]
+    ev = _EV_1228 + ["프로그램 | 1차 예산액 | 비율 | 합계 예산액 | 비율\n③ 특성화 학과 확대 지원 | 5 | 0.25 | 350 | 3.5"]
     assert mask_unsupported("총사업비 35,000백만원", ev, context=True)[1] == ["35,000백만"]
     assert mask_unsupported("총사업비 350,000천원", ev, context=True)[1] == []           # 350백만원 = 350,000천원
 
@@ -519,3 +519,92 @@ def test_per_unit_quotient_from_supported_total_and_count():
     assert mask_unsupported("코어기업 12개사(트랙당 5개사)와 연계함", ev, context=True)[1] == ["5개사"]    # 나누어떨어지지 않음
     assert mask_unsupported("코어기업 12개사(트랙당 3명)와 연계함", ev, context=True)[1] == ["3명"]          # 단위가 다른 몫
     assert mask_unsupported("코어기업 30개사(트랙당 3개사)와 연계함", ev, context=True)[1] == ["30", "3개사"]   # 나뉘는 수가 근거에 없으면 몫도
+
+
+def test_security_review_1228_per_unit_divisor_only_from_evidence():
+    """보안 검토(12-28): 「…당」 몫의 나누는 개수(「4개 트랙」)는 근거에서만 — 초안이 스스로 적은 개수는 근거가 아니다. 낱말 뒤 경계도 본다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["I²TDA 4개 트랙·12개 MD 편성·운영", "코어기업 12개사 협약"]
+    assert mask_unsupported("코어기업 12개사(트랙당 3개사)와 연계함", ev, context=True)[1] == []
+    assert mask_unsupported("코어기업 12개사(트랙당 3개사)와 연계함", ev + ["4트랙별 담당"], context=True)[1] == []
+    ev2 = ["코어기업 12개사 협약", "4트랙터 실습장"]
+    # 초안이 「2개 분과」 를 스스로 적고 그것으로 나눈 몫 — 근거에 「2개 분과」 가 없으면 막는다
+    assert mask_unsupported("2개 분과로 운영하며 코어기업 12개사(분과당 6개사)와 연계함", ev2, context=True)[1] == ["6개사"]
+    # 「4트랙터」 는 「4트랙」 이 아니다
+    assert mask_unsupported("코어기업 12개사(트랙당 3개사)와 연계함", ev2, context=True)[1] == ["3개사"]
+
+
+def test_security_review_1228_bare_money_unit_per_cell():
+    """보안 검토(12-28): 단위 없는 금액 칸의 단위는 칸마다 — 열 머리 단위 → 같은 덩이의 단위 선언 → 근거 전체 단위 선언이 하나뿐일 때만.
+    애매하면(선언이 둘 이상) 금액으로 읽지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    table = "프로그램 | 1차 예산액 | 2차 예산액\n② 비특성화 학과 지원 | 8 | 11\n"
+    assert mask_unsupported("1차년도 8,000천원 배분", [table, "단위 백만원"], context=True)[1] == []
+    # 근거 단위 선언이 백만원·원 둘 — 어느 단위인지 모른다
+    assert mask_unsupported("1차년도 8,000천원 배분", [table, "단위 백만원", "(단위: 원) 집행 내역"], context=True)[1] == ["8,000천"]
+    # 표 열 머리 안의 「(단위: 원)」 은 그 열의 단위라 근거 전체 단위를 애매하게 만들지 않는다
+    assert mask_unsupported("1차년도 8,000천원 배분", [table, "단위 백만원", "| 연도 | 총교육비(단위: 원) |\n| 2025 | 7 |"],
+                            context=True)[1] == []
+    # 열 머리 단위(천원)가 있는 칸은 그 단위만 — 다른 글의 백만원으로 읽어 천 배 부풀리지 않는다
+    t2 = "| 세부 | 소요예산 (천원) |\n| 특강 | 8,000 |\n"
+    assert mask_unsupported("특강 8,000천원", [t2, "단위 백만원"], context=True)[1] == []
+    assert mask_unsupported("특강 8,000,000천원", [t2, "단위 백만원"], context=True)[1] == ["8,000,000천"]
+    # 같은 덩이의 단위 선언이 근거 전체 단위보다 먼저
+    t3 = "(단위: 천원)\n| 세부 | 예산 |\n| 특강 | 8 |\n"
+    assert mask_unsupported("특강 8,000원", [t3, "단위 백만원"], context=True)[1] == []
+    assert mask_unsupported("특강 8,000천원", [t3, "단위 백만원"], context=True)[1] == ["8,000천"]
+
+
+def test_security_review_1228_non_money_cells_are_not_amounts():
+    """보안 검토(12-28): 사람 수·건수·비율·번호 열의 단위 없는 칸은 금액으로 읽지 않는다 — 금액 열(예산·금액·사업비…)만."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for head in ("참여 인원", "참여 학생(명)", "운영 횟수", "MD 수", "비율(%)", "연번", "건수"):
+        t = f"| 프로그램 | {head} |\n| ② 비특성화 학과 지원 | 7 |\n"
+        assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == ["7,000천"], head
+    # 금액 말이 없는 열(「1차년도」)도 행 이름이 금액이 아니면 읽지 않는다
+    t = "| 프로그램 | 1차년도 |\n| ② 비특성화 학과 지원 | 7 |\n"
+    assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == ["7,000천"]
+    t = "| 구분 | 1차년도 |\n| 사업비 | 7 |\n"
+    assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == []
+
+
+def test_security_review_1228_particle_chain_only_for_label_numbers():
+    """보안 검토(12-28): 「과·와」 로 시작하는 이어진 조사는 수가 앞 이름에 붙은 번호일 때만 면제 — 「학생 3과를」 의 과는 학과 단위일 수 있다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for t in ("(마) 프로그램1·3과의 연계성", "(마) 프로그램3과의 연계성", "과제2와는 별도로 운영", "단계 3에서의 점검", "프로그램3과를 잇는다"):
+        assert mask_unsupported(t, _EV_1228, context=True)[1] == [], t
+    for t in ("통합 대상 3과를 정리함", "신설 3과가 출범함", "감축 3과는 폐지함"):
+        assert mask_unsupported(t, _EV_1228, context=True)[1] == ["3과"], t
+
+
+_EV_1228_23 = ["| 세부 | 소요예산 (천원) | 비고 |\n| 기초역량 진단 | 12,000 | - |\n| 학습지속 | 12,000 | - |\n",
+               "| 프로그램 | 1차 예산액 | 2차 예산액 |\n| ② 신입생 전공적응 | 12 | 12 |\n", "단위 백만원",
+               "| 세부 | 사업비 (천원) | 비고 |\n| PBL | 60,000 | - |\n| X+AI | 290,000 | - |\n"]
+
+
+def test_amount_with_wrong_money_unit_is_caught_when_evidence_unit_is_known():
+    """「소요예산은 12천원임」 — 근거 사업비 표 칸 12(단위 백만원) 의 표면 숫자만 맞아 통과했다(12-28 v4 1228 요청 23). 근거가 그 수의 금액
+    단위를 정해 둘 때 원으로 바꾼 값이 다르면 가린다. 단위가 맞는 값·애매한 근거는 예전처럼 둔다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1228_23
+    assert mask_unsupported("소요예산은 12천원임", ev, context=True)[1] == ["12천"]
+    assert mask_unsupported("소요예산은 12억원임", ev, context=True)[1] == ["12억"]
+    assert mask_unsupported("| 세부 | 소요예산(천원) |\n|---|---|\n| 진단 | 12 |", ev, context=True)[1] == ["12"]
+    for ok in ("소요예산은 12백만원임", "소요예산은 12,000천원임", "| 세부 | 소요예산(백만원) |\n|---|---|\n| 진단 | 12 |"):
+        assert mask_unsupported(ok, ev, context=True)[1] == [], ok
+    # 근거 단위 선언이 둘(백만원·천원)이라 사업비 표 칸 12 의 단위가 애매하면 예전처럼 둔다
+    assert mask_unsupported("소요예산은 12천원임", ev[1:2] + ["단위 백만원", "단위: 천원"], context=True)[1] == []
+
+
+def test_total_without_arith_word_is_kept_only_when_exact():
+    """「… 12,000천원, … 12,000천원으로 합계 [확인 필요]」 — 셈 말 없이 「합계」 로 적은 합(12-28 v4 1228 요청 23). 앞쪽 이어진 같은 단위
+    근거 값들의 합과 꼭 같을 때만 받는다 — 틀린 합·근거 없는 항·단위가 다른 항은 그대로 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1228_23
+    t = "(5) 1단계 예산: “진단” 12,000천원, “학습지속” 12,000천원으로 합계 24,000천원"
+    assert mask_unsupported(t, ev, context=True)[1] == []
+    assert mask_unsupported("사업비 60,000천원임. 다른 것은 사업비 290,000천원임. 합계 350,000천원.", ev, context=True)[1] == []
+    assert mask_unsupported(t.replace("24,000", "25,000"), ev, context=True)[1] == ["25,000천"]
+    assert mask_unsupported("“진단” 12,000천원, “기타” 13,000천원으로 합계 25,000천원", ev, context=True)[1] == ["13,000천", "25,000천"]
+    assert mask_unsupported("“진단” 12,000천원, 참여 12명으로 합계 24,000천원", ev, context=True)[1] != []
+    assert mask_unsupported("총사업비 24,000천원", ev, context=True)[1] == ["24,000천"]          # 더한 항이 없는 합계

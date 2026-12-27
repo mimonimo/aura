@@ -32,7 +32,7 @@ def test_regulations_page_renders(tmp_path):
 
 def test_prefer_current_drops_or_labels_old_versions(monkeypatch):
     from zzaimy.app import responder, regulation_registry as rr
-    cur = {"id": 2, "latest": "2020-03-01"}
+    cur = {"id": 2, "latest": "2020-03-01", "trusted": True}
     monkeypatch.setattr(rr, "superseded", lambda db, i: cur if i == 1 else None)
     both = responder.prefer_current(None, [{"doc_id": 1, "reg_title": "근로장학"}, {"doc_id": 2, "reg_title": "근로장학"}])
     assert [h["doc_id"] for h in both] == [2]

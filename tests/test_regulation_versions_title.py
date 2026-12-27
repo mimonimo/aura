@@ -120,7 +120,7 @@ def test_prefer_current_swaps_old_hit_for_current_article(monkeypatch):
         assert o[0]["doc_id"] == 1 and "구판" in o[0]["reg_title"]
     cur["trusted"] = False                                             # 믿지 못할 판으로는 바꾸지 않는다
     o = responder.prefer_current(db, [old], scope_kw={"levels": ("public",)})
-    assert o[0]["doc_id"] == 1 and "구판" in o[0]["reg_title"]
+    assert o[0]["doc_id"] == 1 and "개정 이력 확인 필요" in o[0]["reg_title"]
 
 
 def test_renamed_merge_needs_both_trusted():
