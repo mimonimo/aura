@@ -443,31 +443,67 @@ def trusted_sql(db) -> tuple[str, list]:
     return f"(d.stored_path LIKE 'dgx://%' OR d.owner IN ({','.join('?' * len(admins))}))", admins
 
 
+def trusted_ref(g: dict) -> dict | None:
+    """판을 가리는 기준 판 — 현행 판이 믿을 판이면 그 판, 아니면 그 묶음의 가장 새 믿을 판(확정 전 판 제외). 없으면 None.
+    믿지 못할 새 판 하나를 올려 옛 믿을 판의 「구판」 표시·바꿔 끼우기를 막지 못하게 한다(보안 검토 12-28)."""
+    cur = g.get("current") or {}
+    if cur.get("trusted"):
+        return cur
+    vs = [v for v in g.get("versions") or [] if v.get("trusted") and not v.get("draft")]
+    return max(vs, key=lambda v: (v.get("latest") or "", not v.get("part"), v.get("id") or 0), default=None)
+
+
+def _status_vs(v: dict, ref: dict) -> str:
+    """기준 판(ref)에 견준 판 상태 — 현행 판이 믿을 판이면 장부의 상태 그대로, 아니면 날짜로 다시 가린다."""
+    if ref is v or (ref.get("id") == v.get("id") and ref.get("part") == v.get("part")):
+        return "현행"
+    if v.get("draft") and not ref.get("draft"):
+        return "확정 전"
+    late, mine = ref.get("latest") or "", v.get("latest") or ""
+    if v.get("trusted") and mine and mine == late:
+        return "같은 판"
+    return "구판" if mine < late or not mine else "확인 필요"
+
+
 def superseded(db, doc_id: int) -> dict | None:
-    """이 규정 문서가 구판이면 현행 판 {id, filename, latest} — 답의 출처에 「구판」 을 밝히는 데 쓴다. 현행이거나 규정이 아니면 None.
+    """이 규정 문서가 구판이면 기준 판 {id, filename, latest, …, why, of} — 답의 출처에 「구판」 을 밝히는 데 쓴다. 현행이거나 규정이 아니면 None.
     다른 규정이 이 규정을 폐지했으면 why=「폐지」, by={name, id, date}.
-    관리자가 올린 공통 규정 장부(shared_where) 안에서만 따진다."""
+    기준 판은 trusted_ref — 현행 판이 믿지 못할 판이면 가장 새 믿을 판이다. 그때 믿지 못할 판 자신은 why=「미확인」(기준 판을 함께 돌려준다,
+    믿을 판이 없는 묶음이면 예전처럼 None). 관리자가 올린 공통 규정 장부(shared_where) 안에서만 따진다."""
     where, args = shared_where(db)
     for g in registry(db, where, args):
         for v in g["versions"]:
             if v["id"] == int(doc_id) and not v.get("part"):
                 if g.get("repealed_by"):
                     return {**g["current"], "why": "폐지", "by": g["repealed_by"]}
-                return None if v["status"] == "현행" else {**g["current"], "why": v["status"], "of": v["latest"]}
+                cur = g["current"]
+                if cur.get("trusted"):
+                    return None if v["status"] == "현행" else {**cur, "why": v["status"], "of": v["latest"]}
+                ref = trusted_ref(g)
+                if ref is None:
+                    return None if v["status"] == "현행" else {**cur, "why": v["status"], "of": v["latest"]}
+                if not v.get("trusted"):
+                    return {**ref, "why": "미확인", "of": v["latest"]}
+                st = _status_vs(v, ref)
+                return None if st == "현행" else {**ref, "why": st, "of": v["latest"]}
     return None
 
 
 def old_parts(db, doc_id: int) -> list[dict]:
-    """묶음 문서(한 파일에 여러 규정) 안의 구판·확정 전 조각마다 그 규정의 현행 판 — [{현행 판…, why, of, part}].
-    현행 판이 이 파일 자신이면 뺀다. superseded 와 같은 장부(shared_where) 안에서만 따진다(12-28 규정 QA: 2017 묶음 문서의
+    """묶음 문서(한 파일에 여러 규정) 안의 구판·확정 전 조각마다 그 규정의 기준 판(trusted_ref) — [{기준 판…, why, of, part}].
+    기준 판이 이 파일 자신이면 뺀다. superseded 와 같은 장부(shared_where) 안에서만 따진다(12-28 규정 QA: 2017 묶음 문서의
     「운영 규정(안)」 조각이 홀로 현행으로 보여 단장 임기를 옛 값으로 답함)."""
     where, args = shared_where(db)
     out = []
     for g in registry(db, where, args):
-        cur = g["current"]
+        ref = trusted_ref(g)
+        if ref is None or ref["id"] == int(doc_id):
+            continue
         for v in g["versions"]:
-            if v["id"] == int(doc_id) and v.get("part") and v["status"] != "현행" and cur["id"] != int(doc_id):
-                out.append({**cur, "why": v["status"], "of": v["latest"], "part": v["part"]})
+            if v["id"] == int(doc_id) and v.get("part"):
+                st = v["status"] if ref is g["current"] else _status_vs(v, ref)
+                if st != "현행":
+                    out.append({**ref, "why": st, "of": v["latest"], "part": v["part"]})
     return out
 
 
@@ -494,9 +530,10 @@ def rule_copy(db, filename: str, text: str = "") -> dict | None:
     for g in registry(db, where, args):
         if k not in g.get("keys", ()):
             continue
-        cur = g["current"]
-        if not cur.get("trusted"):
-            return None                                     # 믿지 못할 판을 현행 근거로 사본에 「구판」 을 달지 않는다(보안 검토 12-28)
+        # 현행 판이 믿지 못할 판이면 가장 새 믿을 판(확정 전 제외)과 견준다 — 믿지 못할 새 판 하나로 표시를 막지 못하게, 없으면 표시 안 함(보안 검토 12-28)
+        cur = trusted_ref(g)
+        if cur is None:
+            return None
         fd = [_date(*m.groups()) for m in _FN_DATE.finditer(filename or "")]
         mine = max([x for x in [dates_of(text or "")["latest"], *fd] if x], default="")
         if mine and cur.get("latest"):

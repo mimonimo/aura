@@ -175,3 +175,54 @@ def test_rule_copy_not_labeled_from_untrusted_current(monkeypatch):
     assert rr.rule_copy(None, "사업단 규정 · 2012년 2월 23일", "제1조") is None
     g["current"]["trusted"] = True
     assert rr.rule_copy(None, "사업단 규정 · 2012년 2월 23일", "제1조")["why"] == "구판"
+
+
+# --- 현행 판이 믿지 못할 판일 때: 가장 새 믿을 판이 기준(보안 검토 12-28 2차) ---
+
+
+def _untrusted_newest_rows():
+    old_txt = "학과장회 통과일자 : 2012년 2월 23일 " + _BODY * 3 + " 부 칙(2011.9.29) 부 칙(2012.2.23)"
+    mid_txt = old_txt + " 부 칙(2020.1.22)"
+    return [{"id": 1, "filename": "전공심화과정 운영 규정 · 2012년 2월 23일.hwp", "text": old_txt, "trusted": 1},
+            {"id": 2, "filename": "전공심화과정 운영 규정 · 2020년 1월 22일.hwp", "text": mid_txt, "trusted": 1},
+            {"id": 3, "filename": "전공심화과정 운영 규정.pdf", "text": mid_txt + " 부 칙(2025. 1 1 . 27.)", "trusted": 0}]
+
+
+def test_superseded_uses_newest_trusted_when_current_untrusted(monkeypatch):
+    regs = rr.build(_untrusted_newest_rows())
+    g = regs[0]
+    assert g["current"]["id"] == 3 and rr.trusted_ref(g)["id"] == 2
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: regs)
+    monkeypatch.setattr(rr, "shared_where", lambda db: ("", []))
+    assert rr.superseded(None, 2) is None                                # 가장 새 믿을 판은 그대로
+    s1 = rr.superseded(None, 1)
+    assert s1["id"] == 2 and s1["why"] == "구판" and s1["of"] == "2012-02-23"
+    s3 = rr.superseded(None, 3)
+    assert s3["why"] == "미확인" and s3["id"] == 2                         # 믿지 못할 현행 판 자신
+    alone = rr.build([{"id": 9, "filename": "아무 규정.hwp", "text": "통과일자 : 2020년 1월 1일", "trusted": 0}])
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: alone)
+    assert rr.superseded(None, 9) is None                                # 믿을 판이 없는 묶음은 예전처럼
+
+
+def test_prefer_current_untrusted_newest_does_not_block_trusted_swap(monkeypatch):
+    from zzaimy.app import responder
+    regs = rr.build(_untrusted_newest_rows())
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: regs)
+    monkeypatch.setattr(rr, "shared_where", lambda db: ("", []))
+    c2 = {"id": 21, "doc_id": 2, "reg_title": "전공심화", "heading": "제30조(졸업)", "content": "졸업에 필요한 최저 이수학점은 2년제 과정은 60학점 이상으로 한다."}
+    c3 = {"id": 31, "doc_id": 3, "reg_title": "전공심화", "heading": "제30조(졸업)", "content": "졸업에 필요한 최저 이수학점은 2년제 과정은 10학점 이상으로 한다."}
+    old = {"id": 11, "doc_id": 1, "reg_title": "전공심화", "heading": "제30조(졸업)", "content": "졸업에 필요한 최저 이수학점은 140학점 이상으로 한다."}
+    out = responder.prefer_current(_db([c2, c3]), [old], scope_kw={"levels": ("public",)})
+    assert [h["id"] for h in out] == [21] and "현행 판" in out[0]["reg_title"]       # 옛 믿을 판 → 가장 새 믿을 판 조항
+    out = responder.prefer_current(_db([c2, c3]), [c3, c2], scope_kw={"levels": ("public",)})
+    assert [h["id"] for h in out] == [31, 21]                            # 믿지 못할 판 조각도 믿을 판 조각도 빼지 않는다
+    assert "확인되지 않은 판" in out[0]["reg_title"] and "확인되지 않은" not in out[1]["reg_title"]
+
+
+def test_rule_copy_compares_with_newest_trusted(monkeypatch):
+    regs = rr.build(_untrusted_newest_rows())
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: regs)
+    monkeypatch.setattr(rr, "shared_where", lambda db: ("", []))
+    c = rr.rule_copy(None, "전공심화과정 운영 규정 · 2012년 2월 23일", "제1조")
+    assert c and c["why"] == "구판" and c["id"] == 2                       # 믿지 못할 새 판(3)으로 표시를 막지 못한다
+    assert rr.rule_copy(None, "전공심화과정 운영 규정 · 2020년 1월 22일", "제1조") is None

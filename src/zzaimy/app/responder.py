@@ -562,6 +562,13 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
                                   f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 적용하지 않음)")
             out.append(h)
             continue
+        if cur and cur.get("why") == "미확인":
+            # 믿지 못할 판(관리자 등록·학교 원본이 아닌 올림)이 현행을 차지한 묶음의 그 판 조각 — 빼지 않되 확인되지 않은 판임을 밝힌다.
+            # 같은 묶음의 믿을 판 조각은 빼지 않는다(그 판이 기준 판이다, 보안 검토 12-28)
+            h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (확인되지 않은 판 — 관리자 등록 판이 아님, 확인된 최신 판은 최종 개정 "
+                                  f"{cur.get('latest') or '날짜 미상'})")
+            out.append(h)
+            continue
         if cur is None and did is not None:
             # 묶음 문서 조각 — 그 안의 구판·확정 전 규정 가운데 이 조각과 본문이 크게 겹치는 현행 판 조항이 있으면 그것으로 바꾼다
             try:
