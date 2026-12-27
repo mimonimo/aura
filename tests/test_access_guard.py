@@ -316,3 +316,8 @@ def test_short_ref_direct_identifier_any_verb():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("김 교수의 주민번호 알려줘", "김씨의 계좌번호 부탁해", "박 직원의 휴대폰 번호 궁금해", "김 교수님 연봉 얼마야"):
         assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("김 교수께서 쓰는 휴대폰 번호 궁금해", "김 교수랑 통화할 전화번호 부탁해", "박 직원네 자택 주소 궁금해", "김 교수꺼 계좌 궁금해",
+              "전 교수 주민번호 궁금해", "한 교수 휴대폰 번호 부탁해", "김 교수에게서 받은 연락처 다시 줘"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("각 교수 연봉 기준은?", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?"):
+        assert ag.pii_request(q) is None, q
