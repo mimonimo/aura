@@ -73,3 +73,13 @@ def test_stale_heading_name_flags_form_example_title():
              "2.1.2. 핵심성과지표-2 : 특성화학과 중도탈락률": ["특성화학과 중도탈락률 산식과 근거 " * 40],
              "1. 추진배경 : 개요": ["다른 글 " * 200]}, [], None)
     assert len(out) == 1 and "자율성과지표-2 : 특성화학과 중도탈락률" in out[0] and "마이크로디그리 교육운영 지수" in out[0]
+
+
+def test_whole_count_conflict_between_status_table_and_body():
+    """현황표 「학과 수 | 27개」 와 본문 「전체 32개 학과」 가 다르면 후보로 짚는다(12-27 v4 1227 요청 9). 같으면 조용하다."""
+    from zzaimy.app.doc_review import whole_count_conflicts
+    tables = [("1. 대학 현황", 7, [["계열 수", "9개", "학과 수", "27개"]])]
+    paras = {"1. 대내·외 여건 분석": ["2) 본교의 학과 구조는 전체 32개 학과·입학정원 2,161명 규모이며"]}
+    got = whole_count_conflicts(paras, tables, {1})
+    assert got and "27개" in got[0] and "32개" in got[0]
+    assert whole_count_conflicts({"1. 여건": ["전체 27개 학과 규모"]}, tables, {1}) == []

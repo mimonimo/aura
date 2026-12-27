@@ -473,6 +473,36 @@ def _num_labels(t: str) -> list[str]:
     return out
 
 
+_WHOLE_BODY = re.compile(r"(?:대학\s*)?(?:전체|총)\s*(\d{1,4})\s*개\s*(학과|계열|학부|전공|과정)")
+_WHOLE_CELL = re.compile(r"^\s*(학과|계열|학부|전공|과정)\s*수\s*$")
+
+
+def whole_count_conflicts(sec_paras: dict, all_tables: list, only=None) -> list[str]:
+    """대학 전체의 학과·계열 수가 문서 안에서 다르게 적힌 곳 — 현황표 「학과 수 | 27개」 와 본문 「전체 32개 학과」(12-27 v4 1227 요청 9:
+    개편 뒤 학과 수를 지금 입학정원과 한 문장에 적음). 시점이 다른 값일 수 있어 판단은 27B 가 — 어느 시점 값인지 밝히거나 하나로 맞춘다."""
+    seen: dict[str, list[tuple[int, str, bool]]] = {}
+    for label, tno, rows in all_tables:
+        for r in rows:
+            for i_, c in enumerate(r[:-1]):
+                m = _WHOLE_CELL.match(c or "")
+                v = re.match(r"^\s*(\d{1,4})\s*개?\s*$", r[i_ + 1] or "")
+                if m and v:
+                    seen.setdefault(m.group(1), []).append((int(v.group(1)), f"「{label}」 표{tno}", False))
+    for label, paras in sec_paras.items():
+        mine = bool(only) and bool((m1 := re.match(r"(\d{1,2})\.", label)) and int(m1.group(1)) in only) or not only
+        for p in paras:
+            for m in _WHOLE_BODY.finditer(p):
+                seen.setdefault(m.group(2), []).append((int(m.group(1)), f"「{label}」 본문 「{p[max(0, m.start() - 10):m.end() + 12]}」", mine))
+    out = []
+    for noun, xs in seen.items():
+        vals = {v for v, _w, _m in xs}
+        if len(vals) >= 2 and any(m_ for _v, _w, m_ in xs):
+            where = "; ".join(dict.fromkeys(f"{v}개({w})" for v, w, _m in xs))
+            out.append(f"대학 전체 {noun} 수가 문서 안에서 다르다: {where[:300]} — 같은 시점(지금·개편 뒤)의 값인지 자료로 확인해 하나로 맞추거나, "
+                       "다른 시점이면 문장에 시점을 밝힌다(지금 입학정원과 개편 뒤 학과 수를 한 문장에 섞지 않는다).")
+    return out
+
+
 def missing_past_lines(sec_paras: dict[str, list[str]], past, doc_text: str = "") -> list[str]:
     """지난 문서의 수 든 줄(「총 집행액은 210,200,000원으로 집행률은 84.1%이다」)에서 수 앞 이름(집행액·집행률)이 올해 문서 어디에도
     수와 함께 나오지 않으면 그 줄을 보인다 — 45차 A 짧게(11-29): 예산 절을 두 번 맡겨 막힌 뒤 표만 남기고 마쳐 총 집행액·집행률이 빠졌다.
@@ -888,7 +918,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                                                          *(" | ".join(r) for _l, _n, rows_ in all_tables for r in rows_)]))
     if only:
         gone_ = [x for x in gone_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
-    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only)
+    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only) + whole_count_conflicts(sec_paras, all_tables, only)
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
