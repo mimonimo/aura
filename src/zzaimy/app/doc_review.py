@@ -918,7 +918,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                                                          *(" | ".join(r) for _l, _n, rows_ in all_tables for r in rows_)]))
     if only:
         gone_ = [x for x in gone_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
-    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only) + whole_count_conflicts(sec_paras, all_tables, only)
+    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only)
+    # 학과 수 엇갈림은 앞에 — 다른 절의 빈칸 후보에 밀려 MAX_ISSUES 에서 잘렸다(1227 요청 9~11 작업본에 대 봄)
+    issues = whole_count_conflicts(sec_paras, all_tables, only) + issues
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
