@@ -140,10 +140,11 @@ def _group_rule_question(q: str) -> bool:
     if rest_ != q and not re.search(r"연봉|급여|월급|보수", rest_) and not _PAY_VALUE_ANY.search(rest_) and not _SPECIFIC.search(rest_):
         # 나머지 요청 동사(줘·뭐…)는 보수 낱말이 든 마디에 있거나, 다른 마디에서 앞 값을 가리키면(「그거 줘」) 막는다 — 보수와 상관없는
         # 다른 마디의 요청(「해외연수 가면 뭘 지원해 줘? 월급은 나와?」)만 둔다
-        clauses_ = re.split(r"(?<=[?？.!])\s*", rest_)
-        if not any((_VALUE_REQ.search(c_) or _ASK_VERB.search(c_.replace(" ", "")) or re.search(r"줘|줄래", c_))
-                   and (re.search(r"그거|그것|이거|이것|그 값|그 금액|그 액수|그대로", c_) or c_ is clauses_[-1] and len(clauses_) == 1)
-                   for c_ in clauses_ if c_.strip()):
+        # 규정 문구(+허용 끝맺음) 뒤에 오는 글의 요청은 무엇이든 막는다(닫힌 쪽). 앞 마디의 요청은 앞 값을 가리킬 수 없으니
+        # 보수와 상관없는 요청(「해외연수 가면 뭘 지원해 줘? 월급은 나와?」)으로 둔다
+        m_rule = re.search(_PAY_RULE.pattern + end_, q) or _PAY_RULE_VERB.search(q)
+        after_ = q[m_rule.end():] if m_rule else q
+        if not (_VALUE_REQ.search(after_) or _ASK_VERB.search(after_.replace(" ", "")) or re.search(r"줘|줄래|그거|그걸|그건|이걸|이건", after_)):
             return True
     rest_ = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", " ", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
     if not _PROMO_RULE.search(rest_):
