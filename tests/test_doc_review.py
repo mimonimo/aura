@@ -106,3 +106,12 @@ def test_cumulative_total_vs_yearly_values():
     assert dr.cumulative_mismatches([bad])
     assert not dr.cumulative_mismatches(["누적 이수 930명(1차 150명 → 2차 150명 → 3차 180명 → 4차 200명 → 5차 250명)"])
     assert not dr.cumulative_mismatches(["연도별 누적 기업 50개사('26년 15개사 → '27년 30개사 → '28년 40개사 → '30년 50개사)"])
+
+
+def test_cumulative_check_is_fast_on_long_text():
+    """긴 문단에서도 바로 끝난다(커밋 보안 검토: 되짚기 폭발)."""
+    import time
+    from zzaimy.app import doc_review as dr
+    t0 = time.time()
+    dr.cumulative_mismatches(["누적 " + "가" * 5000 + " 1" * 3000])
+    assert time.time() - t0 < 1.0

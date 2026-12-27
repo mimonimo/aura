@@ -791,11 +791,12 @@ def cumulative_mismatches(paras: list[str]) -> list[str]:
     (12-27 v4 1227 요청 34: 합 930 인데 누적 627 이라 적음). 누적 값과 연차 값이 같은 단위일 때만."""
     out = []
     for p in paras:
-        for m in re.finditer(r"누적\s*(?:[가-힣A-Za-z()]+\s*){0,3}?([\d,]+)\s*(명|개|건|개사|회|팀)\s*\(([^()]{0,200})\)", p):
+        for m in re.finditer(r"누적\s*(?:[가-힣A-Za-z()]{1,20}(?:\s+[가-힣A-Za-z()]{1,20}){0,2}\s*)?(\d[\d,]{0,14})\s*(명|개|건|개사|회|팀)\s*\(([^()]{0,200})\)",
+                             p[:4000]):           # 낱말 사이는 띄어쓰기로만 갈라 되짚기 폭발이 없게(커밋 보안 검토)
             total, unit, inner = int(m.group(1).replace(",", "")), m.group(2), m.group(3)
             if not re.search(r"→|->|, ", inner):
                 continue
-            vals = [int(x.replace(",", "")) for x in re.findall(r"([\d,]+)\s*" + unit + r"(?![가-힣])", inner)]
+            vals = [int(x.replace(",", "")) for x in re.findall(r"(\d[\d,]{0,14})\s*" + unit + r"(?![가-힣])", inner)]
             if len(vals) >= 3 and sum(vals) != total and vals[-1] != total:
                 out.append(f"「{m.group(0)[:70]}」 — 연차 값 합 {sum(vals):,}{unit}·마지막 값 {vals[-1]:,}{unit} 어느 쪽도 누적 {total:,}{unit} 과 맞지 않는다")
     return out
