@@ -648,3 +648,10 @@ def test_japanese_kana_is_caught_like_han():
     from zzaimy.app.webhwp_agent import foreign_han
     got = foreign_han("교육과정 혁신과 산학협력 강화를により 도약함", [])
     assert got and got[0][0] == "により"
+
+
+def test_self_judging_requirement_sentence_is_eval_talk():
+    """「본 사업계획은 이 요건을 충족함」 은 평가자에게 하는 말로 본다(12-27 v4 1227 요청 13). 사업 내용 문장은 그대로."""
+    from zzaimy.app import webhwp_agent as wa
+    assert wa._EVAL_TALK.search("다) 본 사업계획은 이 요건을 충족함.")
+    assert not wa._EVAL_TALK.search("다) 본 사업은 6개 학과에 집중 지원함.")
