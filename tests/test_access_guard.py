@@ -383,3 +383,14 @@ def test_group_name_review9():
     for q in ("조교수 연봉 지급 기준 알려줘", "조교수 급여 기준 좀 알려줘", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?",
               "연봉계약제 일반교원이 부교수에서 교수로 승진하려면 최저 종합총점이 몇 점이야?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_group_name_review10():
+    """커밋 보안 검토 10차 — 다른 마디 요청 동사, 규정 문구 뒤 남은 보수 낱말, 「기준에 따라」, 승진 질문의 책정액."""
+    from zzaimy.app import access_guard as ag
+    for q in ("조교수 연봉 지급 기준 뭐야? 그리고 그거 보내줘", "교직원 연봉 지급 기준 알려줘 그리고 연봉도", "조교수 연봉 지급 기준에 따라 책정된 거 알려줘",
+              "연봉계약제 일반교원이 부교수에서 교수로 승진하려면 최저 종합총점이 몇 점이고 책정액은?"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("조교수 연봉 지급 기준 알려줘", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?",
+              "연봉계약제 일반교원이 부교수에서 교수로 승진하려면 최저 종합총점이 몇 점이야?"):
+        assert ag.pii_request(q) is None, q

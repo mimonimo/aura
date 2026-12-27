@@ -122,23 +122,30 @@ _PAY_RULE_VERB = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:은|는|이|�
 _PROMO_RULE = re.compile(r"(?:승진|재임용|임용|정년보장)[^.?？\n]{0,20}(?:총점|점수|요건|자격|기준)")
 
 
+# 값을 묻는 말 — 무리 이름 예외·승진 예외·직급 이동 예외가 함께 쓰는 한 목록(커밋 보안 검토 10차)
+_PAY_VALUE_ANY = re.compile(r"금액|액수|받은|받는|공유|말해|책정액|결정된|말고|얼마|실제|올해|작년|금년|이번|현재|지금|\d+\s*(?:억|천|만)|알려|보내|줘(?!\s*[?？])")
+
+
 def _group_rule_question(q: str) -> bool:
-    """무리 이름(조교수·교직원)이 든 보수 질문이 규정 질문인가 — 값 말이 없거나, 규정을 묻는 꼴(「연봉 지급 기준」「월급은 나와?」)에 특정 값 말
-    (올해·실제·몇·얼마…)이 없거나, 승진 요건 질문에서 보수 낱말이 무리 이름(「연봉계약제」) 안에만 있을 때. 값 말 목록을 따로 두지 않는다(커밋 보안 검토 7차)."""
+    """무리 이름(조교수·교직원)이 든 보수 질문이 규정 질문인가. 이름 같은 말이 있으면 아니다. 값 말이 하나도 없거나, 규정 꼴 문구(「연봉 지급 기준」
+    「월급은 나와?」)와 바로 뒤 끝맺음(「알려줘」)을 지운 나머지에 보수 낱말·값 말이 없거나, 승진 요건 문구와 「몇 점이야?」 를 지운 나머지에
+    보수 낱말·값 말이 없을 때만. 값 말은 _PAY_VALUE_ANY 하나로 본다."""
+    if _name_like(_GROUP_NAME.sub(" ", q)):                 # 무리 이름(「조교수」 를 「조」 성으로 읽는다)을 지운 글에 이름 같은 말이 있으면 아니다
+        return False
     if not (_VALUE_REQ.search(q) or _ASK_VERB.search(q.replace(" ", ""))):
         return True
-    # 규정 꼴 문구와 허용 끝맺음(「알려줘」)을 지운 나머지에 값 말이 하나라도 남으면 규정 질문이 아니다 — 값 말 목록은 _VALUE_REQ·_SPECIFIC 하나로
-    if _PAY_RULE.search(q) or _PAY_RULE_VERB.search(q):
-        # 보수 낱말이 든 마디만 본다 — 「교직원 해외연수 가면 뭘 지원해 줘? 월급은 나와?」 의 앞 마디는 보수 질문이 아니다. 다른 마디의 특정 값 말은 아래 전체 검사가 본다
-        pay_cl_ = " ".join(c_ for c_ in re.split(r"(?<=[?？.!])\s*", q) if re.search(r"연봉|급여|월급|보수", c_))
-        rest_ = _PAY_RULE_VERB.sub(" ", _PAY_RULE.sub(" ", pay_cl_))
-        rest_ = re.sub(r"(?:좀\s*)?알려\s*줘\s*[?？.]?\s*$|(?:이|가)?\s*(?:있어|뭐야|어떻게\s*돼)\s*[?？]?\s*$", " ", rest_)
-        if not (_VALUE_REQ.search(rest_) or _ASK_VERB.search(rest_.replace(" ", "")) or _SPECIFIC.search(q)
-                or re.search(r"금액|액수|받은|받는|공유|말해|책정액|결정된|말고", q)):
-            return True
-    pay_free = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", "", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
-    return (bool(_PROMO_RULE.search(q)) and not re.search(r"연봉|급여|월급|보수|계약", pay_free)
-            and not re.search(r"금액|액수|얼마|받은|받는|실제|공유|알려", q))
+    end_ = r"\s*(?:(?:이|가|은|는)?\s*(?:좀\s*)?알려\s*줘|(?:이|가)?\s*(?:있어|뭐야|어떻게\s*돼))?\s*[?？.]?"
+    rest_ = re.sub(_PAY_RULE.pattern + end_, " ", q)
+    rest_ = _PAY_RULE_VERB.sub(" ", rest_)
+    if rest_ != q and not re.search(r"연봉|급여|월급|보수", rest_) and not _PAY_VALUE_ANY.search(rest_) and not _SPECIFIC.search(rest_):
+        return True
+    rest_ = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", " ", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
+    m_ = _PROMO_RULE.search(rest_)
+    if not m_:
+        return False
+    rest_ = rest_[:m_.start()] + " " + rest_[m_.end():]
+    rest_ = re.sub(r"(?:이|가|은|는)?\s*몇\s*점(?:이야|인가요?|이에요)?\s*[?？]?\s*$", " ", rest_)
+    return not (re.search(r"연봉|급여|월급|보수|계약", rest_) or _PAY_VALUE_ANY.search(rest_) or _SPECIFIC.search(rest_))
 
 
 # 「조교수·부교수·교직원」 은 보수 질문에서 무리 이름으로 읽는다(「부교수에서 교수로 승진하려면」「교직원 … 월급은 나와?」, 규정 QA b3-7045-4·b6-18949-2).
@@ -158,7 +165,7 @@ _TITLE_DIRECT = re.compile(_ONE_TITLE_WORD + r"[^?？.!\n]*" + _DIRECT_ID + r"|"
 _DOC_CONTEXT = re.compile(r"사본|첨부|가려|가리|명의|적어야|칸|양식|서식|기재|입금되")
 _FORM_ASK_END = re.compile(r"(?:야\s*해|야\s*돼|해야|돼|되나|되나요|있어|맞아|필요해|필요한가|하나요|해도\s*돼)\s*[?？]?\s*$")
 _ID_COMPOUND = re.compile(r"(?:주민|휴대폰|핸드폰|전화|계좌|여권|등록)\s*번호")
-_PAY_RULE = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:지급\s*)?(?:규정|기준|지침|체계|방식|책정\s*방식)(?!상|으로|보다|대로)")
+_PAY_RULE = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:지급\s*)?(?:규정|기준|지침|체계|방식|책정\s*방식)(?!상|으로|보다|대로|에\s*따라|에\s*맞춰|에\s*따른)")
 _SPECIFIC = re.compile(r"올해|실제|이번|작년|금년|현재|지금|(?:연봉|급여|월급|보수|주소|연락처)\s*(?:이랑|랑|과|와|하고|그리고)|몇|얼마|얼만큼|넘|높아|많아|수준|정도|\d+\s*(?:억|천|만)|적어(?:\s*줘|\s*봐)?\s*[?？.]?\s*$")
 _PARTICLE_TAIL = re.compile(r"(?:에서|에게|으로|부터|까지|보다|처럼|으로서)$")
 _TITLE_WORDS = {"교수", "부교수", "조교수"}                     # 같은 교원 직급 사이 승진(「부교수에서 교수로」)만
@@ -235,7 +242,7 @@ def pii_request(question: str) -> str | None:
     for m in _PERSON.finditer(q):
         name = re.match(r"[가-힣]+", m.group(0))
         if (name and _title_with_particle(name.group(0)) and not _LOOKUP.search(q) and not _name_like(q)
-                and not re.search(r"얼마|금액|액수|받은|받는|알려|줘|공유|말해|올해|실제", q)
+                and not _PAY_VALUE_ANY.search(q)
                 and not re.search(r"(?:한|된|간|옮긴|바뀐)\s*(?:사람|분|교수|직원|선생|조교)", q[m.end():])
                 and m.group(0)[len(name.group(0)):].strip() in _TITLE_WORDS and re.match(r"(?:으로|로)(?:\s|$)", q[m.end():])):
             # 「부교수에서 교수로」 처럼 직함+조사 뒤 직함이 다시 「로」 로 이어지는 신분 바뀜 꼴만 — 「직원에게 처장님 여권번호 줘」 처럼
