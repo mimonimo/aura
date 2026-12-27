@@ -766,3 +766,11 @@ def test_mark_emoji_become_symbols_not_blanks():
     t = "| 영역 | 일치 |\n|---|---|\n| ① | ✅ |\n| ② | ❌ |\n⚠️ 확인 🚀"
     for out in (responder.strip_emoji(t), _plain_report(t)):
         assert "| ① | ○ |" in out and "| ② | × |" in out and "※ 확인" in out and "🚀" not in out
+
+
+def test_eval_talk_ro_particle():
+    """「평가 지표로 명시함」 — 조사 「로」 도 평가 말(12-28 v4 1228 요청 8, 「으로·에」 만 보아 빠짐)."""
+    from zzaimy.app import webhwp_agent as wa
+    ln = "1) 기본계획은 대내·외 여건과 지역 산업·인력 수요, 교육역량을 종합 분석하여 대학별 강점 분야를 특성화 분야로 선정하도록 요구하며, 국가 및 권역·지역 정책과의 연계성을 평가 지표로 명시함"
+    assert wa.eval_talk_hit(ln, "")
+    assert not wa.eval_talk_hit("1) 성과 지표로 취업률을 관리함", "")
