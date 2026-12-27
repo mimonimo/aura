@@ -174,3 +174,14 @@ def test_review_rows_fill_vertically_merged_label():
     x = ("<hp:tbl><hp:tr>" + tc(0, 0, "구분") + tc(1, 0, "내용") + tc(2, 0, "인원") + "</hp:tr><hp:tr>" + tc(0, 1, "교육", 2) + tc(1, 1, "실습")
          + tc(2, 1, "10") + "</hp:tr><hp:tr>" + tc(1, 2, "이론 강의") + tc(2, 2, "20") + "</hp:tr></hp:tbl>")
     assert dr._rows(x) == [["구분", "내용", "인원"], ["교육", "실습", "10"], ["교육", "이론 강의", "20"]]
+
+
+def test_review_rows_ignore_forged_row_address():
+    """파일의 행 주소를 부풀려도 덮는 범위는 실제 행 차례로 끝난다(커밋 보안 검토)."""
+    from zzaimy.app import doc_review as dr
+    def tc(c, r, t, rs=1):
+        return f'<hp:tc><hp:cellAddr colAddr="{c}" rowAddr="{r}"/><hp:cellSpan colSpan="1" rowSpan="{rs}"/><hp:t>{t}</hp:t></hp:tc>'
+    rows = "".join("<hp:tr>" + tc(1, 0, f"값{i}") + "</hp:tr>" for i in range(5))
+    x = "<hp:tbl><hp:tr>" + tc(0, 999999, "묶음", 2) + tc(1, 0, "a") + "</hp:tr>" + rows + "</hp:tbl>"
+    got = dr._rows(x)
+    assert sum(1 for r in got if "묶음" in r) == 2

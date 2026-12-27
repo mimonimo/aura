@@ -130,3 +130,14 @@ def test_renamed_merge_needs_both_trusted():
         {"id": 2, "filename": "4-88 사회맞춤형 LINC＋사업단 규정.hwp", "text": "통과일자 : 2021년 4월 28일 " + _BODY * 3, "trusted": 0},
     ]
     assert all(len(g["versions"]) == 1 for g in rr.build(rows))
+
+
+def test_untrusted_newer_upload_does_not_block_trusted_merge():
+    """믿지 못할 새 날짜 문서가 한 묶음에 끼어도 믿을 판끼리는 묶인다(커밋 보안 검토)."""
+    rows = [
+        {"id": 1, "filename": "사회맞춤형 LINC(plus)사업단 운영규정.hwp", "text": "통과일자 : 2017년 3월 1일 " + _BODY * 3, "trusted": 1},
+        {"id": 2, "filename": "4-88 사회맞춤형 LINC＋사업단 규정.hwp", "text": "통과일자 : 2021년 4월 28일 " + _BODY * 3, "trusted": 1},
+        {"id": 3, "filename": "사회맞춤형 LINC(plus)사업단 운영규정.hwp", "text": "통과일자 : 2025년 1월 1일 다른 글 " * 30, "trusted": 0},
+    ]
+    g = next(x for x in rr.build(rows) if any(v["id"] == 2 for v in x["versions"]))
+    assert {v["id"] for v in g["versions"]} >= {1, 2}

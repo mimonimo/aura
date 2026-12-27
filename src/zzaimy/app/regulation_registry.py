@@ -174,6 +174,9 @@ def _merge_renamed(groups: dict[str, dict]) -> dict[str, dict]:
     def newest(g):
         return max(g["versions"], key=lambda v: (v["latest"] or "", v["id"]))
 
+    def newest_trusted(g):
+        return max((v for v in g["versions"] if v.get("trusted")), key=lambda v: (v["latest"] or "", v["id"]), default=None)
+
     bg = {k: _bigrams(k) for k in keys}
     for i, a in enumerate(keys):
         for b in keys[i + 1:]:
@@ -181,9 +184,10 @@ def _merge_renamed(groups: dict[str, dict]) -> dict[str, dict]:
                 continue
             if 2 * len(bg[a] & bg[b]) / (len(bg[a]) + len(bg[b])) < NAME_SIM or len(bg[a] ^ bg[b]) > NAME_DIFF_MAX:
                 continue
-            na, nb = newest(groups[a]), newest(groups[b])
-            if not (na.get("trusted") and nb.get("trusted")):
-                continue                                          # 믿을 판(관리자 등록 규정)끼리만 — 아무나 올린 문서가 이름을 비슷하게 지어 규정을 대신하지 못하게(커밋 보안 검토)
+            # 믿을 판(관리자 등록 규정)끼리만 대 본다 — 아무나 올린 문서가 이름을 비슷하게 지어 규정을 대신하거나, 새 날짜로 올려 묶음을 막지 못하게(커밋 보안 검토)
+            na, nb = newest_trusted(groups[a]), newest_trusted(groups[b])
+            if na is None or nb is None:
+                continue
             if not (na["latest"] and nb["latest"]) or na["latest"] == nb["latest"]:
                 continue
             if _overlap(na["_grams"], nb["_grams"]) < RENAMED_OVERLAP:
@@ -199,8 +203,9 @@ def _merge_renamed(groups: dict[str, dict]) -> dict[str, dict]:
         if root == k:
             continue
         m, g = merged[root], groups[k]
-        if (newest(g)["latest"] or "") > (newest(m)["latest"] or ""):
-            m["name"] = g["name"]                                    # 묶음 이름은 가장 새 판의 이름
+        tg, tm = newest_trusted(g), newest_trusted(m)
+        if tg and tm and (tg["latest"] or "") > (tm["latest"] or ""):
+            m["name"] = g["name"]                                    # 묶음 이름은 믿을 판 가운데 가장 새 판의 이름                                    # 묶음 이름은 가장 새 판의 이름
         m["code"] = m["code"] or g["code"]
         m["versions"] = m["versions"] + g["versions"]
     return merged

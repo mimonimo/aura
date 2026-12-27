@@ -137,14 +137,14 @@ def _rows(tbl: str) -> list[list[str]]:
                 col = 10_000 + k                                    # 자리 표시가 없으면 차례대로
             t = _txt(c)
             cells.append((col, t))
-            if a and sp and int(sp.group(1)) > 1:
-                cover[col] = (row_no + min(int(sp.group(1)), 500) - 1, t)
+            if a and sp and int(sp.group(1)) > 1 and len(cover) < 50:
+                cover[col] = (ri + min(int(sp.group(1)), 500) - 1, t)     # 실제 행 차례로 — 파일의 행 주소는 믿지 않는다(커밋 보안 검토)
         have = {col for col, _ in cells}
         for col, (last, t) in list(cover.items()):
-            if col not in have and row_no <= last:
+            if col not in have and ri <= last:
                 # 덮인 자리에는 짧은 묶음 이름만 되풀이 — 긴 글·수는 빈칸(긴 글을 행마다 불려 읽지 않게, 커밋 보안 검토)
                 cells.append((col, "" if (re.fullmatch(r"[\d,.\s%()+\-]*", t) or len(t) > 60) else t))
-            if row_no >= last:
+            if ri >= last:
                 cover.pop(col, None)
         out.append([t for _, t in sorted(cells, key=lambda x: x[0])])
     return out
