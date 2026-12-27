@@ -203,3 +203,10 @@ def test_last_block_programs_stop_before_chapter_box_holding_field():
     x3, _ = wb.repeat_tree(x2, "절:3.2. 채용매칭", [{"name": "채용매칭", "children": ["수요 DB", "유지취업", "사후관리"]}], ids, set(names))
     n3 = _names(x3)
     assert n3.count("절:Ⅲ. 성과관리 계획") == 1 and n3.index("절:Ⅲ. 성과관리 계획") > n3.index("절:3) 사후관리")
+
+
+def test_table_view_shows_form_hint_cells_as_blank():
+    """서식 예시 글자만 든 칸(「http://www.」)은 표 보기에서 빈 칸이라고 밝힌다 — 값으로 보이면 채운 칸으로 알고 넘어간다(12-27 v4 요청 3)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    out = eo.table_view(_label_doc(), {"table": 1})
+    assert "(빈 칸 · 서식 예시 「http://www.」)" in out and "URL" in out

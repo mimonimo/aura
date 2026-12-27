@@ -2220,7 +2220,7 @@ def _covered_note(tb: "_Table", r: int, c: int) -> str:
             k += 1
             continue
         if x["r"] == r:
-            t_ = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S))[:16] or "(빈 칸)"
+            t_ = _cell_shown(x["xml"], 16)
             hd_ = _col_head(tb, r, x["c"], x["cs"])
             cells.append(f"{x['c'] + 1}열 「{t_}」" + (f"(합침 {x['rs']}×{x['cs']})" if x["rs"] * x["cs"] > 1 else "")
                          + (f"[머리 {hd_}]" if hd_ else ""))
@@ -3276,7 +3276,7 @@ def table_view(data: bytes, a: dict) -> str:
                 continue
             if x_["r"] == cv["r"]:
                 h_ = _col_head(tb, cv["r"], x_["c"], x_["cs"])
-                t_ = (_shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x_["xml"], flags=re.S)) or "(빈 칸)")[:14]
+                t_ = _cell_shown(x_["xml"], 14)
                 row_.append(f"{x_['c'] + 1}열 「{t_}」" + (f"[머리 {h_}]" if h_ else ""))
             k_ = x_["c"] + x_["cs"]
         return (f"표{t['no']} {r_ + 1}행 {c_ + 1}열 칸" + (f"(머리 {hd_})" if hd_ else "") + f" — 문단 {len(paras)}개\n"
@@ -3318,7 +3318,7 @@ def table_view(data: bytes, a: dict) -> str:
                 parts.append(no_ + "↑")
             else:
                 tag = f"[합침 {x['rs']}×{x['cs']}]" if x["rs"] * x["cs"] > 1 else ""
-                parts.append(no_ + (_shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", x["xml"], flags=re.S)) or "(빈 칸)")[:30] + tag)
+                parts.append(no_ + _cell_shown(x["xml"], 30) + tag)
             c = x["c"] + x["cs"]
         lines.append(f"{r + 1}행: " + " | ".join(parts))
     return "\n".join(lines)
@@ -6214,6 +6214,18 @@ _AT = ("at: {field: 절 필드 이름, where: start(절 맨 앞)|end(절 끝)} �
 # 오른쪽 칸이 비었거나 서식 예시 글자(「(우편번호)」「http://www.」「○○○」「000」)일 때만 — 다른 라벨·이미 쓴 값은 덮지 않는다.
 _LAB_SP = re.compile(r"[\s‧·∙・:：]")
 _HINT_CELL = re.compile(r"^(?:\(?\s*우편번호\s*\)?|https?://(?:www\.?)?|\(\s*\)|-|[○◯OＯ0\s.,()~∼-]{2,}|\(?\s*인\s*\)?)$", re.I)
+
+
+def _cell_shown(xml: str, n: int) -> str:
+    """상태에 보일 칸 글 — 빈 칸은 「(빈 칸)」, 서식 예시 글자만 든 칸(「http://www.」「(우편번호)」「○○○」「예) …」)도 빈 칸이라고 밝힌다.
+    예시 글자를 값으로 보이면 에이전트가 이미 채운 칸으로 알고 넘어간다(12-27 특성화 v4 요청 3: 신청서 URL 칸이 「http://www.」 로 남음)."""
+    t = _shown(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml, flags=re.S))
+    if not t:
+        return "(빈 칸)"
+    s_ = t.strip()
+    if s_ != "-" and (_HINT_CELL.match(s_) or re.search(r"[○◯]{2,}", s_) or re.match(r"^\s*예\s*\)", s_)):
+        return f"(빈 칸 · 서식 예시 「{s_[:n]}」)"
+    return t[:n]
 
 
 def _hint_cell(t: str) -> bool:
