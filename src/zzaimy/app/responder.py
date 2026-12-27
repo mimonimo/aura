@@ -501,17 +501,55 @@ def pick_evidence(evidence: list[dict]) -> list[dict]:
     return out
 
 
+def _swap_ok(cur: dict | None) -> bool:
+    """현행 판으로 바꿔 건네도 되는가 — 믿을 판(학교 원본·관리자 등록)이거나, 믿을 판의 개정 이력을 이어받아 현행이 된 판(basis
+    「이어받음」: 기준 등록으로 올린 새 판). 그 밖의 판으로는 바꾸지 않는다(커밋 보안 검토 12-27)."""
+    # 「이어받음」(본문 글에서 읽은 개정 이력)은 꾸밀 수 있어 믿음 근거가 아니다 — 믿을 판(올린 사람 권한으로 서버가 정한 trusted)만 바꿔 건넨다.
+    # 믿지 못할 새 판이 있으면 구판 조각은 그대로 두고 「구판」 표시만 단다(보안 검토 12-28)
+    return bool(cur) and bool(cur.get("trusted"))
+
+
 def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[dict]:
-    """규정 근거는 현행 판을 먼저 — 같은 규정의 현행 판 조각이 함께 잡혔으면 구판 조각은 빼고, 구판만 잡혔으면 그 조각 제목에
-    「구판」 과 현행 판(최종 개정일)을 밝혀 답이 옛 규정을 지금 규정처럼 말하지 않게 한다(regulation_registry, 11-16)."""
+    """규정 근거는 현행 판을 먼저 — 구판 조각은 현행 판의 같은 조항 조각으로 바꿔 건네고(이미 있으면 빼고), 못 바꾸면 그 조각 제목에
+    「구판」 과 현행 판(최종 개정일)을 밝혀 답이 옛 규정을 지금 규정처럼 말하지 않게 한다(regulation_registry, 11-16).
+    묶음 문서(한 파일에 여러 규정)의 조각은 그 안의 어느 규정 조각인지 본문 겹침으로 가린 뒤 같은 방식으로 다룬다(12-28)."""
     try:
         from zzaimy.app import regulation_registry as _rr
     except Exception:
         return hits
     ids = {int(h["doc_id"]) for h in hits if h.get("doc_id") is not None}
+    have = {(h.get("doc_id"), h.get("id")) for h in hits if h.get("id") is not None}
     out = []
     cur_chunks: dict = {}                                    # 현행 판 문서 → 조각(한 번만 읽는다)
     swapped: set = set()
+
+    def chunks_of(cid):
+        # 묻는 사람의 검색 범위(학생=학생 공개 규정만·부서·등급)와 같은 조회로만 현행 판 조각을 가져온다 — 범위 밖 판이면
+        # 빈 목록이라 바꾸지 않고 「구판」 표시만 단다. 현행 판은 장부(공통 공개 규정, shared_where) 안의 문서라 열람 범위를 넓히지 않는다
+        if cid not in cur_chunks:
+            try:
+                cur_chunks[cid] = [c for c in db.list_regulation_chunks(**{k: v for k, v in scope_kw.items()
+                                                                           if k in ("dept", "user", "levels")})
+                                   if str(c.get("doc_id")) == str(cid)]
+            except Exception:
+                cur_chunks[cid] = []
+        return cur_chunks[cid]
+
+    def swappable(cur):
+        # 바꿀 만한 판 — 구판·확정 전(안) 판이고 현행 판의 날짜가 더 늦다(확정 전 판은 같은 날이어도). 날짜가 같은 두 확정 판은 바꾸지 않는다
+        if not (cur and scope_kw is not None and _swap_ok(cur)):
+            return False
+        late, of = cur.get("latest") or "", cur.get("of") or ""
+        return (cur.get("why") == "구판" and late > of) or (cur.get("why") == "확정 전" and late >= of)
+
+    def put_twin(twin, cur, was):
+        key = (twin.get("doc_id"), twin.get("id"))
+        if key in swapped or key in have:
+            return                                           # 같은 조항이 이미 들어 있다 — 구판 조각만 뺀다
+        swapped.add(key)
+        out.append(dict(twin, reg_title=f"{twin.get('reg_title') or '규정'} (현행 판 — 최종 개정 "
+                                        f"{cur.get('latest') or '날짜 미상'}, 검색에 잡힌 {was} 조항 대신)"))
+
     for h in hits:
         did = h.get("doc_id")
         try:
@@ -525,33 +563,73 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
                                   f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 적용하지 않음)")
             out.append(h)
             continue
-        if cur and cur["id"] in ids:
-            continue                                         # 현행 판이 함께 있다 — 구판 조각은 건네지 않는다
-        if (cur and cur.get("why") == "구판" and scope_kw is not None and cur.get("trusted")
-                and (cur.get("latest") or "") > (cur.get("of") or "")):
-            # 구판 조각만 잡혔다 — 현행 판에서 같은 조항 조각을 찾아 그 자리에 건넨다(12-27 규정 QA 옛판본: 2012 판 수치로 답함).
-            # 「구판」 표시만 달면 답이 그 수치를 그대로 옮겼다. 못 찾으면 아래처럼 표시만 단다. 날짜가 같은 두 판(같은 규정의 다른 파일)은 바꾸지 않는다
-            # 현행 판은 장부(관리자가 올린 공통 공개 규정, shared_where) 안의 문서라 열람 범위를 넓히지 않는다
+        if cur is None and did is not None:
+            # 묶음 문서 조각 — 그 안의 구판·확정 전 규정 가운데 이 조각과 본문이 크게 겹치는 현행 판 조항이 있으면 그것으로 바꾼다
             try:
-                if cur["id"] not in cur_chunks:
-                    # 묻는 사람의 검색 범위(학생=학생 공개 규정만·부서·등급)와 같은 조회로만 현행 판 조각을 가져온다 — 범위 밖 판이면
-                    # 빈 목록이라 바꾸지 않고 「구판」 표시만 단다. 믿을 판(관리자 등록 규정)일 때만 바꾼다(커밋 보안 검토)
-                    cur_chunks[cur["id"]] = [c for c in db.list_regulation_chunks(**{k: v for k, v in scope_kw.items()
-                                                                                       if k in ("dept", "user", "levels")})
-                                             if str(c.get("doc_id")) == str(cur["id"])]
-                twin = _rr.counterpart(h, cur_chunks[cur["id"]])
+                # 날짜를 못 읽은 조각은 옛 판인지 알 수 없어 바꾸지 않는다(연도를 짚어 묻는 2014 사업 지침 조각이 2016 판으로 바뀌던 것)
+                cands = [c for c in _rr.old_parts(db, int(did)) if swappable(c) and (c.get("of") or c.get("why") == "확정 전")]
+            except Exception:
+                cands = []
+            best = None
+            for c in cands:
+                t = _rr.counterpart(h, chunks_of(c["id"]), min_score=_rr.PART_MATCH_MIN)
+                if t is not None:
+                    sc = len(_rr._g6(h.get("content") or "") & _rr._g6(t.get("content") or ""))
+                    if best is None or sc > best[0]:
+                        best = (sc, t, c)
+            if best is not None:
+                put_twin(best[1], best[2], f"「{best[2]['part']}」({best[2]['why']})")
+                continue
+        if cur and swappable(cur):
+            # 구판 조각 — 현행 판에서 같은 조항 조각을 찾아 그 자리에 건넨다(12-27 규정 QA 옛판본: 2012 판 수치로 답함).
+            # 「구판」 표시만 달면 답이 그 수치를 그대로 옮겼다. 현행 판 조각이 함께 잡혔어도 같은 조항이 아니면 넣는다. 못 찾으면 아래처럼
+            try:
+                twin = _rr.counterpart(h, chunks_of(cur["id"]))
             except Exception:
                 twin = None
             if twin is not None:
-                key = (twin.get("doc_id"), twin.get("id"))
-                if key not in swapped:
-                    swapped.add(key)
-                    out.append(dict(twin, reg_title=f"{twin.get('reg_title') or h.get('reg_title') or '규정'} (현행 판 — 최종 개정 "
-                                                    f"{cur.get('latest') or '날짜 미상'}, 검색에 잡힌 구판 조항 대신)"))
+                put_twin(twin, cur, cur.get("why") or "구판")
                 continue
+        if cur and cur["id"] in ids and not cur.get("part"):
+            continue                                         # 현행 판이 함께 있다 — 구판 조각은 건네지 않는다(현행 판이 묶음 문서 조각이면 다른 규정 조각일 수 있어 남긴다)
+        if cur and cur.get("why") == "같은 판":
+            out.append(h)                                    # 같은 판의 다른 파일 — 표시 없이 그대로
+            continue
         if cur:
-            tag = "개정 이력 확인 필요" if cur.get("why") == "확인 필요" else "구판"
+            tag = {"확인 필요": "개정 이력 확인 필요", "확정 전": "확정 전 안"}.get(cur.get("why"), "구판")
             h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} ({tag} — 현행 판은 최종 개정 {cur['latest'] or '날짜 미상'})")
+        out.append(h)
+    return out
+
+
+def label_rule_copies(db, grant_hits: list[dict]) -> list[dict]:
+    """사업 문서 검색에 잡힌 규정 사본(교내 규정이 사업 문서 색인으로 들어온 것)에 판을 밝힌다 — 장부의 같은 규정 현행 판이 더
+    새것이면 그 조각의 경로 끝에 「구판 사본 — 현행 판은 《…》(최종 개정 …)」 을 단다(regulation_registry.rule_copy, 12-28).
+    바꿔 끼우지는 않는다(규정 검색이 현행 판을 따로 찾는다). 실패하면 그대로 돌려준다."""
+    try:
+        from zzaimy.app import regulation_registry as _rr
+        ids = sorted({int(h["doc_id"]) for h in grant_hits if h.get("doc_id") is not None})
+        if not ids:
+            return grant_hits
+        with db._conn() as conn:
+            names = {int(r[0]): str(r[1] or "") for r in conn.execute(
+                f"SELECT id, filename FROM documents WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()}
+        ruled = [i for i, f in names.items() if _rr.rule_named(f)]
+        if not ruled:
+            return grant_hits
+        with db._conn() as conn:
+            texts = {int(r[0]): str(r[1] or "") for r in conn.execute(
+                f"SELECT id, SUBSTR(COALESCE(masked_text, ''), 1, 200000) FROM documents WHERE id IN ({','.join('?' * len(ruled))})",
+                ruled).fetchall()}
+        notes = {i: _rr.rule_copy(db, names[i], texts.get(i, "")) for i in ruled}
+    except Exception:
+        return grant_hits
+    out = []
+    for h in grant_hits:
+        c = notes.get(int(h["doc_id"])) if h.get("doc_id") is not None else None
+        if c:
+            h = dict(h, path=[*(h.get("path") or []), f"구판 사본 — 현행 판은 《{c['name']}》"
+                                                      f"(최종 개정 {c.get('latest') or '날짜 미상'}), 지금 기준으로 인용하지 않음"])
         out.append(h)
     return out
 
@@ -940,6 +1018,7 @@ class AgentResponder:
                     mine = [h for h in mine if h.get("doc_id") in own]
                     seen = {h.get("chunk_id") for h in mine}
                     grant_hits = mine + [h for h in grant_hits if h.get("chunk_id") not in seen][: max(2, 7 - len(mine))]
+                grant_hits = label_rule_copies(db, grant_hits)
                 if grant_hits:
                     blocks.append("[사업 문서 — 계획서·실적보고서 등. 사업·연차·문서 이름을 밝히고, 수치는 이 글에 있는 것만 쓴다]\n"
                                   + "\n\n".join(f"〈{' > '.join(h['path'])}〉\n{h['content']}" for h in grant_hits))
