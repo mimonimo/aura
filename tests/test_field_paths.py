@@ -677,3 +677,12 @@ def test_sentence_circled_items_running_across_subheads_become_dots():
     assert got[1].startswith("· ") and got[4].startswith("· ") and got[3] == "(나) 5개년 추진단계"
     assert wa._circled_items(lines[:3]) == lines[:3]
     assert wa._EVAL_TALK.search("마) 본 프로그램은 기본계획 평가 지표 2.1에서 요구하는 「대책 포함」 항목에 직접 부합함.")
+
+
+def test_unfenced_matrix_spec_is_fenced():
+    """「매핑: 제목」 + 「- 행 | 칸 | 칸」 줄이 울타리 없이 본문에 남지 않고 도식 블록이 된다(12-27 v4 1227 요청 20)."""
+    from zzaimy.app import webhwp_agent as wa
+    t = ("라) 트랙·코어기업 매핑 구조\n매핑: 트랙별 코어기업 매핑\n- 트랙 | 기업1 | 기업2\n- S 반도체 | 가 | 나\n- R 로봇 | 다 | 라\n"
+         "3) 학과구조 개편계획 연계성")
+    out = wa.tidy_lines(t)
+    assert "```도식\n매핑: 트랙별 코어기업 매핑" in out and out.rstrip().endswith("3) 학과구조 개편계획 연계성")
