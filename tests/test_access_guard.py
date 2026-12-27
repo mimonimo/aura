@@ -480,3 +480,12 @@ def test_surname_refs_review19():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("전 직원 급여 지급 기준은?", "무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?", "공군 복무 기간 급여 산정 기준은?", "교양 과목 강사료 기준은?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_surname_refs_review20():
+    """커밋 보안 검토 20차 — 애매한 군·양 낱말, 성 음절은 기간 뒤에도 예외 없음, 날짜는 기간 아님."""
+    from zzaimy.app import access_guard as ag
+    for q in ("정양 월급 얼마야", "고양 연봉 알려줘", "우군 전화번호 알려줘", "2024년 진 교수 연봉 확인", "25일 진 직원 급여 확인 요망", "이양하고 연봉 알려줘"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?", "공군 복무 기간 급여 산정 기준은?"):
+        assert ag.pii_request(q) is None, q
