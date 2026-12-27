@@ -781,3 +781,12 @@ def test_tidy_collapses_doubled_marker_paren():
     from zzaimy.app import webhwp_agent as wa
     out = wa.tidy_lines("1) 학사구조 혁신\n가)) 기본계획에 따라 감축\n(1)) 세부\n값은 (a(b)) 이다")
     assert "가) 기본계획에 따라" in out and "(1) 세부" in out and "(a(b))" in out and "))" not in out.split("\n")[1]
+
+
+def test_eval_talk_guideline_as_subject():
+    """「기본계획은 … 요구하며/명시함」 은 지침을 풀어 쓴 말 — 「기본계획에 따라 감축함」 은 본교 할 일(12-28 v4 1228 요청 13)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert wa.eval_talk_hit("3) 기본계획은 대학 중장기 발전계획 등을 반영한 특성화 계획 수립을 제1전략으로 명시하며, 특성화 분야를 설정하도록 규정함", "")
+    assert wa.eval_talk_hit("가) 공고문에서 정원 감축을 요구함", "")
+    assert not wa.eval_talk_hit("가) 기본계획에 따라 2026학년도 입학정원 3% 이상 감축을 추진함", "")
+    assert not wa.eval_talk_hit("나) 본교는 기본계획 방향에 맞춰 학과를 개편함", "")
