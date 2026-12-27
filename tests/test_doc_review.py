@@ -207,3 +207,7 @@ def test_unbacked_glosses():
     out = dr.unbacked_glosses(sec, [], texts)
     assert len(out) == 1 and "NCSI(전문대학 교육역량 지수)" in out[0]
     assert dr.unbacked_glosses(sec, [], None) == []
+    t2 = [("메모", "점검 리듬: 월별 / 수시 / 반기, 3단계 CQI, PDCA(계획-실행-점검-개선)")]
+    s2 = {"2.3": ["3단계 CQI(계획–실행–개선) 순환", "PDCA(계획–실행–점검–개선) 적용"]}
+    o2 = dr.unbacked_glosses(s2, [], t2)
+    assert len(o2) == 1 and "CQI(계획–실행–개선)" in o2[0]          # 자료의 풀이는 줄표 모양이 달라도 넘긴다

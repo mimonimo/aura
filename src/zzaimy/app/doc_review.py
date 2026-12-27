@@ -539,22 +539,24 @@ def cut_titles(sec_paras: dict, all_tables: list) -> list[str]:
     return out[:3]
 
 
-_GLOSS = re.compile(r"(?<![A-Za-z])([A-Z][A-Z0-9&]{2,9})[ \t]?\(([가-힣][가-힣 \t·]{2,29})\)")
+_GLOSS = re.compile(r"(?<![A-Za-z])([A-Z][A-Z0-9&]{2,9})[ \t]?\(([가-힣][가-힣 \t·–—‐\-,→/]{2,29})\)")
+_GLOSS_NORM = re.compile(r"[\s·–—‐\-,→/]+")   # 풀이 대조 때 띄어쓰기·잇는 줄표 차이는 보지 않는다(「계획–실행–개선」 ↔ 「계획-실행-개선」)
 
 
 def unbacked_glosses(sec_paras: dict, all_tables: list, texts) -> list[str]:
     """자료에 있는 약어(대문자 셋 이상)에 자료에 없는 한글 풀이를 붙임 — 「NCSI(전문대학 교육역량 지수)」: 자료는 「NCSI 13년 연속 1위」 뿐이고
     풀이는 모델이 지어냈다(실제는 국가고객만족도, 12-28 v4 1228 요청 10). 「LXP(앵커 예산 기반 지원체계)」 도 같은 꼴(1227).
+    줄표로 이은 단계 풀이도 본다 — 자료는 「3단계 CQI」 뿐인데 「CQI(계획–실행–개선)」 로 단계 이름을 지어 붙였다(1228 요청 36).
     두 글자 약어(P2·JD)는 자료의 짧은 이름 붙임이 많아 보지 않는다."""
     if not texts:
         return []
     ev = " ".join(t for _n, t in texts)
-    evs = re.sub(r"\s+", "", ev)
+    evs = _GLOSS_NORM.sub("", ev)
     body = "\n".join(p for ps in sec_paras.values() for p in ps) + "\n" + "\n".join(c for _l, _n, rows in all_tables for r in rows for c in r)
     out, seen = [], set()
     for m in _GLOSS.finditer(body[:300000]):
         ab, gl = m.group(1), m.group(2).strip()
-        if (ab, gl) in seen or ab not in ev or re.sub(r"\s+", "", gl) in evs:
+        if (ab, gl) in seen or ab not in ev or _GLOSS_NORM.sub("", gl) in evs:
             continue
         seen.add((ab, gl))
         out.append(f"「{ab}({gl})」 의 풀이가 자료에 없다 — 자료에 쓰인 대로 「{ab}」 만 쓰거나 자료의 풀이로 바꾼다: "
