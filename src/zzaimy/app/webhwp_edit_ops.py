@@ -2013,6 +2013,14 @@ def _cell_plan(tb: "_Table", r0: int, c0: int, values: list, dropped: list | Non
             if v.strip() == "":
                 blanks.setdefault(key, cell)
                 continue
+            if cell["r"] < r0 and cell["c"] == c0 + j and dropped is not None and not hf.DITTO.match(v):
+                # 위 행에서 세로로 합친 칸(묶음 이름 「경쟁력」 이 여러 행을 덮는 칸)의 덮인 자리에 다른 글 — 넣으면 묶음 전체의 이름이 바뀐다.
+                # 같은 글이면 그대로 두고, 다르면 넣지 않고 알린다(이 행만 다른 이름이면 split 으로 풀고 넣는다 — 판단은 27B)
+                old_v = _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", cell["xml"], flags=re.S)).strip()
+                if old_v and not _sample_text(old_v):
+                    if re.sub(r"\s+", "", v) != re.sub(r"\s+", "", old_v):
+                        dropped.append((r0 + i, c0 + j, v, key, cell["cs"], "vcover"))
+                    continue
             if (key not in plan and key != (r0 + i, c0 + j) and cell["r"] >= r0 and cell["c"] >= c0
                     and not hf.DITTO.match(v) and dropped is not None):
                 # 합친 칸의 덮인 자리에 온 값인데 그 칸의 첫 자리도 이번 값 줄 안에 있다(그 자리에는 빈 값) — 그 칸 값이 아니라
@@ -3029,6 +3037,13 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         except Exception:
             pass
         for (rr, cc, vv, kk, cs_, *why_) in dropped_[:4]:
+            if why_ and why_[0] == "vcover":
+                cv_ = tb.covering(kk[0], kk[1])
+                msg += (f" · 넣지 않은 값 「{str(vv)[:20]}」: {rr + 1}행 {cc + 1}열은 {kk[0] + 1}행 {kk[1] + 1}열 칸 「{_cell_text(tb, kk[0], kk[1])[:16]}」"
+                        f"(세로로 {cv_['rs'] if cv_ else '?'}행 합침)에 덮인 자리라 그 묶음 이름을 바꾸지 않았다 — 묶음 이름을 바꾸려면 "
+                        f"start: [{kk[0] + 1}, {kk[1] + 1}], 이 행만 다른 이름이면 hwp_table_edit {{op: split, cells: [{kk[0] + 1}, {kk[1] + 1}]}} 로 "
+                        "합친 칸을 행마다 나눈 뒤 넣는다")
+                continue
             nxt_c = kk[1] + cs_
             nxt_t = _cell_text(tb, kk[0], nxt_c) if nxt_c < tb.nc else ""
             msg += (f" · 넣지 않은 값 「{str(vv)[:20]}」: {rr + 1}행 {cc + 1}열은 {kk[0] + 1}행 {kk[1] + 1}열 합친 칸({cs_}열 너비)에 덮인 자리라 "
@@ -3335,9 +3350,14 @@ def table_view(data: bytes, a: dict) -> str:
     shown = range(r_from, min(tb.nr, r_from + 60))
     # 가로로 합친 칸이 있는 표는 칸마다 열 번호를 붙인다 — 「지표명[합침 2×2] | 단위 | 기준값」 을 보고 단위를 2열로 세어 set_cells 값이
     # 한 칸씩 밀렸다(단위 칸에 「15.0%」, 12-26 v4 1225 요청 33 자율성과지표 표). set_cells 의 열은 이 번호다
+    # 세로로 합친 칸(새 표의 묶음 이름 「경쟁력」 이 여러 행을 덮는 칸)도 같다 — 덮인 행의 「↑」 자리를 빼고 세면 값 열을 한 칸 앞으로 짚는다
     wide_ = any(x["cs"] > 1 for x in tb.cells)
+    tall_ = any(x["rs"] > 1 for x in tb.cells if x["r"] >= 1)
     if wide_:
         lines.append("(가로로 합친 칸이 있어 칸 앞에 열 번호를 붙였다 — set_cells·cell 의 열은 이 번호로 준다)")
+    tall_note = ("(세로로 합친 칸이 있어 칸 앞에 열 번호를 붙였다 — 「↑」 는 위 행의 합친 칸이 덮은 자리다. 그 행 값도 열 번호 그대로 짚고, "
+                 "합친 칸 글은 그 칸 첫 행에서 고친다)") if tall_ and not wide_ else ""
+    wide_ = wide_ or tall_
     if tb.nr > shown.stop:
         lines.append(f"(행 {r_from + 1}~{shown.stop} 만 보임 — 다음은 from: {shown.stop + 1})")
     for r in shown:
@@ -3357,6 +3377,8 @@ def table_view(data: bytes, a: dict) -> str:
                 parts.append(no_ + _cell_shown(x["xml"], 30) + tag)
             c = x["c"] + x["cs"]
         lines.append(f"{r + 1}행: " + " | ".join(parts))
+    if tall_note:
+        lines.append(tall_note)                             # 끝에 — 첫 줄 뒤 바로 머리 행이 오는 꼴은 그대로
     return "\n".join(lines)
 
 

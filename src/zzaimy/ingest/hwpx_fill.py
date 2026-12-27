@@ -642,6 +642,48 @@ def ditto_spans(rows: list[list[str]], head_rows: int = 1, skip: set | None = No
     return {k: v for k, v in span.items() if v > 1}, covered
 
 
+def label_dittos(rows: list[list[str]], head_rows: int = 1, skip: set | None = None) -> set[tuple[int, int]]:
+    """새 표의 앞 라벨 열에서 위 칸과 같은 글이 이어지는 칸 — 「〃」 로 보고 위 칸과 세로로 합칠 자리.
+    사람이 쓴 계획서는 「경쟁력」·「기존 재정사업」 같은 묶음 이름을 한 칸으로 길게 합치는데, 새 표는 줄마다 되풀이했다(12-27 실사용).
+    1열은 머리줄 아래 본문에서 두 줄 이상 이어지면, 2열은 같은 1열 묶음 안에서만 합친다. 칸 글이 짧은 이름 글(table_kinds 의
+    label·text 꼴)일 때만 — 수·금액·비율·날짜·기호·빈칸·긴 글과 합계 줄은 합치지 않고, 열 값 꼴이 이름 글이 아닌 열(값 열)·마지막 열도 건드리지 않는다.
+    skip 은 가로로 합칠 칸(「←」 이 붙은 칸과 덮이는 칸) — 그 칸에서 묶음이 끊긴다. 특정 낱말은 보지 않는다."""
+    from zzaimy.export import house_style as hs
+    from zzaimy.export import table_kinds as tk
+    n_cols = max((len(r) for r in rows), default=0)
+    head_rows = max(0, head_rows)
+    if n_cols < 2 or len(rows) - head_rows < 2:
+        return set()
+    skip = skip or set()
+    val = lambda r, c: " ".join(str(rows[r][c] if c < len(rows[r]) else "").split())
+    body = range(head_rows, len(rows))
+    out: set[tuple[int, int]] = set()
+    group = {}                                               # 1열 묶음 번호(행마다) — 2열은 같은 묶음 안에서만
+    for c in (0, 1):
+        if c >= n_cols - 1:                                  # 마지막 열은 값 열이다
+            break
+        head = " ".join(val(r, c) for r in range(head_rows)).strip()
+        if tk.column_type([val(r, c) for r in body], head) not in ("label", "text"):
+            break                                            # 값 열(수·금액·날짜·긴 글)이면 합치지 않는다 — 1열이 값 열이면 2열도 보지 않는다
+        prev, gid, eff = None, 0, None
+        for r in body:
+            v = val(r, c)
+            if DITTO.match(v):                               # 이미 「〃」 인 칸은 위 글로 본다(ditto_spans 가 합친다)
+                v = eff or ""
+            ok = (bool(v) and (r, c) not in skip and tk.value_type(v, head) in ("label", "text")
+                  and not hs.is_total(val(r, 0)) and not LEFT_MARK.match(v))
+            same_group = c == 0 or group.get(r) == group.get(r - 1)
+            if ok and prev is not None and v == prev and same_group:
+                if not DITTO.match(val(r, c)):
+                    out.add((r, c))
+            else:
+                gid += 1
+            if c == 0:
+                group[r] = gid
+            prev, eff = (v if ok else None), v
+    return out
+
+
 def table_xml(rows: list[list[str]], pp: str, cp: str, width_hu: int, bf: str, margin: str, table_id: int,
               widths: list[float] | None = None, roles: dict[str, tuple[str, str, str]] | None = None, char_hu: int | None = None,
               head_rows: int | None = None) -> str:
@@ -656,7 +698,12 @@ def table_xml(rows: list[list[str]], pp: str, cp: str, width_hu: int, bf: str, m
     if not n_rows or not n_cols:
         return ""
     hspan, hcov = left_spans(rows)
-    span, covered = ditto_spans(rows, skip=hcov, wide=set(hspan)) if n_rows > 2 else ({}, set())
+    # 앞 라벨 열의 되풀이 묶음 이름은 「〃」 로 바꿔 위 칸과 세로로 합친다(새 표만 — 양식에 있던 표는 이 길을 지나지 않는다)
+    hd = 1 if head_rows is None else max(0, head_rows)
+    rep = label_dittos(rows, hd, skip=hcov | set(hspan)) if n_rows > 2 else set()
+    if rep:
+        rows = [[("〃" if (r, c) in rep else x) for c, x in enumerate(row)] for r, row in enumerate(rows)]
+    span, covered = ditto_spans(rows, head_rows=hd, skip=hcov, wide=set(hspan)) if n_rows > 2 else ({}, set())
     covered = covered | hcov
     if n_cols >= DENSE_COLS:                                # 열이 많은 표는 9pt 로 잰다(학교 표 모양이 그 표를 9pt 로 입힌다)
         char_hu = min(int(char_hu or 1000), DENSE_CHAR_HU)

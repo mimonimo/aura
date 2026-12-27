@@ -678,8 +678,8 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
         # 「월간Units」·「타 사업 책임자와 jointly」 — 로컬 모델이 낱말을 영어로 흘렸다(12-13 v4 회차 12 요청 37)
         return ("한국어 문서에 영어 낱말 " + ", ".join(f"「{w}」" for w in lat[:4]) + " 이(가) 섞였다 — 한글 낱말로 바꿔 쓴다. "
                 "자료에 그대로 있는 이름(기관·제품·약어)이면 자료 표기대로 쓴다.")
-    meta_ = _EVAL_TALK.search(body_)
-    if meta_ and not _EVAL_TALK.search(ev_):
+    meta_ = eval_talk_hit(body_, ev_)
+    if meta_:
         return (f"평가자에게 하는 말·글 자체를 설명하는 말(「{meta_.group(0)}」)은 계획서 본문에 쓰지 않는다 — 어느 자료로 썼는지·평가 지표에 맞는지는 "
                 "적지 않고, 본교가 무엇을 어떻게 하는지만 쓴다.")
     # 「<표> 핵심성과지표 총괄표(표144 참조)」 처럼 이미 있는 표를 가리키는 줄은 제목이 아니다 — 막혀 세 번 고쳐 씀(12-23 v4 재회차 요청 32)
@@ -1543,21 +1543,38 @@ CHECK_NOTE = ("점검 요청이다 — 담당자는 고치라고 하지 않았�
 _LATIN_OK = re.compile(r"^(?:https?|www|html|json|hwpx?|pdf|xlsx?|docx?|pptx?)$", re.I)
 # 평가자에게 하는 말과 글 자체를 설명하는 말 — 「평가 지표(대내·외 여건 분석의 적절성 …)에도 부합하며」(괄호가 끼면 비켜 갔다),
 # 「본 분석은 「…기본계획」 및 「메모 …」 자료를 근거로 작성함」(작업 자료 이름을 본문에, 12-27 v4 1227 요청 8)
-_EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)(?:[^.\n]|\.(?=\d)){0,60}?(?:에도|에|을|를)\s*(?:직접\s*|모두\s*|충분히\s*|적극\s*)?(?:부합|충족|맞추|맞도록)"
+_EVAL_TALK = re.compile(r"배점\s*\d+|\d+\s*점\s*배점|평가\s*배점|평가\s*(?:항목|지표|기준)(?:[^.\n]|\.(?=\d)){0,60}?(?:에도|에|을|를)\s*(?:직접\s*|모두\s*|충분히\s*|적극\s*)?(?:부합|충족|맞추|맞도록)"
                         r"|평가\s*(?:항목|지표|기준)(?:이|가)(?:[^.\n]|\.(?=\d)){0,80}?(?:을|를)\s*요구|평가위원(?:에게|이|들)|(?:기본\s*계획|사업\s*공고|공고문|사업\s*안내)[^.\n]{0,40}?평가\s*(?:항목|지표|기준)|평가\s*(?:항목|지표|기준)(?:으로|에)\s*(?:명시|제시|포함)|평가\s*(?:항목|지표|기준)\s*(?:대응|충족|부합)|심사위원(?:에게|이|들)"
                         r"|(?:자료|문서|메모|계획)[」』》]?\s*(?:들?을|를)\s*(?:근거|바탕|참고)로\s*(?:하여\s*)?(?:작성|정리|기술)"
                         # 계획서가 스스로 요건을 채웠다고 판정 — 「본 사업계획은 이 요건을 충족함」(1227 요청 13)
                         r"|본\s*(?:사업\s*)?계획(?:서)?(?:은|는)\s*[^.\n]{0,30}?(?:요건|기준|평가\s*항목)[^.\n]{0,10}?(?:충족|부합)")
 
 
+def _line_in_evidence(ln: str, evidence: str) -> bool:
+    """그 줄(번호·부호 뺀 글)이 근거에 그대로 있는가 — 근거 문장을 옮겨 적은 경우만 평가 말 막기에서 뺀다."""
+    core = re.sub(r"^\s*(?:[-·•▪□○]|\(?\d{1,2}[).]|[가-하]\)|[①-⑳])\s*", "", ln).strip()
+    return len(core) >= 8 and re.sub(r"\s+", "", core) in re.sub(r"\s+", "", evidence or "")
+
+
+def eval_talk_hit(text: str, evidence: str = ""):
+    """평가자에게 하는 말 가운데 근거 문장을 그대로 옮긴 것이 아닌 첫 자리 — 없으면 None.
+    근거(기본계획)에 「배점 10」 같은 말이 하나라도 있으면 관문 전체를 건너뛰어, 「기본계획 평가항목 4.1(…, 배점 10) 충족」 이 그대로 들어갔다
+    (12-27 v4 1227 요청 38 — 기본계획이 늘 근거라 이 관문이 사실상 꺼져 있었다). 줄마다 근거에 그대로 있는지만 본다."""
+    for ln in (text or "").split("\n"):
+        m = _EVAL_TALK.search(ln)
+        if m and not _line_in_evidence(ln, evidence):
+            return m
+    return None
+
+
 def strip_eval_talk(text: str, evidence: str = "") -> str:
-    """평가자에게 하는 말(「배점 30점」·「평가위원에게」)을 뺀 글 — 괄호 안이면 그 괄호만, 아니면 그 줄을 뺀다. 근거에 같은 말이 있으면 그대로.
+    """평가자에게 하는 말(「배점 30점」·「평가위원에게」)을 뺀 글 — 괄호 안이면 그 괄호만, 아니면 그 줄을 뺀다. 근거에 같은 줄이 그대로 있으면 둔다.
     서브는 거절을 받아 고쳐 쓸 수 없어 8분 쓴 글 전체가 한 구절로 버려졌다(12-22 v4 요청 24)."""
-    if not text or _EVAL_TALK.search(evidence or ""):
+    if not text:
         return text
     out = []
     for ln in text.split("\n"):
-        if not _EVAL_TALK.search(ln):
+        if not _EVAL_TALK.search(ln) or _line_in_evidence(ln, evidence):
             out.append(ln)
             continue
         ln2 = re.sub(r"\s*[(（][^()（）]*?(?:" + _EVAL_TALK.pattern + r")[^()（）]*[)）]", "", ln)

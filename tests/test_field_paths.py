@@ -535,7 +535,9 @@ def test_strip_eval_talk_keeps_rest_of_sub_draft():
     got = wa.strip_eval_talk(text)
     assert "배점" not in got and "평가위원" not in got and "1) 우수 교원 확보 계획의 적정성을 갖춤" in got and "3) JA교원 12명" in got
     assert wa.check_body(got, None, 4000) is None
-    assert wa.strip_eval_talk(text, "기본계획: 배점 30점 평가위원이 본다") == text
+    # 근거에 「배점」 이 있어도 덜어 낸다 — 근거 줄을 그대로 옮긴 줄만 둔다(12-27 v4 1227 요청 38: 기본계획이 늘 근거라 이 관문이 꺼져 있었다)
+    assert wa.strip_eval_talk(text, "기본계획: 배점 30점 평가위원이 본다") == got
+    assert wa.strip_eval_talk("2) 평가위원에게 강조할 점은 다음과 같음", "평가위원에게 강조할 점은 다음과 같음") == "2) 평가위원에게 강조할 점은 다음과 같음"
 
 
 def test_parent_section_text_with_child_heading_is_rejected(monkeypatch, tmp_path):
@@ -736,3 +738,22 @@ def test_eval_item_response_heading_is_meta_talk():
     """「나) 대외 정책 여건 및 평가항목 대응」 처럼 평가 항목에 맞춘다는 소제목도 평가자 말(12-27 v4 1227 요청 27)."""
     from zzaimy.app import webhwp_agent as wa
     assert wa._EVAL_TALK.search("나) 대외 정책 여건 및 평가항목 대응")
+
+
+def test_scoring_weight_talk_is_meta():
+    """「배점 10」「30점 배점」「평가 배점 최대 영역」 은 평가자 말 — 「배점 구조」「높은 배점을 부여」 는 문서 내용(12-27 v4 1227 요청 38)."""
+    from zzaimy.app import webhwp_agent as wa
+    for t in ("기본계획 평가항목 4.1(재정집행 계획의 적절성, 배점 10) 충족", "평가 배점 최대 영역(30점)과 투자 비중을 일치시킴", "30점 배점으로 평가함"):
+        assert wa._EVAL_TALK.search(t), t
+    for t in ("나) 배점 구조", "성장성(40점)에 가장 높은 배점을 부여함", "인증배지 배점 합산 점수로 측정함"):
+        assert not wa._EVAL_TALK.search(t), t
+
+
+def test_eval_talk_gate_not_disabled_by_evidence_with_scoring_words():
+    """근거(기본계획)에 「배점」 이 있어도 관문이 꺼지지 않는다 — 근거 줄을 그대로 옮긴 줄만 둔다(12-27 v4 1227 요청 38)."""
+    from zzaimy.app import webhwp_agent as wa
+    ev = "평가항목 | 배점\n재정집행 계획의 적절성 | 배점 10\n사업 추진 계획의 구체성(배점 30점)"
+    body = "가) 예산은 4개 영역으로 나눔.\n나) 기본계획 평가항목 4.1(재정집행 계획의 적절성, 배점 10) 충족함."
+    assert wa.eval_talk_hit(body, ev) is not None
+    assert wa.strip_eval_talk(body, ev) == "가) 예산은 4개 영역으로 나눔."
+    assert wa.eval_talk_hit("- 재정집행 계획의 적절성 | 배점 10", ev) is None      # 근거 줄을 그대로 옮긴 것

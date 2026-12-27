@@ -118,8 +118,35 @@ def _txt(xml: str) -> str:
     return re.sub(r"\s+", " ", " ".join(_INL.sub(" ", "".join(_T.findall(p_))) for p_ in parts).replace("\u2028", " ")).strip()
 
 
+_ADDR = re.compile(r'<hp:cellAddr\b[^>]*\bcolAddr="(\d+)"[^>]*\browAddr="(\d+)"')
+_SPAN = re.compile(r'<hp:cellSpan\b[^>]*\browSpan="(\d+)"')
+
+
 def _rows(tbl: str) -> list[list[str]]:
-    return [[_txt(c) for c in _TC.findall(r)] for r in _TR.findall(tbl)]
+    """표의 행별 칸 글. 세로로 합친 칸이 덮은 아래 행 자리에는 그 칸 글을 다시 넣는다(수 칸이면 빈칸) — 차례대로만 읽으면 덮인 행의
+    칸이 왼쪽으로 밀려 「['20', '이론 강의']」 처럼 열이 어긋났다(12-27 새 표 묶음 세로 합치기와 함께). 가로 합침은 예전처럼 한 칸."""
+    out: list[list[str]] = []
+    cover: dict[int, tuple[int, str]] = {}                     # 열 → (덮는 마지막 행 번호, 글)
+    for ri, r in enumerate(_TR.findall(tbl)):
+        cells, row_no = [], ri
+        for k, c in enumerate(_TC.findall(r)):
+            a, sp = _ADDR.search(c), _SPAN.search(c)
+            if a:
+                col, row_no = int(a.group(1)), int(a.group(2))
+            else:
+                col = 10_000 + k                                    # 자리 표시가 없으면 차례대로
+            t = _txt(c)
+            cells.append((col, t))
+            if a and sp and int(sp.group(1)) > 1:
+                cover[col] = (row_no + int(sp.group(1)) - 1, t)
+        have = {col for col, _ in cells}
+        for col, (last, t) in list(cover.items()):
+            if col not in have and row_no <= last:
+                cells.append((col, "" if re.fullmatch(r"[\d,.\s%()+\-]*", t) else t))
+            if row_no >= last:
+                cover.pop(col, None)
+        out.append([t for _, t in sorted(cells, key=lambda x: x[0])])
+    return out
 
 
 def _sections(data: bytes) -> list[tuple[str, str]]:
