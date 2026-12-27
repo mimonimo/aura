@@ -7338,6 +7338,11 @@ class EditTools:
                     return _dg.listing(data_, ledger_) + "\n" + _dg.GUIDE
                 except (ValueError, OSError) as e:
                     return str(e)
+            from zzaimy.app import webhwp_agent as _wa_
+            han_ = _wa_.foreign_han(str(a.get("spec") or ""), None)
+            if han_:
+                # 도식 글은 본문 관문을 거치지 않아 「개편完成的 운영 정착」 이 그림 상자에 그대로 찍혔다(12-27 v4 1227 요청 14)
+                return "그리지 않았다 — " + _wa_.han_note(han_).replace("본문에", "도식 글에").replace("그 줄만 고쳐 다시 쓴다", "그 칸 글만 고쳐 다시 그린다")
             ops["hwp_diagram"] = lambda d, a_: diagram_op(d, a_, ledger_)
         # 지금 번호를 다시 본 뒤(hwp_map·hwp_tables·hwp_clear 목록)의 번호는 지금 번호다 — 69차 F: 표를 지운 뒤 hwp_tables 로 다시 본
         # 표3(빈 표)을 지우려 하자 옛 차례로 「번호가 밀렸다」 고 막아 빈 표가 끝까지 남음

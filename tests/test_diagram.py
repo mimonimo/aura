@@ -696,3 +696,17 @@ def test_bare_head_lines_split_columns_and_two_row_before_after():
     cols = [s for s in sp["sections"] if s["kind"] == "column"]
     assert [c["title"] for c in cols] == ["현재 As-Is", "바뀐 모습 To-Be"]
     assert [i["parts"] for i in cols[1]["items"]] == [["매칭체계 구축"], ["연결 고도화"]]
+
+
+def test_step_template_with_axis_rows_becomes_matrix_not_extra_steps():
+    """「틀: 단계」 STEP 뒤의 「축: 학사구조 | 교육모델 | 취업경로」 + 축마다 단계별 칸 — STEP 4~6 이 아니라 매트릭스로,
+    항목 없는 「목표 도달: …」 은 아래 줄로(12-27 v4 1227 요청 14 서브)."""
+    from zzaimy.app import diagram
+    t = ("틀: 단계\n5개년 로드맵\n- STEP 1 | 1단계 기반 구축 | JD 분석\n- STEP 2 | 2단계 확산 | LXP 확대\n- STEP 3 | 사업 후 | 자립화\n"
+         "축: 학사구조 | 교육모델\n- 학사구조 | 1단계: 교과 재구성 | 2단계: 참여 확대 | 사업 후: 정착\n"
+         "- 교육모델 | 1단계: 모듈 설계 | 2단계: 고도화 | 사업 후: 자립\n목표 도달: 충원율 100% | 취업률 90%")
+    sp = diagram.parse(t)
+    kinds = [(x["kind"], len(x["items"])) for x in sp["sections"]]
+    assert kinds[0] == ("roadmap", 3) and kinds[1][0] == "matrix"
+    assert "목표 도달" in sp["footer"]
+    assert diagram.render(t)

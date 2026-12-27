@@ -928,8 +928,32 @@ def _template_only(src: str, meta: dict) -> dict | None:
     if not kind_word:
         return None
     out, put, titled = [], False, False
-    for ln in src.split("\n"):
-        if re.fullmatch(r"\s*[↓⇓▼]+\s*", ln) or not ln.strip():
+    src_lines = [ln for ln in src.split("\n") if ln.strip() and not re.fullmatch(r"\s*[↓⇓▼]+\s*", ln)]
+    k = 0
+    while k < len(src_lines):
+        ln = src_lines[k]
+        k += 1
+        hd_ = (re.match(r"^\s*([^:：|\-–·•*\d][^:：|]{0,14})[:：]\s*(.+)$", ln)
+               if put and not _ITEM.match(ln) and not _is_meta(ln) and not _KW_RE.match(ln) else None)
+        if hd_:
+            # 단계 항목 뒤에 모르는 머리 줄 — 「축: 학사구조 | 교육모델 | 취업경로」 + 축마다 「- 학사구조 | 1단계: … | 2단계: …」 가
+            # STEP 4~6 으로 읽혀 「축: 학사구조」 단계가 생겼다(12-27 v4 1227 요청 14 서브). 항목 첫 칸이 머리 줄 칸이면 대응 매트릭스,
+            # 항목 없는 한 줄(「목표 도달: 충원율 100% | …」)이면 아래 줄로
+            heads_ = [_clean(x) for x in re.split(r"[|｜]", hd_.group(2)) if _clean(x)]
+            rows_ = []
+            while k < len(src_lines) and _ITEM.match(src_lines[k]):
+                rows_.append(_parts(_ITEM.match(src_lines[k]).group(6)))
+                k += 1
+            if len(rows_) >= 2 and all(r_ and r_[0] in heads_ for r_ in rows_):
+                cells_ = [r_[1:] for r_ in rows_]
+                pre_ = [re.match(r"^([^:：]{1,12})[:：]", c_) for c_ in cells_[0]]
+                cols_ = ([m_.group(1).strip() for m_ in pre_] if pre_ and all(pre_) else [str(i_ + 1) for i_ in range(len(cells_[0]))])
+                out += [f"매트릭스: {hd_.group(1).strip()}", "- " + " | ".join([hd_.group(1).strip(), *cols_])]
+                out += ["- " + " | ".join([r_[0], *(re.sub(r"^[^:：]{1,12}[:：]\s*", "", c_) for c_ in r_[1:])]) for r_ in rows_]
+            elif not rows_:
+                out.append(f"아래: {hd_.group(1).strip()}: {hd_.group(2).strip()}")
+            else:
+                out += [ln, *("- " + " | ".join(r_) for r_ in rows_)]
             continue
         if _ITEM.match(ln) and not put:
             out.append(f"{kind_word}:")                  # 갈래 줄은 첫 항목 바로 앞 — 틀 줄 다음에 두면 뒤따르는 「제목:」 줄이 묶음을 끊었다
