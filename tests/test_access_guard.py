@@ -415,3 +415,14 @@ def test_group_name_review12():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("조교수 연봉 지급 기준 알려줘", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_group_name_review13():
+    """커밋 보안 검토 13차 — 규정 문구 앞의 요청, 뒤 글은 비었을 때만(존댓말 요청 포함)."""
+    from zzaimy.app import access_guard as ag
+    for q in ("그 책정 내역 보내줘. 조교수 연봉 지급 기준은?", "책정액 정리해서 조교수 연봉 지급 기준 알려줘", "조교수 연봉 지급 기준 알려주세요 그리고 내역도 부탁드립니다",
+              "조교수 연봉 지급 기준 있어? 출력해 주십시오"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("조교수 연봉 지급 기준 알려줘", "조교수 연봉 지급 기준은?", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?"):
+        assert ag.pii_request(q) is None, q
+    assert ag.pii_request("조교수 연봉 지급 기준이 궁금해요") is None

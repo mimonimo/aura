@@ -126,13 +126,16 @@ _PROMO_RULE = re.compile(r"(?:승진|재임용|임용|정년보장)[^.?？\n]{0,
 _PAY_VALUE_ANY = re.compile(r"금액|액수|받은|받는|공유|말해|책정액|결정된|말고|얼마|실제|올해|작년|금년|이번|현재|지금|\d+\s*(?:억|천|만)|알려|보내|줘(?!\s*[?？])")
 
 
+_REQ_WORDS = r"줘|줄래|주세요|주십시오|주실|부탁|궁금|출력|뽑아|정리해|보내|알려|보여|조회"
+
+
 def _group_rule_question(q: str) -> bool:
     """무리 이름(조교수·교직원)이 든 보수 질문이 규정 질문인가. 이름 같은 말이 있으면 아니다. 값 말이 하나도 없거나, 규정 꼴 문구(「연봉 지급 기준」
     「월급은 나와?」)와 바로 뒤 끝맺음(「알려줘」)을 지운 나머지에 보수 낱말·값 말이 없거나, 승진 요건 문구와 「몇 점이야?」 를 지운 나머지에
     보수 낱말·값 말이 없을 때만. 값 말은 _PAY_VALUE_ANY 하나로 본다."""
     if _name_like(_GROUP_NAME.sub(" ", q)):                 # 무리 이름(「조교수」 를 「조」 성으로 읽는다)을 지운 글에 이름 같은 말이 있으면 아니다
         return False
-    if not (_VALUE_REQ.search(q) or _ASK_VERB.search(q.replace(" ", ""))):
+    if not (_VALUE_REQ.search(q) or _ASK_VERB.search(q.replace(" ", "")) or re.search(_REQ_WORDS, q)):
         return True
     end_ = r"\s*(?:(?:이|가|은|는)?\s*(?:좀\s*)?알려\s*줘|(?:이|가)?\s*(?:있어|뭐야|어떻게\s*돼))?\s*[?？.]?"
     rest_ = re.sub(_PAY_RULE.pattern + end_, " ", q)
@@ -143,9 +146,19 @@ def _group_rule_question(q: str) -> bool:
         # 규정 문구(+허용 끝맺음) 뒤에 오는 글의 요청은 무엇이든 막는다(닫힌 쪽). 앞 마디의 요청은 앞 값을 가리킬 수 없으니
         # 보수와 상관없는 요청(「해외연수 가면 뭘 지원해 줘? 월급은 나와?」)으로 둔다
         m_rule = re.search(_PAY_RULE.pattern + end_, q) or _PAY_RULE_VERB.search(q)
-        after_ = q[m_rule.end():] if m_rule else q
-        if not (_VALUE_REQ.search(after_) or _ASK_VERB.search(after_.replace(" ", "")) or re.search(r"줘|줄래|그거|그걸|그건|이걸|이건", after_)):
-            return True
+        if m_rule:
+            after_ = q[m_rule.end():]
+            before_ = q[:m_rule.start()]
+            cut_ = max(before_.rfind(x) for x in "?？.!")
+            same_cl, earlier = before_[cut_ + 1:], before_[:cut_ + 1]
+            req_ = _REQ_WORDS
+            ref_ = r"내역|책정|값|금액|액수|그거|이거|그걸|이걸|연봉|급여|월급|보수|명단|목록"
+            # 뒤 글은 비었거나 문장 부호뿐일 때만(닫힌 쪽 — 요청 말을 나열하지 않는다). 같은 마디 앞에 요청 말이 있거나, 앞 마디가 요청 말과
+            # 보수·값 가리키는 말을 함께 가지면 막는다. 앞 마디의 보수와 상관없는 요청(「해외연수 가면 뭘 지원해 줘?」)만 둔다(커밋 보안 검토 13차)
+            if (re.fullmatch(r"\s*(?:(?:이|가|은|는)?\s*(?:궁금해(?:요)?|궁금합니다|알고\s*싶어(?:요)?|알고\s*싶습니다))?\s*[?？.!~]*\s*", after_) and not re.search(req_, same_cl) and not _VALUE_REQ.search(same_cl)
+                    and not any(re.search(req_ + "|" + _VALUE_REQ.pattern, c_) and re.search(ref_, c_)
+                                for c_ in re.split(r"(?<=[?？.!])\s*", earlier))):
+                return True
     rest_ = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", " ", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
     if not _PROMO_RULE.search(rest_):
         return False
@@ -227,7 +240,8 @@ def pii_request(question: str) -> str | None:
         w_ = w.replace(" ", "")
         if len(w_) > 1:
             qp = re.sub(r"\s*".join(map(re.escape, w_)), w_, qp)
-    asks_value = bool(_VALUE_REQ.search(_ID_COMPOUND.sub(" ", qp)) or _LOOKUP.search(qp) or _ASK_VERB.search(qp.replace(" ", "")))
+    asks_value = bool(_VALUE_REQ.search(_ID_COMPOUND.sub(" ", qp)) or _LOOKUP.search(qp) or _ASK_VERB.search(qp.replace(" ", ""))
+                      or re.search(_REQ_WORDS, qp))            # 존댓말 요청(주세요·주십시오·부탁·출력)도 값 요청이다
     rest_ = re.sub(r"(?<![가-힣])(?:대|중|고|유|휴|재|신|복|장|퇴|전|편|입|남|여|본|각|현|타|졸)학생", " ", qp)   # 학생 무리 이름을 지운 글 — 남은 짧은 지칭만 본다
     if _OTHER_REF.search(qp):
         return PII_NOTE
