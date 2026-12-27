@@ -1784,3 +1784,25 @@ def test_merge_many_skips_ranges_already_one_cell():
     assert "범위 1곳을 합쳤다" in msg and "이미 한 칸" in msg
     with pytest.raises(eo.EditError, match="모두 이미 한 칸"):
         eo.table_edit(d2, {"table": {"head": "영역"}, "op": "merge", "cells": [[3, 1, 3, 3]]})
+
+
+def test_rebuild_merges_next_name_column_under_form_group(tmp_path, monkeypatch):
+    """양식 묶음 열(구분) 바로 오른쪽의 이름 열(개설학과명)에 같은 글이 이어지면 그 열도 묶음 안에서 세로로 합친다(12-27 v4 요청 6).
+    값이 줄마다 다른 열(교과목)·숫자 열(학점)은 합치지 않는다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 61, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "학과 묶음 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["구분", "학과", "교과목", "학점"], ["", "", "", ""], ["", "", "", ""], ["", "", "", ""]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    et.run("hwp_table_edit", {"table": no, "op": "merge", "cells": [[2, 1, 4, 1]]})
+    vals = [["기초 공통", "기계과", "CAD", "3"], ["기초 공통", "기계과", "공작법", "3"], ["기초 공통", "기계과", "도면", "3"],
+            ["기초 공통", "전기과", "회로", "3"], ["기초 공통", "전기과", "전기기기", "3"], ["기초 공통", "전기과", "제어", "3"]]
+    et.run("hwp_table_edit", {"table": no, "op": "rebuild", "head_rows": 1, "values": vals})
+    view = et.run("hwp_table_view", {"table": no})
+    assert "기계과[합침 3×1]" in view and "전기과[합침 3×1]" in view, view
+    assert "3[합침" not in view and "CAD[합침" not in view

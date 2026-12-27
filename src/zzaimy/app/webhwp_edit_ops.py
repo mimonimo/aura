@@ -1091,8 +1091,30 @@ class _Table:
         return out, hsp
 
     def group_cols(self, head_rows: int) -> list[int]:
-        """본문에서 세로로 합친 칸이 있는 열(묶음 열) — 양식이 정한 묶음(「구분」 열의 기초 공통 4×1 처럼)."""
-        return sorted({x["c"] for x in self.cells if x["r"] >= head_rows and x["rs"] > 1 and x["cs"] == 1})
+        """본문에서 세로로 합친 칸이 있는 열(묶음 열) — 양식이 정한 묶음(「구분」 열의 기초 공통 4×1 처럼).
+        그 오른쪽에 바로 붙은 열이 같은 글이 이어지는 이름 열(값 갈래가 행 수의 절반 이하인 낱말 열)이면 그 열도 묶음의 아래 단계다
+        — 4-3 교과목 표의 「개설학과명」(33행에 학과 6개)이 양식에 합친 칸이 없어 줄마다 되풀이됐다(12-27 v4 요청 6)."""
+        cols = sorted({x["c"] for x in self.cells if x["r"] >= head_rows and x["rs"] > 1 and x["cs"] == 1})
+        if not cols:
+            return cols
+        txt = lambda c_: _text(re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", c_["xml"], flags=re.S)).strip() if c_ else ""
+        c = max(cols) + 1
+        while c < self.nc - 1:
+            vals = []
+            for r in range(head_rows, self.nr):
+                cv = self.covering(r, c)
+                if cv is None or cv["cs"] != 1:
+                    vals = []
+                    break
+                vals.append(txt(cv) if cv["r"] == r else None)
+            seq = [v for v in vals if v is not None]
+            runs = sum(1 for i, v in enumerate(seq) if i == 0 or v != seq[i - 1])
+            if (len(seq) < 4 or not all(seq) or any(not re.search(r"[가-힣A-Za-z]", v) or len(v) > 30 for v in seq)
+                    or runs * 2 > len(seq)):
+                break
+            cols.append(c)
+            c += 1
+        return cols
 
     def regroup(self, head_rows: int, cols: list[int], rows: set[int] | None = None) -> int:
         """묶음 열에서 위아래 같은 글(낱말 글)이 이어지면 세로로 합친다 — 앞 묶음 열의 경계는 넘지 않는다. rows 를 주면 그 행이 든
@@ -3052,6 +3074,13 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             mc = sorted(set(mc) | set(tb.group_cols(int(hr))))
         n_fields = sum(1 for c in tb.cells if c["r"] >= int(hr) and 'type="CLICK_HERE"' in c["xml"])
         k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc or auto_, doc.ids)
+        try:
+            more_ = [c for c in tb.group_cols(int(hr)) if c not in set(mc or auto_)]
+            if more_:                                             # 채운 뒤에야 보이는 아래 단계 묶음 열(학과명 같은)
+                k += tb.regroup(int(hr), sorted(set(mc or auto_) | set(more_)))
+                auto_ = sorted(set(auto_) | set(more_)) if not mc else auto_
+        except Exception:
+            pass
         msg = (f"머리줄 {hr}행은 두고 본문을 {len(a.get('values') or [])}행으로 다시 짰다(세로 합침 {k}곳)"
                + (f" · 본문 칸의 입력 칸 {n_fields}개는 값으로 바뀌었다" if n_fields else "")
                + (f" · 양식이 세로로 합쳐 둔 {'·'.join(str(c + 1) for c in auto_)}열은 같은 값끼리 합쳤다(나중에 덧붙인 행도 같은 값이면 이어 합친다)" if auto_ else "")
