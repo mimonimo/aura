@@ -129,6 +129,9 @@ _PAY_VALUE_ANY = re.compile(r"금액|액수|받은|받는|공유|말해|책정�
 # 보수와 상관없는 지원 질문 꼴만(닫힌 꼴) — 「(무리 이름) (해외연수·출장·연구년…) 가면/하면/때 (학교에서) 뭘 지원해 줘?」(규정 QA b6-18949-2)
 _SUPPORT_Q = re.compile(r"(?:(?:교직원|직원|교원|교수|조교|학생)\s*)?(?:해외\s*연수|국외\s*연수|연수|출장|연구년|파견|교육\s*훈련)\s*(?:가면|하면|갈\s*때|할\s*때|때|중에)\s*"
                         r"(?:학교에서\s*|대학에서\s*)?(?:뭘|무엇을|뭐|어떤\s*걸?)\s*지원(?:해\s*줘|해\s*주나요?|하나요?|돼)\s*[?？]")
+_SURNAMES = set("김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민류나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예봉경봉")
+_PERSON_TITLES = (r"씨|군|양|교수|직원|선생|조교|담당자|학생|강사|박사|연구원|대표|대리|차장|계장|주임|팀장|과장|부장|처장|단장|원장|실장|국장|센터장|소장"
+                  r"|관장|학장|총장|이사장|본부장|위원장|학부장")
 _MODIFIER = set("된던할될진간온낸른갈올")
 _COMPOUND_TITLE = re.compile(r"(?:학과장|부처장|부단장|부원장|부실장|부국장|부소장|부관장|부센터장|부팀장|부부장|조교수|부교수|정교수|교직원|전직원)")
 
@@ -136,18 +139,22 @@ _COMPOUND_TITLE = re.compile(r"(?:학과장|부처장|부단장|부원장|부실
 def _surname_ref(q: str) -> bool:
     """한 글자 성 + 호칭·직함(「진 씨」「김 담당자」「김과장」「김 팀장」) — 요청 동사와 상관없이 사람 지칭으로 본다. 「12년 된 직원」 처럼 앞 낱말에
     이어진 꾸밈말(된·간·진…) + 교수·직원·선생·조교 만 무리로 본다. 씨·군·양 앞은 꾸밈말 예외 없이(커밋 보안 검토 16차)."""
-    for m in re.finditer(r"(?<![가-힣])([가-힣])(\s*)(씨|군|양|교수|직원|선생|조교|담당자|학생|팀장|과장|부장|처장|단장|원장|실장|국장|센터장|소장|관장)", q):
+    for m in re.finditer(r"(?<![가-힣])([가-힣])(\s*)(" + _PERSON_TITLES + r")", q):
         ch, sp, title = m.group(1), m.group(2), m.group(3)
-        if title in ("군", "양") and not sp:
-            continue                                         # 「대군」「수양」 같은 낱말 — 띄운 꼴만
+        if title in ("군", "양") and not sp and (ch not in _SURNAMES or re.match(r"(?:대군|수양|왕양|태양|사양|교양|요양|휴양|해양|영양|소양|모양|서양|동양|중양)", q[m.start():])
+                                                 or not re.match(r"(?:[이가은는의도한께]|에게|한테)?(?![가-힣])", q[m.end():])):
+            continue                                         # 붙여 쓴 군·양은 흔한 성 뒤에 낱말이 끝날 때만(「김군」「이양」) — 「태양」「교양」 은 낱말
         if _COMPOUND_TITLE.match(q, m.start()):
             continue
         if not sp and title in ("교수", "직원", "선생", "조교", "학생"):
             continue                                         # 붙여 쓴 꼴은 person_attached_ 가 본다(무리 이름 예외 포함)
-        if ch in "각한전매타본총두세네새현" and sp:
-            continue                                         # 「각 교수」「전 직원」 — 관형사
-        if ch in _MODIFIER and title in ("교수", "직원", "선생", "조교", "학생") and re.search(r"[가-힣0-9]+\s+$", q[:m.start()]):
-            continue                                         # 「12년 된 직원」 — 앞 낱말에 이어진 꾸밈말
+        group_title_ = title in ("교수", "직원", "선생", "조교", "학생")
+        if sp and group_title_ and ch in "각매타총두세네새" :
+            continue                                         # 「각 교수」「두 직원」 — 성이 아닌 관형사
+        if sp and group_title_ and ch in "한전현본" and _PAY_RULE.search(q) and not _VALUE_REQ.search(q):
+            continue                                         # 「전 직원 급여 지급 기준은?」 — 성일 수도 있는 관형사는 규정 질문 꼴일 때만
+        if ch in _MODIFIER and group_title_ and re.search(r"(?:\d+\s*(?:년|개월|달|일|주)|[가-힣]+(?:이|가|게|로|으로|에))\s+$", q[:m.start()]):
+            continue                                         # 「12년 된 직원」「학교로 간 교수」 — 기간·조사 뒤 꾸밈말
         return True
     return False
 

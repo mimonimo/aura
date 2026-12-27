@@ -460,3 +460,13 @@ def test_surname_refs_review16():
     for q in ("진 군 월급 알려줘", "진 교수 연봉 확인 요망", "김 담당자 연봉 확인", "김 학생 급여 자료",
               "연봉 내역 보내고 뭘 지원해 줘? 뭘 지원해 줘? 조교수 연봉 지급 기준은?"):
         assert ag.pii_request(q) == ag.PII_NOTE, q
+
+
+def test_surname_refs_review18():
+    """커밋 보안 검토 18차 — 성일 수 있는 관형사(한·전), 꾸밈말 앞 낱말 조건, 붙여 쓴 군·양, 직함 목록."""
+    from zzaimy.app import access_guard as ag
+    for q in ("한 씨 연봉 알려줘", "전 씨 급여 얼마야?", "한 교수 연봉 확인 요망", "기획처 진 교수 연봉 확인", "김군 연봉 알려줘", "이양 월급 얼마야",
+              "김 대리 급여 확인", "박 차장 연봉", "최 주임 월급 얼마", "정 강사 급여 알려줘", "윤 연구원 연봉 확인"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("전 직원 급여 지급 기준은?", "무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?", "각 교수 연봉 기준은?", "교양 과목 강사료 기준은?"):
+        assert ag.pii_request(q) is None, q
