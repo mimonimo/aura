@@ -1368,6 +1368,36 @@ def _ev_get(idx: dict, name: str, make):
     return idx[name]
 
 
+_ARITH_WORD = re.compile(r"더한|더하|합한|합산|합하|차감|뺀|빼면|순감|순증|증가|감소|늘어|줄어|감축|증원|신설")
+_PLAIN_NUM = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(?![\d.,]|\.\d)")
+
+
+def _worded_arith_spans(src: str, ok) -> list[tuple[int, int]]:
+    """말로 적은 셈의 결과 자리 — 같은 줄(문장)에 셈 말이 있고 그 줄의 근거 있는 두 수 x·y 의 x+y 또는 |x−y| 와 같은 맨숫자."""
+    out: list[tuple[int, int]] = []
+    pos = 0
+    for line in re.split(r"(?<=[.\n])", src):
+        # 식(=)이 있는 줄은 셈 결과 대조(derived_spans)가 단위까지 본다 — 여기서는 말로만 적은 셈, 셈 단위(명·개·건…)나 맨숫자만
+        # (돈·배수 단위가 붙은 결과는 단위로 부풀릴 수 있어 보지 않는다: 「104+6,436=6,540억원」)
+        if _ARITH_WORD.search(line) and not re.search(r"[=＝]", line):
+            nums = [(m.start(1) + pos, m.end(1) + pos, m.group(1).replace(",", "")) for m in _PLAIN_NUM.finditer(line)][:12]
+            nums = [x for x in nums if not re.match(r"\s?(?:억|조|만|천|원|%|퍼센트|배)", src[x[1]:x[1] + 4])] if any(ok(x[2]) for x in nums) else nums
+            good = {int(z) for _a, _b, z in nums if ok(z)}
+            for _ in range(3):                                 # 셈 결과를 같은 줄에서 다시 쓴 이어 셈(2,161+50=2,211 → 2,211−70)
+                if len(good) < 2:
+                    break
+                sums = {x + y for x in good for y in good if x != y} | {abs(x - y) for x in good for y in good if x != y}
+                new_ = {int(z) for _a, _b, z in nums if int(z) not in good and int(z) in sums and int(z) >= 10}
+                if not new_:
+                    break
+                good |= new_
+            for a, b, z in nums:
+                if not ok(z) and int(z) in good and not re.match(r"\s?(?:억|조|만|천|원|%|퍼센트|배)", line[b - pos:b - pos + 4]):
+                    out.append((a, b))
+        pos += len(line)
+    return out
+
+
 def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, context: bool = False) -> tuple[str, list[str]]:
     # 줄 머리 절 번호(「2.2 분야별 추진 실적」)는 값의 근거가 아니다 — 「달성률 2.2%」 가 절 번호 2.2 로 통과했다(11-23)
     idx = _ev_index(evidence_texts)
@@ -1386,6 +1416,10 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     for a_, b_, x_, y_ in _differences(src):             # 증감 폭 — 두 피연산자가 근거에 있을 때만 그 자리 하나
         if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (x_, y_)):
             spans.append((a_, b_))
+    # 말로 적은 셈 — 「'27년 2,211명은 '26년 2,161명에 신설 50명을 더한 값」「2,211명에서 감축 70명을 차감한 2,141명」. 식(=)이 없어
+    # 셈 결과로 보지 못하고 「확인 필요」 로 바꿔 문장이 깨졌다(12-28 v4 1228 요청 17). 같은 줄에 셈 말이 있고, 그 줄의 근거 있는 두 수의
+    # 합·차와 같을 때만(맨숫자, 줄마다 수 12개까지)
+    spans = spans + _worded_arith_spans(src, lambda z: _fmt(Decimal(z)) in allowed_canonical or z in allowed_surface)
     spans = spans + code_spans(src)                      # 코드(``` 블록·`글`)의 숫자는 수치가 아니다 — 「range(1, 101(근거 확인 필요))」(11-28)
     # 「(표81 참조)」「<표 3>」「그림 2」「[증빙 1]」 — 문서 안 표·그림·증빙을 가리키는 번호는 수치가 아니다. 겹친 표를 코드가 「(표81 참조)」 로
     # 바꿔 넣자 81 이 근거에 없는 수치로 막혀 서브 글이 버려졌다(12-24 v4 회차 요청 24). 뒤가 닫는 괄호·참조·조사·줄 끝일 때만 번호로 본다

@@ -790,3 +790,21 @@ def test_eval_talk_guideline_as_subject():
     assert wa.eval_talk_hit("가) 공고문에서 정원 감축을 요구함", "")
     assert not wa.eval_talk_hit("가) 기본계획에 따라 2026학년도 입학정원 3% 이상 감축을 추진함", "")
     assert not wa.eval_talk_hit("나) 본교는 기본계획 방향에 맞춰 학과를 개편함", "")
+
+
+def test_worded_arithmetic_result_is_backed():
+    """「2,161명에 신설 50명을 더한 값」 처럼 말로 적은 셈의 결과(2,211)는 근거 있는 값 — 셈 말이 없거나 합·차가 아니면 가린다(12-28 v4 1228 요청 17)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["2026학년도 입학정원 2,161명, AI물류자동화과 신설 50명, 2028년 감축 70명"]
+    t = "'27년 입학정원 2,211명은 '26년 2,161명에 신설 50명을 더한 값이며, '28년 2,141명은 2,211명에서 감축 70명을 차감한 값임"
+    new, bad = mask_unsupported(t, ev)
+    assert "2,211" in new and not bad
+    new2, bad2 = mask_unsupported("'27년 입학정원은 2,300명이며 2,161명 기준임", ev)
+    assert "2300" in bad2 or "2,300" in bad2
+
+
+def test_worded_arithmetic_skips_money_units():
+    """말로 적은 셈 통과는 셈 단위(명·개…)·맨숫자만 — 돈 단위로 부풀린 결과는 그대로 막는다(보안: 「6,540억원」)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["(단위: 백만원) ① 104 ② 6,436"]
+    assert mask_unsupported("①과 ②를 합산한 6,540억원임", ev)[1] != []
