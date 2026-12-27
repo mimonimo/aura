@@ -97,7 +97,7 @@ _DECLARED = re.compile(r"단위\s*[:：]?\s*(" + _UNIT_ALT + r")")
 _PAREN_UNIT = re.compile(r"\s*[(（]\s*(?:단위\s*[:：]?\s*)?(" + _UNIT_ALT + r")\s*[)）]")
 
 
-def _decl_at(text: str, pos: int, memo: dict | None = None) -> int | None:
+def _decl_at(text: str, pos: int, memo: dict | None = None, keep_won: bool = False) -> int | None:
     """그 숫자에 걸리는 단위 선언 — 같은 덩이(빈 줄로 나뉜 문단·표) 안에서 그 숫자와 가장 가까운 선언 하나(표 위·아래 어느 쪽이든).
     보안: 글 어딘가의 선언을 모두 곱해 보면, 선언을 여러 개 넣는 것만으로 아무 숫자나 근거 값과 맞출 수 있다."""
     if memo is None:
@@ -122,6 +122,8 @@ def _decl_at(text: str, pos: int, memo: dict | None = None) -> int | None:
         g = abs(d_at - pos)
         if gap is None or g < gap:
             best, gap = _MONEY_UNIT[re.sub(r"\s", "", d_unit)], g
+    if keep_won:
+        return best                                    # 「원」 선언(1)과 선언 없음(None)을 가른다 — 표 칸 금액 단위 정하기(_bare_cells)
     return best if best and best > 1 else None
 
 
@@ -261,7 +263,10 @@ def _allowed_one(ev: str) -> tuple[frozenset, frozenset, frozenset]:
 _MONEY_HEAD = re.compile(r"예산|금액|사업비|집행|소요|비용|재원|투자|단가|경비|[(（]\s*(?:단위\s*[:：]?\s*)?(?:" + _UNIT_ALT + r")\s*[)）]")
 _NOT_MONEY_HEAD = re.compile(r"[(（]\s*(?:명|건|회|개|곳|점|팀|개사|%)\s*[)）]|%|비율|비중|번호|인원|건수|횟수|[가-힣]수(?![가-힣])|률|율|순위|연번|NO\.?|No\.?")
 _CELL_UNIT = re.compile(r"[(（]\s*(?:단위\s*[:：]?\s*)?(" + _UNIT_ALT + r")\s*[)）]|단위\s*[:：]?\s*(" + _UNIT_ALT + r")")
-_PLAIN_CELL = re.compile(r"\s*(\d{1,3}(?:,\d{3})+|\d+)\s*")
+_PLAIN_CELL = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)")        # 칸 글은 strip 한 뒤 맞춘다(겹치는 빈칸 반복 없이)
+_SEP_ROW = re.compile(r"[\s\-:|]+")                            # 마크다운 구분 줄(strip 한 줄 전체)
+_NUMERIC_CELL = re.compile(r"[\d.,%\s\-]*")                    # 수·기호만 든 칸(행 이름이 아니다)
+_CELL_MAX = 200                                                # 이보다 긴 칸은 수 칸·행 이름으로 보지 않는다(검사 시간 상한)
 
 
 @lru_cache(maxsize=64)
@@ -294,7 +299,7 @@ def _cells(line: str) -> list[tuple[int, str]]:
 def _bare_cells(ev: str) -> tuple:
     """근거 글 하나의 금액 표 칸 — ((값, 그 칸의 단위 배수 또는 None), …). 금액 칸으로 보는 것은 열 머리(표 위쪽 머리줄들의 같은 열 칸)나
     행 이름(줄 앞쪽 글 칸)이 금액 말(예산·금액·사업비·집행·소요·비용…)이나 금액 단위를 품고, 사람 수·건수·비율·번호 말(명·건·회·개·%·비율·
-    …수·번호)을 품지 않은 칸만. 칸 단위는 열 머리의 금액 단위 → 같은 덩이(빈 줄로 나뉜 글)의 가장 가까운 단위 선언 순, 없으면 None
+    …수·번호)을 품지 않은 칸만. 칸 단위는 열 머리의 금액 단위 → 표 캡션·머리줄의 단위 선언(표 전체) → 같은 덩이(빈 줄로 나뉜 글)의 가장 가까운 단위 선언(「원」 도) 순, 없으면 None
     (근거 전체의 단위로 정하는 것은 _bare_money). 줄마다 한 번만 훑는다(글 길이에 선형)."""
     out: list = []
     src = _LIST_MARKER.sub("\n", ev)
@@ -303,36 +308,62 @@ def _bare_cells(ev: str) -> tuple:
     head_rows: list[list[tuple[int, str]]] = []
     in_table = False
     data_seen = False
+    above: list[str] = []                              # 표 바로 위 글 줄(캡션) 둘까지
+    table_unit = None                                  # 캡션·머리줄의 단위 선언 — 그 표 전체에 건다
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         if not (line.lstrip().startswith("|") or line.count(" | ") >= 2):
             in_table, head_rows, data_seen = False, [], False
+            if line.strip():
+                above = (above + [line[:400]])[-2:]
             continue
-        if re.fullmatch(r"\s*\|?[\s\-:|]+\|?\s*", line):
+        if _SEP_ROW.fullmatch(line.strip()):
             continue                                   # 마크다운 구분 줄
-        cells = _cells(line)
-        nums = [(k, cm) for k, (_o, c) in enumerate(cells) for cm in [_PLAIN_CELL.fullmatch(c)] if cm]
+        cells = [(o_, c_.strip()) for o_, c_ in _cells(line)]
+        nums = [(k, cm) for k, (_o, c) in enumerate(cells) if len(c) <= _CELL_MAX for cm in [_PLAIN_CELL.fullmatch(c)] if cm]
         if not in_table:
             in_table = True
+            # 표 캡션(바로 위 글 줄)의 「(단위: 천원)」 은 그 표 전체의 단위다 — 가까운 줄부터
+            table_unit = None
+            for cap in reversed(above):
+                dm = _DECLARED.search(cap)
+                if dm:
+                    table_unit = _MONEY_UNIT[re.sub(r"\s", "", dm.group(1))]
+                    break
+            above = []
         if not nums and not data_seen:
+            if table_unit is None:
+                for _o, c in cells:                    # 머리줄 칸의 「단위: 천원」(괄호 없는 선언)도 표 전체에
+                    dm = _DECLARED.search(c[:_CELL_MAX])
+                    if dm and not re.search(r"[(（]", c[:dm.start()][-3:]):
+                        table_unit = _MONEY_UNIT[re.sub(r"\s", "", dm.group(1))]
+                        break
             head_rows.append(cells)
             if len(head_rows) > 4:
                 head_rows.pop(0)
             continue
         data_seen = True
         # 행 이름 — 줄 앞쪽 글 칸 셋까지(줄마다 한 번, 칸이 아주 많은 줄에서도 선형)
-        names = [c for _o, c in cells if not _PLAIN_CELL.fullmatch(c) and not re.fullmatch(r"\s*[\d.,%\s\-]*\s*", c)][:3]
+        names = [c for _o, c in cells if len(c) <= _CELL_MAX and not _NUMERIC_CELL.fullmatch(c)][:3]
         row_name = " ".join(names)
         for k, cm in nums:
             v = cm.group(1).replace(",", "")
             if _YEAR_LIKE.match(v) or int(v) < 1:
                 continue
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
-            label = head + " " + row_name
-            if _NOT_MONEY_HEAD.search(head) or not _MONEY_HEAD.search(label):
+            if _NOT_MONEY_HEAD.search(head):
                 continue
+            if not _MONEY_HEAD.search(head):
+                # 금액 말이 행 이름에서만 왔으면 행 이름도 사람 수·건수·비율 말이 없어야 한다(「예산 집행 건수」「사업비 집행률」)
+                if not _MONEY_HEAD.search(row_name) or _NOT_MONEY_HEAD.search(row_name):
+                    continue
             cu = _CELL_UNIT.search(head) or _CELL_UNIT.search(row_name)
-            unit = _MONEY_UNIT[re.sub(r"\s", "", cu.group(1) or cu.group(2))] if cu else _decl_at(src, ls + cells[k][0], memo)
+            if cu:
+                unit = _MONEY_UNIT[re.sub(r"\s", "", cu.group(1) or cu.group(2))]
+            elif table_unit is not None:
+                unit = table_unit
+            else:
+                unit = _decl_at(src, ls + cells[k][0], memo, keep_won=True)
             out.append((v, unit))
     return tuple(out)
 
@@ -348,7 +379,7 @@ def _bare_money(evidence_texts: list[str]) -> frozenset:
     out: set = set()
     for t in texts:
         for v, unit in _bare_cells(t):
-            u = unit or only
+            u = unit if unit is not None else only
             if u:
                 out.add(str(int(v) * u))
     return frozenset(out)
@@ -362,7 +393,7 @@ def _bare_units_map(evidence_texts: list[str]) -> dict:
     out: dict = {}
     for t in texts:
         for v, unit in _bare_cells(t):
-            u = unit or only
+            u = unit if unit is not None else only
             if u is None:
                 out[v] = None
             elif out.get(v, ()) is not None:
@@ -1141,7 +1172,8 @@ def _column_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
     for blk in blocks:
         rows = []
         for ls, line in blk:
-            if re.fullmatch(r"\s*\|[\s\-:|]+\|?\s*", line):
+            st_ = line.strip()
+            if st_.startswith("|") and _SEP_ROW.fullmatch(st_):
                 continue
             cells, at = [], ls
             for part in line.split("|")[1:]:
@@ -1709,12 +1741,21 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     bmap_ = None
 
     def _term_ok(mm) -> bool:
+        """더한 항이 본 관문을 그대로 통과하는가 — 근거 대조·단위 대조에 더해 맥락 대조(작은 수 처리 포함)까지(보안 검토 12-28)."""
         nonlocal bmap_
+        sf_ = mm.group(1).replace(",", "")
+        small_ = Decimal(sf_) <= 10 and not mm.group(2) and src[mm.end():mm.end() + 1] != "%"
+        if small_:
+            if not context or Decimal(sf_) <= 1 or _counter_at(src, mm.end()) in _STRUCTURAL:
+                return True
+            return _context_fail(src, mm, occ(), small=True) is None
         if not _supported(src, mm, allowed_surface, allowed_canonical, allowed_money, bare_):
             return False
         if bmap_ is None:
             bmap_ = _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts))
-        return not _unit_mismatch(src, mm, bmap_, allowed_money, bare_, derived)
+        if _unit_mismatch(src, mm, bmap_, allowed_money, bare_, derived):
+            return False
+        return not context or _context_fail(src, mm, occ(), small=False) is None
     spans = spans + _total_spans(src, _term_ok)
     if derived:
         # 셈한 값을 다음 식에 다시 쓴 이어진 금액(「2억 2,500만 원 + …」)은 합친 값으로 본다 — 「2억」「2,500만」 을 따로 보면 근거 없음이 된다
@@ -1825,7 +1866,7 @@ def scale_slips(bad: list[str], evidence_texts: list[str]) -> list[str]:
     out: list[str] = []
     for b in bad:
         # 「12,000천」(천원 단위로 적은 값)은 원으로 바꿔 견준다 — 31차 B 한번에: 1억 2천만 원을 12,000천원으로 옮겨 막히는데 단위 셈 알림이 없었다
-        mu = re.fullmatch(r"\s*([\d,]+(?:\.\d+)?)\s*(천|만|백만|억)?\s*원?\s*", str(b))
+        mu = re.fullmatch(r"([\d,]+(?:\.\d+)?)\s*(?:(천|만|백만|억)\s*)?원?", str(b).strip()[:80])
         if not mu:
             continue
         try:

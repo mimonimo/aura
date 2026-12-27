@@ -608,3 +608,47 @@ def test_total_without_arith_word_is_kept_only_when_exact():
     assert mask_unsupported("“진단” 12,000천원, “기타” 13,000천원으로 합계 25,000천원", ev, context=True)[1] == ["13,000천", "25,000천"]
     assert mask_unsupported("“진단” 12,000천원, 참여 12명으로 합계 24,000천원", ev, context=True)[1] != []
     assert mask_unsupported("총사업비 24,000천원", ev, context=True)[1] == ["24,000천"]          # 더한 항이 없는 합계
+
+
+def test_security_review_1228b_regex_linear_on_space_runs():
+    """보안 검토(12-28 2차): 겹치는 빈칸 반복(「\\s*[…\\s…]*\\s*」)을 없앴다 — 빈칸이 아주 긴 칸·줄에서도 곧 끝난다."""
+    import time
+    from zzaimy.verify import numbers as nm
+    ev = ["| 구분 | 예산 |" + " " * 200000 + "x |\n| 사업" + " " * 200000 + " | 7 |\n|" + " -" * 100000 + " |\n", "단위 백만원"]
+    t0 = time.time()
+    nm._bare_cells.cache_clear()
+    nm._bare_money(ev)
+    nm.scale_slips(["1" + " " * 50000 + "x"], ["5억 원"])
+    nm._column_totals("| a | b |\n|" + " " * 100000 + "-|\n| 1 | 2 |\n| 3 | 4 |\n| 4 | 6 |")
+    assert time.time() - t0 < 3
+
+
+def test_security_review_1228b_won_and_caption_units_per_table():
+    """보안 검토(12-28 2차): 표 머리줄·캡션의 단위 선언(「단위: 원」 포함)은 그 표 전체에 건다 — 「원」 을 선언 없음으로 보아 근거 전체
+    단위(백만원)로 읽으면 8원 칸이 8백만원이 되었다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["| 구분 | 예산 | 단위: 원 |\n| 특강 | 8 | - |\n", "단위 백만원"]
+    assert mask_unsupported("특강 8,000천원", ev, context=True)[1] == ["8,000천"]
+    # 캡션(빈 줄 너머 바로 위 글 줄)의 「(단위: 천원)」 도 그 표의 단위 — 근거 전체 단위가 둘이라 애매해도 칸 단위가 정해진다
+    ev2 = ["<표 3> 산출 내역 (단위: 천원)\n\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n", "단위 백만원"]
+    assert mask_unsupported("특강 8,000원", ev2, context=True)[1] == []
+    assert mask_unsupported("특강 8,000천원", ev2, context=True)[1] == ["8,000천"]
+
+
+def test_security_review_1228b_row_name_money_word_still_excludes_counts():
+    """보안 검토(12-28 2차): 금액 말이 행 이름에서 온 칸도 행 이름에 사람 수·건수·비율 말이 있으면 금액이 아니다(중립 열 머리 아래)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for row in ("예산 집행 건수", "사업비 참여 인원", "사업비 집행률", "예산 비율(%)", "소요 인원(명)"):
+        t = f"| 구분 | 1차년도 | 비고 |\n| {row} | 7 | - |\n"
+        assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == ["7,000천"], row
+    t = "| 구분 | 1차년도 | 비고 |\n| 사업비 | 7 | - |\n"
+    assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == []
+
+
+def test_security_review_1228b_total_terms_must_pass_full_gate():
+    """보안 검토(12-28 2차): 합계 면제는 더한 항이 모두 본 관문(맥락 대조·작은 수 처리 포함)을 통과할 때만 — 맥락이 다른 「4명」 을 더한
+    합계 7명은 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["교원 연수 3명 참여", "직원 4명 배치"]
+    assert mask_unsupported("교원 연수 3명, 학생 멘토링 4명으로 합계 7명", ev, context=True)[1] == ["4명", "7명"]
+    assert mask_unsupported("교원 연수 3명, 직원 배치 4명으로 합계 7명", ev, context=True)[1] == []
