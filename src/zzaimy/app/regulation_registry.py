@@ -73,7 +73,11 @@ _REPEAL_SENT = re.compile(r"[^\n.。]{0,240}?폐지(?:한다|된다|하며|하�
 _REPEAL_LEAD = re.compile(r"^.*?(?:동시에|시행일부터|시행일로부터|시행\s*후|따라|부터)\s*")
 _REPEAL_SPLIT = re.compile(r"\s*(?:,|，|、|및|과\s|와\s)\s*")
 _REPEAL_SCHOOL = re.compile(r"^(?:우리\s*대학교?|영남이공대학교?|영남공업전문대학|영남학원|각급학교의)\s*")
-_REPEAL_NAME = re.compile(r"(?:규정|학칙|세칙|규칙|지침|요령|내규)$")
+_REPEAL_NAME = re.compile(r"(?:규정|학칙|세칙|규칙|지침|요령|내규|훈령)$")
+# 목록으로 폐지 — 「제3조(훈령의 폐지) 다음 각호의 훈령은 폐지한다. 1. …(교육부훈령)(제353호) … 7. …(LINC+) 운영 규정(교육부훈령)(제314호)」
+# (12-27 규정 QA b5-6313-7: 훈령 제381호가 폐지한 LINC+ 운영규정을 유효하다고 답함)
+_REPEAL_LIST = re.compile(r"다음\s*각\s*호의\s*[^\n.。]{0,20}?(?:은|는)\s*(?:이를\s*)?폐지(?:한다|된다)\.?")
+_REPEAL_ITEM = re.compile(r"(?:^|\s)\d{1,2}\.\s*(.+?)(?=\s\d{1,2}\.\s|$)", re.S)
 
 
 def repeals_of(text: str) -> list[str]:
@@ -86,9 +90,18 @@ def repeals_of(text: str) -> list[str]:
         body = re.sub(r"\s*(?:은|는|을|를)?\s*(?:이를\s*)?폐지(?:한다|된다|하며|하고)$", "", body)
         for part in _REPEAL_SPLIT.split(body):
             name = _REPEAL_SCHOOL.sub("", re.sub(r"[“”\"'「」『』]", "", part).strip()).strip()
-            if 3 <= len(name) <= 40 and _REPEAL_NAME.search(name) and not name.startswith("이 "):
+            if 3 <= len(name) <= 40 and _REPEAL_NAME.search(name) and not re.match(r"(?:이|다음)\s", name):
                 out.append(name)
-    return out
+    for m in _REPEAL_LIST.finditer(text or ""):
+        tail = "\n".join(ln for ln in (text or "")[m.end():m.end() + 2500].splitlines() if not ln.lstrip().startswith("#"))
+        stop = re.search(r"제\s*\d+\s*조\s*[(（]|부\s*칙", tail)                # 다음 조·부칙 앞까지
+        tail = re.sub(r"\s+", " ", tail[:stop.start()] if stop else tail)
+        for it in _REPEAL_ITEM.finditer(tail):
+            name = re.sub(r"(?:\s*[(（][^()（）]{0,20}[)）])+\s*$", "", it.group(1).strip())      # 꼬리 괄호(교육부훈령)(제314호)
+            name = _REPEAL_SCHOOL.sub("", re.sub(r"[“”\"'「」『』]", "", name)).strip()
+            if 3 <= len(name) <= 60 and _REPEAL_NAME.search(name):
+                out.append(name)
+    return list(dict.fromkeys(out))
 
 
 OVERLAP_MIN = 0.3          # 새 판·이전 판 본문의 8글자 조각 겹침 하한 — 운영 실측: 같은 규정 개정판 0.37~0.72, 다른 규정 짝 p95 0.17(최대 0.46). 이름·개정 이력 상속이 주 판정이고 겹침은 보조

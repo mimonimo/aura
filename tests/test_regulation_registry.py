@@ -103,3 +103,13 @@ def test_repealed_by_another_regulation_is_marked():
     regs = {g["name"]: g for g in build(rows)}
     assert regs["사이버강좌 운영 지침"]["repealed_by"]["id"] == 2
     assert "repealed_by" not in regs["학점 규정"] and "repealed_by" not in regs["원격수업 운영 규정"]   # 믿지 않는 판(5)의 폐지 문장은 무시
+
+
+def test_repeals_of_reads_enumerated_repeal_list():
+    """「다음 각호의 훈령은 폐지한다. 1. … 7. …(제314호)」 처럼 목록으로 폐지한 이름도 읽는다(12-27 규정 QA b5-6313-7)."""
+    from zzaimy.app.regulation_registry import repeals_of
+    t = ("## 제8장 보칙\n제3조(훈령의 폐지) 다음 각호의 훈령은 폐지한다. 1. 대학혁신지원사업 관리운영규정(교육부훈령)(제306호)\n"
+         "## 제8장 보칙\n2. 사회맞춤형 산학협력 선도전문대학 육성사업(LINC+) 운영 규정(교육부훈령)(제314호)\n"
+         "부칙\n이 훈령은 공포한 날부터 시행한다.")
+    got = repeals_of(t)
+    assert got == ["대학혁신지원사업 관리운영규정", "사회맞춤형 산학협력 선도전문대학 육성사업(LINC+) 운영 규정"]
