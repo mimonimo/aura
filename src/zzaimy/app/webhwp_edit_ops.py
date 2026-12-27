@@ -4292,6 +4292,18 @@ def picture_remove(data: bytes, a: dict) -> tuple[bytes, str]:
         raise EditError(f"빼려는 그림을 못 찾았다 — which 에 그림 차례(1~{len(pics)}) 또는 그림 설명 글. 그림 둘레 글: "
                         + "; ".join(f"{i}) {p_[3][:20] or _pic_where(data, p_)}" for i, p_ in enumerate(pics, 1)))
     n, a0, a1, near = pick
+    keep_ = set(a.get("_keep_pics") or [])
+    if km and keep_:
+        import hashlib
+        ref_ = re.search(r'binaryItemIDRef="([^"]+)"', doc.secs[n][a0:a1])
+        z_ = zipfile.ZipFile(io.BytesIO(data))
+        bin_ = next((nm for nm in z_.namelist() if ref_ and nm.startswith("BinData/") and Path(nm).stem == ref_.group(1)), None)
+        if bin_ and hashlib.sha1(z_.read(bin_)).hexdigest() in keep_:
+            # 작업본을 만들 때부터 있던 그림(서식·원본이 둔 표지 그림 같은) — 차례만으로는 빼지 않는다.
+            # 12-27 v4 1227 요청 7: 겹친 사진을 빼다 「그림 1」 로 표지 그림을 뺐다
+            raise EditError(f"그림 {km.group(1)} 은 작업본을 만들 때부터 있던 그림(서식·원본의 그림)이다 — 차례만으로는 빼지 않았다. "
+                            "정말 빼야 하면 which 에 그 그림의 설명·둘레 글을 준다. 겹친 그림을 빼는 중이면 그림 차례를 다시 확인한다: "
+                            + "; ".join(f"{i}) {p_[3][:20] or _pic_where(data, p_)}" for i, p_ in enumerate(pics, 1)))
     x = doc.secs[n]
     tc0 = x.rfind("<hp:tc ", 0, a0)
     in_grid = tc0 >= 0 and x.rfind("</hp:tc>", 0, a0) < tc0
@@ -5523,6 +5535,52 @@ def dup_picture_groups(data: bytes, before: bytes | None = None) -> list[list[st
             sec_ = _ww_p.section_before(data, sn, m.start()) or "(장 밖)"
             by.setdefault(hid.get(ref.group(1), ref.group(1)), []).append(f"그림 {k}(「{sec_[2:] if sec_.startswith('절:') else sec_}」)")
     return [v for h_, v in by.items() if len(v) > 1 and (before is None or len(v) > old_n.get(h_, 0))]
+
+
+def pic_hashes(data: bytes) -> list[str]:
+    """문서에 든 그림 파일(BinData)의 내용 지문 — 작업본을 만들 때 적어 두고(start_pics) 그 그림을 차례만으로 빼지 않게 한다."""
+    import hashlib
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        return sorted({hashlib.sha1(z.read(n)).hexdigest() for n in z.namelist() if n.startswith("BinData/")})
+    except Exception:
+        return []
+
+
+def same_section_dups(before: bytes, after: bytes) -> list[str]:
+    """방금 넣은 그림 가운데 같은 그림(같은 파일 내용)이 이미 같은 절에 있던 것 — 「그림 6(「4-4 …」)」 꼴. 없으면 [].
+    12-27 v4 1227 요청 7: 요청 2 가 4-4 절에 넣어 둔 선포식 사진을 다시 넣고, 겹친 것을 빼다 차례를 잘못 짚어 표지 그림까지 뺐다."""
+    import hashlib
+    try:
+        zb, za = zipfile.ZipFile(io.BytesIO(before)), zipfile.ZipFile(io.BytesIO(after))
+        doc = _Doc(after)
+    except Exception:
+        return []
+    h = lambda z, n: hashlib.sha1(z.read(n)).hexdigest()
+    old_ = {n for n in zb.namelist() if n.startswith("BinData/")}
+    old_h: dict[str, str] = {}
+    for n in old_:
+        old_h.setdefault(h(zb, n), Path(n).stem)
+    pairs = {Path(n).stem: old_h[h(za, n)] for n in za.namelist()
+             if n.startswith("BinData/") and n not in old_ and h(za, n) in old_h}
+    if not pairs:
+        return []
+    from zzaimy.app import webhwp_write as _ww_p
+    k, at = 0, []                                            # (차례, 항목 이름, 절)
+    for sn in doc.sec_names:
+        x = doc.secs[sn]
+        for m in re.finditer(r"<hp:pic\b.*?</hp:pic>", x, re.S):
+            k += 1
+            ref = re.search(r'binaryItemIDRef="([^"]+)"', m.group(0))
+            if ref:
+                at.append((k, ref.group(1), _ww_p.section_before(after, sn, m.start()) or "(장 밖)"))
+    out = []
+    for new_id, old_id in pairs.items():
+        new_secs = {sec for _k, rid, sec in at if rid == new_id}
+        for k_, rid, sec in at:
+            if rid == old_id and sec in new_secs:
+                out.append(f"그림 {k_}(「{sec[2:] if sec.startswith('절:') else sec}」)")
+    return out
 
 
 def dup_picture_note(before: bytes, after: bytes) -> str:
@@ -7447,6 +7505,10 @@ class EditTools:
             self._data0 = Path(webhwp.get(db, fid)["path"]).read_bytes() if name in ("hwp_table_insert", "hwp_picture") else None
         except Exception:
             self._data0 = None
+        if name == "hwp_picture_remove":
+            keep_ = (webhwp.meta(db, fid) or {}).get("start_pics") or []
+            if keep_:
+                a = dict(a, _keep_pics=keep_)
         self.hw._mark(fid, LABELS.get(name, name))
         with _stage("편집 · 앞 점검"):
             sec_ = self._target_section(fid, name, a)          # 이 도구가 채우는 절 — 다 쓴 절의 빨간 안내 글을 끝낼 때 지우려고(quiet_hints)
@@ -7464,6 +7526,16 @@ class EditTools:
                     new_ = _w.drop_spare_form_tables(new_, _s)
                 except Exception:
                     pass
+                return new_, summ_
+        if name == "hwp_picture":
+            fp0 = fn
+
+            def fn(d, _f=fp0):                             # 같은 절에 이미 있는 그림은 다시 넣지 않는다(same_section_dups)
+                new_, summ_ = _f(d)
+                dups_ = same_section_dups(d, new_)
+                if dups_:
+                    raise EditError("이 그림은 이미 같은 절에 들어 있다: " + ", ".join(dups_[:4]) + " — 다시 넣지 않았다. 그 자리가 맞으면 "
+                                    "그대로 두고 다음 걸음으로 간다. 자리·크기·설명을 바꾸려면 먼저 그 그림을 hwp_picture_remove 로 뺀 뒤 넣는다.")
                 return new_, summ_
         fresh_clear = []
         if name == "hwp_clear" and a.get("ids"):

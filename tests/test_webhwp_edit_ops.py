@@ -1806,3 +1806,24 @@ def test_rebuild_merges_next_name_column_under_form_group(tmp_path, monkeypatch)
     view = et.run("hwp_table_view", {"table": no})
     assert "기계과[합침 3×1]" in view and "전기과[합침 3×1]" in view, view
     assert "3[합침" not in view and "CAD[합침" not in view
+
+
+def test_same_picture_in_same_section_is_detected_and_cover_picture_kept():
+    """같은 그림을 같은 절에 다시 넣으면 same_section_dups 가 앞 그림을 짚고(넣기를 막는 근거), 작업본을 만들 때부터 있던 그림(표지)은 차례만으로 빼지 않는다
+    (12-27 v4 1227 요청 7: 4-4 사진을 다시 넣고 겹친 것을 빼다 「그림 1」 로 표지 그림을 뺐다). 설명 글로 주면 뺀다."""
+    from PIL import Image
+    a, b = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (200, 100), (10, 20, 30)).save(a, "PNG")
+    Image.new("RGB", (200, 100), (200, 20, 30)).save(b, "PNG")
+    d0, _ = eo.picture(_doc(), b.getvalue(), {"width_mm": 40, "at": {"after_text": "신청 일자"}, "captions": ["대학 상징"]})
+    d1, _ = eo.picture(d0, a.getvalue(), {"width_mm": 60, "at": {"field": "1. 변경 사유", "where": "end"}})
+    d2, _ = eo.picture(d1, a.getvalue(), {"width_mm": 60, "at": {"field": "1. 변경 사유", "where": "end"}})
+    assert eo.same_section_dups(d1, d2) and "변경 사유" in eo.same_section_dups(d1, d2)[0]
+    assert eo.same_section_dups(d0, d1) == []                      # 처음 넣는 그림
+    keep = eo.pic_hashes(d0)                                         # 작업본을 만들 때의 그림(표지 그림)
+    with pytest.raises(eo.EditError, match="만들 때부터 있던"):
+        eo.picture_remove(d1, {"which": "그림 1", "_keep_pics": keep})
+    d3, _ = eo.picture_remove(d1, {"which": "그림 2", "_keep_pics": keep})   # 나중에 넣은 그림은 차례로 뺀다
+    assert _sec(d3).count("<hp:pic ") == 1
+    d4, _ = eo.picture_remove(d1, {"which": "대학 상징", "_keep_pics": keep})  # 설명 글로 짚으면 뺀다
+    assert _sec(d4).count("<hp:pic ") == 1
