@@ -121,3 +121,77 @@ def test_doubled_endings():
     """「밀접히히」 같은 겹친 끝말을 짚는다 — 「포함함」「책임임」 같은 낱말+끝말은 아니다(12-27 v4 1227 격차 분석)."""
     from zzaimy.app import doc_review as dr
     assert dr.doubled_endings(["두 사업은 밀접히히 연계됨.", "의의가 큼.", "예산을 포함함.", "운영 책임임."]) == ["접히히"]
+
+
+def test_form_guide_left_in_cells_and_body():
+    """양식 작성요령 글(「…등을 작성」「…구체적으로 기술」「…계산하여 기재」「【작성방법】」)이 채운 뒤에도 남으면 짚는다.
+    「도면 작성 및 실습」「…를 근거로 작성함」「원자료에 기재되지 않아」 같은 본문은 건드리지 않는다(12-27 v4 1227 t20~t40)."""
+    from zzaimy.app import doc_review as dr
+    hits = ["•지표의 목표값을 달성하기 위한 추진전략, 추진방법 및 추진내용 등을 작성",
+            "•지표 달성에 따른 단기적 기대효과와 중장기적 기대효과를 기술",
+            "5) 향상률 : 기준값 대비 목표값의 향상률로 다음과 같이 계산하여 기재 6) 달성 계획 및 전략 :",
+            "3) 기준값은 4월 1일을 기준으로 작성하고, 목표값은 2월 28일을 기준으로 작성 - 연차별 목표값은 상향",
+            "14) 조건 충족 여부 : 환산 인원이 필수 인원 이상인 경우 ‘TRUE’ 작성 ※ 환산",
+            "【작성방법】 1) 표 서식은 변경 불가",
+            "사업 개요를 1쪽 이내로 작성하시오.",
+            "- 그림 또는 도표 등을 활용하여 자율적으로 작성 가능"]
+    for h in hits:
+        assert dr.form_guide_hit(h), h
+    calm = ["2D CAD 기반 기계·부품 도면 작성 및 설계기초 실습",
+            "본 분석은 기본계획 자료를 근거로 작성함",
+            "직무 포트폴리오 제작의 분기별 표시는 원자료에 기재되지 않아 공란으로 두었음.",
+            "기본계획은 연계를 명시하고 있으며, 본교는 집중 투자를 통해 시너지를 확보함.",
+            "취업캠프·자기소개서 작성·AI 모의면접을 지원함.",
+            "자동차 ECU 입력·출력 신호와 전자제어 원리 이해",
+            "CAM기술",
+            "- 특성화대학 모델 제시"]
+    for c in calm:
+        assert not dr.form_guide_hit(c), c
+    rows = [["구분", "내용"], ["달성 전략", "•목표값을 달성하기 위한 추진내용 등을 작성"], ["5) 향상률 : 계산하여 기재"]]
+    got = dr.form_guide_cells(rows)
+    assert [(r, c, one) for r, c, _h, one in got] == [(2, 2, False), (3, 1, True)]
+    assert dr.form_guide_lines(["의견을 수렴함.", "※ 서식2-2 와 동일하게 작성"]) == ["※ 서식2-2 와 동일하게 작성"]
+
+
+def test_money_unit_mix_and_same_number_other_unit():
+    """표 「(단위 : 백만원)」 인데 본문에 천원·억 원이 섞이면, 같은 수에 다른 돈 단위가 붙으면(「합계 52억」 과 「52백만원」) 짚는다.
+    「10,000백만원(100억 원)」 처럼 괄호로 바꿔 보인 것은 섞임으로 세지 않고, 한 단위만 쓰면 조용히."""
+    from zzaimy.app import doc_review as dr
+    sec = {"1. 재정 계획": ["(단위 : 백만원)", "총사업비는 10,000백만원(100억 원)임.", "프로그램2 합계 52백만원임."],
+           "2. 프로그램": ["프로그램2 예산은 1차 1억 → 2차 4억 → 합계 52억임.", "세부 예산 12,000천원, 교원 연수 10,000천원."]}
+    got = dr.money_unit_mix(sec, [("1. 재정 계획", 3, [["비목", "예산"], ["인건비", "500"]])])
+    assert len(got) == 2
+    assert "「백만원」" in got[0] and "억 원 3곳" in got[0] and "천원 2곳" in got[0] and "hwp_replace" in got[0]
+    assert "100억" not in got[0]              # 괄호로 바꿔 보인 「(100억 원)」 은 섞임으로 세지 않는다
+    assert "「52억」" in got[1] and "「52백만원」" in got[1]
+    assert "10,000" not in got[1]             # 「총사업비 10,000백만원」 과 「교원 연수 10,000천원」 은 앞말이 달라 우연히 같은 수로 본다
+    one = {"1. 재정 계획": ["(단위 : 백만원)", "총사업비는 10,000백만원(100억 원)임.", "인건비 500백만원."]}
+    assert dr.money_unit_mix(one, []) == []
+    # 이번에 쓴 절(2절)만 보면 그 절의 섞인 단위만 센다
+    only1 = dr.money_unit_mix(sec, [], only={1})
+    assert not any("천원" in x for x in only1)
+
+
+def test_new_review_checks_are_fast_on_long_text():
+    """긴 문단에서도 바로 끝난다(되짚기 폭발 없음)."""
+    import time
+    from zzaimy.app import doc_review as dr
+    long = ["을 " * 20000 + "작" * 5000, "1" * 50000 + "억", ("12,345," * 5000) + "천원", "을" + " " * 30000 + "작성하"]
+    t0 = time.time()
+    for t in long:
+        dr.form_guide_hit(t)
+    dr.money_unit_mix({"1. 가": long}, [])
+    assert time.time() - t0 < 1.0
+
+
+def test_cut_titles_and_kana():
+    """표 칸 이름이 문서의 같은 번호 이름 앞머리만 남으면 짚고, 일본 가나도 외국 글자로 짚는다(12-27 v4 1227 요청 41·42)."""
+    from zzaimy.app import doc_review as dr
+    sec = {"Ⅱ": ["2. 산업체 공동운영형 지산학협력 체계 구축 및 직무역량 교육 프로그램 개발·운영", "본문"]}
+    tabs = [("Ⅳ", 30, [["과제", "금액"], ["2. 산업체", "276"], ["1. 반도체 교육", "34"]])]
+    out = dr.cut_titles(sec, tabs)
+    assert len(out) == 1 and "2행 1열" in out[0] and "공동운영형" in out[0]
+    assert dr.cut_titles({"Ⅱ": ["2. 산업체 협력"]}, tabs) == []           # 6자 넘게 길지 않으면 줄임으로 보지 않는다
+    assert dr._HAN.search("추진 기반として 마련").group(0) == "として"
+    import time
+    t0 = time.time(); dr.cut_titles({"a": ["1. " + "가" * 100000]}, [("a", 1, [["1. " + "나 " * 50000]])]); assert time.time() - t0 < 1

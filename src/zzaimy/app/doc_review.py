@@ -13,7 +13,7 @@ import re
 from zzaimy.app import webhwp_write as ww
 
 _PH = re.compile(r"확인\s*필요|○○|\(\s*\)|XX|본문\s*입력|(?<![A-Za-z])O{3,}(?![A-Za-z])|△△")     # 「1. OOO」 양식 자리표시(12-22)
-_HAN = re.compile(r"[一-鿿]+")
+_HAN = re.compile(r"[一-鿿]+|[぀-ヿ]+")                  # 한자·일본 가나(「추진 기반として」, 12-27 v4 1227 격차 분석)
 class _Match:
     def __init__(self, text: str, start: int, end: int):
         self._t, self._s, self._e = text, start, end
@@ -505,6 +505,40 @@ _WHOLE_BODY = re.compile(r"(?:대학\s*)?(?:전체|총)\s*(\d{1,4})\s*개\s*(학
 _WHOLE_CELL = re.compile(r"^\s*(학과|계열|학부|전공|과정)\s*수\s*$")
 
 
+_NUM_TITLE = re.compile(r"\s*(\d{1,2}\.|[①-⑳])\s{0,3}(\S[^\n]{0,119})")
+
+
+def cut_titles(sec_paras: dict, all_tables: list) -> list[str]:
+    """표 칸의 번호 이름이 문서의 같은 번호 이름보다 짧게 잘림 — 「2. 산업체」 가 「2. 산업체 공동운영형 … 개발·운영」 의 앞머리만
+    남은 것(12-27 v4 1227 요청 41·42 세부 산출내역 표). 칸 글이 문서 다른 곳 이름의 낱말 경계 앞머리이고 그보다 6자 넘게 짧을 때만."""
+    full: dict[str, set] = {}
+    for paras in sec_paras.values():
+        for p in paras:
+            m = _NUM_TITLE.fullmatch(p[:124])
+            if m:
+                full.setdefault(m.group(1), set()).add(m.group(2).strip())
+    for _l, _n, rows in all_tables:
+        for r in rows:
+            for c in r:
+                m = _NUM_TITLE.fullmatch(c[:124])
+                if m:
+                    full.setdefault(m.group(1), set()).add(m.group(2).strip())
+    out, seen = [], set()
+    for label, tno, rows in all_tables:
+        for ri, r in enumerate(rows, 1):
+            for ci, c in enumerate(r, 1):
+                m = _NUM_TITLE.fullmatch(c[:124])
+                if not m or len(m.group(2)) > 20:
+                    continue
+                short = m.group(2).strip()
+                longer = sorted((t for t in full.get(m.group(1), ()) if t.startswith(short + " ") and len(t) > len(short) + 6), key=len)
+                if longer and (tno, short) not in seen:
+                    seen.add((tno, short))
+                    out.append(f"「{label}」 표{tno} {ri}행 {ci}열의 「{m.group(1)} {short}」 는 문서의 「{m.group(1)} {longer[-1][:60]}」 이름이 잘린 것으로 보인다 — "
+                               f"이름을 줄이지 않고 그대로 쓴다: hwp_table_edit {{table: {tno}, op: set_cells, start: [{ri}, {ci}], values: [[\"{m.group(1)} {longer[-1][:80]}\"]]}}.")
+    return out[:3]
+
+
 def whole_count_conflicts(sec_paras: dict, all_tables: list, only=None) -> list[str]:
     """대학 전체의 학과·계열 수가 문서 안에서 다르게 적힌 곳 — 현황표 「학과 수 | 27개」 와 본문 「전체 32개 학과」(12-27 v4 1227 요청 9:
     개편 뒤 학과 수를 지금 입학정원과 한 문장에 적음). 시점이 다른 값일 수 있어 판단은 27B 가 — 어느 시점 값인지 밝히거나 하나로 맞춘다."""
@@ -843,6 +877,129 @@ def raw_spec_lines(paras: list[str]) -> list[str]:
     return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S", p)]
 
 
+# 양식의 작성요령 글 — 「…등을 작성」「…구체적으로 기술」「…계산하여 기재」 처럼 「을·를·으로·하여·경우」 뒤에 쓰라는 말(작성·기재·기술…)로
+# 끝나는 마디, 「【작성방법】」 머리, 「작성하시오·기재 바람」 같은 시킴 꼴. 마디 끝은 글 끝이나 다음 항목 표시(•·-·※·3)·①) 앞이다.
+# 「도면 작성 및 실습」「…를 근거로 작성함」 처럼 뒤에 말이 이어지거나 「~함」 으로 끝난 글은 본문이다(12-27 v4 1227 t20~t40 격차 분석).
+# 되짚기 폭발이 없게 띄어쓰기 반복은 {0,3} 으로 묶고, 글은 4,000자까지만 본다(아래 함수).
+_GUIDE_VERB = r"(?:작성|기재|기술|서술|명시|기입|입력|산출)"
+_GUIDE_END = r"(?=[ \t]{0,3}(?:$|[•\-※*·▪◦○□■◆▶]|\d{1,2}\)[ \t]|\(\d{1,2}\)[ \t]|[①-⑳]))"
+_FORM_GUIDE = re.compile(
+    r"【[ \t]{0,3}작성[ \t]{0,3}(?:방법|요령)[ \t]{0,3}】|(?<![가-힣])(?:작성|기재)[ \t]{0,3}(?:요령|방법)[ \t]{0,3}[:：]"
+    r"|(?:을|를|으로|하여|도록|게|경우|적으로|[’'”\"])[ \t]{0,3}" + _GUIDE_VERB + r"(?:[ \t]{0,3}가능)?[ \t]{0,3}\.?" + _GUIDE_END
+    + r"|(?:을|를)[ \t]{0,3}" + _GUIDE_VERB + r"하고[ \t]{0,3},"
+    + r"|" + _GUIDE_VERB + r"[ \t]{0,3}(?:하시오|하십시오|바랍니다|바람|할[ \t]{0,3}것|요망)", re.M)
+
+
+def form_guide_hit(text: str) -> str:
+    """양식 작성요령 글이 남았으면 그 둘레 글(짧게), 아니면 빈 글."""
+    t = (text or "")[:4000]
+    m = _FORM_GUIDE.search(t)
+    if not m:
+        return ""
+    a = max(0, m.start() - 40)
+    return ("…" if a else "") + t[a:m.end()].strip()
+
+
+def form_guide_lines(paras: list[str]) -> list[str]:
+    """본문 문단 가운데 양식 작성요령 글이 남은 것(둘레 글)."""
+    return [h for h in (form_guide_hit(p) for p in paras) if h]
+
+
+def form_guide_cells(rows: list[list[str]]) -> list[tuple[int, int, str, bool]]:
+    """표 칸 가운데 양식 작성요령 글이 남은 것 — (행, 열(1부터), 둘레 글, 그 행이 한 칸뿐인지: 표 아래 작성요령 줄)."""
+    out = []
+    for ri, r in enumerate(rows):
+        for ci, c in enumerate(r):
+            h = form_guide_hit(c)
+            if h:
+                out.append((ri + 1, ci + 1, h, sum(1 for x in r if x.strip()) <= 1))
+    return out
+
+
+# 큰 돈 단위 — 「천원·백만원·억 원」 만 본다(1인당 「원」, 장학금 「만원」 은 한 문서에 섞여도 흔하다).
+# 수는 자리 쉼표 꼴 또는 15자리까지, 앞이 수·점·쉼표면 시작하지 않아 한 수에서 한 번만 맞춰 본다(되짚기 폭발 없음).
+_MONEY = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3}){1,5}|\d{1,15})(?:\.(\d{1,6}))?[ \t]{0,2}(백만[ \t]{0,2}원|천[ \t]{0,2}원|억(?:[ \t]{0,2}원)?(?![ \t]{0,2}[명개건회배톤]))")
+_UNIT_LABEL = re.compile(r"단위[ \t]{0,3}[:：][ \t]{0,3}(백만[ \t]{0,2}원|천[ \t]{0,2}원|억[ \t]{0,2}원)")
+_MONEY_SCALE = {"천원": 1_000, "백만원": 1_000_000, "억원": 100_000_000}
+
+
+_MONEY_STOP = ("백만", "천원", "억", "만원", "예산", "합계", "소계", "총액", "금액", "사업비", "총사업비", "규모", "개년", "차년도", "단계", "전체", "중", "기준")
+
+
+def _money_words(t: str) -> set:
+    """금액 바로 앞 말(두 글자 넘는 한글 낱말) — 같은 수의 두 금액이 같은 것을 가리키는지 볼 때 쓴다. 예산·합계 같은 돈 일반어는 뺀다."""
+    return {w for w in re.findall(r"[가-힣]{2,12}", t) if not w.startswith(_MONEY_STOP)}
+
+
+def _money_unit(u: str) -> str:
+    u = re.sub(r"\s", "", u)
+    return "억원" if u.startswith("억") else u
+
+
+def money_unit_mix(sec_paras: dict[str, list[str]], tables: list, only=None) -> list[str]:
+    """한 문서에 큰 돈 단위(천원·백만원·억 원)가 섞인 것 — 표 「(단위: 백만원)」 과 다른 단위로 적은 글, 같은 수에 다른 단위가 붙은 곳
+    (「합계 52억」 과 「52백만원」: 같은 돈이면 한쪽이 100배 틀렸다). 판단은 27B — 고칠 곳을 보인다(12-27 v4 1227 t20~t40 격차 분석).
+    only: 이번에 쓴 절 번호 — 섞인 단위는 그 절 글에서만 센다(표 단위 표시는 문서 전체에서)."""
+    def _in(label: str) -> bool:
+        if not only:
+            return True
+        m = re.match(r"(\d{1,2})\.", label)
+        return bool(m and int(m.group(1)) in only)
+    texts = [(lb, p) for lb, ps in sec_paras.items() for p in ps]
+    texts += [(lb, c) for lb, _n, rows in tables for r in rows for c in r]
+    declared: dict[str, int] = {}
+    uses: dict[str, list[tuple[str, str]]] = {}
+    by_num: dict[str, dict[str, list[tuple[str, str, set]]]] = {}
+    for lb, t in texts:
+        t = t[:4000]
+        for m in _UNIT_LABEL.finditer(t):
+            u = _money_unit(m.group(1))
+            declared[u] = declared.get(u, 0) + 1
+        for m in _MONEY.finditer(t):
+            if re.search(r"(?:원|억)[ \t]{0,2}[(（][ \t]{0,2}$", t[max(0, m.start() - 6):m.start()]):
+                continue                                  # 「10,000백만원(100억 원)」 처럼 괄호로 단위를 바꿔 보인 것은 섞임이 아니다
+            u = _money_unit(m.group(3))
+            num = m.group(1) + ("." + m.group(2) if m.group(2) else "")
+            got_ = by_num.setdefault(num, {}).setdefault(u, [])
+            if len(got_) < 12:
+                got_.append((lb, m.group(0).strip(), _money_words(t[max(0, m.start() - 40):m.start()])))
+            if _in(lb):
+                uses.setdefault(u, []).append((lb, m.group(0).strip()))
+    out = []
+    main = max(declared, key=declared.get) if declared else (max(uses, key=lambda k: len(uses[k])) if uses else "")
+    other = {u: v for u, v in uses.items() if u != main and len(v) >= 2}
+    if main and other and (declared or len(uses[main]) >= 2):
+        def _show(u):
+            labels = list(dict.fromkeys(lb for lb, _ in other[u]))
+            return f"{u.replace('원', ' 원') if u == '억원' else u} {len(other[u])}곳(「{other[u][0][1]}」 등, " + ", ".join(f"「{x[:20]}」" for x in labels[:3]) + (" 외" if len(labels) > 3 else "") + ")"
+        conv = "; ".join(f"{u}→{main}: " + (f"÷{_MONEY_SCALE[main] // _MONEY_SCALE[u]:,}" if _MONEY_SCALE[u] < _MONEY_SCALE[main] else f"×{_MONEY_SCALE[u] // _MONEY_SCALE[main]:,}")
+                         for u in other)
+        out.append(f"금액 단위가 섞였다 — {'표 단위 표시는 「' + main + '」' if declared else '주로 「' + main + '」'}인데 " + ", ".join(_show(u) for u in other)
+                   + f". 한 문서의 금액은 「{main}」 하나로 맞춘다({conv}): hwp_replace {{items: [{{find: 「본래 글」, replace: 「{main} 으로 바꾼 글」}}]}}. "
+                   "다른 사업의 전체 규모처럼 단위가 달라야 뜻이 사는 곳만 그대로 둔다.")
+    pairs, df = [], None
+    for num, us in by_num.items():
+        if len(us) < 2:
+            continue
+        if df is None:                               # 낱말이 든 글 수 — 「특성화」 처럼 문서 어디에나 있는 말 하나만 겹치면 같은 것으로 보지 않는다
+            df = {}
+            for _lb, t in texts:
+                for w_ in set(re.findall(r"[가-힣]{2,12}", t[:4000])):
+                    df[w_] = df.get(w_, 0) + 1
+        rare = max(5, len(texts) // 100)
+        ks = sorted(us)
+        hit = next(((x, y, w) for i, u1 in enumerate(ks) for u2 in ks[i + 1:] for x in us[u1] for y in us[u2]
+                    if (_in(x[0]) or _in(y[0])) and (w := x[2] & y[2]) and (len(w) >= 2 or any(df.get(v, 0) <= rare for v in w))), None)
+        if hit:                                      # 앞말이 겹칠 때만 — 「교원 연수 10,000천원」 과 「총사업비 10,000백만원」 처럼 우연히 같은 수는 넘긴다
+            x, y, w = hit
+            w = sorted(w, key=lambda v: df.get(v, 0))
+            pairs.append(f"「{x[1]}」({x[0][:16]}) / 「{y[1]}」({y[0][:16]}), 앞말 「{w[0]}」")
+    if pairs:
+        out.append("같은 수에 다른 돈 단위가 붙었다: " + "; ".join(pairs[:3]) + (f" 외 {len(pairs) - 3}곳" if len(pairs) > 3 else "")
+                   + " — 같은 돈이면 한쪽은 단위가 틀려 금액이 크게 다르다. 표의 값·단위 표시와 대 보고 틀린 쪽을 hwp_replace 로 고친다(우연히 같은 수면 그대로).")
+    return out
+
+
 def review(data: bytes, request: str = "", ledger=None, known: set[str] | None = None, texts: list[tuple[str, str]] | None = None,
            recs: list[dict] | None = None, start=None, past=None) -> str:
     """다시 읽기 자료 — 요청한 절(짚지 않았으면 전체)의 글 + 절별 모습 + 코드가 본 문제 후보. 27B 가 읽고 판단한다.
@@ -850,7 +1007,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     known: 모은 기록의 이름 값·근거 문서 제목(띄어쓰기 뺀 글) — 대부분 칸이 그 이름인 열에서 홀로 모르는 이름(지어낸 활동)을 짚는다.
     ledger(행 이름들, 열 머리들, 첫 열 머리) → 글: 빈·「확인 필요」 칸이 남은 표를 실적 장부로 묶어 본 결과(fact_ledger.for_table) — 후보에 붙인다."""
     only = asked_sections(request)
-    outline, issues, spec_issues = [], [], []
+    outline, issues, spec_issues, form_issues = [], [], [], []
     nos, k = tool_numbers(data), 0
     all_tables: list[tuple[str, int, list[list[str]]]] = []
     sec_paras: dict[str, list[str]] = {}
@@ -860,7 +1017,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         body = _TBL.sub("", xml)
         paras = [t for t in (_txt(p) for p in _PARA.findall(body)) if t]
         sec_paras[label] = paras
-        heads = []
+        heads, guide_t_ = [], []
         for tb in tables:
             tno, k = nos[k], k + 1
             rows = _rows(tb)
@@ -957,6 +1114,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                     and not re.search(r"번호|학번|사번|코드|연락처|전화|휴대|우편|계좌|등록|아이디|ID|No|연도|년도", r[j_ - 1] + (rows[0][j_] if j_ < len(rows[0]) else ""), re.I)]
             if raw_ and not any(re.search(r"\d{1,3}(?:,\d{3})+", c) for r in rows for c in r):
                 issues.append(f"「{label}」 표{tno} 에 쉼표 없는 큰 수가 있다(「{raw_[0]}」 등 {len(raw_)}칸) — 금액·인원 같은 값이면 「1,234,000」 처럼 자리 쉼표를 넣는다.")
+            gc_ = form_guide_cells(rows)
+            if gc_:
+                guide_t_.append((tno, gc_, len(rows)))
             guide_ = [(ri_ + 1, ci_ + 1, c) for ri_, r in enumerate(rows) for ci_, c in enumerate(r) if _FORM_HINT.search(c)]
             if guide_:
                 # 양식의 예시·기재 안내 문구가 칸에 남음 — 「팀번호 기재 후 팀명 기재 ex) 우리사이팀 코드온」 처럼 안내 뒤에 값만 덧붙였다(12-03 27차 E).
@@ -975,7 +1135,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                 issues.append(f"「{label}」 본문에 「{_PH.search(p).group(0)}」 이 남았다: 「{p[:50]}」.")
             h = _HAN.search(p)
             if h:
-                issues.append(f"「{label}」 본문에 한자 「{h.group(0)}」 가 섞였다: 「{p[max(0, h.start() - 15):h.end() + 15]}」.")
+                issues.append(f"「{label}」 본문에 한자·외국 글자 「{h.group(0)}」 가 섞였다: 「{p[max(0, h.start() - 15):h.end() + 15]}」.")
         raw_spec_ = raw_spec_lines(paras)
         if raw_spec_:
             # 도식 꼴 글이 그림이 되지 않고 본문에 남음 — 빠진 도식을 채워 달라는 요청에도 그대로 둔 채 새 도식만 넣었다(12-27 v4 1227 요청 30, 남은 줄 24)
@@ -987,6 +1147,18 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         dbl_ = doubled_endings(paras)
         if dbl_:
             spec_issues.append(f"「{label}」 본문에 끝말이 겹친 낱말이 있다: " + ", ".join(f"「{x}」" for x in dbl_[:3]) + " — 겹친 글자를 지운다(hwp_replace).")
+        guide_p_ = form_guide_lines(paras)
+        if guide_p_:
+            # 양식의 작성요령 글(「…등을 작성」「…구체적으로 기술」)이 채운 뒤에도 남음 — 사람이 쓴 완성본에는 없다(12-27 v4 1227 t20~t40)
+            form_issues.append(f"「{label}」 본문에 양식 작성요령 글이 {len(guide_p_)}곳 남았다(「{guide_p_[0][:60]}」 등) — 제출 문서에는 남기지 않는다. "
+                               "그 글을 hwp_replace {items: [{find: 「작성요령 글」}]} 로 지우고(replace 를 빼면 지움), 그 자리에 쓸 내용이 비었으면 자료로 채운다.")
+        for tno_, gc_, nr_ in guide_t_:
+            r_, c_, h_, one_ = gc_[0]
+            fix_ = (f"작성요령만 담은 표면 hwp_table_edit {{table: {tno_}, op: delete_table}} 로 표를 지우고, " if nr_ == 1
+                    else f"표 아래 작성요령 줄이면 hwp_table_edit {{table: {tno_}, op: delete_rows, row: {r_}}} 로 그 행을 지우고, " if one_ else "")
+            form_issues.append(f"「{label}」 표{tno_} {r_}행 {c_}열 칸에 양식 작성요령 글이 남았다(「{h_[:60]}」" + (f" 등 {len(gc_)}칸" if len(gc_) > 1 else "") + ") — "
+                               + fix_ + f"내용 칸이면 hwp_table_edit {{table: {tno_}, op: set_cells, start: [{r_}, {c_}], values: [[그 칸에 쓸 내용]]}} 로 "
+                               "안내 글을 내용으로 통째로 바꾼다(자료에 없으면 「확인 필요」).")
         bad_sub_ = skipped_sub_items(paras)
         if bad_sub_:
             issues.append(f"「{label}」 의 「{bad_sub_[0][0][:20]}」 아래 하위 항목이 「{bad_sub_[0][1]})」 부터 시작한다(「가)」 가 없다) — 번호를 「가)」 부터 다시 매긴다.")
@@ -996,6 +1168,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         m1 = re.match(r"절:(\d{1,2})\.", name)
         if only and not (m1 and int(m1.group(1)) in only):
             issues = [x for x in issues if not x.startswith(f"「{label}」")]
+            form_issues = [x for x in form_issues if not x.startswith(f"「{label}」")]
         if name != "머리":
             outline.append(f"- {label}: 문단 {len(paras)}개" + (", " + ", ".join(heads) if heads else ", 표 없음"))
         elif heads:
@@ -1015,6 +1188,12 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     if len(spec_issues) > 4:
         spec_issues = spec_issues[:4] + ["그 밖에 " + str(len(spec_issues) - 4) + "절에도 그림이 되지 않은 도식 꼴 글이 남았다: "
                                          + ", ".join(x.split("」", 1)[0] + "」" for x in spec_issues[4:10]) + " — 위와 같이 고친다."]
+    if len(form_issues) > 2:                                         # 다른 후보를 밀어내지 않게 둘만 자세히, 나머지는 절 이름만
+        rest_ = list(dict.fromkeys(x.split("」", 1)[0] + "」" for x in form_issues[2:]))
+        form_issues = form_issues[:2] + ["그 밖에 " + ", ".join(rest_[:6]) + (" 외" if len(rest_) > 6 else "")
+                                         + " 에도 양식 작성요령 글이 남았다 — 위와 같이 지우거나 내용으로 바꾼다."]
+    issues = form_issues + money_unit_mix(sec_paras, all_tables, only) + issues   # 작성요령 잔재·금액 단위 섞임은 확실한 결함 쪽 — 표 합 후보에 밀려 잘리지 않게
+    issues = cut_titles(sec_paras, all_tables)[:2] + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)
