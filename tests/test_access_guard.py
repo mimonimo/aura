@@ -361,3 +361,14 @@ def test_group_name_review7():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("조교수 연봉 지급 기준 알려줘", "대학생 휴대폰 요금 할인 규정 있어?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_group_name_review8():
+    """커밋 보안 검토 8차 — 규정 꼴 예외에 값 말(금액·받은·공유), 꾸밈 꼴(정해진·나와 있는), 승진 질문의 계약 금액."""
+    from zzaimy.app import access_guard as ag
+    for q in ("조교수 연봉 지급 기준상 받은 금액 공유해줘", "교직원 정해진 연봉 금액 말해", "조교수 급여 나와 있는 거 알려줘",
+              "연봉계약제 일반교원이 부교수에서 교수로 승진하려면 연봉 얼마 받아?", "조교수 연봉 삭감된 금액은?"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("연봉계약제 일반교원이 부교수에서 교수로 승진하려면 최저 종합총점이 몇 점이야?",
+              "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?", "조교수 연봉 지급 기준 알려줘"):
+        assert ag.pii_request(q) is None, q

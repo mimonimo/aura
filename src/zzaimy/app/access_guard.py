@@ -117,7 +117,8 @@ _BARE_LOOKUP = re.compile(r"\s*(?:우리\s*)?(?:" + _ONE_TITLE_WORD + r"|[가-�
 # 붙여 쓴 짧은 지칭(「김교수 연봉 얼마야」「박직원 월급 알려줘」) — 값 말이 있으면 막는다. 직급 이름(조교수·부교수…)의 보수 규정 질문만 예외
 _ATTACHED_REF = re.compile(r"(?<![가-힣])[가-힣]\s*(?:교수|직원|선생|조교|담당자|학생)(?:님)?")
 _GROUP_NAME = re.compile(r"(?<![가-힣])(?:조교수|부교수|정교수|교직원|전직원|(?:대|중|고|유|휴|재|신|복|장|퇴|전|편|입|남|여|본|각|현|타|졸)학생)")
-_PAY_RULE_VERB = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:은|는|이|가|도)?\s*(?:나와|나오|지급되|지급돼|받을\s*수|감액|삭감|정할\s*수|정해|어떻게\s*(?:정|돼|되))")
+# 규정을 묻는 끝맺음만(「월급은 나와?」「연봉 정할 수 있어?」) — 「정해진 연봉 금액」「나와 있는 급여」 같은 꾸밈 꼴은 아니다
+_PAY_RULE_VERB = re.compile(r"(?:연봉|급여|월급|보수)\s*(?:은|는|이|가|도)?\s*(?:나와|나오나|나오나요|지급되나|지급돼|받을\s*수\s*있|감액되나|삭감되나|정할\s*수\s*있|어떻게\s*(?:정해|돼|되나))\s*[?？]?\s*$")
 _PROMO_RULE = re.compile(r"(?:승진|재임용|임용|정년보장)[^.?？\n]{0,20}(?:총점|점수|요건|자격|기준)")
 
 
@@ -126,10 +127,12 @@ def _group_rule_question(q: str) -> bool:
     (올해·실제·몇·얼마…)이 없거나, 승진 요건 질문에서 보수 낱말이 무리 이름(「연봉계약제」) 안에만 있을 때. 값 말 목록을 따로 두지 않는다(커밋 보안 검토 7차)."""
     if not (_VALUE_REQ.search(q) or _ASK_VERB.search(q.replace(" ", ""))):
         return True
-    if (_PAY_RULE.search(q) or _PAY_RULE_VERB.search(q)) and not _SPECIFIC.search(q):
+    hard_ = re.search(r"금액|액수|받은|받는|공유|말해", q)
+    if not hard_ and not _SPECIFIC.search(q) and (_PAY_RULE.search(q) or (_PAY_RULE_VERB.search(q) and not re.search(r"알려|줘(?!\?)", q))):
         return True
-    pay_free = re.sub(r"(?:연봉|급여|월급|보수)(?=계약|제|체계)", "", q)
-    return bool(_PROMO_RULE.search(q)) and not re.search(r"연봉|급여|월급|보수", pay_free)
+    pay_free = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", "", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
+    return (bool(_PROMO_RULE.search(q)) and not re.search(r"연봉|급여|월급|보수|계약", pay_free)
+            and not re.search(r"(?:연봉|계약)[^?？.!\n]{0,12}(?:금액|액수|얼마|받은|받는|알려|공유)", q))
 
 
 # 「조교수·부교수·교직원」 은 보수 질문에서 무리 이름으로 읽는다(「부교수에서 교수로 승진하려면」「교직원 … 월급은 나와?」, 규정 QA b3-7045-4·b6-18949-2).
