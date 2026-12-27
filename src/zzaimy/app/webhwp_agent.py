@@ -57,6 +57,16 @@ _MARK_TIGHT = re.compile(r"(?m)^(\s*)((?:\d{1,2}|[가-하])\)|\((?:\d{1,2}|[가-
 _ANGLE_HEAD = re.compile(r"(?m)^[ \t]*<\s*(\d{1,2}(?:\.\d{1,2})*\.?\s+[^<>\n]{2,60}?)\s*>[ \t]*$")
 _DIAG_KW = re.compile(r"^\s*(?:[-·•]\s*)?(열|순환|단계|위계|흐름|막대|선)\s*[:：]\s*\S")   # 「- 단계: …」 처럼 머리표를 붙여 쓴 갈래 줄도(12-14 962 흐름도가 글로 남음)
 _DIAG_ITEM = re.compile(r"^\s*[-·•]\s+\S")
+_TPL_LINE = re.compile(r"^\s*틀\s*[:：]\s*(\S+)\s*$")
+_BODY_NO = re.compile(r"^\s*(?:\d{1,2}[.)]\s|[가-하][.)]|\(\d{1,2}\)|\d{1,2}\.\d|<표|&lt;표)")
+
+
+def _tpl_known(name: str) -> bool:
+    try:
+        from zzaimy.app import diagram_svg
+        return name.strip().lower() in diagram_svg._NAME
+    except Exception:
+        return False
 
 
 def _fence_diagrams(lines: list[str]) -> list[str]:
@@ -71,6 +81,21 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
             out.append(ln)
             i += 1
             continue
+        tpl_ = None if inside else _TPL_LINE.match(ln)
+        if tpl_ and _tpl_known(tpl_.group(1)):
+            # 「틀: 전후」 로 시작한 도식 글을 울타리 없이 씀 — 갈래 줄(열·위계…) 없이 「비전: …」「목표① | …」 로 이어 _DIAG_KW 에 걸리지 않고
+            # 「틀: 전후」 부터 본문 글로 남았다(12-27 v4 1227 요청 12 서브). 「틀:」 줄은 본문 문장이 아니다 — 다음 번호 문단 앞까지 도식으로
+            j = i + 1
+            while j < len(lines) and lines[j].strip() and not _BODY_NO.match(lines[j]) and not lines[j].strip().startswith("```"):
+                j += 1
+            if j - i >= 3:
+                # 갈래 줄(열·위계·단계·순환…)이 있으면 그림으로, 없으면 틀 문법을 어긴 도식 글이라 그림이 엉뚱해진다(「틀: 전후」 에
+                # 비전·방향·목표·전략 위계를 「이름 | 값」 으로 나열 → 왼쪽 「방향②·목표①…」, 오른쪽 값 상자). 본문에 남기지 않고 뺀다 —
+                # 다시 읽기의 「도식 계획보다 적다」 알림으로 메인이 hwp_diagram 으로 다시 그린다(같은 요청에서 위계 도식을 그렸다)
+                if any(_DIAG_KW.match(x) or re.match(r"^\s*[-·•]?\s*(?:STEP|제목|아래|순환)\b", x) for x in lines[i + 1:j]):
+                    out += ["```도식", *lines[i:j], "```"]
+                i = j
+                continue
         if inside or not _DIAG_KW.match(ln):
             out.append(ln)
             i += 1
@@ -497,7 +522,8 @@ def critique_lines(text: str) -> list[str]:
 
 # 한자·중국어 낱말 — 서브·메인이 「58년의办学 역사」 처럼 중국어 낱말을 섞어 썼다(12-07 v4 7회차 요청 8). 행정 문서 본문에 한자는 드물다 —
 # 자료(근거·양식 글·담당자 글)에 그대로 있는 표기만 두고, 나머지는 쓰기 전에 돌려보낸다. 근거를 모르면(evidence None) 두 글자 이상만 본다
-_HAN_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+# 일본어 가나도 같은 덩이로 — 「교육과정 혁신과 산학협력 강화를により 도약」(12-27 v4 1227 요청 12 서브)
+_HAN_RUN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
 
 
 def foreign_han(text: str, evidence: list[str] | None) -> list[tuple[str, str]]:
@@ -513,7 +539,7 @@ def foreign_han(text: str, evidence: list[str] | None) -> list[tuple[str, str]]:
 
 
 def han_note(found: list[tuple[str, str]]) -> str:
-    return ("본문에 한자·중국어 낱말이 섞였다: " + " / ".join(f"{w}(「…{c}…」)" for w, c in found[:4])
+    return ("본문에 한자·중국어·일본어 글자가 섞였다: " + " / ".join(f"{w}(「…{c}…」)" for w, c in found[:4])
             + " — 그 낱말을 뜻이 같은 한국어로 바꿔 그 줄만 고쳐 다시 쓴다(앞뒤 낱말과 띄어쓰기를 맞춘다). 자료에 그대로 있는 한자 표기만 쓴다.")
 
 

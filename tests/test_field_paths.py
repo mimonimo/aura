@@ -630,3 +630,21 @@ def test_meta_talk_about_sources_and_criteria_is_stripped():
     assert got == "1) 반도체+피지컬AI 분야를 특성화분야로 선정함이 타당함"
     assert wa.check_body(text, None, 100000) and "글 자체를 설명" in wa.check_body(text, None, 100000)
     assert wa.strip_eval_talk("산업체 의견을 바탕으로 교육과정을 개편함") == "산업체 의견을 바탕으로 교육과정을 개편함"
+
+
+def test_unfenced_template_diagram_text_does_not_stay_in_body():
+    """「틀: 전후」 로 시작한 도식 글을 울타리 없이 썼다 — 갈래 줄이 있으면 도식 블록, 틀 문법을 어긴 나열이면 본문에서 뺀다(12-27 v4 1227 요청 12)."""
+    from zzaimy.app.webhwp_agent import _fence_diagrams
+    bad = ["라) 비전 체계도는 다음과 같음.", "틀: 전후", "비전: 58년 특성화의 힘", "- 방향① | 코어기업 채용 연계", "목표① | 충원율 100% 유지", "2) 특성화 목표"]
+    assert _fence_diagrams(bad) == ["라) 비전 체계도는 다음과 같음.", "2) 특성화 목표"]
+    ok = ["틀: 전후", "열: 현재 | 학과 36개", "- 분산 운영", "열: 바뀐 모습 | 학과 32개", "- 특성화 집중", "1) 다음 항목"]
+    got = _fence_diagrams(ok)
+    assert got[0] == "```도식" and got[-2] == "```" and got[-1] == "1) 다음 항목"
+    assert _fence_diagrams(["틀: 같은 낱말이 본문에 나옴"]) == ["틀: 같은 낱말이 본문에 나옴"]
+
+
+def test_japanese_kana_is_caught_like_han():
+    """일본어 가나(「により」)도 본문에 섞인 외국 글자로 본다(12-27 v4 1227 요청 12)."""
+    from zzaimy.app.webhwp_agent import foreign_han
+    got = foreign_han("교육과정 혁신과 산학협력 강화를により 도약함", [])
+    assert got and got[0][0] == "により"
