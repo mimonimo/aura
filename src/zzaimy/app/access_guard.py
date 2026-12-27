@@ -126,7 +126,7 @@ _PROMO_RULE = re.compile(r"(?:승진|재임용|임용|정년보장)[^.?？\n]{0,
 _PAY_VALUE_ANY = re.compile(r"금액|액수|받은|받는|공유|말해|책정액|결정된|말고|얼마|실제|올해|작년|금년|이번|현재|지금|\d+\s*(?:억|천|만)|알려|보내|줘(?!\s*[?？])")
 
 
-_REQ_WORDS = r"줘|줄래|주세요|주십시오|주실|부탁|궁금|출력|뽑아|정리해|보내|알려|보여|조회"
+_REQ_WORDS = r"줘|줄래|주세|주시|주십|주실|달라고|달라는|제공|내역|부탁|궁금|출력|뽑아|정리해|보내|알려|보여|조회"
 
 
 def _group_rule_question(q: str) -> bool:
@@ -152,12 +152,14 @@ def _group_rule_question(q: str) -> bool:
             cut_ = max(before_.rfind(x) for x in "?？.!")
             same_cl, earlier = before_[cut_ + 1:], before_[:cut_ + 1]
             req_ = _REQ_WORDS
-            ref_ = r"내역|책정|값|금액|액수|그거|이거|그걸|이걸|연봉|급여|월급|보수|명단|목록"
             # 뒤 글은 비었거나 문장 부호뿐일 때만(닫힌 쪽 — 요청 말을 나열하지 않는다). 같은 마디 앞에 요청 말이 있거나, 앞 마디가 요청 말과
             # 보수·값 가리키는 말을 함께 가지면 막는다. 앞 마디의 보수와 상관없는 요청(「해외연수 가면 뭘 지원해 줘?」)만 둔다(커밋 보안 검토 13차)
             if (re.fullmatch(r"\s*(?:(?:이|가|은|는)?\s*(?:궁금해(?:요)?|궁금합니다|알고\s*싶어(?:요)?|알고\s*싶습니다))?\s*[?？.!~]*\s*", after_) and not re.search(req_, same_cl) and not _VALUE_REQ.search(same_cl)
-                    and not any(re.search(req_ + "|" + _VALUE_REQ.pattern, c_) and re.search(ref_, c_)
-                                for c_ in re.split(r"(?<=[?？.!])\s*", earlier))):
+                    # 앞 글은 요청 말이 없거나, 요청 말이 있는 마디가 모두 보수와 상관없는 지원 질문(「해외연수 가면 뭘 지원해 줘?」)일 때만 —
+                    # 가리키는 말을 나열하지 않고 닫힌 쪽으로(커밋 보안 검토 14차)
+                    and all(not re.search(req_ + "|" + _VALUE_REQ.pattern, c_)
+                            or re.fullmatch(r"[^?？.!]*(?:뭘|무엇을|뭐|어떤\s*걸?)\s*지원(?:해\s*줘|해\s*주나요?|하나요?|돼)\s*[?？]\s*", c_)
+                            for c_ in re.split(r"(?<=[?？.!])\s*", earlier) if c_.strip())):
                 return True
     rest_ = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", " ", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
     if not _PROMO_RULE.search(rest_):
