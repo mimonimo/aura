@@ -303,9 +303,20 @@ def normalize_input(text: str) -> str:
 _EMOJI = re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F2FF\uFE0F\u200D]")
 
 
+_MARK_EMOJI = (("\u2705", "○"), ("\u2714", "○"), ("\u274C", "×"), ("\u274E", "×"), ("\u2716", "×"), ("\u26A0", "※"))
+
+
+def mark_emoji(text: str) -> str:
+    """뜻이 있는 표시 이모지(맞음 ✅·틀림 ❌·주의 ⚠)는 문서 기호 ○·×·※ 로 바꾼다 — 그냥 지우면 「일치」 열이 빈칸이 되어
+    맞았는지 알 수 없었다(12-27 v4 1227 요청 43 표 대조 보고)."""
+    for a, b in _MARK_EMOJI:
+        text = text.replace(a + "\uFE0F", b).replace(a, b)
+    return text
+
+
 def strip_emoji(text: str) -> str:
-    """답의 이모지를 뺀다 — 행정 문서·화면은 이모지를 쓰지 않는다. 기호(□○※·→)는 그대로."""
-    return re.sub(r"[ \t]{2,}", " ", _EMOJI.sub("", text or ""))
+    """답의 이모지를 뺀다 — 행정 문서·화면은 이모지를 쓰지 않는다. 기호(□○※·→)는 그대로, 표시 이모지는 기호로(mark_emoji)."""
+    return re.sub(r"[ \t]{2,}", " ", _EMOJI.sub("", mark_emoji(text or "")))
 
 
 # 한자 — CJK 통합·확장 A·호환 한자. 한 글자도 잡는다(「3章」「다음 节」: 두 글자 이상만 보던 때 한 글자 중국어가 그대로 나갔다, 12-11)

@@ -131,7 +131,7 @@ def test_form_choice_model_pick_and_fallback():
 
 def test_strip_emoji_keeps_admin_symbols():
     from zzaimy.app.responder import strip_emoji
-    assert strip_emoji("💡 팁: □ 항목 ○ 세부 ※ 참고 → 다음 ✅").strip() == "팁: □ 항목 ○ 세부 ※ 참고 → 다음"
+    assert strip_emoji("💡 팁: □ 항목 ○ 세부 ※ 참고 → 다음 ✅").strip() == "팁: □ 항목 ○ 세부 ※ 참고 → 다음 ○"
 
 
 def test_latest_outline_looks_back_past_other_answers():

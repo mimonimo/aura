@@ -445,7 +445,7 @@ def test_finish_report_is_plain():
     """끝맺음 보고의 굵은 글씨·이모지·제목 기호를 걷는다(12-13 마무리 검수)."""
     from zzaimy.app.main import _plain_report
     out = _plain_report("## 결과\n**2.2.2. 지표** ✅ 일치\n- 표5 ❌ 다름\n| a | b |")
-    assert out == "결과\n2.2.2. 지표 일치\n- 표5 다름\n| a | b |"
+    assert out == "결과\n2.2.2. 지표 ○ 일치\n- 표5 × 다름\n| a | b |"   # 표시 이모지는 기호로(1227 요청 43)
 
 
 def test_unbacked_figures_skips_section_numbers_and_char_counts():

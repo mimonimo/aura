@@ -228,7 +228,8 @@ def _plain_report(msg: str) -> str:
     """끝맺음 글의 마크다운 강조·이모지·제목 기호를 걷는다. 목록 기호·줄바꿈·표는 그대로."""
     t = re.sub(r"\*\*(.+?)\*\*", r"\1", msg, flags=re.S)
     t = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", t)
-    t = _EMOJI.sub("", t)
+    from zzaimy.app.responder import mark_emoji as _mark
+    t = _EMOJI.sub("", _mark(t))                                    # ✅·❌ 는 ○·× 로 — 지우면 대조 표 「일치」 열이 빈칸(1227 요청 43)
     t = re.sub(r"(?m)(?<=[^\s|]) {2,}(?=[^\s|])", " ", t)
     return re.sub(r"[ \t]+\n", "\n", t).strip()
 

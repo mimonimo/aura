@@ -757,3 +757,12 @@ def test_eval_talk_gate_not_disabled_by_evidence_with_scoring_words():
     assert wa.eval_talk_hit(body, ev) is not None
     assert wa.strip_eval_talk(body, ev) == "가) 예산은 4개 영역으로 나눔."
     assert wa.eval_talk_hit("- 재정집행 계획의 적절성 | 배점 10", ev) is None      # 근거 줄을 그대로 옮긴 것
+
+
+def test_mark_emoji_become_symbols_not_blanks():
+    """대조 표의 ✅·❌ 는 지우지 않고 ○·× 로 — 지우면 「일치」 열이 빈칸이 된다(12-27 v4 1227 요청 43)."""
+    from zzaimy.app import responder
+    from zzaimy.app.main import _plain_report
+    t = "| 영역 | 일치 |\n|---|---|\n| ① | ✅ |\n| ② | ❌ |\n⚠️ 확인 🚀"
+    for out in (responder.strip_emoji(t), _plain_report(t)):
+        assert "| ① | ○ |" in out and "| ② | × |" in out and "※ 확인" in out and "🚀" not in out
