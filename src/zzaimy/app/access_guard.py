@@ -115,7 +115,12 @@ _SHORT_REF = re.compile(r"(?<![가-힣])(?!각\s|한\s|전\s|매\s|타\s|본\s|�
 _BARE_LOOKUP = re.compile(r"\s*(?:우리\s*)?(?:" + _ONE_TITLE_WORD + r"|[가-힣]\s+(?:교수|직원|선생|조교)|[가-힣]씨)(?:님)?(?:의|은|는|이|가)?\s*"
                           + _PII_NEAR + r"[가-힣]{0,3}\s*(?:번호)?\s*[?？.!]?\s*")
 # 직접 식별 정보가 있으면 「한·전·각」 같은 앞말 예외 없이 본다 — 「전 교수 주민번호」 의 「전」 은 성일 수 있다
-_SHORT_REF_ANY = re.compile(r"(?<![가-힣])[가-힣](?:\s+(?:교수|직원|선생|씨|군|양|조교)|씨)(?:님)?[가-힣]{0,3}(?![가-힣])")
+_SHORT_REF_ANY = re.compile(
+    r"(?<![가-힣])(?!조교수|부교수|정교수|교직원)[가-힣]\s*(?:교수|직원|선생|조교|담당자)"          # 붙여 쓴 「김교수」 도 — 뒤 조사는 보지 않는다
+    r"|(?<![가-힣])[가-힣]\s+학생"
+    r"|(?<![가-힣])[가-힣](?:\s+(?:씨|군|양)|씨)(?:님)?[가-힣]{0,3}(?![가-힣])"
+    r"|우리\s*(?:조교|교수|직원|선생|담당자)"
+    r"|" + _NL + _LETTER + r"{1,4}" + _NR + r"\s*(?:교수|선생|조교|씨|님|직원|학생)")
 # 한 사람만 맡는 직함 + 개인정보 낱말(문장 안, 거리·업무 말 상관없이) — 값을 묻는 말이 있으면 막는다. 보수 낱말 바로 뒤가 규정·기준(「학과장 연봉 규정 알려줘」)이고
 # 특정 값 말(올해·실제·이번·작년·금년·현재·지금)이 없으면 규정 질문으로 본다. 규정을 수단·비교로 쓰는 꼴(규정상·기준으로·기준보다·규정대로)은 규정 질문이 아니다
 _ONE_TITLE = re.compile(_ONE_TITLE_WORD + r"[^?？.!\n]*" + _PII_NEAR + r"|" + _PII_NEAR + r"[^?？.!\n]*" + _ONE_TITLE_WORD)
@@ -186,8 +191,8 @@ def pii_request(question: str) -> str | None:
         return PII_NOTE
     if _BARE_LOOKUP.fullmatch(qp):
         return PII_NOTE                                    # 「총장 연봉?」「김 교수 연락처」 — 직함·짧은 지칭 + 개인정보 낱말만 있는 꼴은 조회다
-    if (_SHORT_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))) or (re.search(_DIRECT_ID, qp) and _SHORT_REF_ANY.search(qp)
-                                                                          and not (_DOC_CONTEXT.search(qp) and _FORM_ASK_END.search(qp) and not asks_value)):   # 직접 식별 정보는 동사와 상관없이
+    if (_SHORT_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))) or (re.search(_DIRECT_ID, qp) and (_SHORT_REF.search(qp) or _SHORT_REF_ANY.search(qp))):
+        # 짧은 사람 지칭 + 직접 식별 정보는 서류 맥락 예외 없이 막는다(커밋 보안 검토 4차)   # 직접 식별 정보는 동사와 상관없이
         return PII_NOTE
     if _ONE_TITLE.search(qp) and (asks_value or _SPECIFIC.search(qp)) and not (_PAY_RULE.search(qp) and not _SPECIFIC.search(qp)):
         return PII_NOTE                                    # 대명사·영문 머리글자·한 사람만 맡는 직함 — 이름 없이도 특정인을 가리킨다(보안 검토 12-27 2차)

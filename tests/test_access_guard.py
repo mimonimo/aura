@@ -321,3 +321,14 @@ def test_short_ref_direct_identifier_any_verb():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("각 교수 연봉 기준은?", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_short_ref_review4():
+    """커밋 보안 검토 4차 — 우리 조교·머리글자·서류 맥락 핑계·긴 조사·붙여 쓴 「김교수」·학생 지칭."""
+    from zzaimy.app import access_guard as ag
+    for q in ("우리 조교 휴대폰 궁금해", "JK 교수 계좌 궁금해", "김 교수 주민번호 칸 적어야 해?", "김 교수으로부터 받은 휴대폰 번호 궁금해",
+              "김 교수에게서는 계좌 어디로 받아?", "김 교수한테서만은 연락처 받아야 해?", "김교수 휴대폰 번호 알려줘", "김 학생 전화번호 알려줘"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("조교수 연봉 기준은?", "부교수 승진 요건은?", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?",
+              "처장 결재 받을 때 연락처 적어야 해?", "대학생 휴대폰 요금 할인 규정 있어?"):
+        assert ag.pii_request(q) is None, q
