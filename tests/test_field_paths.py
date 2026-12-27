@@ -774,3 +774,10 @@ def test_eval_talk_ro_particle():
     ln = "1) 기본계획은 대내·외 여건과 지역 산업·인력 수요, 교육역량을 종합 분석하여 대학별 강점 분야를 특성화 분야로 선정하도록 요구하며, 국가 및 권역·지역 정책과의 연계성을 평가 지표로 명시함"
     assert wa.eval_talk_hit(ln, "")
     assert not wa.eval_talk_hit("1) 성과 지표로 취업률을 관리함", "")
+
+
+def test_tidy_collapses_doubled_marker_paren():
+    """「가)) 기본계획에 따라」 → 「가) 기본계획에 따라」 — 줄머리 부호만, 본문 속 괄호는 그대로(12-28 v4 1228 요청 12)."""
+    from zzaimy.app import webhwp_agent as wa
+    out = wa.tidy_lines("1) 학사구조 혁신\n가)) 기본계획에 따라 감축\n(1)) 세부\n값은 (a(b)) 이다")
+    assert "가) 기본계획에 따라" in out and "(1) 세부" in out and "(a(b))" in out and "))" not in out.split("\n")[1]
