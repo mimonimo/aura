@@ -686,3 +686,19 @@ def test_unfenced_matrix_spec_is_fenced():
          "3) 학과구조 개편계획 연계성")
     out = wa.tidy_lines(t)
     assert "```도식\n매핑: 트랙별 코어기업 매핑" in out and out.rstrip().endswith("3) 학과구조 개편계획 연계성")
+
+
+def test_template_line_with_kind_name_is_drawn():
+    """「틀: 단계」 + 제목 + 「- 1차년도 | …」 는 「단계: 제목」 도식 블록으로(12-27 v4 1227 요청 21)."""
+    from zzaimy.app import webhwp_agent as wa
+    t = ("마) 5개년 추진단계\n틀: 단계\n과제2 5개년 추진단계\n- 1차년도 | 구축 | 거버넌스 구축\n- 2차년도 | 정례화 | 반영체계 정착\n"
+         "- 3차년도 | 확대 | 협력 확대\n바) 기대효과")
+    out = wa.tidy_lines(t)
+    assert "```도식\n단계: 과제2 5개년 추진단계\n- 1차년도 | 구축 | 거버넌스 구축" in out and "틀: 단계" not in out and out.rstrip().endswith("바) 기대효과")
+
+
+def test_eval_criteria_demand_is_meta_talk():
+    """「평가 지표가 "…"을 요구함에 따라」 도 평가자에게 하는 말(12-27 v4 1227 요청 21)."""
+    from zzaimy.app import webhwp_agent as wa
+    assert wa._EVAL_TALK.search('기본계획 평가 지표가 "산학협력 체계 구축 계획의 구체성"을 요구함에 따라, 체계 구축이 필수적임.')
+    assert not wa._EVAL_TALK.search("산업체가 현장 실무 역량을 요구함에 따라 교육과정을 개편함.")

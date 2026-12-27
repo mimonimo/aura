@@ -314,3 +314,5 @@ def test_short_ref_direct_identifier_any_verb():
     from zzaimy.app import access_guard as ag
     for q in ("김 교수 주민번호 궁금해", "김씨 계좌번호 부탁해", "박 직원 휴대폰 번호 궁금함"):
         assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("김 교수의 주민번호 알려줘", "김씨의 계좌번호 부탁해", "박 직원의 휴대폰 번호 궁금해", "김 교수님 연봉 얼마야"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q

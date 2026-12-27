@@ -70,6 +70,15 @@ def _tpl_known(name: str) -> bool:
         return False
 
 
+def _kind_word(name: str) -> bool:
+    """틀 이름 자리에 쓴 말이 도식 갈래 이름(단계·순환·흐름·위계…)인가 — 그림 틀 이름(전후·추진전략)이 아니라."""
+    try:
+        from zzaimy.app import diagram
+        return diagram._KW.get(name.strip().lower()) not in (None, "template", "color", "size", "footer", "title")
+    except Exception:
+        return False
+
+
 def _fence_diagrams(lines: list[str]) -> list[str]:
     """``` 울타리 없이 쓴 도식 글(「열: …」「위계: …」 갈래 줄 + 「- 」 항목) → ```도식 블록. 12-10 v4 10회차 2.3 절: 로드맵 도식 글이
     울타리 없이 들어가 그림이 되지 않고 「열: …」「위계: …」 줄이 본문에 남았다. 갈래 줄이 둘 이상이거나, 하나라도 「|」 로 나눈 항목이
@@ -89,6 +98,13 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
             j = i + 1
             while j < len(lines) and lines[j].strip() and not _BODY_NO.match(lines[j]) and not lines[j].strip().startswith("```"):
                 j += 1
+            kind_ = _kind_word(tpl_.group(1))
+            if kind_ and j - i >= 3 and not _DIAG_ITEM.match(lines[i + 1]) and sum(bool(_DIAG_ITEM.match(x)) for x in lines[i + 2:j]) >= 2:
+                # 「틀: 단계」 + 제목 줄 + 「- 1차년도 | …」 — 틀 이름 자리에 갈래 이름(단계·순환·흐름…)을 쓴 도식 글. 갈래 줄로 바꿔 그린다
+                # (12-27 v4 1227 요청 21: 본문 글로 남음, 「단계: 제목」 으로 고치면 3단 로드맵으로 그려진다)
+                out += ["```도식", f"{tpl_.group(1)}: {lines[i + 1].strip()}", *lines[i + 2:j], "```"]
+                i = j
+                continue
             if j - i >= 3:
                 # 갈래 줄(열·위계·단계·순환…)이 있으면 그림으로, 없으면 틀 문법을 어긴 도식 글이라 그림이 엉뚱해진다(「틀: 전후」 에
                 # 비전·방향·목표·전략 위계를 「이름 | 값」 으로 나열 → 왼쪽 「방향②·목표①…」, 오른쪽 값 상자). 본문에 남기지 않고 뺀다 —
@@ -1509,7 +1525,7 @@ _LATIN_OK = re.compile(r"^(?:https?|www|html|json|hwpx?|pdf|xlsx?|docx?|pptx?)$"
 # 평가자에게 하는 말과 글 자체를 설명하는 말 — 「평가 지표(대내·외 여건 분석의 적절성 …)에도 부합하며」(괄호가 끼면 비켜 갔다),
 # 「본 분석은 「…기본계획」 및 「메모 …」 자료를 근거로 작성함」(작업 자료 이름을 본문에, 12-27 v4 1227 요청 8)
 _EVAL_TALK = re.compile(r"배점\s*\d+\s*점|평가\s*(?:항목|지표|기준)(?:[^.\n]|\.(?=\d)){0,60}?(?:에도|에|을|를)\s*(?:직접\s*|모두\s*|충분히\s*|적극\s*)?(?:부합|충족|맞추|맞도록)"
-                        r"|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)"
+                        r"|평가\s*(?:항목|지표|기준)(?:이|가)(?:[^.\n]|\.(?=\d)){0,80}?(?:을|를)\s*요구|평가위원(?:에게|이|들)|심사위원(?:에게|이|들)"
                         r"|(?:자료|문서|메모|계획)[」』》]?\s*(?:들?을|를)\s*(?:근거|바탕|참고)로\s*(?:하여\s*)?(?:작성|정리|기술)"
                         # 계획서가 스스로 요건을 채웠다고 판정 — 「본 사업계획은 이 요건을 충족함」(1227 요청 13)
                         r"|본\s*(?:사업\s*)?계획(?:서)?(?:은|는)\s*[^.\n]{0,30}?(?:요건|기준|평가\s*항목)[^.\n]{0,10}?(?:충족|부합)")
@@ -3801,11 +3817,15 @@ class HwpTools:
                         if dup_ and by == "서브" and not a.get("_dup_dropped"):
                             # 서브는 거절을 받아 고쳐 쓸 수 없다 — 글 전체(5분 넘게 쓴 것)를 버리지 말고 겹친 표만 「표N 참조」 로 바꿔 쓴다
                             # (12-22 v4 요청 21: 같은 까닭으로 두 번 막혀 12분)
-                            cut_ = drop_md_table(text, [[str(c) for c in r] for r in val_], f"(표{dup_['no']} 참조)")
+                            # 본문에 남는 말은 읽는 사람이 찾을 수 있는 이름으로 — 「표69」 는 편집기 안쪽 번호라 문서의 <표 N> 제목과 달라
+                            # 읽는 사람은 찾지 못했다(12-27 v4 1227 요청 21 「(표69 참조)」). 같은 절이면 「위 표」, 다른 절이면 그 절 제목
+                            sec_ = re.sub(r"#\d+$", "", str(dup_.get("section") or "").removeprefix("절:")).strip()
+                            ref_ = "(위 표 참조)" if dup_.get("section") == field or not sec_ else f"(「{sec_}」의 표 참조)"
+                            cut_ = drop_md_table(text, [[str(c) for c in r] for r in val_], ref_)
                             if cut_ != text:
                                 res_ = self.write({**a, "field": field.removeprefix("절:"), "text": cut_, "_dup_dropped": True}, by=by)
                                 return res_ + (f" [겹친 표 뺌] 머리·행 이름이 같은 표가 이미 표{dup_['no']}"
-                                               f"({_sec_label(dup_['section'])})에 있어 이 절에서는 그 표를 빼고 「표{dup_['no']} 참조」 로 썼다.")
+                                               f"({_sec_label(dup_['section'])})에 있어 이 절에서는 그 표를 빼고 「{ref_}」 로 썼다.")
                         if dup_:
                             return (f"쓰지 않았다 — 머리·행 이름이 같은 표가 이미 표{dup_['no']}({_sec_label(dup_['section'])})에 채워져 있다. "
                                     "이 절에는 같은 표를 되풀이하지 않고 글로 그 표를 가리키거나 이 절에 맞는 내용만 쓴다"
