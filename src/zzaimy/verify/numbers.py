@@ -295,11 +295,15 @@ def _cells(line: str) -> list[tuple[int, str]]:
     return out
 
 
+_AMBIG = -1                                            # 칸 단위 후보가 서로 달라 정할 수 없음 — 금액으로 읽지 않는다
+
+
 @lru_cache(maxsize=64)
 def _bare_cells(ev: str) -> tuple:
     """근거 글 하나의 금액 표 칸 — ((값, 그 칸의 단위 배수 또는 None), …). 금액 칸으로 보는 것은 열 머리(표 위쪽 머리줄들의 같은 열 칸)나
     행 이름(줄 앞쪽 글 칸)이 금액 말(예산·금액·사업비·집행·소요·비용…)이나 금액 단위를 품고, 사람 수·건수·비율·번호 말(명·건·회·개·%·비율·
-    …수·번호)을 품지 않은 칸만. 칸 단위는 열 머리의 금액 단위 → 표 캡션·머리줄의 단위 선언(표 전체) → 같은 덩이(빈 줄로 나뉜 글)의 가장 가까운 단위 선언(「원」 도) 순, 없으면 None
+    …수·번호)을 품지 않은 칸만. 칸 단위는 열 머리의 금액 단위 → 머리줄의 단위 선언 → 표에 바로 붙은 캡션의 단위 선언 → 같은 덩이(빈 줄로 나뉜 글)의 가장 가까운 단위 선언(「원」 도) 순,
+    같은 층의 선언끼리 다르면 _AMBIG(금액으로 읽지 않음), 없으면 None
     (근거 전체의 단위로 정하는 것은 _bare_money). 줄마다 한 번만 훑는다(글 길이에 선형)."""
     out: list = []
     src = _LIST_MARKER.sub("\n", ev)
@@ -308,14 +312,14 @@ def _bare_cells(ev: str) -> tuple:
     head_rows: list[list[tuple[int, str]]] = []
     in_table = False
     data_seen = False
-    above: list[str] = []                              # 표 바로 위 글 줄(캡션) 둘까지
-    table_unit = None                                  # 캡션·머리줄의 단위 선언 — 그 표 전체에 건다
+    above: list[str] = []                              # 표에 바로 붙은 위 글 줄(캡션) 둘까지 — 빈 줄이 끼면 비운다
+    cap_units: set = set()                             # 캡션의 단위 선언들
+    hdr_units: set = set()                             # 머리줄 칸의 표 단위 선언들(「단위: 천원」)
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         if not (line.lstrip().startswith("|") or line.count(" | ") >= 2):
             in_table, head_rows, data_seen = False, [], False
-            if line.strip():
-                above = (above + [line[:400]])[-2:]
+            above = (above + [line[:400]])[-2:] if line.strip() else []
             continue
         if _SEP_ROW.fullmatch(line.strip()):
             continue                                   # 마크다운 구분 줄
@@ -323,21 +327,15 @@ def _bare_cells(ev: str) -> tuple:
         nums = [(k, cm) for k, (_o, c) in enumerate(cells) if len(c) <= _CELL_MAX for cm in [_PLAIN_CELL.fullmatch(c)] if cm]
         if not in_table:
             in_table = True
-            # 표 캡션(바로 위 글 줄)의 「(단위: 천원)」 은 그 표 전체의 단위다 — 가까운 줄부터
-            table_unit = None
-            for cap in reversed(above):
-                dm = _DECLARED.search(cap)
-                if dm:
-                    table_unit = _MONEY_UNIT[re.sub(r"\s", "", dm.group(1))]
-                    break
+            # 표에 바로 붙은 캡션(「<표 3> 산출 내역 (단위: 천원)」)의 단위 선언 — 그 표 전체의 단위 후보
+            cap_units = {_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))] for cap in above for dm in _DECLARED.finditer(cap)}
+            hdr_units = set()
             above = []
         if not nums and not data_seen:
-            if table_unit is None:
-                for _o, c in cells:                    # 머리줄 칸의 「단위: 천원」(괄호 없는 선언)도 표 전체에
-                    dm = _DECLARED.search(c[:_CELL_MAX])
-                    if dm and not re.search(r"[(（]", c[:dm.start()][-3:]):
-                        table_unit = _MONEY_UNIT[re.sub(r"\s", "", dm.group(1))]
-                        break
+            for _o, c in cells:                        # 머리줄 칸의 「단위: 천원」(괄호 없는 선언) — 표 전체의 단위 후보(캡션보다 먼저)
+                dm = _DECLARED.search(c[:_CELL_MAX])
+                if dm and not re.search(r"[(（]", c[:dm.start()][-3:]):
+                    hdr_units.add(_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))])
             head_rows.append(cells)
             if len(head_rows) > 4:
                 head_rows.pop(0)
@@ -353,16 +351,22 @@ def _bare_cells(ev: str) -> tuple:
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
             if _NOT_MONEY_HEAD.search(head):
                 continue
+            head_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(head)}
             if not _MONEY_HEAD.search(head):
                 # 금액 말이 행 이름에서만 왔으면 행 이름도 사람 수·건수·비율 말이 없어야 한다(「예산 집행 건수」「사업비 집행률」)
                 if not _MONEY_HEAD.search(row_name) or _NOT_MONEY_HEAD.search(row_name):
                     continue
-            cu = _CELL_UNIT.search(head) or _CELL_UNIT.search(row_name)
-            if cu:
-                unit = _MONEY_UNIT[re.sub(r"\s", "", cu.group(1) or cu.group(2))]
-            elif table_unit is not None:
-                unit = table_unit
-            else:
+            elif not head_cu and _NOT_MONEY_HEAD.search(row_name):
+                # 열 머리가 금액 말(「집행 실적」「소요」)이어도 금액 단위가 적혀 있지 않으면, 행 이름이 사람 수·건수·비율이면 금액이 아니다
+                continue
+            # 칸 단위 — 열 머리 단위 → 머리줄 선언 → 표에 붙은 캡션 → 같은 덩이의 가장 가까운 선언. 같은 층의 선언끼리 다르면 애매(_AMBIG)
+            row_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(row_name)}
+            unit = None
+            for layer in (head_cu, row_cu, hdr_units, cap_units):
+                if layer:
+                    unit = next(iter(layer)) if len(layer) == 1 else _AMBIG
+                    break
+            if unit is None:
                 unit = _decl_at(src, ls + cells[k][0], memo, keep_won=True)
             out.append((v, unit))
     return tuple(out)
@@ -379,6 +383,8 @@ def _bare_money(evidence_texts: list[str]) -> frozenset:
     out: set = set()
     for t in texts:
         for v, unit in _bare_cells(t):
+            if unit == _AMBIG:
+                continue                               # 칸 단위 후보가 서로 다르다 — 금액으로 읽지 않는다
             u = unit if unit is not None else only
             if u:
                 out.add(str(int(v) * u))
@@ -394,7 +400,7 @@ def _bare_units_map(evidence_texts: list[str]) -> dict:
     for t in texts:
         for v, unit in _bare_cells(t):
             u = unit if unit is not None else only
-            if u is None:
+            if u is None or u == _AMBIG:
                 out[v] = None
             elif out.get(v, ()) is not None:
                 out[v] = set(out.get(v) or ()) | {str(int(v) * u)}
@@ -1743,19 +1749,19 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     def _term_ok(mm) -> bool:
         """더한 항이 본 관문을 그대로 통과하는가 — 근거 대조·단위 대조에 더해 맥락 대조(작은 수 처리 포함)까지(보안 검토 12-28)."""
         nonlocal bmap_
+        # 크기와 상관없이 먼저 근거 대조·단위 대조, context 면 맥락 대조까지(보안 검토 12-28 3차: 작은 수·구조 숫자를 바로 통과시켜
+        # 근거 없는 항으로도 합계가 면제됐다). 작은 항은 맥락 대조 없이는 확인할 수 없으니 context 가 꺼져 있으면 그 합계는 면제하지 않는다
         sf_ = mm.group(1).replace(",", "")
         small_ = Decimal(sf_) <= 10 and not mm.group(2) and src[mm.end():mm.end() + 1] != "%"
-        if small_:
-            if not context or Decimal(sf_) <= 1 or _counter_at(src, mm.end()) in _STRUCTURAL:
-                return True
-            return _context_fail(src, mm, occ(), small=True) is None
         if not _supported(src, mm, allowed_surface, allowed_canonical, allowed_money, bare_):
             return False
         if bmap_ is None:
             bmap_ = _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts))
         if _unit_mismatch(src, mm, bmap_, allowed_money, bare_, derived):
             return False
-        return not context or _context_fail(src, mm, occ(), small=False) is None
+        if not context:
+            return not small_
+        return _context_fail(src, mm, occ(), small=small_) is None
     spans = spans + _total_spans(src, _term_ok)
     if derived:
         # 셈한 값을 다음 식에 다시 쓴 이어진 금액(「2억 2,500만 원 + …」)은 합친 값으로 본다 — 「2억」「2,500만」 을 따로 보면 근거 없음이 된다

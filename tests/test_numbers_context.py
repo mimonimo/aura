@@ -629,10 +629,13 @@ def test_security_review_1228b_won_and_caption_units_per_table():
     from zzaimy.verify.numbers import mask_unsupported
     ev = ["| 구분 | 예산 | 단위: 원 |\n| 특강 | 8 | - |\n", "단위 백만원"]
     assert mask_unsupported("특강 8,000천원", ev, context=True)[1] == ["8,000천"]
-    # 캡션(빈 줄 너머 바로 위 글 줄)의 「(단위: 천원)」 도 그 표의 단위 — 근거 전체 단위가 둘이라 애매해도 칸 단위가 정해진다
-    ev2 = ["<표 3> 산출 내역 (단위: 천원)\n\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n", "단위 백만원"]
+    # 표에 바로 붙은 캡션의 「(단위: 천원)」 도 그 표의 단위 — 근거 전체 단위가 둘이라 애매해도 칸 단위가 정해진다
+    ev2 = ["<표 3> 산출 내역 (단위: 천원)\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n", "단위 백만원"]
     assert mask_unsupported("특강 8,000원", ev2, context=True)[1] == []
     assert mask_unsupported("특강 8,000천원", ev2, context=True)[1] == ["8,000천"]
+    # 빈 줄로 떨어진 글 줄은 그 표의 캡션이 아니다(보안 검토 12-28 3차) — 근거 전체 단위가 둘이라 애매, 금액으로 읽지 않는다
+    ev3 = ["<표 3> 산출 내역 (단위: 천원)\n\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n", "단위 백만원"]
+    assert mask_unsupported("특강 8,000원", ev3, context=True)[1] == ["8,000"]
 
 
 def test_security_review_1228b_row_name_money_word_still_excludes_counts():
@@ -652,3 +655,50 @@ def test_security_review_1228b_total_terms_must_pass_full_gate():
     ev = ["교원 연수 3명 참여", "직원 4명 배치"]
     assert mask_unsupported("교원 연수 3명, 학생 멘토링 4명으로 합계 7명", ev, context=True)[1] == ["4명", "7명"]
     assert mask_unsupported("교원 연수 3명, 직원 배치 4명으로 합계 7명", ev, context=True)[1] == []
+
+
+def test_security_review_1228c_total_terms_checked_regardless_of_size():
+    """보안 검토(12-28 3차): 합계 면제의 항은 크기와 상관없이 근거 대조·단위 대조를 먼저 지나야 하고, context 가 꺼져 작은 항을 맥락으로
+    확인할 수 없으면 그 합계는 면제하지 않는다. 괄호 단위 붙은 작은 금액 항도 근거에 없으면 합계를 받지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["교원 연수 6명 참여", "직원 9명 배치"]
+    # context 꺼짐 — 근거 없는 작은 항(8명)·확인할 수 없는 작은 항(9명)으로는 합계를 받지 않는다
+    assert "14" in mask_unsupported("연수 6명, 멘토링 8명으로 합계 14명", ev, context=False)[1]
+    assert "15" in mask_unsupported("연수 6명, 배치 9명으로 합계 15명", ev, context=False)[1]
+    # 괄호 금액 단위가 붙은 작은 항 — 근거 금액은 8백만원뿐, 7(백만원)은 근거가 없다
+    ev2 = ["| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n| 멘토링 | 20 | - |\n", "단위 백만원"]
+    bad = mask_unsupported("특강 8(백만원), 캠프 7(백만원)으로 합계 15(백만원)", ev2, context=True)[1]
+    assert "15" in bad, bad
+    # 항이 모두 근거에 있으면 큰 합계는 그대로 받는다
+    assert mask_unsupported("특강 8,000천원, 멘토링 20,000천원으로 합계 28,000천원", ev2, context=True)[1] == []
+
+
+def test_security_review_1228c_header_declaration_over_caption_and_ambiguous_layers():
+    """보안 검토(12-28 3차): 칸 단위는 머리줄 선언 → 붙은 캡션 → 같은 덩이 선언 순(머리줄이 캡션을 덮음). 같은 층의 선언끼리 다르면 애매 —
+    금액으로 읽지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["(단위: 백만원)\n| 구분 | 예산 | 단위: 천원 |\n| 특강 | 8 | - |\n"]
+    assert mask_unsupported("특강 8,000원", ev + ["단위 백만원"], context=True)[1] == []           # 머리줄 천원이 캡션 백만원을 덮음
+    assert mask_unsupported("특강 8,000천원", ev + ["단위 백만원"], context=True)[1] == ["8,000천"]
+    # 머리줄 선언끼리 다름(천원·백만원) — 표 칸 금액 읽기(_bare_cells)는 애매로 보고 넣지 않는다
+    from zzaimy.verify import numbers as nm
+    ev2 = ["| 구분 단위: 천원 | 예산 | 비고 단위: 백만원 |\n| 특강 | 8 | - |\n", "단위 백만원"]
+    assert nm._bare_cells(ev2[0]) == (("8", nm._AMBIG),)
+    assert nm._bare_money(ev2) == frozenset()
+    assert mask_unsupported("특강 8,000원", ev2, context=True)[1] == ["8,000"]
+    # 붙은 캡션 두 줄의 선언이 다름 — 애매
+    ev3 = ["(단위: 천원)\n(단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n", "단위 백만원"]
+    assert nm._bare_cells(ev3[0]) == (("8", nm._AMBIG),)
+
+
+def test_security_review_1228c_count_row_under_money_word_column():
+    """보안 검토(12-28 3차): 열 머리가 금액 말(「집행 실적」「소요」)이어도 금액 단위가 적혀 있지 않으면, 행 이름이 사람 수·건수·비율인
+    칸(「참여 인원(명)」)은 금액이 아니다. 열 머리에 「(천원)」 같은 금액 단위가 있으면 예외."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for head in ("집행 실적", "소요"):
+        t = f"| 구분 | {head} | 비고 |\n| 참여 인원(명) | 7 | - |\n"
+        assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == ["7,000천"], head
+        t = f"| 구분 | {head} | 비고 |\n| 운영비 | 7 | - |\n"
+        assert mask_unsupported("운영비 7,000천원", [t, "단위 백만원"], context=True)[1] == [], head
+    t = "| 구분 | 소요예산(백만원) | 비고 |\n| 참여 인원(명) | 7 | - |\n"
+    assert mask_unsupported("사업비 7,000천원", [t], context=True)[1] == []
