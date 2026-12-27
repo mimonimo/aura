@@ -83,3 +83,10 @@ def test_whole_count_conflict_between_status_table_and_body():
     got = whole_count_conflicts(paras, tables, {1})
     assert got and "27개" in got[0] and "32개" in got[0]
     assert whole_count_conflicts({"1. 여건": ["전체 27개 학과 규모"]}, tables, {1}) == []
+
+
+def test_raw_diagram_spec_left_in_body_is_flagged():
+    """그림이 되지 않은 「틀: 단계」「매핑:」 줄을 짚는다(12-27 v4 1227 요청 30: 빠진 도식 점검에서 남은 24줄을 못 봄). 본문 낱말 「틀」 은 아님."""
+    from zzaimy.app import doc_review as dr
+    paras = ["④ 5개년 추진단계는 아래 5단계로 구성함.", "틀: 단계", "- 1단계 | 진단 | '26년: 착수", "매핑: 트랙별 코어기업", "틀을 갖춘 운영 체계임."]
+    assert dr.raw_spec_lines(paras) == ["틀: 단계", "매핑: 트랙별 코어기업"]

@@ -771,6 +771,11 @@ def stale_heading_names(sec_paras: dict, tables: list, only=None) -> list[str]:
                    + f"hwp_replace {{find: 「{old}」, replace: 앞부분은 두고 이름만 바꾼 제목}} (절 이름도 함께 바뀐다).")
     return out
 
+def raw_spec_lines(paras: list[str]) -> list[str]:
+    """그림이 되지 않고 본문에 남은 도식 꼴 줄(「틀: 단계」「매핑: …」)."""
+    return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S", p)]
+
+
 def review(data: bytes, request: str = "", ledger=None, known: set[str] | None = None, texts: list[tuple[str, str]] | None = None,
            recs: list[dict] | None = None, start=None, past=None) -> str:
     """다시 읽기 자료 — 요청한 절(짚지 않았으면 전체)의 글 + 절별 모습 + 코드가 본 문제 후보. 27B 가 읽고 판단한다.
@@ -778,7 +783,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     known: 모은 기록의 이름 값·근거 문서 제목(띄어쓰기 뺀 글) — 대부분 칸이 그 이름인 열에서 홀로 모르는 이름(지어낸 활동)을 짚는다.
     ledger(행 이름들, 열 머리들, 첫 열 머리) → 글: 빈·「확인 필요」 칸이 남은 표를 실적 장부로 묶어 본 결과(fact_ledger.for_table) — 후보에 붙인다."""
     only = asked_sections(request)
-    outline, issues = [], []
+    outline, issues, spec_issues = [], [], []
     nos, k = tool_numbers(data), 0
     all_tables: list[tuple[str, int, list[list[str]]]] = []
     sec_paras: dict[str, list[str]] = {}
@@ -904,6 +909,11 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             h = _HAN.search(p)
             if h:
                 issues.append(f"「{label}」 본문에 한자 「{h.group(0)}」 가 섞였다: 「{p[max(0, h.start() - 15):h.end() + 15]}」.")
+        raw_spec_ = raw_spec_lines(paras)
+        if raw_spec_:
+            # 도식 꼴 글이 그림이 되지 않고 본문에 남음 — 빠진 도식을 채워 달라는 요청에도 그대로 둔 채 새 도식만 넣었다(12-27 v4 1227 요청 30, 남은 줄 24)
+            spec_issues.append(f"「{label}」 본문에 그림이 되지 않은 도식 꼴 글이 {len(raw_spec_)}줄 남았다(「{raw_spec_[0][:30]}」 등) — 그 줄과 아래 「- 」 항목으로 "
+                          f"hwp_diagram {{spec, at: {{field: 절}}}} 을 넣고, 남은 글은 hwp_replace items 로 지운다(replace 를 빼면 지움).")
         nums = [int(m.group(1)) for m in (_ITEM.match(p) for p in paras) if m]
         if nums and nums[0] != 1:
             issues.append(f"「{label}」 의 번호 항목이 {nums[0]}) 부터 시작한다(1) 이 없다).")
@@ -924,6 +934,12 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
+    if only:
+        spec_issues = [x for x in spec_issues if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only] or spec_issues[:0]
+    if len(spec_issues) > 4:
+        spec_issues = spec_issues[:4] + ["그 밖에 " + str(len(spec_issues) - 4) + "절에도 그림이 되지 않은 도식 꼴 글이 남았다: "
+                                         + ", ".join(x.split("」", 1)[0] + "」" for x in spec_issues[4:10]) + " — 위와 같이 고친다."]
+    issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)
     head = ("마치기 전에 이번에 쓴 절을 다시 읽는다(나머지 절은 제목만)." if only else "마치기 전에 작업본을 처음부터 다시 읽는다.")
