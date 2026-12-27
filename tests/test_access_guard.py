@@ -470,3 +470,13 @@ def test_surname_refs_review18():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("전 직원 급여 지급 기준은?", "무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?", "각 교수 연봉 기준은?", "교양 과목 강사료 기준은?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_surname_refs_review19():
+    """커밋 보안 검토 19차 — 성 음절 꾸밈말은 기간 뒤만, 한·전 예외는 닫힌 규정 질문 꼴만, 붙여 쓴 군·양은 조사 목록 없이."""
+    from zzaimy.app import access_guard as ag
+    for q in ("학교로 진 교수 연봉 확인", "기획처에 간 직원 월급 얼마", "전 직원 급여 지급 기준은? 그리고 박 팀장 것도", "전 교수 연봉 기준이랑 실제 액수",
+              "김군네 연봉 알려줘", "이양쪽 월급 얼마야"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("전 직원 급여 지급 기준은?", "무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?", "공군 복무 기간 급여 산정 기준은?", "교양 과목 강사료 기준은?"):
+        assert ag.pii_request(q) is None, q
