@@ -683,12 +683,12 @@ def test_security_review_1228c_header_declaration_over_caption_and_ambiguous_lay
     # 머리줄 선언끼리 다름(천원·백만원) — 표 칸 금액 읽기(_bare_cells)는 애매로 보고 넣지 않는다
     from zzaimy.verify import numbers as nm
     ev2 = ["| 구분 단위: 천원 | 예산 | 비고 단위: 백만원 |\n| 특강 | 8 | - |\n", "단위 백만원"]
-    assert nm._bare_cells(ev2[0]) == (("8", nm._AMBIG),)
+    assert [c[:3] for c in nm._bare_cells(ev2[0])] == [("8", frozenset({1000, 1000000}), True)]
     assert nm._bare_money(ev2) == frozenset()
     assert mask_unsupported("특강 8,000원", ev2, context=True)[1] == ["8,000"]
     # 붙은 캡션 두 줄의 선언이 다름 — 애매
     ev3 = ["(단위: 천원)\n(단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n", "단위 백만원"]
-    assert nm._bare_cells(ev3[0]) == (("8", nm._AMBIG),)
+    assert [c[:3] for c in nm._bare_cells(ev3[0])] == [("8", frozenset({1000, 1000000}), True)]
 
 
 def test_security_review_1228c_count_row_under_money_word_column():
@@ -702,3 +702,112 @@ def test_security_review_1228c_count_row_under_money_word_column():
         assert mask_unsupported("운영비 7,000천원", [t, "단위 백만원"], context=True)[1] == [], head
     t = "| 구분 | 소요예산(백만원) | 비고 |\n| 참여 인원(명) | 7 | - |\n"
     assert mask_unsupported("사업비 7,000천원", [t], context=True)[1] == []
+
+
+_EV_1228_29 = ["산업체 DB 등록기업 15개사('26) → 30개사('27) → 40개사('28) → 45개사('29) → 50개사('30)",
+               "교육인프라: 특화공간·기자재·AI 플랫폼·실습운영", "단위 백만원"]
+
+
+def test_list_count_matches_items_listed_right_before():
+    """「A, B, C, D의 4대축으로」「…의 4단계체계로」 — 바로 앞에 나열한 항목 수를 센 개수가 가려졌다(12-28 v4 1228 요청 26·29
+    「데이터 기반 실습운영의 [확인 필요]」). 나열 항목 수가 정확히 N 일 때만 받고, 다르면 그대로 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1228_29
+    t = ("3) 추진방향은 분야별 특화공간 구축, 산업 동기 기자재 확충, AI 교육플랫폼 구축, 데이터 기반 실습운영의 4대축으로, "
+         "특성화분야 집중도 달성에 기여함")
+    assert mask_unsupported(t, ev, context=True)[1] == []
+    t2 = ("(1) 목적: 산업체 DB 기반 채용직결 매칭, 기업 밀착 멘토링, 취업역량 집중 강화, 유지·취업성과 및 대구·경북 정주 관리의 "
+          "4단계체계로 특성화학과 학생의 기업 연계 취업을 지원함")
+    assert mask_unsupported(t2, ev, context=True)[1] == []
+    assert mask_unsupported("교원 연수, 학생 멘토링 및 기업 협력의 3대영역을 운영함", ev, context=True)[1] == []
+    # 나열 수와 다르면 가린다
+    assert mask_unsupported(t.replace("4대축", "5대축"), ev, context=True)[1] == ["5대축"]
+    assert mask_unsupported(t2.replace("4단계체계", "6단계체계"), ev, context=True)[1] == ["6단계체계"]
+    # 나열이 없으면 가린다
+    assert mask_unsupported("본교는 4대축으로 운영함", ev, context=True)[1] == ["4대축"]
+    # 기간(개월)은 나열 개수가 아니다
+    assert mask_unsupported("교원 연수, 학생 멘토링, 기업 협력을 7개월간 운영함", ev, context=True)[1] != []
+    # 대상 수(개사)는 나열 개수로 받지 않는다 — 「기계, 전기, 화학, 반도체 분야의 4개사」 의 4 는 기업 수다
+    assert mask_unsupported("기계, 전기, 화학, 반도체 분야의 4개사와 협약함", ev, context=True)[1] == ["4개사"]
+
+
+def test_arrow_chain_first_to_last_change():
+    """「15개사('26) → … → 50개사('30)로 5개년 간 35개사 증가함」 — 화살표 사슬 처음·끝의 차이(배수)가 가려졌다(12-28 v4 1228 요청 29).
+    사슬 값이 모두 근거에 있고 단위가 같을 때만, 차이는 꼭 같게, 배수는 보인 자릿수 반올림까지. 틀린 값·근거 없는 사슬은 그대로 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1228_29
+    chain = "①산업체 DB 등록기업 수: 15개사('26) → 30개사('27) → 40개사('28) → 45개사('29) → 50개사('30)로 5개년 간 "
+    assert mask_unsupported(chain + "35개사 증가함", ev, context=True)[1] == []
+    assert mask_unsupported(chain + "3.3배 증가함", ev, context=True)[1] == []
+    assert mask_unsupported(chain + "36개사 증가함", ev, context=True)[1] == ["36"]
+    assert mask_unsupported(chain + "3.5배 증가함", ev, context=True)[1] == ["3.5배"]
+    assert mask_unsupported(chain + "35명 증가함", ev, context=True)[1] == ["35"]            # 단위가 다르다
+    # 사슬 값 41 이 근거에 없으면 처음→끝 차이를 받지 않는다(셈 말 「증가」 가 없는 꼴로 — 말로 적은 셈 규칙과 따로 본다)
+    ok_ = "①등록기업 수: 15개사('26) → 30개사('27) → 40개사('28) → 50개사('30)로 35개사 확대"
+    assert mask_unsupported(ok_, ev, context=True)[1] == []
+    bad = "①등록기업 수: 15개사('26) → 30개사('27) → 41개사('28) → 50개사('30)로 35개사 확대"
+    assert mask_unsupported(bad, ev, context=True)[1] == ["41", "35"]
+
+
+def test_worded_arith_same_counter_only():
+    """말로 적은 셈은 같은 셈 단위끼리(맨숫자는 어느 쪽과도) — 「15개사에서 30개사로 15명 증가」 처럼 단위가 바뀐 결과는 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["재학생 2,161명", "신설 50명", "기업 15개사 30개사"]
+    assert mask_unsupported("재학생 2,161명에 신설 50명을 더한 2,211로 증가함", ev, context=True)[1] == []
+    assert mask_unsupported("재학생 2,161명에 신설 50명을 더한 2,211명으로 증가함", ev, context=True)[1] == []
+    assert mask_unsupported("15개사에서 30개사로 15개사 증가함", ev, context=True)[1] == []
+    assert "2,211" in mask_unsupported("2,161명에서 50개사를 더해 2,211명 증가", ev, context=True)[1]
+
+
+def test_security_review_1228d_ambiguous_cells_keep_candidate_readings():
+    """보안 검토(12-28 4차) 1: 칸 단위 후보가 여럿인 애매한 칸은 금액으로 받지 않지만, 단위 틀림 대조에는 후보 모두로 읽은 값을 남긴다 —
+    어느 후보와도 다른 단위로 쓴 금액(「8억원」)은 가린다. 애매한 칸이 다른 표의 확정된 읽기를 지우지도 않는다."""
+    from zzaimy.verify import numbers as nm
+    from zzaimy.verify.numbers import mask_unsupported
+    amb = "| 구분 단위: 천원 | 예산 | 비고 단위: 백만원 |\n| 특강 | 8 | - |\n"
+    ev = [amb, "단위 백만원"]
+    assert nm._bare_units_map(ev)["8"] == {"8000", "8000000"}
+    assert mask_unsupported("특강 8억원", ev, context=True)[1] == ["8억"]
+    assert mask_unsupported("특강 8백만원", ev, context=True)[1] == []          # 표면 8 이 근거, 후보 단위 중 하나
+    # 다른 표의 확정된 읽기(백만원)는 애매한 칸 때문에 지워지지 않는다
+    ev2 = [amb, "<표 2> 내역 (단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 캠프 | 8 | - |\n"]
+    assert "8000000" in nm._bare_units_map(ev2)["8"]
+    assert mask_unsupported("캠프 8억원", ev2, context=True)[1] == ["8억"]
+
+
+def test_security_review_1228d_row_name_first_cell_and_word_end():
+    """보안 검토(12-28 4차) 2: 행 이름 거르기는 줄의 첫 이름 칸만(비고 열 「참여율 제고」 는 보지 않음), 「률·율」 은 낱말 끝에서만
+    (「효율화 사업비」 는 금액 행). 금액에서 뺀 칸도 단위가 정해졌으면 단위 틀림 대조에 남는다 — 사람 수 칸 12 를 「12백만원」 으로 못 쓴다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for row, note in (("운영비", "참여율 제고"), ("효율화 사업비", "-")):
+        t = f"| 구분 | 예산 | 비고 |\n| {row} | 7 | {note} |\n"
+        assert mask_unsupported("운영비 7,000천원", [t, "단위 백만원"], context=True)[1] == [], row
+    t = "| 구분 | 예산 | 비고 |\n| 사업비 집행률 | 7 | - |\n"
+    assert mask_unsupported("사업비 7,000천원", [t, "단위 백만원"], context=True)[1] == ["7,000천"]
+    people = "(단위: 천원)\n| 구분 | 인원(명) | 비고 |\n| 특강 | 12 | - |\n"
+    assert mask_unsupported("특강 12백만원", [people], context=True)[1] == ["12백만"]
+    assert mask_unsupported("특강 12,000원", [people], context=True)[1] == ["12,000"]   # 사람 수 칸은 근거 금액이 아니다
+    assert mask_unsupported("특강 참여 12명", [people], context=True)[1] == []
+
+
+def test_security_review_1228d_scaled_values_use_cell_verdict():
+    """보안 검토(12-28 4차) 3: 근거 금액 값(scaled_values)도 _bare_cells 의 칸 판정을 쓴다 — 애매하거나 금액이 아닌 칸은 같은 덩이의
+    가장 가까운 선언(_decl_at)으로 금액이 되지 않는다(지난 한계 「8,000천원 이 그 길로 통과」). 정해진 칸 단위는 그대로 쓴다."""
+    from zzaimy.verify import numbers as nm
+    from zzaimy.verify.numbers import mask_unsupported
+    amb = "(단위: 천원)\n(단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 특강 | 8 | - |\n"
+    assert "8000000" not in nm.scaled_values(amb) and "8000" not in nm.scaled_values(amb)
+    assert mask_unsupported("특강 8,000천원", [amb], context=True)[1] == ["8,000천"]
+    assert mask_unsupported("특강 8억원", [amb], context=True)[1] == ["8억"]
+    same_block = "(단위: 백만원)\n| 구분 | 인원(명) | 예산(천원) |\n| 특강 | 12 | 8,000 |\n"
+    sv = nm.scaled_values(same_block)
+    assert "8000000" in sv and "12000000" not in sv                         # 열 머리 천원은 그대로, 인원 칸은 금액 아님
+    assert mask_unsupported("특강 8,000천원", [same_block], context=True)[1] == []
+    assert mask_unsupported("특강 12억원", [same_block], context=True)[1] == ["12억"]          # 인원 칸 12 의 어느 단위 읽기와도 다름
+
+
+def test_huge_digit_run_is_masked_not_crashing():
+    """아주 긴 숫자 덩이는 관문을 멈추지 않고 가린다(int 자릿수 한도 ValueError, 12-28 보안 점검)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    out, bad = mask_unsupported("기간은 " + "9" * 20000 + "개월이다.", ["기간은 3개월"], context=True)
+    assert "9" * 31 not in out and bad and "○○" in out

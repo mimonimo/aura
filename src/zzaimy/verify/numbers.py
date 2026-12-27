@@ -221,7 +221,16 @@ def scaled_values(text: str) -> set[str]:
     cleaned = _LIST_MARKER.sub("\n", text or "")
     out: set[str] = set()
     memo: dict = {}
+    # 표 수 칸은 _bare_cells 의 칸 판정(열 머리 → 머리줄 → 캡션 → 덩이 선언, 금액 칸인가)을 그대로 쓴다 — 애매하거나 금액이 아닌 칸을
+    # 가장 가까운 선언(_decl_at)으로 금액이 되게 읽으면 그 길로 부풀린 값이 근거 금액이 되었다(12-28 보안 검토 4차)
+    judged = {at: (unit, money) for _v, unit, money, at in _bare_cells(text or "")}
     for m in _NUM_UNIT.finditer(cleaned):
+        j = judged.get(m.start(1))
+        if j is not None and not m.group(2):
+            unit, money = j
+            if money and isinstance(unit, int) and unit >= 1:
+                out.add(_fmt(Decimal(m.group(1).replace(",", "")) * unit))
+            continue
         v = _money_value(cleaned, m, memo=memo)
         if v:
             out.add(v)
@@ -261,7 +270,7 @@ def _allowed_one(ev: str) -> tuple[frozenset, frozenset, frozenset]:
 
 
 _MONEY_HEAD = re.compile(r"예산|금액|사업비|집행|소요|비용|재원|투자|단가|경비|[(（]\s*(?:단위\s*[:：]?\s*)?(?:" + _UNIT_ALT + r")\s*[)）]")
-_NOT_MONEY_HEAD = re.compile(r"[(（]\s*(?:명|건|회|개|곳|점|팀|개사|%)\s*[)）]|%|비율|비중|번호|인원|건수|횟수|[가-힣]수(?![가-힣])|률|율|순위|연번|NO\.?|No\.?")
+_NOT_MONEY_HEAD = re.compile(r"[(（]\s*(?:명|건|회|개|곳|점|팀|개사|%)\s*[)）]|%|비율|비중|번호|인원|건수|횟수|[가-힣]수(?![가-힣])|(?<=[가-힣])[률율](?![가-힣])|순위|연번|NO\.?|No\.?")
 _CELL_UNIT = re.compile(r"[(（]\s*(?:단위\s*[:：]?\s*)?(" + _UNIT_ALT + r")\s*[)）]|단위\s*[:：]?\s*(" + _UNIT_ALT + r")")
 _PLAIN_CELL = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)")        # 칸 글은 strip 한 뒤 맞춘다(겹치는 빈칸 반복 없이)
 _SEP_ROW = re.compile(r"[\s\-:|]+")                            # 마크다운 구분 줄(strip 한 줄 전체)
@@ -295,15 +304,19 @@ def _cells(line: str) -> list[tuple[int, str]]:
     return out
 
 
-_AMBIG = -1                                            # 칸 단위 후보가 서로 달라 정할 수 없음 — 금액으로 읽지 않는다
+# 칸 단위 후보가 서로 달라 정할 수 없는 칸은 후보 배수의 frozenset 으로 남긴다 — 금액으로 받지는 않지만(_bare_money), 단위 틀림 대조
+# (_bare_units_map)에는 후보 모두로 읽은 값을 남겨 어느 후보와도 다른 단위로 쓴 금액은 가린다(12-28 보안 검토 4차)
+def _ambiguous(unit) -> bool:
+    return isinstance(unit, frozenset)
 
 
 @lru_cache(maxsize=64)
 def _bare_cells(ev: str) -> tuple:
-    """근거 글 하나의 금액 표 칸 — ((값, 그 칸의 단위 배수 또는 None), …). 금액 칸으로 보는 것은 열 머리(표 위쪽 머리줄들의 같은 열 칸)나
+    """근거 글 하나의 표 수 칸 — ((값, 칸 단위, 금액 칸인가, 글 안 자리), …). 칸 단위는 배수(int), 후보가 여럿이면 frozenset(애매), 없으면 None. 금액 칸으로 보는 것은 열 머리(표 위쪽 머리줄들의 같은 열 칸)나
     행 이름(줄 앞쪽 글 칸)이 금액 말(예산·금액·사업비·집행·소요·비용…)이나 금액 단위를 품고, 사람 수·건수·비율·번호 말(명·건·회·개·%·비율·
     …수·번호)을 품지 않은 칸만. 칸 단위는 열 머리의 금액 단위 → 머리줄의 단위 선언 → 표에 바로 붙은 캡션의 단위 선언 → 같은 덩이(빈 줄로 나뉜 글)의 가장 가까운 단위 선언(「원」 도) 순,
-    같은 층의 선언끼리 다르면 _AMBIG(금액으로 읽지 않음), 없으면 None
+    같은 층의 선언끼리 다르면 후보 집합(애매 — 금액으로 읽지 않음), 없으면 None. 금액이 아니라고 본 칸(사람 수·비율 열·행)도 단위를 정해
+    남긴다 — 금액으로 받지는 않고 단위 틀림 대조(_bare_units_map)와 근거 금액 값(scaled_values)이 같은 판정을 쓰게
     (근거 전체의 단위로 정하는 것은 _bare_money). 줄마다 한 번만 훑는다(글 길이에 선형)."""
     out: list = []
     src = _LIST_MARKER.sub("\n", ev)
@@ -323,7 +336,7 @@ def _bare_cells(ev: str) -> tuple:
             continue
         if _SEP_ROW.fullmatch(line.strip()):
             continue                                   # 마크다운 구분 줄
-        cells = [(o_, c_.strip()) for o_, c_ in _cells(line)]
+        cells = [(o_ + len(c_) - len(c_.lstrip()), c_.strip()) for o_, c_ in _cells(line)]
         nums = [(k, cm) for k, (_o, c) in enumerate(cells) if len(c) <= _CELL_MAX for cm in [_PLAIN_CELL.fullmatch(c)] if cm]
         if not in_table:
             in_table = True
@@ -341,34 +354,33 @@ def _bare_cells(ev: str) -> tuple:
                 head_rows.pop(0)
             continue
         data_seen = True
-        # 행 이름 — 줄 앞쪽 글 칸 셋까지(줄마다 한 번, 칸이 아주 많은 줄에서도 선형)
-        names = [c for _o, c in cells if len(c) <= _CELL_MAX and not _NUMERIC_CELL.fullmatch(c)][:3]
+        # 행 이름 — 줄의 첫 글 칸 하나(비고 열은 보지 않는다, 12-28 보안 검토 4차)
+        names = [c for _o, c in cells if len(c) <= _CELL_MAX and not _NUMERIC_CELL.fullmatch(c)][:1]
         row_name = " ".join(names)
         for k, cm in nums:
             v = cm.group(1).replace(",", "")
             if _YEAR_LIKE.match(v) or int(v) < 1:
                 continue
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
-            if _NOT_MONEY_HEAD.search(head):
-                continue
             head_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(head)}
-            if not _MONEY_HEAD.search(head):
+            if _NOT_MONEY_HEAD.search(head):
+                money = False
+            elif not _MONEY_HEAD.search(head):
                 # 금액 말이 행 이름에서만 왔으면 행 이름도 사람 수·건수·비율 말이 없어야 한다(「예산 집행 건수」「사업비 집행률」)
-                if not _MONEY_HEAD.search(row_name) or _NOT_MONEY_HEAD.search(row_name):
-                    continue
-            elif not head_cu and _NOT_MONEY_HEAD.search(row_name):
+                money = bool(_MONEY_HEAD.search(row_name)) and not _NOT_MONEY_HEAD.search(row_name)
+            else:
                 # 열 머리가 금액 말(「집행 실적」「소요」)이어도 금액 단위가 적혀 있지 않으면, 행 이름이 사람 수·건수·비율이면 금액이 아니다
-                continue
-            # 칸 단위 — 열 머리 단위 → 머리줄 선언 → 표에 붙은 캡션 → 같은 덩이의 가장 가까운 선언. 같은 층의 선언끼리 다르면 애매(_AMBIG)
+                money = bool(head_cu) or not _NOT_MONEY_HEAD.search(row_name)
+            # 칸 단위 — 열 머리 단위 → 머리줄 선언 → 표에 붙은 캡션 → 같은 덩이의 가장 가까운 선언. 같은 층의 선언끼리 다르면 애매(후보 집합)
             row_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(row_name)}
             unit = None
             for layer in (head_cu, row_cu, hdr_units, cap_units):
                 if layer:
-                    unit = next(iter(layer)) if len(layer) == 1 else _AMBIG
+                    unit = next(iter(layer)) if len(layer) == 1 else frozenset(layer)
                     break
             if unit is None:
                 unit = _decl_at(src, ls + cells[k][0], memo, keep_won=True)
-            out.append((v, unit))
+            out.append((v, unit, money, ls + cells[k][0]))
     return tuple(out)
 
 
@@ -382,9 +394,9 @@ def _bare_money(evidence_texts: list[str]) -> frozenset:
     only = next(iter(every)) if len(every) == 1 else None
     out: set = set()
     for t in texts:
-        for v, unit in _bare_cells(t):
-            if unit == _AMBIG:
-                continue                               # 칸 단위 후보가 서로 다르다 — 금액으로 읽지 않는다
+        for v, unit, money, _at in _bare_cells(t):
+            if not money or _ambiguous(unit):
+                continue                               # 금액 칸이 아니거나 칸 단위 후보가 서로 다르다 — 금액으로 읽지 않는다
             u = unit if unit is not None else only
             if u:
                 out.add(str(int(v) * u))
@@ -392,18 +404,24 @@ def _bare_money(evidence_texts: list[str]) -> frozenset:
 
 
 def _bare_units_map(evidence_texts: list[str]) -> dict:
-    """근거 금액 표 칸의 수 → 원으로 읽은 값들, 단위를 정할 수 없는 칸이 하나라도 있으면 None(애매함). _bare_money 와 같은 단위 규칙."""
+    """근거 표 수 칸의 수 → 원으로 읽을 수 있는 값들. 금액 칸인데 단위를 전혀 정할 수 없으면 None(어느 단위든 될 수 있음).
+    애매한 칸은 후보 단위 모두로 읽은 값을 더한다(다른 표의 확정된 읽기를 지우지 않는다). 금액이 아니라고 뺀 칸도 단위가 정해졌으면
+    읽은 값을 남긴다 — 금액에서 빼는 것이 단위 대조를 건너뛰어 받아들이는 것으로 바뀌지 않게(12-28 보안 검토 4차)."""
     texts = [str(ev or "") for ev in evidence_texts]
     every = frozenset().union(*(_declared_one(t) for t in texts)) if texts else frozenset()
     only = next(iter(every)) if len(every) == 1 else None
     out: dict = {}
     for t in texts:
-        for v, unit in _bare_cells(t):
-            u = unit if unit is not None else only
-            if u is None or u == _AMBIG:
-                out[v] = None
-            elif out.get(v, ()) is not None:
-                out[v] = set(out.get(v) or ()) | {str(int(v) * u)}
+        for v, unit, money, _at in _bare_cells(t):
+            u = unit if unit is not None else (only if money else None)
+            if u is None:
+                if money:
+                    out[v] = None
+                continue
+            if out.get(v, ()) is None:
+                continue
+            us = u if _ambiguous(u) else (u,)
+            out[v] = set(out.get(v) or ()) | {str(int(v) * x) for x in us}
     return out
 
 
@@ -419,7 +437,9 @@ def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, der
     if v in derived:
         return False
     readings = [bare_map[k] for k in keys if k in bare_map]
-    return bool(readings) and all(r is not None for r in readings)
+    fv = _fmt(Decimal(v))
+    # 애매한 칸은 후보 단위 모두로 읽은 값을 가진다 — 그 가운데 하나와 같으면 단위가 맞을 수 있다(받기는 따로 _supported 가 정한다)
+    return bool(readings) and all(r is not None and fv not in r for r in readings)
 
 
 def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str], bare_ok=frozenset()) -> bool:
@@ -494,7 +514,16 @@ def mask_unsupported(text: str, evidence_texts: list[str], context: bool = False
     """근거에 없는 수치를 「○○」로 가린다(단위는 남긴다: 300명 → ○○명) — 절대 규칙 1(수치는 인출만).
     연도(2026)·목록 번호·10 이하의 구조 숫자(「2개년」「3대 전략」, % 가 붙으면 수치)는 그대로. 돌려주는 것은 (새 글, 가린 원래 수치).
     context=True 면 수치 맥락 대조(아래 「수치 맥락」)를 더한다 — 같은 숫자가 근거 어딘가에 있는 것만으로는 통과하지 않는다."""
-    return _rewrite_unsupported(text, evidence_texts, mark=False, context=context)
+    # 아주 긴 숫자 덩이(30자리 넘음)는 어떤 근거와도 맞을 수 없는 꾸민 값이다 — 먼저 가린다. 그대로 두면 int() 가 자릿수 한도로
+    # ValueError 를 내 관문 전체가 멈췄다(12-28 보안 점검). 가린 뒤 나머지를 평소대로 본다
+    long_ = [m.group(0) for m in _HUGE_NUM.finditer(text or "")]
+    if long_:
+        text = _HUGE_NUM.sub("○○", text)
+    out, bad = _rewrite_unsupported(text, evidence_texts, mark=False, context=context)
+    return out, long_ + bad
+
+
+_HUGE_NUM = re.compile(r"\d[\d,.]{30,}")
 
 
 # ---------------------------------------------------------------- 수치 맥락
@@ -1500,7 +1529,11 @@ def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[st
     보이게 한다(문서 초안은 mask_unsupported 로 가린다). 판정은 mask_unsupported 와 같다. 돌려주는 것은 (새 글, 표시한 수치).
     근거 수치끼리 셈한 결과(supported_calcs)는 근거가 있는 값으로 본다."""
     ev = list(evidence_texts or [])
-    return _rewrite_unsupported(text, ev + supported_calcs(text, ev), mark=True)
+    long_ = [m.group(0) for m in _HUGE_NUM.finditer(text or "")]   # 아주 긴 숫자 덩이는 셈·대조 전에 떼어 표시만(관문 멈춤 막기)
+    if long_:
+        text = _HUGE_NUM.sub(lambda m: m.group(0)[:12] + "…", text)
+    out, bad = _rewrite_unsupported(text, ev + supported_calcs(text, ev), mark=True)
+    return out, long_ + bad
 
 
 _MD = re.compile(r"(0?[1-9]|1[0-2])\.(0?[1-9]|[12]\d|3[01])")
@@ -1614,23 +1647,124 @@ def _worded_arith_spans(src: str, ok) -> list[tuple[int, int]]:
         if _ARITH_WORD.search(line) and not re.search(r"[=＝]", line):
             nums = [(m.start(1) + pos, m.end(1) + pos, m.group(1).replace(",", "")) for m in _PLAIN_NUM.finditer(line)][:12]
             nums = [x for x in nums if not re.match(r"\s?(?:억|조|만|천|원|%|퍼센트|배)", src[x[1]:x[1] + 4])] if any(ok(x[2]) for x in nums) else nums
-            good = {int(z) for _a, _b, z in nums if ok(z)}
-            for _ in range(3):                                 # 셈 결과를 같은 줄에서 다시 쓴 이어 셈(2,161+50=2,211 → 2,211−70)
-                if len(good) < 2:
-                    break
-                sums = {x + y for x in good for y in good if x != y} | {abs(x - y) for x in good for y in good if x != y}
-                new_ = {int(z) for _a, _b, z in nums if int(z) not in good and int(z) in sums and int(z) >= 10}
-                if not new_:
-                    break
-                good |= new_
-            for a, b, z in nums:
-                if not ok(z) and int(z) in good and not re.match(r"\s?(?:억|조|만|천|원|%|퍼센트|배)", line[b - pos:b - pos + 4]):
-                    out.append((a, b))
+            # 셈은 같은 셈 단위끼리만(「…50개사로 35명 증가」 처럼 단위가 다른 결과를 받지 않게, 12-28 보안 점검)
+            cnt = {a: _counter_at(src, b) for a, b, _z in nums}
+            for c_ in set(cnt.values()):                       # 맨숫자(단위 없음)는 어느 단위 무리와도 셈한다(「2,161명에 50명을 더한 2,211」)
+                grp = [(a, b, z) for a, b, z in nums if cnt[a] == c_ or not cnt[a]]
+                good = {int(z) for _a, _b, z in grp if ok(z)}
+                for _ in range(3):                             # 셈 결과를 같은 줄에서 다시 쓴 이어 셈(2,161+50=2,211 → 2,211−70)
+                    if len(good) < 2:
+                        break
+                    sums = {x + y for x in good for y in good if x != y} | {abs(x - y) for x in good for y in good if x != y}
+                    new_ = {int(z) for _a, _b, z in grp if int(z) not in good and int(z) in sums and int(z) >= 10}
+                    if not new_:
+                        break
+                    good |= new_
+                for a, b, z in grp:
+                    if not ok(z) and int(z) in good and not re.match(r"\s?(?:억|조|만|천|원|%|퍼센트|배)", line[b - pos:b - pos + 4]):
+                        out.append((a, b))
         pos += len(line)
     return out
 
 
 _PER_UNIT = re.compile(r"([가-힣A-Za-z]{1,8})당[ \t]*(\d{1,3}(?:,\d{3})+|\d+)(?![\d.,])")
+
+
+# 나열한 항목을 센 개수 — 「A, B, C, D의 4대축으로」「…의 4단계체계로」「…의 3대영역」. 개수 말(대·개·단계·가지·종)로 시작하는 낱말만
+_LIST_COUNT_HEAD = ("단계", "가지", "대", "개", "종")
+# 기간·비교·대상 수 — 앞 나열과 우연히 같은 수가 되어도 그 나열을 센 값이 아니다(대상 수는 근거 항목 대조 _enum_count_ok 가 본다)
+_LIST_COUNT_NOT = ("개월", "개년", "개사", "개교", "개국", "개소", "개기관", "개과목", "개팀", "개학과", "대비", "대학", "단계별")
+_LIST_SEG_STOP = re.compile(r"[\n.。:：;；!?]")
+
+
+def _list_count_ok(src: str, m: re.Match) -> bool:
+    """수 바로 앞(같은 문장, 200 자 안)에 쉼표·「·」·「및」 으로 나열한 항목 수가 이 수와 꼭 같은가 — 개수 말이 수에 붙은 경우만.
+    쉼표가 있으면 쉼표로 나눈 수(마지막 항목 안의 「및·과·와」 를 한 번 더 나눈 수도), 없으면 「·」 나 「및」 으로 나눈 수.
+    12-28 v4 1228 요청 26·29: 「데이터 기반 실습운영의 [확인 필요]」. 나열 수와 다르면 받지 않는다."""
+    try:
+        n = int(m.group(1))
+    except ValueError:
+        return False
+    if m.group(2) or not 2 <= n <= 20:
+        return False
+    run = _COUNTER_RUN.match(src, m.end())
+    if not run or m.end() > 0 and src[m.end() - 1].isspace() or not run.group(0).startswith(_LIST_COUNT_HEAD) \
+            or run.group(0).startswith(_LIST_COUNT_NOT):
+        return False                                   # 기간(개월·개년)·대비·셀 수 있는 대상(개사·개교…)은 나열 개수로 받지 않는다
+    lo = max(0, m.start() - 200)
+    seg = src[lo:m.start()]
+    stops = [x.end() for x in _LIST_SEG_STOP.finditer(seg)]
+    if stops:
+        seg = seg[stops[-1]:]
+    seg = seg.rstrip()
+    if not seg or seg.endswith((",", "·", "및")):
+        return False
+    cands = set()
+    if "," in seg:
+        parts = [x for x in seg.split(",") if x.strip()]
+        cands.add(len(parts))
+        if re.search(r"\s및\s|[가-힣](?:과|와)\s", parts[-1]):
+            cands.add(len(parts) + 1)
+    else:
+        for sep in ("·", " 및 "):
+            if sep in seg:
+                cands.add(len([x for x in seg.split(sep) if x.strip()]))
+    return n in cands
+
+
+_ARROW = re.compile(r"\s*(?:→|->|⇒)\s*")
+_CHAIN_VAL = r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[ \t]?([가-힣%]{0,3})"
+_CHAIN_LABEL = r"(?:[ \t]*[(（][^()（）\n]{0,12}[)）])?"
+_CHAIN_FIRST = re.compile(_CHAIN_VAL + _CHAIN_LABEL + r"[ \t]*$")
+_CHAIN_MID = re.compile(r"[ \t]*" + _CHAIN_VAL + _CHAIN_LABEL + r"[ \t]*")
+_CHAIN_LAST = re.compile(r"[ \t]*" + _CHAIN_VAL + _CHAIN_LABEL)
+_CHANGE_NUM = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?[ \t]?([가-힣%]{1,3})")
+
+
+def _arrow_change_spans(src: str, ok) -> list[tuple[int, int]]:
+    """화살표 연차 줄(「15개사('26) → 30개사('27) → … → 50개사('30)로 5개년 간 3.3배 증가함」)의 처음→끝 차이·배수 자리.
+    사슬 값이 모두 근거 있는 값(ok)이고 단위가 같을 때만. 차이는 꼭 같은 값(같은 단위), 배수(「배」)는 보인 자릿수 반올림까지(비율 규칙과 같게).
+    12-28 v4 1228 요청 29 「5개년 간 [확인 필요] 증가함」. 줄은 400 자, 사슬은 30 걸음까지."""
+    out: list[tuple[int, int]] = []
+    pos = 0
+    for line in src.split("\n"):
+        ls, pos = pos, pos + len(line) + 1
+        if len(line) > 400 or not _ARROW.search(line):
+            continue
+        segs = _ARROW.split(line)
+        if len(segs) < 2 or len(segs) > 31:
+            continue
+        fm = _CHAIN_FIRST.search(segs[0])
+        if not fm:
+            continue
+        vals = [(fm.group(1), fm.group(2))]
+        good = True
+        for mid in segs[1:-1]:
+            mm = _CHAIN_MID.fullmatch(mid)
+            if not mm:
+                good = False
+                break
+            vals.append((mm.group(1), mm.group(2)))
+        lm = _CHAIN_LAST.match(segs[-1])
+        if not good or not lm:
+            continue
+        vals.append((lm.group(1), lm.group(2)))
+        unit = vals[0][1]
+        if any(u != unit for _v, u in vals) or not all(ok(v.replace(",", "")) for v, _u in vals):
+            continue
+        a, b = Decimal(vals[0][0].replace(",", "")), Decimal(vals[-1][0].replace(",", ""))
+        tail_at = ls + len(line) - len(segs[-1]) + lm.end()
+        for cm in _CHANGE_NUM.finditer(src, tail_at, ls + len(line)):
+            x = Decimal(cm.group(1).replace(",", "") + (cm.group(2) or ""))
+            u = _counter_word(cm.group(3)) or cm.group(3)
+            if u == unit and x == abs(b - a) and x:
+                out.append((cm.start(1), cm.end(2) if cm.group(2) else cm.end(1)))
+            elif u == "배" and a:
+                dec = len(cm.group(2) or "") - 1 if cm.group(2) else 0
+                q = Decimal(1).scaleb(-dec)
+                if abs((b / a).quantize(q) - x) <= q / 2 + Decimal("0.0001"):
+                    out.append((cm.start(1), cm.end(2) if cm.group(2) else cm.end(1)))
+    return out
 
 
 def _per_unit_spans(src: str, ok, ev_join: str) -> list[tuple[int, int]]:
@@ -1731,6 +1865,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     # 합·차와 같을 때만(맨숫자, 줄마다 수 12개까지)
     spans = spans + _worded_arith_spans(src, lambda z: _fmt(Decimal(z)) in allowed_canonical or z in allowed_surface)
     # 「…당」 으로 적은 몫(「12개사(트랙당 3개사)」) — 같은 줄의 근거 있는 수를 근거·글에 있는 개수로 나눈 값일 때만
+    # 화살표 연차 줄의 처음→끝 차이·배수(「15개사 → … → 50개사로 3.3배 증가」) — 사슬 값이 모두 근거에 있을 때만
+    spans = spans + _arrow_change_spans(src, lambda z: _fmt(Decimal(z)) in allowed_canonical or z in allowed_surface)
     spans = spans + _per_unit_spans(src, lambda z: _fmt(Decimal(z)) in allowed_canonical or z in allowed_surface,
                                     _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts))))
     spans = spans + code_spans(src)                      # 코드(``` 블록·`글`)의 숫자는 수치가 아니다 — 「range(1, 101(근거 확인 필요))」(11-28)
@@ -1832,6 +1968,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             continue                                          # 근거 기간을 개월 수로 셈한 값
         if context and not unit and "." not in surface and _enum_count_ok(src, m, _counter_at(src, m.end()), ev_join):
             continue                                          # 바로 붙은 열거(근거의 항목들)를 센 값
+        if not unit and "." not in surface and _list_count_ok(src, m):
+            continue                                          # 바로 앞에 나열한 항목 수(「A, B, C, D의 4대축」)
         try:
             small = Decimal(surface) <= 10 and not unit and tail != "%"
         except Exception:
