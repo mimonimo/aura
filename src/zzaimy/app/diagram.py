@@ -90,8 +90,12 @@ MAX_SPEC, MAX_LINE, MAX_H = 6000, 300, 6000
 
 
 def parse(text: str) -> dict | None:
-    """```도식 글 → spec(읽은 뒤 흔한 쓰기 꼴을 바로잡는다 — _normalize)."""
-    return _normalize(_parse_raw(text))
+    """```도식 글 → spec(읽은 뒤 흔한 쓰기 꼴을 바로잡는다 — _normalize). 축 × 단계 로드맵 꼴이면 먼저 그 꼴로(_grid_spec)."""
+    try:
+        g = _grid_spec(text)
+    except Exception:
+        g = None
+    return g or _normalize(_parse_raw(text))
 
 
 def _normalize(spec: dict | None) -> dict | None:
@@ -972,6 +976,417 @@ def _template_only(src: str, meta: dict) -> dict | None:
     if not sp or not any(sec.get("items") for sec in sp.get("sections") or []):
         return None
     return sp
+
+
+# ── 축 × 단계 로드맵 ──────────────────────────────────────────────────────
+# 「단계별 추진 로드맵」 처럼 단계(열)와 추진 축(행)이 함께 있는 도식. 모델은 이런 꼴로 쓴다:
+#   · 단계 줄 + 축 머리 줄:  「단계: 로드맵 / - 1단계 | '26~'27 | 기반 구축 / 축: 학사구조 / - 1단계: … / - 2단계: … / 축: 교육모델 / …」
+#   · 들여 쓴 나열:          「- 학사구조 /   - 1단계: … /   - 2단계: …」(위가 축, 아래가 단계)
+#   · 표 꼴:                 「- 학사구조 | 1단계: … | 2단계: …」, 「| 구분 | 1단계 | 2단계 |」 머리 행 + 「| 학사구조 | … | … |」
+# 옛 읽기는 축 이름을 단계로 읽어 STEP 4~6 에 「축: 학사구조」 가 그려지거나(12-27 v4 1227 요청 14) 단계 그림과 따로 떨어진 표가 됐다.
+# 모양(같은 단계 이름이 축마다 되풀이됨, 머리 행·머리 열)으로만 알아보고, 낱말 목록은 시기·단계 꼴(_STAGE_LIKE)만 쓴다.
+GRID_MAX_STAGES = 6
+GRID_MAX_AXES = 8
+_STAGE_LIKE = re.compile(r"단계|차\s*년?도|\d+\s*차(?![가-힣])|연차|(?:19|20)\d{2}|['‘’]\s*\d{2}|\d+\s*(?:년|월|분기|학기|개월)|step|phase|stage|"
+                         r"단기|중기|장기|이후|사업\s*(?:후|종료)|후속|상반기|하반기|year", re.I)
+_GLAB = re.compile(r"^([^:：|]{1,18}?)\s*[:：]\s*(.*)$")
+_MARKER = re.compile(r"(?:step|phase|stage)\s*\d+|\d+\s*단계|[①-⑳]|\d{1,2}", re.I)
+
+
+def _stage_like(s: str) -> bool:
+    s = _clean(s)
+    return bool(s) and len(s) <= 30 and bool(_STAGE_LIKE.search(s))
+
+
+def _when_cell(s: str) -> bool:
+    s = _clean(s)
+    return bool(s) and (_when_like(s) or (len(s) <= 16 and bool(re.fullmatch(r"[\s\d'‘’~∼\-–.년월/()（）]+", s)) and bool(re.search(r"\d", s))))
+
+
+def _gkey(s: str) -> str:
+    return re.sub(r"[\s·•ㆍ()（）\[\]【】'‘’\"“”.,:：]", "", _clean(s)).lower()
+
+
+def _pipe_cells(s: str) -> list[str]:
+    cells = [_clean(c) for c in re.split(r"\s*[|｜]\s*", _clean(s))]
+    while cells and not cells[0]:
+        cells.pop(0)
+    while cells and not cells[-1]:
+        cells.pop()
+    return cells
+
+
+def _grid_head(parts: list[str]) -> dict:
+    """단계 머리 칸 — 「STEP 1 | 1단계 기반 구축 ('26~'27) | 할 일」 → 표시(STEP 1)·이름·시기·설명."""
+    parts = [p for p in (_clean(x) for x in parts) if p]
+    when = ""
+    for k, q in enumerate(parts[:3]):
+        m = re.match(r"^(.*?)\s*[(（]\s*([^()（）]*\d[^()（）]*)\s*[)）]?\s*$", q)
+        if m and m.group(1).strip() and len(q) <= 40:
+            parts[k], when = m.group(1).strip(), m.group(2).strip()      # 「1단계 기반 구축 ('26~'27)」 괄호 속 시기
+            break
+    if not when:
+        for k, q in enumerate(parts[1:4], 1):
+            if _when_like(q) or (len(q) <= 16 and re.fullmatch(r"[\s\d'‘’~∼\-–.년월/()（）]+", q) and re.search(r"\d", q)):
+                when = parts.pop(k)
+                break
+    if not parts:
+        return {"mark": "", "name": "", "when": when, "desc": ""}
+    mark = ""
+    if len(parts) >= 2 and len(parts[0]) <= 8 and len(parts[1]) <= 24:
+        mark = parts.pop(0)                               # 짧은 앞 칸(「STEP 1」「1단계」「사업 후」)은 작은 머리표, 다음 칸이 이름
+    name = parts[0]
+    if mark and _gkey(mark) in _gkey(name):
+        mark = ""                                         # 「1단계 | 1단계 기반 구축」 — 같은 말을 두 번 쓰지 않는다
+    return {"mark": mark, "name": name, "when": when, "desc": " / ".join(parts[1:])}
+
+
+def _grid_tokens(src: str) -> dict | None:
+    """도식 글 줄 → 낱말 조각(제목·아래·단계 갈래·머리 줄·항목). 다른 갈래(열·순환·위계·흐름·차트·매핑)가 있으면 None."""
+    out = {"title": None, "footer": [], "kw": None, "context": False, "toks": [], "meta": {"color": [], "size": 1.0, "template": ""}}
+    for raw in src.split("\n"):
+        line = raw.rstrip()
+        if not line.strip() or re.fullmatch(r"\s*[↓⇓▼]+\s*", line) or re.match(r"\s*```", line):
+            continue
+        if re.fullmatch(r"\s*[|｜]?\s*:?-{2,}:?\s*(?:[|｜]\s*:?-{2,}:?\s*)*[|｜]?\s*", line):
+            continue                                       # 표 꼴의 「|---|---|」 가름 줄
+        kline = re.sub(r"^\s*#+\s*", "", re.sub(r"\*\*|__", "", line))
+        m = _KW_RE.match(kline) or _KW_BARE.match(kline)
+        if m:
+            kind = _KW[m.group(1).lower()]
+            rest = _clean(m.group(3) if m.re is _KW_RE else "")
+            if kind == "template":
+                out["meta"]["template"] = rest
+                try:
+                    from zzaimy.app import diagram_svg as _ds
+                    out["context"] |= _ds.template_of(rest) == "steps"
+                except Exception:
+                    pass
+                continue
+            if kind == "color":
+                out["meta"]["color"] += [w for w in re.split(r"[\s,·/]+", rest) if w]
+                continue
+            if kind == "size":
+                continue
+            if kind == "title":
+                if out["title"] is not None or out["toks"]:
+                    return None
+                p = _parts(rest)
+                out["title"] = {"head": p[0] if p else "", "text": " ".join(p[1:])}
+                continue
+            if kind == "footer":
+                out["footer"].append(rest)
+                continue
+            if kind == "roadmap" and out["kw"] is None:
+                out["context"] = True
+                out["kw"] = rest
+                out["toks"].append(("kw", rest))
+                continue
+            return None
+        im = _ITEM.match(line)
+        if im and _clean(im.group(6)):
+            out["toks"].append(("item", _indent(im.group(1)), _clean(im.group(6)), bool(im.group(3))))
+            continue
+        if re.match(r"^\s*[|｜]", line):
+            out["toks"].append(("item", 0, _clean(line.strip().strip("|｜")), False))
+            continue
+        hm = _GLAB.match(_clean(line))
+        if hm:
+            out["toks"].append(("head", _clean(hm.group(1)).strip("[]【】〔〕"), _clean(hm.group(2))))
+        else:
+            out["toks"].append(("bare", _clean(line).strip("[]【】〔〕")))
+    return out
+
+
+def _grid_build(stage_labels, axes, cells, stage_list, corner, title, footer, extra_heads=None) -> dict | None:
+    """단계 이름들·축들·칸 → 축×단계 묶음 spec. 단계 목록(「- STEP 1 | …」)이 있으면 이름으로(없으면 순서로) 단계 머리에 붙인다."""
+    heads = [_grid_head([lab]) for lab in stage_labels]
+    if extra_heads:
+        heads = [_grid_head(h) for h in extra_heads]
+    if stage_list:
+        keyed = [_gkey(" ".join(it[:2])) for it in stage_list]
+        pick = []
+        for lab in stage_labels:
+            hit = [k for k, ky in enumerate(keyed) if _gkey(lab) and _gkey(lab) in ky]
+            pick.append(hit[0] if len(hit) == 1 else None)
+        if all(x is not None for x in pick) and len(set(pick)) == len(pick) and len(pick) == len(stage_list):
+            heads = [_grid_head(stage_list[k]) for k in pick]
+        elif len(stage_list) == len(stage_labels):
+            heads = [_grid_head(it) for it in stage_list]
+        else:
+            return None                                   # 단계 목록과 칸 이름이 맞지 않는다 — 옛 읽기로(아무것도 버리지 않게)
+    sec = {"kind": "grid", "title": "", "points": [], "note": "", "rows": [], "corner": corner or "",
+           "stages": heads, "axes": axes, "cells": cells,
+           "items": [{"parts": [a["name"], *(" / ".join(c) for c in row)], "points": [], "depth": 0} for a, row in zip(axes, cells)],
+           "expect": {"stages": len(heads), "axes": len(axes), "cells": sum(1 for row in cells for c in row if c)}}
+    return {"title": title, "sections": [sec], "footer": " · ".join(f for f in footer if f)[:300], "color": [], "size": 1.0}
+
+
+def _grid_spec(text: str) -> dict | None:
+    """축 × 단계 로드맵 꼴이면 그 spec, 아니면 None(옛 읽기로). 단계 갈래 줄·「틀: 단계」·로드맵 제목이 있을 때만 본다."""
+    text = "\n".join(ln[:MAX_LINE] for ln in str(text or "")[:MAX_SPEC].split("\n"))
+    src = re.sub(r"^```(?:[^\s:：]*(?=\s*$|\s*\n))?\s*|```\s*$", "", text.strip()).strip("\n")
+    tk = _grid_tokens(src)
+    if not tk:
+        return None
+    toks = tk["toks"]
+    title = tk["title"]
+    if title is None and toks and toks[0][0] == "bare":
+        title = {"head": toks[0][1], "text": ""}           # 갈래 줄 앞 맨 글 첫 줄은 제목
+        tk["context"] |= any(re.search(re.escape(w), toks[0][1], re.I) for w in _KINDS["roadmap"])
+        toks = toks[1:]
+    if not tk["context"]:
+        return None
+    kw = tk["kw"] or ""
+    kw_cells = _pipe_cells(kw) if re.search(r"[|｜]", kw) else []
+    sec_title = "" if kw_cells else kw
+    if title is None and sec_title:
+        title, sec_title = {"head": sec_title, "text": ""}, ""
+    footer = list(tk["footer"])
+    toks = [t for t in toks if t[0] != "kw"]
+    # 뒤쪽 항목 없는 머리 줄(「목표 도달: 가 | 나」)은 아래 줄
+    while toks and toks[-1][0] in ("head", "bare"):
+        t = toks.pop()
+        footer.insert(0, (f"{t[1]}: " + re.sub(r"\s*[|｜]\s*", " · ", t[2])) if t[0] == "head" else t[1])
+    if not toks:
+        return None
+    got = _grid_rows(toks, kw_cells) or _grid_groups(toks, kw_cells)
+    if not got:
+        return None
+    labels, axes, cells, stage_list, corner, extra = got
+    if len(labels) < 2 or len(axes) < 2 or all(_stage_like(a["name"]) for a in axes):
+        return None                                       # 축이 모두 시기 꼴이면 한 겹 단계 나열(「- STEP 1 | 이름 | 할 일」)
+    if any(all(_when_cell(" ".join(row[j])) for row in cells) for j in range(len(labels))):
+        return None                                       # 한 단계 칸이 모두 시기(「'26」「1차년도('26~'27)」) — 줄마다 단계인 한 겹 로드맵
+    if not stage_list and not extra and kw_cells and len(kw_cells) == len(labels):
+        stage_list = [[c] for c in kw_cells]              # 「단계: 1단계 기반 구축 | 2단계 확산」 — 갈래 줄 칸이 단계 머리
+    sp = _grid_build(labels, axes, cells, stage_list, corner, title, footer, extra)
+    if not sp:
+        return None
+    sp["sections"][0]["title"] = sec_title if not (title and sec_title == title.get("head")) else ""
+    sp["color"] = tk["meta"]["color"]
+    return sp
+
+
+def _grid_rows(toks: list, kw_cells: list[str]):
+    """표 꼴 — 「- 축 | 1단계: … | 2단계: …」 줄들, 또는 머리 행(「구분 | 1단계 | 2단계」·단계 갈래 줄 칸)과 「- 축 | … | …」 줄들."""
+    items = [(i, t) for i, t in enumerate(toks) if t[0] == "item"]
+    rows = [(i, _pipe_cells(t[2])) for i, t in items if not t[3]]
+    rows = [(i, c) for i, c in rows if len(c) >= 3]
+    if len(rows) < 2:
+        return None
+    # 같은 칸 수로 이어진 줄 묶음들 — 칸마다 「이름: 」 이 붙은 묶음을 먼저, 다음은 긴 것부터 맞춰 본다
+    runs, run = [], []
+    for i, c in rows:
+        if run and (i != run[-1][0] + 1 or len(c) != len(run[-1][1])):
+            runs.append(run)
+            run = []
+        run.append((i, c))
+    runs.append(run)
+    runs = [r for r in runs if len(r) >= 2]
+    runs.sort(key=lambda r: (not all(_GLAB.match(x) for _, c in r for x in c[1:]), -len(r)))
+    for best in runs:
+        got = _grid_rows_run(toks, best, kw_cells)
+        if got:
+            return got
+    return None
+
+
+def _grid_rows_run(toks: list, best: list, kw_cells: list[str]):
+    first_i, last_i = best[0][0], best[-1][0]
+    after = toks[last_i + 1:]
+    if any(t[0] == "item" for t in after):
+        return None                                        # 표 뒤에 다른 항목 — 다른 꼴
+    before = toks[:first_i]
+    head_toks = [t for t in before if t[0] in ("head", "bare")]
+    pre_items = [t for t in before if t[0] == "item"]
+    if head_toks and any(t[0] == "item" for t in before[before.index(head_toks[-1]) + 1:]):
+        return None                                        # 머리 줄과 표 사이의 항목 — 다른 꼴
+    stage_list = [_pipe_cells(t[2]) or [t[2]] for t in pre_items if t[1] == 0 and not t[3]]
+    if len(stage_list) != len([t for t in pre_items if not t[3]]):
+        return None
+    tbl = [c for _, c in best]
+    n = len(tbl[0]) - 1
+    corner = ""
+    head_names: list[str] = []
+    if head_toks:
+        h = head_toks[-1]
+        if h[0] == "head":
+            corner = h[1]
+            head_names = _pipe_cells(h[2]) if re.search(r"[|｜]", h[2]) else []
+    extra = None
+    labs = [[_GLAB.match(c) for c in r[1:]] for r in tbl]
+    if all(all(m and _clean(m.group(1)) for m in r) for r in labs):
+        seqs = [[_gkey(m.group(1)) for m in r] for r in labs]
+        if any(s != seqs[0] for s in seqs) or len(set(seqs[0])) != n:
+            return None
+        labels = [_clean(m.group(1)) for m in labs[0]]
+        body = [[re.sub(r"^[^:：]{1,18}[:：]\s*", "", c) for c in r[1:]] for r in tbl]
+        axes_names = [r[0] for r in tbl]
+        if sum(map(_stage_like, axes_names)) > sum(map(_stage_like, labels)):
+            # 줄이 단계, 칸 이름이 축 — 뒤집는다
+            labels, axes_names = axes_names, labels
+            body = [list(col) for col in zip(*body)]
+    else:
+        rows_first = [r[0] for r in tbl]
+        hdr = None
+        row_stage = all(_stage_like(c) for c in rows_first)  # 줄 머리가 모두 시기 꼴이면 줄이 단계 — 위 머리 줄 칸을 단계 머리로 쓰지 않는다
+        if kw_cells and len(kw_cells) in (n, n + 1) and not row_stage:
+            hdr = kw_cells[-n:]
+            corner = kw_cells[0] if len(kw_cells) == n + 1 else corner
+        elif head_names and len(head_names) in (n, n + 1) and not row_stage and not set(map(_gkey, head_names)) & set(map(_gkey, rows_first)):
+            hdr = head_names[-n:]
+            if len(head_names) == n + 1:
+                corner = head_names[0]
+        elif len(tbl) >= 3 and not _stage_like(tbl[0][0]) and (all(_stage_like(c) for c in tbl[0][1:]) and not any(_stage_like(c) for c in rows_first[1:])
+                                or not any(_stage_like(c) for c in tbl[0][1:]) and all(_stage_like(c) for c in rows_first[1:])):
+            hdr = tbl[0][1:]
+            corner = tbl[0][0]
+            tbl = tbl[1:]
+        if not hdr:
+            return None
+        labels, axes_names, body = list(hdr), [r[0] for r in tbl], [r[1:] for r in tbl]
+        if sum(map(_stage_like, axes_names)) > sum(map(_stage_like, labels)):
+            labels, axes_names = axes_names, labels
+            body = [list(col) for col in zip(*body)]
+            stage_list = [] if stage_list and len(stage_list) != len(labels) else stage_list
+    axes = [{"name": a, "sub": ""} for a in axes_names]
+    cells = [[[x] if x else [] for x in r] for r in body]
+    return labels, axes, cells, stage_list, corner, extra
+
+
+def _grid_groups(toks: list, kw_cells: list[str]):
+    """머리 줄 묶음 꼴 — 「축: 학사구조」(또는 「학사구조:」·들여 쓴 「- 학사구조」) 아래 「- 1단계: …」 항목들.
+    같은 이름표가 둘 넘는 묶음에 되풀이될 때만 두 겹 그림으로 본다."""
+    groups: list[dict] = []
+    stage_list: list[list[str]] = []
+    k = 0
+    # 맨 앞 항목들 — 뒤에 머리 줄 묶음이 오면 단계 목록
+    lead = []
+    while k < len(toks) and toks[k][0] == "item":
+        lead.append(toks[k])
+        k += 1
+    if k < len(toks):
+        if any(t[1] != 0 or t[3] for t in lead):
+            return None
+        stage_list = [_pipe_cells(t[2]) or [t[2]] for t in lead]
+        rest = toks[k:]
+    else:
+        rest = lead                                       # 머리 줄 없이 들여 쓴 나열
+    cur = None
+    child_depth = None
+    for t in rest:
+        if t[0] in ("head", "bare"):
+            name, sub, cat = (t[1], "", "") if t[0] == "bare" else (t[1], t[2], t[1])
+            if t[0] == "head" and re.search(r"[|｜]", sub):
+                return None
+            cur = {"head": name, "sub": sub, "cat": cat, "kids": [], "nested": False}
+            groups.append(cur)
+            child_depth = None
+            continue
+        _, depth, body, point = t
+        lab = _GLAB.match(body)
+        pc = _pipe_cells(body)
+        if cur is not None and cur["nested"] and depth <= cur["depth"]:
+            cur = None
+        if cur is None:
+            # 들여 쓴 나열의 위 줄(「- 학사구조」·「- 학사구조:」) — 이름표 없는 줄만
+            if lab and _clean(lab.group(2)):
+                return None
+            name = _clean(lab.group(1)) if lab else (pc[0] if pc else body)
+            sub = " · ".join(pc[1:]) if len(pc) >= 2 and not lab else ""
+            cur = {"head": name, "sub": sub, "cat": "", "kids": [], "nested": True, "depth": depth}
+            groups.append(cur)
+            child_depth = None
+            continue
+        if child_depth is None:
+            child_depth = depth
+        if depth > child_depth or point and cur["kids"] and depth >= child_depth and not lab:
+            if not cur["kids"]:
+                return None
+            cur["kids"][-1][1].append(re.sub(r"^\s*", "", body))   # 손자 줄은 그 칸의 덧 항목
+            continue
+        if len(pc) >= 3 and _MARKER.fullmatch(pc[0]):
+            return None                                   # 「- STEP 1 | 이름 | 할 일」 — 묶음마다 제 단계 상자(한 겹 로드맵 여럿)
+        if lab and _clean(lab.group(2)):
+            cur["kids"].append([_clean(lab.group(1)), [_clean(lab.group(2))]])
+        elif len(pc) >= 2:
+            cur["kids"].append([pc[0], [" · ".join(pc[1:])]])
+        else:
+            return None                                   # 이름표 없는 항목 — 한 겹 나열
+    groups = [g for g in groups if g["kids"]]
+    if len(groups) < 2:
+        return None
+    from collections import Counter
+    seen = Counter(_gkey(lb) for g in groups for lb in {_gkey(x[0]): x[0] for x in g["kids"]}.values())
+    shared = {ky for ky, c in seen.items() if c >= 2}
+    n_kids = sum(len(g["kids"]) for g in groups)
+    if len(shared) < 2 or sum(1 for g in groups for x in g["kids"] if _gkey(x[0]) in shared) * 10 < n_kids * 6:
+        return None
+    order: list[str] = []
+    label_of: dict[str, str] = {}
+    for g in groups:
+        for lb, _ in g["kids"]:
+            ky = _gkey(lb)
+            if ky not in label_of:
+                label_of[ky] = lb
+                order.append(ky)
+    if kw_cells:
+        ko = [_gkey(c) for c in kw_cells]
+        if set(order) <= set(ko):
+            order = [x for x in ko if x in set(order)] if len(ko) == len(order) else order
+    cats = {g["cat"] for g in groups}
+    corner = next(iter(cats)) if len(cats) == 1 else ""
+    # 「축: 학사구조」 꼴(머리 이름이 모두 같다) — 이름은 뒤 글, 머리 이름은 모서리 칸
+    axes = []
+    for g in groups:
+        if corner and g["sub"]:
+            axes.append({"name": g["sub"], "sub": ""})
+        else:
+            axes.append({"name": g["head"], "sub": g["sub"]})
+    cells = []
+    for g in groups:
+        row = {ky: [] for ky in order}
+        for lb, vals in g["kids"]:
+            row[_gkey(lb)] += [v for v in vals if v]
+        cells.append([row[ky] for ky in order])
+    labels = [label_of[ky] for ky in order]
+    extra = None
+    heads_like = sum(_stage_like(a["name"]) for a in axes)
+    if heads_like > sum(map(_stage_like, labels)):
+        # 머리 줄이 단계(「1단계: 기반 구축 (2026~2027)」), 이름표가 축 — 뒤집는다
+        extra = [[a["name"], a["sub"]] if a["sub"] else [a["name"]] for a in axes]
+        new_axes = [{"name": lb, "sub": ""} for lb in labels]
+        cells = [list(col) for col in zip(*cells)]
+        labels = [a["name"] for a in axes]
+        axes = new_axes
+        corner = ""
+        if stage_list:
+            return None
+    return labels, axes, cells, stage_list, corner, extra
+
+
+def _grid_check(sec: dict) -> bool:
+    """그린 단계·축·칸 수가 도식 글과 같은지 — 다르면 그리지 않고 표 격자로(아무것도 버리거나 합치지 않게)."""
+    d = sec.get("_drawn") or {}
+    return d == sec.get("expect")
+
+
+def _grid_as_matrix(sec: dict) -> list[dict]:
+    """축×단계 묶음을 표 격자(매트릭스)로 — 단계가 많으면 일곱 칸씩 나눠 여러 표로."""
+    out = []
+    stages = sec.get("stages") or []
+    step = -(-max(len(stages), 1) // -(-max(len(stages), 1) // 7))          # 표마다 일곱 칸 안에서 고르게(8 → 4+4)
+    for a in range(0, max(len(stages), 1), step):
+        hdr = [sec.get("corner") or "구분"] + [" ".join(x for x in (h.get("mark"), h.get("name"), f"({h['when']})" if h.get("when") else "") if x)
+                                               for h in stages[a:a + step]]
+        rows = [{"parts": hdr, "points": [], "depth": 0}]
+        if any(h.get("desc") for h in stages[a:a + step]):
+            rows.append({"parts": [""] + [h.get("desc") or "" for h in stages[a:a + step]], "points": [], "depth": 0})
+        for ax, row in zip(sec.get("axes") or [], sec.get("cells") or []):
+            rows.append({"parts": [ax["name"]] + [" / ".join(c) for c in row[a:a + step]], "points": [], "depth": 0})
+        out.append({"kind": "matrix", "title": sec.get("title") if not a else "", "points": [], "note": "", "rows": [], "items": rows})
+    return out
 
 
 def _infer_steps(lines: list[str], arrows: list[str]) -> dict | None:
@@ -2071,11 +2486,101 @@ def _sec_matrix(p: _Pen, sec, x, y, w, h, dry) -> int:
     return h
 
 
-_DRAW = {"matrix": _sec_matrix, "stat": _sec_stat, "donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
+def _sec_grid(p: _Pen, sec, x, y, w, h, dry) -> int:
+    """축 × 단계 로드맵 — 위 머리 행은 단계(색 띠, 오른쪽으로 뾰족한 화살 꼴), 왼쪽 머리 열은 추진 축, 칸마다 짧은 항목.
+    단계 설명이 있으면 머리 행 아래 옅은 줄로. 그린 단계·축·칸 수를 sec["_drawn"] 에 적어 render 가 도식 글과 맞대 본다."""
+    y0 = y
+    y += _head_bar(p, x, y, w, sec.get("title"), dry)
+    stages = (sec.get("stages") or [])[:GRID_MAX_STAGES]
+    axes = (sec.get("axes") or [])[:GRID_MAX_AXES]
+    cells = [(row or [])[:len(stages)] for row in (sec.get("cells") or [])[:len(axes)]]
+    n = max(len(stages), 1)
+    g = 6                                                  # 칸 사이
+    fm, fn, fw, fd = p.f(20, True), p.f(26, True), p.f(21), p.f(21)
+    fa, fs, fc = p.f(24, True), p.f(20), p.f(22)
+    names = [a["name"] for a in axes] + [sec.get("corner") or "구분"]
+    lw = min(max(w * 0.15, max((p.d.textlength(s_, font=fa) for s_ in names if s_), default=0) / 2 + 2 * PAD), w * 0.24)
+    cw = (w - lw - g * n) / n
+    tip = 18
+
+    def head_h(hd):
+        return (sum(p.text_h(t_, f_, cw - 2 * 12 - tip) for t_, f_ in ((hd.get("mark"), fm), (hd.get("name"), fn), (hd.get("when"), fw)) if t_)
+                + 2 * 14)
+
+    def cell_lines(c):
+        return ["· " + q for q in c] if len(c) > 1 else list(c)
+
+    hh = max([head_h(hd) for hd in stages] + [p.text_h(sec.get("corner") or "구분", fa, lw - 2 * 12) + 28])
+    descs = [hd.get("desc") or "" for hd in stages]
+    dh = max([p.text_h(d_, fd, cw - 2 * 14) for d_ in descs] + [0]) + 2 * 12 if any(descs) else 0
+    rhs = []
+    for a, row in zip(axes, cells):
+        ah = p.text_h(a["name"], fa, lw - 2 * 12) + (p.text_h(a.get("sub"), fs, lw - 2 * 12) + 4 if a.get("sub") else 0)
+        ch = max([sum(p.text_h(q, fc, cw - 2 * 14) for q in cell_lines(c)) for c in row] + [0])
+        rhs.append(max(ah, ch) + 2 * 14)
+    total = (y - y0) + hh + (dh + g if dh else 0) + sum(r + g for r in rhs)
+    sec["_drawn"] = {"stages": len(stages), "axes": len(axes), "cells": sum(1 for row in cells for c in row if c)}
+    if dry:
+        return total
+    th = p.t
+    corner = sec.get("corner") or "구분"
+    # 칸 글 가지런히 — 모든 칸이 한 줄이면 가운데, 하나라도 줄이 넘거나 여러 항목이면 모두 왼쪽
+    one_line = all(len(cell_lines(c)) <= 1 and p.text_h(" ".join(c), fc, cw - 28) <= p.lh(fc) for row in cells for c in row)
+    # 모서리 칸 + 단계 머리(뒤 단계일수록 진하게, 오른쪽 뾰족)
+    ch_ = hh + (g + dh if dh else 0)
+    p.box(x, y, lw, ch_, th["main"], r=8)
+    ct = p.text_h(corner, fa, lw - 24)
+    p.text(x + 12, y + (ch_ - ct) / 2, lw - 24, corner, fa, (255, 255, 255))
+    for j, hd in enumerate(stages):
+        cx = x + lw + g + j * (cw + g)
+        col = _mix(th["main"], (255, 255, 255), 0.36 * (1 - j / max(len(stages) - 1, 1)))
+        right = cx + cw + (tip - 4 if j < len(stages) - 1 else 0)
+        pts = [(cx, y), (right - tip, y), (right, y + hh / 2), (right - tip, y + hh), (cx, y + hh)]
+        if j:
+            pts.append((cx + tip, y + hh / 2))
+        p.d.polygon(pts, fill=col)
+        inner = cw - 2 * 12 - tip
+        tx = cx + 12 + (tip if j else 0) / 2
+        need = head_h(hd) - 28
+        yy = y + (hh - need) / 2
+        for t_, f_, c_ in ((hd.get("mark"), fm, (225, 232, 245)), (hd.get("name"), fn, (255, 255, 255)), (hd.get("when"), fw, (232, 238, 248))):
+            if t_:
+                yy += p.text(tx, yy, inner, t_, f_, c_)
+    y += hh
+    if dh:
+        y += g
+        for j, d_ in enumerate(descs):
+            cx = x + lw + g + j * (cw + g)
+            p.box(cx, y, cw, dh, th["band"], r=6)
+            p.text(cx + 14, y + 12, cw - 28, d_, fd, th["main"], align="left")
+        y += dh
+    for a, row, rh in zip(axes, cells, rhs):
+        y += g
+        p.box(x, y, lw, rh, th["head"], r=8)
+        ah = p.text_h(a["name"], fa, lw - 24) + (p.text_h(a.get("sub"), fs, lw - 24) + 4 if a.get("sub") else 0)
+        yy = y + (rh - ah) / 2
+        yy += p.text(x + 12, yy, lw - 24, a["name"], fa, th["main"])
+        if a.get("sub"):
+            p.text(x + 12, yy + 4, lw - 24, a["sub"], fs, (70, 70, 70))
+        for j, c in enumerate(row):
+            cx = x + lw + g + j * (cw + g)
+            p.box(cx, y, cw, rh, th["box"], r=6, outline=th["head"], width=2)
+            lines = cell_lines(c)
+            need = sum(p.text_h(q, fc, cw - 28) for q in lines)
+            yy = y + (rh - need) / 2
+            for q in lines:
+                yy += p.text(cx + 14, yy, cw - 28, q, fc, th["ink"], align="center" if one_line else "left")
+        y += rh
+    return max(h, total)
+
+
+_DRAW = {"grid": _sec_grid, "matrix": _sec_matrix, "stat": _sec_stat, "donut": _sec_donut, "column": _sec_column, "cycle": _sec_cycle, "roadmap": _sec_roadmap, "tree": _sec_tree, "flow": _sec_flow,
          "bar": _sec_chart, "line": _sec_chart}
 
 
 def _weight(sec) -> float:
+    if sec["kind"] == "grid":
+        return 5.5                                       # 축×단계 로드맵은 한 줄을 다 쓴다
     if sec["kind"] == "cycle":
         return 2.2
     if sec["kind"] == "roadmap":
@@ -2167,6 +2672,16 @@ def render(text_or_spec, width: int = W) -> bytes:
         ws = [(inner - GAP * (len(r) - 1)) * wt / sum(wts) for wt in wts]
         hs = [_DRAW[s["kind"]](pen, s, 0, 0, w_, 0, True) for s, w_ in zip(r, ws)]
         layout.append((r, ws, max(hs or [0])))
+    if any(s["kind"] == "grid" and not _grid_check(s) for r in rows for s in r):
+        # 그린 단계·축·칸 수가 도식 글과 다르다(단계 일곱 넘음·축 아홉 넘음 등) — 버리거나 합치지 않고 표 격자로 다시 짠다
+        spec = dict(spec, sections=[m for s in spec["sections"] for m in (_grid_as_matrix(s) if s["kind"] == "grid" and not _grid_check(s) else [s])])
+        rows = _rows_of(spec["sections"])
+        layout = []
+        for r in rows:
+            wts = [_weight(s) for s in r]
+            ws = [(inner - GAP * (len(r) - 1)) * wt / sum(wts) for wt in wts]
+            hs = [_DRAW[s["kind"]](pen, s, 0, 0, w_, 0, True) for s, w_ in zip(r, ws)]
+            layout.append((r, ws, max(hs or [0])))
     foot = spec.get("footer") or ""
     ff = pen.f(25, True)
     foot_h = pen.text_h(foot, ff, inner - 40) + 2 * 12 if foot else 0
@@ -2200,6 +2715,16 @@ def _unparse(spec: dict) -> str:
     if spec.get("title"):
         out.append(f"제목: {spec['title'].get('head', '')}" + (f" | {spec['title']['text']}" if spec["title"].get("text") else ""))
     for s in spec.get("sections") or []:
+        if s["kind"] == "grid":
+            # 축×단계 — 단계 목록 + 「- 축 | 단계: 칸 | …」 줄(다시 읽으면 같은 꼴)
+            out.append(f"{names['roadmap']}: {s['title']}")
+            hd_ = s.get("stages") or []
+            out += ["- " + " | ".join(x for x in (h.get("mark"), h.get("name") + (f" ({h['when']})" if h.get("when") else ""), h.get("desc")) if x)
+                    for h in hd_]
+            out.append(f"{s.get('corner') or '구분'}: " + " | ".join(a["name"] for a in s.get("axes") or []))
+            for a, row in zip(s.get("axes") or [], s.get("cells") or []):
+                out.append("- " + " | ".join([a["name"]] + [f"{h.get('name')}: {' / '.join(c) or '-'}" for h, c in zip(hd_, row)]))
+            continue
         out.append(f"{names[s['kind']]}: {s['title']}")
         out += [f"· {q}" for q in s["points"]]
         for it in s["items"]:

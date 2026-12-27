@@ -698,15 +698,87 @@ def test_bare_head_lines_split_columns_and_two_row_before_after():
     assert [i["parts"] for i in cols[1]["items"]] == [["매칭체계 구축"], ["연결 고도화"]]
 
 
-def test_step_template_with_axis_rows_becomes_matrix_not_extra_steps():
-    """「틀: 단계」 STEP 뒤의 「축: 학사구조 | 교육모델 | 취업경로」 + 축마다 단계별 칸 — STEP 4~6 이 아니라 매트릭스로,
-    항목 없는 「목표 도달: …」 은 아래 줄로(12-27 v4 1227 요청 14 서브)."""
+def test_step_template_with_axis_rows_becomes_axis_by_stage_grid():
+    """「틀: 단계」 STEP 뒤의 「축: 학사구조 | 교육모델」 + 축마다 단계별 칸 — STEP 4~6 도, 따로 떨어진 표도 아니라 축×단계 한 그림으로,
+    STEP 줄은 단계 머리(이름·설명), 항목 없는 「목표 도달: …」 은 아래 줄로(12-27 v4 1227 요청 14)."""
     from zzaimy.app import diagram
     t = ("틀: 단계\n5개년 로드맵\n- STEP 1 | 1단계 기반 구축 | JD 분석\n- STEP 2 | 2단계 확산 | LXP 확대\n- STEP 3 | 사업 후 | 자립화\n"
          "축: 학사구조 | 교육모델\n- 학사구조 | 1단계: 교과 재구성 | 2단계: 참여 확대 | 사업 후: 정착\n"
          "- 교육모델 | 1단계: 모듈 설계 | 2단계: 고도화 | 사업 후: 자립\n목표 도달: 충원율 100% | 취업률 90%")
     sp = diagram.parse(t)
-    kinds = [(x["kind"], len(x["items"])) for x in sp["sections"]]
-    assert kinds[0] == ("roadmap", 3) and kinds[1][0] == "matrix"
-    assert "목표 도달" in sp["footer"]
-    assert diagram.render(t)
+    assert [x["kind"] for x in sp["sections"]] == ["grid"]
+    g = sp["sections"][0]
+    assert [h["name"] for h in g["stages"]] == ["1단계 기반 구축", "2단계 확산", "사업 후"]
+    assert [h["desc"] for h in g["stages"]] == ["JD 분석", "LXP 확대", "자립화"]
+    assert [a["name"] for a in g["axes"]] == ["학사구조", "교육모델"] and g["corner"] == "축"
+    assert g["cells"][1] == [["모듈 설계"], ["고도화"], ["자립"]]
+    assert "목표 도달" in sp["footer"] and sp["title"]["head"] == "5개년 로드맵"
+    png = diagram.render(t)
+    assert diagram.spec_of_png(png) == t
+
+
+GRID_FORMS = {
+    "axis_heads": ("단계: 추진 로드맵\n- 1단계 | '26~'27 | 기반 구축\n- 2단계 | '28~'30 | 확산\n"
+                   "축: 가 혁신\n- 1단계: 가1\n- 2단계: 가2\n  · 가2 덧\n축: 나 모델\n- 1단계: 나1\n- 2단계: 나2\n"
+                   "축: 다 경로\n- 1단계: 다1\n- 2단계: 다2"),
+    "nested": ("로드맵: 단계별 추진\n- 가 혁신\n  - 1단계('26~'27): 가1\n  - 2단계('28~'30): 가2\n  · 가2 덧\n"
+               "- 나 모델\n  - 1단계('26~'27): 나1\n  - 2단계('28~'30): 나2\n- 다 경로\n  - 1단계('26~'27): 다1\n  - 2단계('28~'30): 다2"),
+    "table": ("틀: 단계\n단계별 추진 로드맵\n| 구분 | 1단계('26~'27) | 2단계('28~'30) |\n|---|---|---|\n"
+              "| 가 혁신 | 가1 | 가2 · 가2 덧 |\n| 나 모델 | 나1 | 나2 |\n| 다 경로 | 다1 | 다2 |"),
+    "transposed": ("단계: 로드맵\n1단계: 기반 구축 ('26~'27)\n- 가 혁신: 가1\n- 나 모델: 나1\n- 다 경로: 다1\n"
+                   "2단계: 확산 ('28~'30)\n- 가 혁신: 가2\n  · 가2 덧\n- 나 모델: 나2\n- 다 경로: 다2"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(GRID_FORMS))
+def test_axis_by_stage_forms_become_grid(name):
+    """축×단계 로드맵을 모델이 흔히 쓰는 네 꼴(축 머리 줄 + 단계 이름표, 들여 쓴 나열, 표, 단계 머리 줄 + 축 이름표) — 모두
+    축 셋 × 단계 둘 한 그림으로. 단계가 축으로, 축이 단계로 읽히지 않는다."""
+    t = GRID_FORMS[name]
+    sp = dg.parse(t)
+    assert [x["kind"] for x in sp["sections"]] == ["grid"], name
+    g = sp["sections"][0]
+    assert [a["name"] for a in g["axes"]] == ["가 혁신", "나 모델", "다 경로"]
+    assert len(g["stages"]) == 2 and all(re.match(r"[12]단계", (h["mark"] + h["name"]).strip()) for h in g["stages"])
+    assert g["cells"][2] == [["다1"], ["다2"]] and "가2" in " ".join(g["cells"][0][1])
+    assert g["expect"] == {"stages": 2, "axes": 3, "cells": 6}
+    png = dg.render(t)
+    assert dg.spec_of_png(png) == t
+    sp2 = dg.parse(dg._unparse(sp))                     # 글로 되돌려 다시 읽어도 같은 꼴
+    assert sp2["sections"][0]["kind"] == "grid" and sp2["sections"][0]["expect"] == g["expect"]
+
+
+def test_single_axis_roadmaps_stay_roadmaps():
+    """한 겹 단계 나열(「- STEP 1 | 이름 | 할 일」, 「- 1단계 | 2026 | 내용」)은 그대로 단계 그림 — 축×단계로 오인하지 않는다."""
+    for t in ("단계: 로드맵\n- 1단계 | 2026 | 기반 구축\n- 2단계 | 2027 | 확산\n- 3단계 | 2028 | 고도화",
+              "틀: 단계\n제목: 정착 전략\n- STEP 1 | 구축 | 위원회 구성\n- STEP 2 | 정례화 | 교육 운영",
+              "단계: 로드맵\n- 1단계(2026) | 기반 구축\n- 2단계 | 운영 고도화 | 2027 | 현장실습 확대\n  · 협약 10곳",
+              # 줄마다 시기 칸이 있는 단계 나열 위에 두 칸 머리 줄 — 머리 줄 칸을 단계로 읽지 않는다
+              "추진전략: 가 전략 | 나 흐름\n- 단계: 5개년\n- 1단계 | 1차년도('26) | 진단\n- 2단계 | 2차년도('27) | 정착\n- 3단계 | 3차년도('28) | 확산",
+              "제목: 가\n- 현재 | 미스매치\n- 동력 | 매칭\n- 단계: 추진단계\n  - 1차 | '26 | 설계\n  - 2차 | '27 | 정착\n  - 3차 | '28 | 확산",
+              # 묶음마다 제 이름을 단 「STEP n | 이름 | 할 일」 — 한 겹 로드맵 둘
+              "틀: 단계\n가 전략:\n- STEP 1 | 체험 | a\n- STEP 2 | 상담 | b\n- STEP 3 | 전환 | c\n나 전략:\n- STEP 1 | 진단 | d\n- STEP 2 | 보완 | e\n- STEP 3 | 정착 | f"):
+        sp = dg.parse(t)
+        assert sp and all(x["kind"] != "grid" for x in sp["sections"]), t
+    sp = dg.parse("단계: 로드맵\n- 1단계 | 2026 | 기반 구축\n- 2단계 | 2027 | 확산\n- 3단계 | 2028 | 고도화")
+    assert [(x["kind"], len(x["items"])) for x in sp["sections"]] == [("roadmap", 3)]
+
+
+def test_grid_draw_count_mismatch_falls_back_to_table_grid():
+    """그림에 담을 수 있는 단계(6) 넘는 로드맵 — 단계를 버리지 않고 표 격자(매트릭스)로 나눠 그린다. 그린 수 점검이 그 길을 연다."""
+    t = "단계: 8단계 로드맵\n" + "\n".join(f"축: 축{a}\n" + "\n".join(f"- {k}단계: 칸{a}-{k}" for k in range(1, 9)) for a in range(1, 4))
+    sp = dg.parse(t)
+    g = sp["sections"][0]
+    assert g["kind"] == "grid" and g["expect"] == {"stages": 8, "axes": 3, "cells": 24}
+    from PIL import Image, ImageDraw
+    pen = dg._Pen(ImageDraw.Draw(Image.new("RGB", (8, 8))), 1.0, dg.theme([]))
+    dg._sec_grid(pen, g, 0, 0, 1500, 0, True)
+    assert g["_drawn"]["stages"] == 6 and not dg._grid_check(g)
+    mats = dg._grid_as_matrix(g)
+    assert [m["kind"] for m in mats] == ["matrix", "matrix"]
+    cells = [c for m in mats for it in m["items"][1:] for c in it["parts"][1:]]
+    assert sorted(cells) == sorted(f"칸{a}-{k}" for a in range(1, 4) for k in range(1, 9))   # 하나도 빠지지 않는다
+    assert dg.render(t)[:4] == b"\x89PNG"
+    ok = dg.parse(GRID_FORMS["axis_heads"])["sections"][0]
+    dg._sec_grid(pen, ok, 0, 0, 1500, 0, True)
+    assert dg._grid_check(ok)
