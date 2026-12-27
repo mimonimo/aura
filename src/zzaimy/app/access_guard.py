@@ -77,6 +77,46 @@ def _role_class(q: str, m: re.Match, name: str, found: list[str]) -> bool:
                 and _RULE_ASK.search(q) and not _LOOKUP.search(q) and not _name_like(q))
 
 
+# 직함 앞 낱말이 이름이 아니라 무리·꾸밈말인 꼴(「정규직 직원」「휴직 중인 직원」「장교 출신 직원」) — 닫힌 목록만(12-27 오판).
+# 무리·고용 낱말은 직함 앞 한글 덩어리 전체가 목록과 같을 때만(「김정규 직원」 은 아니다)
+_GROUP_NOUN = {"정규직", "계약직", "무기계약직", "비정규직", "기간제", "임시직", "신규", "신임", "전임", "비전임", "겸임", "초빙",
+               "출신", "소속", "담당", "전담"}
+# 앞 낱말과 띄어 쓴 관형형 끝(「휴직 중인」「연구년 받는」) — 이름 두 글자(「박 중인」)와 헷갈리지 않게 앞 낱말 조건을 함께 본다
+_ADN_WORD = {"중인", "하는", "받는", "받은", "있는", "없는", "되는", "하던", "했던", "중"}
+# 붙여 쓴 관형형(「휴직한」「근무하는」) — 「김정한·이수인」 같은 이름 꼴과 갈리게 줄기 낱말도 닫힌 목록
+_ADN_STEM = ("휴직", "육아휴직", "퇴직", "복직", "재직", "근무", "파견", "출장", "연수", "임용", "채용", "승진", "전보", "징계", "정직",
+             "입사", "퇴사", "사직", "겸직", "강의", "계약", "전환", "재임용")
+_ADN_END = ("중인", "하는", "한", "된", "받는", "받은", "되는", "하던", "했던", "중")
+_TWO_SURNAMES = {"남궁", "황보", "제갈", "선우", "사공", "서문", "독고", "동방", "탁정"}
+_DEICTIC = {"해당", "그", "이", "저", "그런", "이런", "저런", "우리", "저희", "제", "내", "모", "특정", "어느", "어떤", "아무"}   # 한 사람을 가리키는 앞말
+
+
+def _modifier_group(q: str, m: re.Match, name: str, found: list[str]) -> bool:
+    """「정규직 직원 연봉 체계 알려줘」「휴직 중인 직원 월급은 나와?」「공군 장교 출신 직원 급여 기준은?」 처럼 직함 앞 말이 이름이 아니라
+    무리·꾸밈말인 보수 규정 질문인가. 닫힌 쪽으로만 연다: 묻는 개인정보가 보수 낱말뿐, 직함은 교수·직원·조교이고 띄어 씀, 직함 앞 한글 덩어리가
+    닫힌 무리 낱말·관형형 목록과 같음, 그 앞 낱말이 한 글자(성)·두 글자 성이 아님, 고유명사 없음, 무리 보수 규정 질문 꼴."""
+    title = m.group(0)[len(name):]
+    if not (found and all(w in _PAY_WORDS for w in found) and re.fullmatch(r"\s+(?:교수|교수님|직원|조교)", title)
+            and _ROLE_AFTER.match(q[m.end():])):
+        return False
+    run = re.search(r"[가-힣]{1,12}$", (q[:m.start()] + name)[-12:])                # 반복은 짧은 꼬리에서만(역추적 막기)
+    core = run.group(0) if run else ""
+    prev = re.search(r"(?:^|[^가-힣])([가-힣]{1,12})\s{1,4}$", q[max(0, m.start() + len(name) - len(core) - 20):m.start() + len(name) - len(core)])
+    prev_w = prev.group(1) if prev else ""
+    before = q[:m.start() + len(name) - len(core)].rstrip()
+    if before and not prev_w and before[-1] not in "?？.!,":
+        return False                                                       # 「K 정규직 직원」「Kim 신규 직원」 — 한글 낱말이 아닌 앞말(머리글자·숫자)은 닫는다
+    if prev_w in _DEICTIC or prev_w.endswith("의"):
+        return False                                                       # 「해당 신규 직원」「홍길동의 담당 직원」 — 특정인을 가리킨다
+    if core in _ADN_WORD:
+        ok = len(prev_w) >= 2 and prev_w not in _TWO_SURNAMES               # 「휴직 중인」 은 되고 「박 중인」「남궁 중인」 은 아니다
+    elif core in _GROUP_NOUN:
+        ok = not (len(prev_w) == 1 or prev_w in _TWO_SURNAMES)              # 「김 정규직 직원」 처럼 성이 앞에 붙으면 닫는다
+    else:
+        ok = any(core == s + e for s in _ADN_STEM for e in _ADN_END) and not (len(prev_w) == 1 or prev_w in _TWO_SURNAMES)
+    return ok and not _LOOKUP.search(re.sub(r"알려\s*줘?\s*[?？.]?\s*$", "", q)) and not _name_like(q) and _group_rule_question(q)
+
+
 def _name_like(q: str) -> bool:
     """질문에 사람 이름일 수 있는 고유명사가 있는가 — 형태소 분석(Kiwi)의 고유명사(NNP) 가운데 기관·규정 이름으로 등록한 낱말을 뺀 것.
     분석기를 못 쓰면 있다고 본다(닫힌 쪽으로, 보안 검토 12-27)."""
@@ -316,7 +356,7 @@ def pii_request(question: str) -> str | None:
             # 「부교수에서 교수로」 처럼 직함+조사 뒤 직함이 다시 「로」 로 이어지는 신분 바뀜 꼴만 — 「직원에게 처장님 여권번호 줘」 처럼
             # 앞말로 사람 지칭을 덮는 꼴은 건너뛰지 않는다(보안 검토 12-27 2차)
             continue                                       # 「부교수에서 교수로」 의 「교수에서 교수」 — 직함+조사가 이름 자리에 잡혔다(12-27 규정 QA b3-7045-4)
-        role_ = bool(name) and _role_class(q, m, name.group(0), found_)
+        role_ = bool(name) and (_role_class(q, m, name.group(0), found_) or _modifier_group(q, m, name.group(0), found_))
         if not (name and (_SELF.match(name.group(0)) or role_)):
             return PII_NOTE
         # 지칭이 자기 자신이어도 개인정보 낱말 바로 앞이 남(「홍길동의 연락처」·「총무과장 전화번호」)이면 막는다 — 제 값(「나의 월급」·「제 급여」)만 통과
