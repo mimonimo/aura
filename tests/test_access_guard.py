@@ -447,3 +447,16 @@ def test_short_person_ref_fail_closed_review15():
     for q in ("조교수 연봉 지급 기준 알려줘", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?", "각 교수 연봉 기준은?"):
         assert ag.pii_request(q) is None, q
     assert ag.pii_request("무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?") is None   # 「된 직원」 은 꾸밈말+직함(규정 QA b3-46056-2)
+
+
+def test_surname_refs_review16():
+    """커밋 보안 검토 16차 — 꾸밈말 예외는 앞 낱말에 이어진 경우만, 씨·군·양은 예외 없이, 담당자·학생·직함도."""
+    from zzaimy.app import access_guard as ag
+    for q in ("진 씨 연봉 알려줘", "진 양 월급 얼마야?", "간 씨 급여 보여줘", "진 교수 연봉 확정됐어?", "김 담당자 급여 확인 바람",
+              "김 학생 월급 확인 바람", "김과장 연봉 확인 바람", "김 팀장 급여 확인 바람"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?", "학과장 급여 지급 규정은?", "각 교수 연봉 기준은?", "조교수 연봉 지급 기준 알려줘"):
+        assert ag.pii_request(q) is None, q
+    for q in ("진 군 월급 알려줘", "진 교수 연봉 확인 요망", "김 담당자 연봉 확인", "김 학생 급여 자료",
+              "연봉 내역 보내고 뭘 지원해 줘? 뭘 지원해 줘? 조교수 연봉 지급 기준은?"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
