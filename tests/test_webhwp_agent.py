@@ -730,3 +730,17 @@ def test_name_spacing_prefers_source_document_form():
     paras = ["특성화 사업추진위원회 심의", "특성화 사업추진위원회 의결", "특성화사업추진위원회 운영"]
     assert wa_.name_spacing_variants(paras, paras[2:])[0] == ("특성화 사업추진위원회", "특성화사업추진위원회")
     assert wa_.name_spacing_variants(paras, paras[2:], "특성화사업추진위원회")[0] == ("특성화사업추진위원회", "특성화 사업추진위원회")
+
+
+def test_internal_table_number_becomes_caption(monkeypatch):
+    """본문의 「표101 참조」 는 편집기 안쪽 번호 — 그 표 앞 표 제목 번호 〈표 71〉 로, 제목이 없으면 「관련 표」 로(12-27 v4 1227 요청 24)."""
+    from types import SimpleNamespace
+    from zzaimy.app import webhwp_agent as wa, webhwp_edit_ops as eo, webhwp
+    sec = "글 &lt;표 71&gt; 과제5 전환 구조 <tbl/> 글 <tbl/>"
+    s1 = sec.index("<tbl/>"); s2 = sec.rindex("<tbl/>")
+    monkeypatch.setattr(eo, "_Doc", lambda data: SimpleNamespace(secs={"s0": sec}))
+    monkeypatch.setattr(eo, "list_tables", lambda doc: [{"no": 101, "sec": "s0", "s": s1, "e": s1 + 6}, {"no": 102, "sec": "s0", "s": s2, "e": s2 + 6}])
+    monkeypatch.setattr(webhwp, "get", lambda db, fid: {"path": __file__})
+    tools = SimpleNamespace(db=None)
+    out = wa.HwpTools._table_refs(tools, 1, "전환 구조는 표101 참조임. 목표는 (표102 참조). <표 3> 은 그대로.")
+    assert out == "전환 구조는 〈표 71〉 참조임. 목표는 (관련 표 참조). <표 3> 은 그대로."
