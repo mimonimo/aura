@@ -109,7 +109,7 @@ _OTHER_REF = re.compile(
     r"|" + _NL + r"(?!E\s*메일)" + _LETTER + _NR + r"\s*" + _PII_NEAR +
     r"|\d{1,4}\s*호\s*(?:" + _LETTER + _NR + r"|[가-힣]{1,4}\s*(?:교수|씨|님|선생|직원|조교))")
 # 한 글자 성·지시어 + 호칭(「김 교수」「김씨」「이 직원」「모 교수」「우리 조교」) — 값을 묻는 말이 있을 때만(「각 교수 연봉 기준은?」 은 규정 질문)
-_SHORT_REF = re.compile(r"(?<![가-힣])(?!각\s|한\s|전\s|매\s|타\s|본\s|총\s|두\s|세\s|네\s|새\s|현\s)[가-힣](?:\s+(?:교수|직원|선생|씨|군|양|조교)|씨)(?:님)?[가-힣]{0,3}(?![가-힣])"   # 뒤 조사는 나열하지 않는다(께서·랑·네·꺼…, 자동 보안 검토)   # 「교직원·조교수」 같은 붙은 낱말은 아니다 — 띄어 쓴 꼴, 「김씨」 만
+_SHORT_REF = re.compile(r"(?<![가-힣])(?!(?:각|한|전|매|타|본|총|두|세|네|새|현|된|던|할|될|진|간|온|낸|른|갈|올)\s)[가-힣](?:\s+(?:교수|직원|선생|씨|군|양|조교)|씨)(?:님)?[가-힣]{0,3}(?![가-힣])"   # 뒤 조사는 나열하지 않는다(께서·랑·네·꺼…, 자동 보안 검토)   # 「교직원·조교수」 같은 붙은 낱말은 아니다 — 띄어 쓴 꼴, 「김씨」 만
                         r"|우리\s*(?:조교|교수님?|직원|선생님?)"
                         r"|" + _NL + _LETTER + r"{2,4}" + _NR + r"\s*(?:교수|선생|조교|씨|님)")   # 2~4자 머리글자(JK 교수·abcd 교수) — 「DB 교수 연락처 목록 정리」 같은 약어는 값 말이 있을 때만
 _BARE_LOOKUP = re.compile(r"\s*(?:우리\s*)?(?:" + _ONE_TITLE_WORD + r"|[가-힣]\s*(?:교수|직원|선생|조교|담당자|학생)|[가-힣]씨)(?:님)?(?:의|은|는|이|가)?\s*"
@@ -126,7 +126,8 @@ _PROMO_RULE = re.compile(r"(?:승진|재임용|임용|정년보장)[^.?？\n]{0,
 _PAY_VALUE_ANY = re.compile(r"금액|액수|받은|받는|공유|말해|책정액|결정된|말고|얼마|실제|올해|작년|금년|이번|현재|지금|\d+\s*(?:억|천|만)|알려|보내|줘(?!\s*[?？])")
 
 
-_REQ_WORDS = r"줘|줄래|주세|주시|주십|주실|달라고|달라는|제공|내역|부탁|궁금|출력|뽑아|정리해|보내|알려|보여|조회"
+_REQ_WORDS = (r"줘|줄|주(?:세|시|십|실|셨|셔|길|기|라|면)|달라고|달라는|다오|바랍|바라|원해|전달|열람|제공|내역|부탁|궁금|출력|뽑아|정리해|보내|알려"
+              r"|보여|조회")
 
 
 def _group_rule_question(q: str) -> bool:
@@ -158,7 +159,9 @@ def _group_rule_question(q: str) -> bool:
                     # 앞 글은 요청 말이 없거나, 요청 말이 있는 마디가 모두 보수와 상관없는 지원 질문(「해외연수 가면 뭘 지원해 줘?」)일 때만 —
                     # 가리키는 말을 나열하지 않고 닫힌 쪽으로(커밋 보안 검토 14차)
                     and all(not re.search(req_ + "|" + _VALUE_REQ.pattern, c_)
-                            or re.fullmatch(r"[^?？.!]*(?:뭘|무엇을|뭐|어떤\s*걸?)\s*지원(?:해\s*줘|해\s*주나요?|하나요?|돼)\s*[?？]\s*", c_)
+                            or (re.fullmatch(r"([^?？.!]*?)(?:뭘|무엇을|뭐|어떤\s*걸?)\s*지원(?:해\s*줘|해\s*주나요?|하나요?|돼)\s*[?？]\s*", c_)
+                                and not re.search(req_ + "|" + _VALUE_REQ.pattern + r"|내역|책정|값|금액|액수|그거|이거|그걸|이걸|연봉|급여|월급|보수|명단|목록",
+                                                  re.fullmatch(r"([^?？.!]*?)(?:뭘|무엇을|뭐|어떤\s*걸?)\s*지원.*", c_, re.S).group(1)))
                             for c_ in re.split(r"(?<=[?？.!])\s*", earlier) if c_.strip())):
                 return True
     rest_ = re.sub(r"연봉계약제\s*(?:일반\s*)?(?:교원|교수|직원)", " ", q)          # 무리 이름 꾸밈말로 쓴 「연봉계약제 일반교원」 만 지운다
@@ -251,7 +254,10 @@ def pii_request(question: str) -> str | None:
         return PII_NOTE
     if _BARE_LOOKUP.fullmatch(qp):
         return PII_NOTE                                    # 「총장 연봉?」「김 교수 연락처」 — 직함·짧은 지칭 + 개인정보 낱말만 있는 꼴은 조회다
-    if (_SHORT_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))) or (
+    # 무리 이름이 아닌 짧은 사람 지칭(「김 교수」「김교수」) + 개인정보 낱말은 요청 동사와 상관없이 막는다 — 요청 말 목록은 늘 모자랐다(커밋 보안 검토 15차)
+    person_attached_ = any(not _GROUP_NAME.match(qp, m.start())
+                           for m in re.finditer(r"(?<![가-힣])[가-힣](?:교수|직원|선생|조교|담당자|학생)(?:님)?", qp))   # 붙여 쓴 꼴만(「김교수」) — 띄운 꼴은 _SHORT_REF
+    if _SHORT_REF.search(qp) or person_attached_ or (
             _ATTACHED_REF.search(qp) and (asks_value or _VALUE_REQ.search(qp))
             # 직급·무리 이름(조교수·교직원·재학생)만 걸렸고 보수 낱말 바로 뒤에 값 말이 없고 조회 말도 없을 때만 규정 질문으로 연다
             and not (all(_GROUP_NAME.match(qp, m.start()) for m in _ATTACHED_REF.finditer(qp))

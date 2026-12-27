@@ -436,3 +436,14 @@ def test_group_name_review14():
         assert ag.pii_request(q) == ag.PII_NOTE, q
     for q in ("조교수 연봉 지급 기준 알려줘", "조교수 연봉 지급 기준이 궁금해요", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?"):
         assert ag.pii_request(q) is None, q
+
+
+def test_short_person_ref_fail_closed_review15():
+    """커밋 보안 검토 15차 — 짧은 사람 지칭 + 개인정보 낱말은 동사 상관없이, 지원 질문 예외 앞에 요청·값 말이 있으면 막는다."""
+    from zzaimy.app import access_guard as ag
+    for q in ("김교수 연봉 확인 바랍니다", "김 교수 연봉 전달 부탁", "김교수 월급 열람 원해", "김 교수 급여 내역", "김교수 연봉 기준은?",
+              "연봉 내역 보내고 해외연수 가면 뭘 지원해 줘? 조교수 연봉 지급 기준은?"):
+        assert ag.pii_request(q) == ag.PII_NOTE, q
+    for q in ("조교수 연봉 지급 기준 알려줘", "교직원 해외연수 가면 학교에서 뭘 지원해 줘? 월급은 나와?", "각 교수 연봉 기준은?"):
+        assert ag.pii_request(q) is None, q
+    assert ag.pii_request("무기계약직으로 전환된 지 12년 된 직원 연봉은 계속 올라가?") is None   # 「된 직원」 은 꾸밈말+직함(규정 QA b3-46056-2)
