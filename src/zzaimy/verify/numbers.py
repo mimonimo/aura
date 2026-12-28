@@ -394,9 +394,25 @@ def _bare_cells(ev: str) -> tuple:
         first_num = next((k for k, _cm in nums if texts_ and k > texts_[0]), len(cells))
         names = [cells[k][1] for k in texts_ if k < first_num]
         row_name = " ".join(names)
+        # 빈 칸을 빼고 그린 행 — 플랫폼 반입 글은 표를 빈 칸 없이 그려(render_table_text) 행이 머리줄보다 짧고 끝의 값이 앞 열로 당겨진다:
+        # 「특성화 교원 … 특강 | 주관부서 | ·교수학습지원센터 | (빈) | 65,000」 이 「… | ·교수학습지원센터 | 65,000」 이 되어 65,000 이
+        # 「소요예산 (천원)」 이 아니라 「추진 내용 및 방법」 열로 읽혀 천원이 붙지 않았다(12-28 v4 1229 요청 24). 머리줄보다 d 칸 짧은 행의
+        # 끝쪽 수 칸 덩이는 제 자리 열 머리가 단위·금액·셈 말 없는 글 열일 때 오른쪽으로 d 칸 민 열의 머리도 함께 본다 — 민 열 머리가
+        # 사람 수·비율이면 금액으로 읽지 않는다
+        width = max((len(r) for r in head_rows), default=0)
+        short = width - len(cells)
+        tail = set()
+        if short > 0:
+            for k_ in range(len(cells) - 1, -1, -1):
+                if not _NUMERIC_CELL.fullmatch(cells[k_][1] or "-"):
+                    break
+                tail.add(k_)
         for k, cm in nums:
             v = _fmt(Decimal(cm.group(1).replace(",", "")))
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
+            if k in tail and not (_CELL_UNIT.search(head) or _MONEY_HEAD.search(head) or _NOT_MONEY_HEAD.search(head)):
+                # 제 자리 열 머리가 단위·금액·셈 말이 없는 글 열(「추진 내용 및 방법」)일 때만 — 제 자리 머리로 이미 읽히는 칸은 판정을 바꾸지 않는다
+                head += " " + " ".join(r[k + short][1] for r in head_rows if k + short < len(r))
             head_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(head)}
             if _NOT_MONEY_HEAD.search(head):
                 money = False
@@ -1894,14 +1910,14 @@ _TOTAL_BEFORE = re.compile(r"(?:합계|총계|총액|총합|소계|총|합|계|�
 
 
 def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
-    """합계 말(합계·총·소계·모두) 바로 뒤 수가 같은 줄 앞쪽의 이어진 같은 단위 수 둘 이상(끝에서부터 이은 것)의 합과 꼭 같은 자리.
+    """합계 말(합계·총·소계·모두)이나 「=」 바로 뒤 수가 같은 줄 앞쪽의 이어진 같은 단위 수 둘 이상(끝에서부터 이은 것)의 합과 꼭 같은 자리.
     단위는 금액이면 원으로 바꾼 값, 아니면 셈 단위(명·건…)가 같아야 한다. 더하는 수는 모두 근거 있는 값(term_ok)이어야 한다.
     줄마다 수 30 개까지만 본다(검사 시간 상한)."""
     out: list[tuple[int, int]] = []
     pos = 0
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
-        if not re.search(r"합|총|계|모두|전체", line):
+        if not re.search(r"합|총|계|모두|전체|[=＝]", line):
             continue
         items = []
         for mm in list(_NUM_UNIT.finditer(src, ls, ls + len(line)))[:30]:
@@ -1916,7 +1932,11 @@ def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
                 kind, val = c, Decimal(mm.group(1).replace(",", ""))
             items.append((mm, kind, val))
         for i, it in enumerate(items):
-            if it is None or i < 2 or not _TOTAL_BEFORE.search(src[max(ls, it[0].start() - 12):it[0].start()]):
+            if it is None or i < 2:
+                continue
+            before_ = src[max(ls, it[0].start() - 12):it[0].start()]
+            # 「10,000천원 + 65,000천원 = 75,000천원」 의 「=」 도 합계 표시 — 앞 항의 합과 꼭 같고 항이 모두 근거 있을 때만(12-28 v4 1229 요청 24)
+            if not (_TOTAL_BEFORE.search(before_) or re.search(r"[=＝][ \t]*$", before_)):
                 continue
             mm, kind, val = it
             acc, terms = Decimal(0), []

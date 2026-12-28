@@ -1089,3 +1089,51 @@ def test_security_review_10_sum_label_boundary_and_range_match():
     assert mask_unsupported(t, ["1차년도 8백만원, 2~50차년도 11백만원"], context=True)[1] == ["52백만"]
     assert mask_unsupported(t, ["1차년도 8백만원, 2~5차년도 운영", "연 11백만원"], context=True)[1] == ["52백만"]
     assert mask_unsupported(t, ["1차년도 8백만원", "| 2 ~ 5차년도 | 각 11백만원 |"], context=True)[1] == []
+
+
+_EV_1229_24 = ["표12\n\n1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획\n"
+               "세부프로그램명 | 추진체계 및 일정 | 추진체계 및 일정 | 추진 내용 및 방법 | 소요예산 / (천원)\n"
+               "세부프로그램명 | 항목 | 세부내용 | 추진 내용 및 방법 | 소요예산 / (천원)\n"
+               "교원 신기술 연수·산업체 현장연수 | 주관부서 | ·교수학습지원센터 | 10,000\n"
+               "교원 신기술 연수·산업체 현장연수 | 추진일정 | ·2026.10.~2028.02. | 10,000\n"
+               "특성화 교원 현장직무· / AI 역량강화 특강 | 주관부서 | ·교수학습지원센터 | 65,000\n"
+               "특성화 교원 현장직무· / AI 역량강화 특강 | 추진일정 | ·2026.10.~2028.02. | 65,000\n"]
+
+
+def test_short_row_value_reads_right_aligned_head():
+    """플랫폼 반입 글은 표를 빈 칸 없이 그려 행이 머리줄보다 짧고 끝 값이 앞 열로 당겨진다 — 65,000 이 「소요예산 (천원)」 이 아니라
+    「추진 내용 및 방법」 열로 읽혀 「65,000천원」 이 근거 없는 수치로 가려졌다(12-28 v4 1229 요청 24). 짧은 행의 끝 수 칸은 오른쪽으로
+    민 열의 머리도 본다. 합계 식(10 + 65 = 75)도 항이 근거 있으니 통과."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_24
+    assert mask_unsupported("특성화 교원 현장직무·AI 역량강화 특강: 주관 교수학습지원센터, 65,000천원", ev, context=True)[1] == []
+    assert mask_unsupported("교원 신기술 연수·산업체 현장연수 10백만원", ev, context=True)[1] == []
+    assert mask_unsupported("1단계 예산 75,000천원(10,000천원 + 65,000천원)", ev, context=True)[1] == []
+    assert mask_unsupported("1단계 예산은 75백만원(교원 신기술 연수 10백만원 + AI 역량강화 특강 65백만원)임", ev, context=True)[1] == []
+    assert mask_unsupported("AI 역량강화 특강 65,000백만원", ev, context=True)[1] == ["65,000백만"]      # 천 배 부풀림은 그대로 막힘
+    assert mask_unsupported("1단계 예산 80백만원(10백만원 + 65백만원)", ev, context=True)[1] == ["80백만"]
+
+
+def test_short_row_guard_conflicting_heads():
+    """짧은 행이어도 넓히지 않는 경우 — 민 열 머리가 사람 수(「참여 인원(명)」)면 금액으로 읽지 않고, 제 자리 열 머리가 이미 단위를 가진
+    열(「소요예산(백만원)」)이면 그 판정 그대로(천 배 다른 「65,000천원」 은 막힘). 머리줄과 폭이 같은 행은 제 자리 열만."""
+    from zzaimy.verify.numbers import mask_unsupported
+    people = ["구분 | 항목 | 세부 | 비고 | 참여 인원(명)\n교원 연수 | 주관 | 센터 | 65,000\n", "단위: 천원"]
+    assert mask_unsupported("교원 연수 65,000천원", people, context=True)[1] == ["65,000천"]
+    units = ["구분 | 항목 | 소요예산(백만원) | 집행액(천원)\n교원 연수 | 주관 | 65,000\n"]
+    assert mask_unsupported("교원 연수 65,000천원", units, context=True)[1] == ["65,000천"]
+    full = ["구분 | 항목 | 소요예산(백만원) | 집행액(천원)\n교원 연수 | 주관 | 65,000 | \n"]
+    assert mask_unsupported("교원 연수 65,000천원", full, context=True)[1] == ["65,000천"]
+    mid = ["구분 | 항목 | 세부내용 | 추진 내용 | 소요예산 (천원)\n교원 연수 | 주관부서 | 센터 | 65,000\n", "예산 총괄 (단위: 백만원)"]
+    assert mask_unsupported("교원 연수 65,000천원", mid, context=True)[1] == []
+
+
+def test_equals_after_terms_is_total():
+    """「10,000천원 + 65,000천원 = 75,000천원」 — 「=」 뒤 수도 앞 항의 합과 꼭 같고 항이 모두 근거 있으면 근거 있는 값(12-28 v4 1229 요청 24).
+    합이 틀리거나 항이 근거 없으면 그대로 막힌다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_24
+    t = "1단계 예산(교원 신기술 연수·산업체 현장연수 10,000천원 + 특성화 교원 현장직무·AI 역량강화 특강 65,000천원 = 75,000천원)"
+    assert mask_unsupported(t, ev, context=True)[1] == []
+    assert mask_unsupported(t.replace("= 75,000", "= 76,000"), ev, context=True)[1] == ["76,000천"]
+    assert mask_unsupported("연수 10,000천원 + 특강 66,000천원 = 76,000천원", ev, context=True)[1] == ["66,000천", "76,000천"]
