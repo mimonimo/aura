@@ -894,7 +894,8 @@ def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derive
 # 이어 적은 금액·쌓인 단위 — 「1억 2천만원」「8조 5,000억원」「3천억원」「2천5백만원」「1만 2천원」. 수 뒤 작은 단위(천·백·십)와 큰 단위(조·억·만)가
 # 이어진 덩이를 한 값으로 읽는다. 작은 단위는 덩이 안에서 줄어드는 차례, 큰 단위도 줄어드는 차례여야 읽힌다(보안 검토 31·32)
 _K_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-_K_AMOUNT = re.compile(r"(?<![\d.,])" + _K_NUM + r"[ \t]?[천백십조억만](?:[ \t]?(?:" + _K_NUM + r")?[ \t]?[천백십조억만])*(?:[ \t]?원)?")
+# 공백은 _NUM_UNIT 과 같게(\s*), 앞 경계는 진짜 수 이어짐만 막는다(「1,2억」 의 2·「3.5억」 의 5 는 앞 수의 일부)(보안 검토 33)
+_K_AMOUNT = re.compile(r"(?<!\d)(?<!\d[.,])" + _K_NUM + r"\s*[천백십조억만](?:\s*(?:" + _K_NUM + r")?\s*[천백십조억만])*")
 _K_TOK = re.compile(r"(" + _K_NUM + r")|([천백십])|([조억만])|(원)")
 _K_SMALL = {"천": 1000, "백": 100, "십": 10}
 _K_BIG = {"조": 10**12, "억": 10**8, "만": 10**4}
@@ -946,29 +947,49 @@ def _compound_at(src: str, pos: int):
         r = _read_k_amount(t)
         if r is None:
             return _CLOSED
-        money = t.rstrip().endswith("원") or "억" in units or "조" in units
-        return _fmt(r[0]), money
+        # 금액인가는 _money_value 와 같은 규칙 — 덩이 바로 뒤 「원」, 또는 괄호 금액 단위(배수를 합계에 곱한다)(보안 검토 33)
+        if _WON_AFTER.match(src, b):
+            return _fmt(r[0]), True, b
+        pm = _PAREN_UNIT.match(src, b)
+        if pm:
+            return _fmt(r[0] * _MONEY_UNIT[re.sub(r"\s", "", pm.group(1))]), True, b
+        return _fmt(r[0]), False, b
     return None
 
 
-_JO_PEOPLE = re.compile(r"학생|팀|명|조원")
-_JO_MONEY = re.compile(r"예산|투자|사업비|지원|원")
+_JO_PEOPLE = re.compile(r"\d\s*명|학생|팀|조원")
+_JO_MONEY = re.compile(_MONEY_HEAD.pattern + r"|기금|출연|총액|지원|원")
+_SENT_END = re.compile(r"[.!?。](?=\s|$)")
 
 
-def _jo_not_money(src: str, m, jo_ok=frozenset()) -> bool:
-    """「조」 가 금액이 아닌 자리 — 조문 번호(「제3조」), 조 편성(「2조 편성」「2조씩」)은 근거에 같은 수가 금액 아닌 「조」 로 있거나
-    가까이(같은 줄 앞뒤 30자) 사람·팀 말이 있고 금액 말이 없을 때만(보안 검토 32)."""
-    if src[max(0, m.start(1) - 1):m.start(1)] == "제":
-        return True
-    if not re.match(r"[ \t]?(?:편성|씩)", src[m.end():m.end() + 4]):
+_JO_MEMO: dict = {}                                    # id(src) → (src, {줄 시작: 문장 끝 자리 목록}, {문장 시작: (사람 말, 금액 말)})
+
+
+def _jo_grouping(src: str, m) -> bool:
+    """「2조 편성」「2조씩」 이 금액 아닌 조 편성인가 — 그 줄의 그 문장 전체에 사람·팀 말(「30명」·학생·팀·조원)이 있고 금액 말
+    (_MONEY_HEAD·기금·출연·총액·지원·원)이 없을 때만. 애매하면 금액(보안 검토 33). 줄의 문장 끝과 문장별 판정은 한 번만 셈한다(길이에 선형)."""
+    import bisect
+    if not re.match(r"\s*(?:편성|씩)", src[m.end():m.end() + 4]):
         return False
-    if _fmt(Decimal(m.group(1).replace(",", ""))) in jo_ok:
-        return True
+    memo = _JO_MEMO.get(id(src))
+    if memo is None or memo[0] is not src:
+        if len(_JO_MEMO) >= 8:
+            _JO_MEMO.pop(next(iter(_JO_MEMO)))
+        memo = _JO_MEMO[id(src)] = (src, {}, {})
     ls = src.rfind("\n", 0, m.start()) + 1
     le = src.find("\n", m.end())
-    w = src[max(ls, m.start() - 30):min(le if le >= 0 else len(src), m.end() + 30)]
-    w_ = w.replace(m.group(0), " ", 1)
-    return bool(_JO_PEOPLE.search(w_)) and not _JO_MONEY.search(w_)
+    le = len(src) if le < 0 else le
+    ends = memo[1].get(ls)
+    if ends is None:
+        ends = memo[1][ls] = [x.end() for x in _SENT_END.finditer(src, ls, le)]
+    k = bisect.bisect_right(ends, m.start())
+    a = ends[k - 1] if k else ls
+    b = ends[k] if k < len(ends) else le
+    got = memo[2].get(a)
+    if got is None:
+        w = src[a:b]
+        got = memo[2][a] = (bool(_JO_PEOPLE.search(w)), bool(_JO_MONEY.search(w)))
+    return got[0] and not got[1]
 
 
 _JO_EV = re.compile(r"(?<![\d,.제])(\d+)[ \t]?조(?![ \t]?(?:\d|원|억|만|천))")
@@ -995,17 +1016,29 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
     # 「8 | 11 | … | 52」)로 「8억원」「11억원」 을 받지 않는다(12-29 v4 1230 요청 16: 실제는 8·11 백만원). 이어 적은 금액(「1억 2천만원」
     # 「8조 5,000억원」)은 전체 값으로만, 이어진 토큰도 같은 판정(보안 검토 30·31)
     comp_ = _compound_at(src, m.start(1)) if unit else None
+    if comp_ is None and unit and re.match(r"\s*[천백십조억만]", src[m.end():m.end() + 8]):
+        return False                                   # 단위 글자 뒤에 또 단위 글자 — 덩이로 못 읽었으면 겉모양 맞춤으로 빠지지 않게(보안 검토 33)
     if comp_ == _CLOSED:
         return False
     if comp_ is not None:
         # 금액이면 근거 금액 값(원 값·금액 표 칸)과만 — 「참여 12,000명」 의 12,000 으로 「1만 2천원」 을 받지 않는다(보안 검토 32)
-        return comp_[0] in money_ok or comp_[0] in bare_ok if comp_[1] else comp_[0] in canon_ok
-    # 억은 늘, 조는 조문·조 편성이 아니면, 만·천만·백만·십만·천은 금액으로 읽힐 때(원이 붙거나 금액 문맥, _money_value)
-    if unit and _UNIT_VALUE.get(unit, 1) >= 10**3 and (unit == "억" or unit == "조" and not _jo_not_money(src, m, jo_ok) or v):
+        if comp_[1]:
+            return comp_[0] in money_ok or comp_[0] in bare_ok
+        # 금액 아닌 덩이는 합계 값으로 — 근거에 같은 값이 있고, 뒤에 셈 단위가 붙었는데 근거에서는 금액으로만 나온 값이면 아니다(갈래)
+        if comp_[0] not in canon_ok:
+            return False
+        return not (_COUNTER_AFTER.match(src, comp_[2]) and comp_[0] in money_ok)
+    if unit == "조" and not v and _jo_grouping(src, m):
+        return _fmt(Decimal(s)) in jo_ok               # 조 편성이어도 근거에 같은 수의 금액 아닌 조가 있을 때만 — 맨 수 겉모양으로는 받지 않는다
+    jo_article = unit == "조" and not v and src[max(0, m.start(1) - 1):m.start(1)] == "제"   # 조문 번호(「제3조」)
+    # 억은 늘, 조는 조문 번호가 아니면, 만·천만·백만·십만·천은 금액으로 읽힐 때(원이 붙거나 금액 문맥, _money_value)
+    if unit and _UNIT_VALUE.get(unit, 1) >= 10**3 and (unit == "억" or unit == "조" and not jo_article or v):
         big_ = _fmt(Decimal(s) * _UNIT_VALUE[unit])
         w_ = _fmt(Decimal(v or big_))
         # 근거 금액 표 칸은 칸 단위(애매하면 후보 단위 모두)로 읽은 값만 — 단위를 모르는 칸의 맨 수 겉모양으로는 받지 않는다(보안 검토 31)
-        return big_ in canon_ok or bool(v) and v in money_ok or w_ in bare_ok or (s, w_) in bare_read
+        # 근거의 「2조 편성」 같은 금액 아닌 조가 환산값(2×10¹²)으로 금액 근거가 되지 않게 — 조는 근거 금액 값일 때만(보안 검토 33)
+        canon_hit = big_ in canon_ok and not (unit == "조" and _fmt(Decimal(s)) in jo_ok and big_ not in money_ok)
+        return canon_hit or bool(v) and v in money_ok or w_ in bare_ok or (s, w_) in bare_read
     if s in surface_ok or s in canon_ok or _fmt(Decimal(s) * _UNIT_VALUE.get(unit or "", 1)) in canon_ok:
         return True
     if v and v in money_ok:

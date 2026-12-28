@@ -1657,7 +1657,8 @@ def test_security_review_30_31_jo_compound_and_small_money_units():
     assert mask_unsupported("8조 규모", ev, context=True)[1] == ["8조"]
     assert mask_unsupported("8조 5,000억원", ev, context=True)[1] == ["8조", "5,000억"]
     assert mask_unsupported("제3조 위반", ev, context=True)[1] == []
-    assert mask_unsupported("2조 편성", ev, context=True)[1] == []
+    assert mask_unsupported("학생 2조 편성", ev, context=True)[1] == []
+    assert mask_unsupported("2조 편성", ev, context=True)[1] == ["2조"]   # 사람·팀 말이 없으면 금액(보안 검토 33)
     assert mask_unsupported("1억 2천만원", ["예산 1억원"], context=True)[1] == ["1억", "2천만"]
     assert mask_unsupported("1억 2천만원", ["예산 120,000,000원"], context=True)[1] == []
     assert mask_unsupported("5천만원", ["구분 | 1차\n지원 | 5"], context=True)[1] == ["5천만"]
@@ -1687,10 +1688,10 @@ def test_security_review_32_compound_stacked_jo_and_cells():
     assert mask_unsupported("2천5백만원", ["예산 2,500원"], context=True)[1] != []
     assert mask_unsupported("5백2천만원", ["예산 25,000,000원"], context=True)[1] != []   # 차례가 어긋나 못 읽음 — 닫는다
     ev = ["구분 | 1차\n지원 | 2 | 8"]
-    assert mask_unsupported("학생 2조 편성", ev, context=True)[1] == []
+    assert mask_unsupported("학생 2조 편성", ev, context=True)[1] == ["2조"]   # 근거에 금액 아닌 「2조」 가 없다(보안 검토 33)
     assert mask_unsupported("예산 2조 편성", ev, context=True)[1] == ["2조"]
     assert mask_unsupported("사업비 8조씩 투자", ev, context=True)[1] == ["8조"]
-    assert mask_unsupported("2조 편성", ["실습은 2조 편성으로 운영"], context=True)[1] == []
+    assert mask_unsupported("학생 2조 편성", ["실습은 2조 편성으로 운영"], context=True)[1] == []
     head = "세부 프로그램명 | 추진 내용 | 비고 | 소요예산 / (천원)\n"
     assert mask_unsupported("재학생 지원 9,000천원", [head + "재학생 지원 | 상담 | 가 | 9,000 / 상담창구· / 설명회 운영\n교원 지원 | 연수 | 나 | 10,000"],
                             context=True)[1] == []
@@ -1713,3 +1714,21 @@ def test_year_like_cell_in_money_column_is_not_money():
     ev = [h + "재학생 지원 | 상담 | 가 | 2,026\n교원 지원 | 연수 | 나 | 10,000"]
     assert mask_unsupported("예산 2,026천원", ev, context=True)[1] == []
     assert mask_unsupported("2026년 사업", ["가 10"], context=True)[1] == []
+
+
+
+def test_security_review_33_compound_spacing_money_rule_and_jo():
+    """12-29 보안 검토 33 — 덩이 공백은 _NUM_UNIT 과 같게, 단위 글자가 이어지는데 덩이로 못 읽으면 가림. 덩이 금액 판정은 뒤 「원」·괄호 금액 단위
+    (배수는 합계에), 금액 아닌 덩이는 합계 값과 갈래로. 조 편성은 그 문장에 사람·팀 말만 있고 금액 말이 없으며, 근거에 같은 수의 금액 아닌 조가 있을 때만."""
+    from zzaimy.verify.numbers import mask_unsupported
+    assert mask_unsupported("1억  2천만원", ["예산 1억원"], context=True)[1] == ["1억", "2천만"]
+    assert mask_unsupported("1억  2천만원", ["예산 120,000,000원"], context=True)[1] == []
+    assert mask_unsupported("1만 2천 (천원)", ["예산 12,000,000원"], context=True)[1] == []         # 괄호 단위 배수를 합계에
+    assert mask_unsupported("1만 2천 (천원)", ["예산 12,000원"], context=True)[1] == ["1만", "2천"]
+    assert mask_unsupported("1만 2천명", ["예산 12,000원"], context=True)[1] == ["1만", "2천"]       # 근거는 금액, 본문은 사람 수
+    assert mask_unsupported("1만 2천명", ["참여 12,000명"], context=True)[1] == []
+    ev = ["팀 편성: 2조 편성(학생 30명)"]
+    assert mask_unsupported("학생 30명을 2조 편성", ev, context=True)[1] == []
+    assert mask_unsupported("학생 30명을 2조 편성, 예산 지원", ev, context=True)[1] == ["2조"]      # 같은 문장에 금액 말 — 애매하면 금액
+    assert mask_unsupported("명단 2조 편성", ev, context=True)[1] == ["2조"]                     # 맨 「명」 글자는 사람 말이 아니다
+    assert mask_unsupported("학생 3조 편성", ev + ["구분 | 1차\n가 | 3"], context=True)[1] == ["3조"]   # 근거 3 은 맨 수
