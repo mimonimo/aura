@@ -1036,3 +1036,38 @@ def test_other_label_rule_false_positive_guards():
     rows = ["| 비전임교원 | 119명 |\n| 전임교원 | 54명 |\n", "학생 200명"]
     assert mask_unsupported("비전임교원 119명, 전임교원 54명", rows, context=True)[1] == []
     assert mask_unsupported("학생 119명", rows, context=True)[1] == ["119"]
+
+
+def test_security_review_9_sum_exemption_is_narrow():
+    """12-28 보안 검토 9 — 괄호 합계 식의 면제를 좁힌다.
+    (1) 항 쪽 반올림 폭으로만 맞는 합계는 면제하지 않는다(합계 자신의 자릿수 폭 안일 때만), 틀림 판정 폭은 그대로.
+    (2) 「각 N × 기간 범위」 로 맞춘 합계는 그 범위가 자료에도 있을 때만 면제.
+    (3) 금액·%·셈 단위가 붙은 수를 이름표처럼 건너뛰었거나 못 읽는 숫자가 남은 항이 있으면 식 전체를 판단하지 않는다."""
+    from zzaimy.verify import numbers as n
+    from zzaimy.verify.numbers import mask_unsupported
+    # (1) 9.4 는 5+4=9 와 항 반올림 폭(0.5)으로만 맞는다 — 면제 없이 근거 대조로 가서 가려진다
+    assert n._sum_checks("합계 9.4백만원(5백만원 + 4백만원)")[0] == []
+    assert n._sum_checks("합계 9.4백만원(5백만원 + 4백만원)")[1] == {}
+    assert mask_unsupported("합계 9.4백만원(5백만원 + 4백만원)", ["가 5백만원, 나 4백만원"], context=True)[1] == ["9.4백만"]
+    assert n._sum_checks("합계 9백만원(5백만원 + 4백만원)")[0] != []
+    # (2) 자료에 없는 기간(2~5차년도)을 지어 곱한 합 — 면제 없음. 자료에 그 범위가 있으면 면제
+    t = "5개년 총 52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)"
+    assert mask_unsupported(t, ["1차년도 8백만원, 연차별 11백만원"], context=True)[1] == ["52백만"]
+    assert mask_unsupported(t, ["1차년도 8백만원, 2∼5차년도 각 11백만원"], context=True)[1] == []
+    # (3) 「~3백만원」 은 이름표가 아니라 금액 — 0 으로 세지 않는다. 연도 이름표(「'26년」)·수 없는 항(「비예산」)은 그대로
+    assert n._sum_checks("총 12백만원(7백만원 + 5백만원 + 기타 ~3백만원)") == ([], {})
+    assert n._sum_checks("총 12백만원('26년 7백만원 + '27년 5백만원)")[0] != []
+    assert n._sum_checks("총 12백만원(7백만원 + 5백만원 + 이행점검 비예산)")[0] != []
+
+
+def test_security_review_9_other_label_unit_first():
+    """12-28 보안 검토 9 — 다른 이름 라벨 규칙에서 단위가 다른 자리(「학생 상담 119건」)의 라벨 겹침이 판정을 무력화하지 않는다.
+    같은 단위 자리 중 라벨을 못 읽은 것이 있으면 여전히 통과."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_20 + ["학생 상담 119건 운영"]
+    t = "공학·ICT계열 취업률 76.4%(교원 54명, 학생 119명)로 4개 계열 중 최고"
+    assert mask_unsupported(t, ev, context=True)[1] == ["119"]
+    assert mask_unsupported(t, _EV_1229_20 + ["| 119명 |"], context=True)[1] == []
+    # 단위를 못 읽은 자리(펼친 표 「취업대상자 수(명) ; 600」)의 빈 라벨은 여전히 애매 — 통과(ep_1018 실제 본문)
+    ev2 = ["체험캠프 참여 600명, 학생 200명", "‖ 특성화학과 취업대상자 수(명) ; 600 ; 620⟧", "취업대상자 200명, 취업자 444명"]
+    assert mask_unsupported("'26 취업자 444명/취업대상자 600명", ev2, context=True)[1] == []

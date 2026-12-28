@@ -1947,18 +1947,31 @@ _SUM_LIST_COMMA = re.compile(r"(?<!\d),|,(?!\d{3})")
 def _sum_term(src: str, lo: int, hi: int):
     """괄호 식의 항 하나 → (갈래, 원 단위 등으로 바꾼 값, 반올림 허용 폭, 수 자리) — 수 없는 항은 (None, 0, 0, None), 못 읽으면 False."""
     nums = []
+    covered = 0
     for mm in _NUM_UNIT.finditer(src, lo, hi):
+        covered += sum(ch.isdigit() for ch in mm.group(0))
         prev = src[mm.start() - 1] if mm.start() > lo else ""
-        if (prev and prev in "'’‘~∼〜") or (prev and re.match(r"[가-힣A-Za-z]", prev)) or _SUM_LABEL_AFTER.match(src, mm.end()):
-            continue                                       # 연도·차년도·범위·이름에 붙은 번호(「1차년도」「'26년」「과제1」)는 항 값이 아니다
+        if _SUM_LABEL_AFTER.match(src, mm.end()):
+            continue                                       # 차년도·단계·범위 앞 번호(「1차년도」「2~5차년도」 의 2)는 항 값이 아니다
+        if (prev and prev in "'’‘~∼〜") or (prev and re.match(r"[가-힣A-Za-z]", prev)):
+            # 연도·이름에 붙은 번호(「'26년」「과제1」)만 건너뛴다 — 금액·%·셈 단위가 붙은 수(「3~5백만원」 의 5백만원, 「A반 30명」)를
+            # 건너뛰면 그 항이 0 으로 셈해지므로 식 전체를 판단하지 않는다(12-28 보안 검토 9)
+            c = _counter_at(src, mm.end())
+            if (_money_value(src, mm, draft=True) or src[mm.end():mm.end() + 1] == "%"
+                    or (c and c not in _STRUCTURAL and not re.match(r"년", c))):
+                return False
+            continue
         nums.append(mm)
+    if sum(ch.isdigit() for ch in src[lo:hi]) != covered:
+        return False                                       # 수처럼 보이는데 읽지 못한 글자(전각 숫자 등)가 있다 — 「수 없음」 이 아니라 「못 읽음」
     if not nums:
-        return (None, Decimal(0), Decimal(0), None)
+        return (None, Decimal(0), Decimal(0), None, None)
     if len(nums) > 1:
         return False
     mm = nums[0]
     seg = src[lo:mm.start()]
     times = 1
+    rng = None
     if re.search(r"각[ \t]*$", seg):
         rg = _SUM_RANGE.search(seg)
         if not rg:
@@ -1966,6 +1979,7 @@ def _sum_term(src: str, lo: int, hi: int):
         times = int(rg.group(2)) - int(rg.group(1)) + 1
         if times < 2:
             return False
+        rng = rg.group(0)
     raw = Decimal(mm.group(1).replace(",", ""))
     dec = len(mm.group(1).partition(".")[2])
     v = _money_value(src, mm, draft=True)
@@ -1981,11 +1995,16 @@ def _sum_term(src: str, lo: int, hi: int):
         val, kind = raw * _UNIT_VALUE.get(mm.group(2) or "", 1), c
     scale = val / raw if raw else Decimal(1)
     q = scale * Decimal(1).scaleb(-dec)
-    return (kind, val * times, q / 2, mm)        # 「각」 항의 허용 폭은 곱하지 않는다(해마다 같은 값은 보통 꼭 그 값)
+    return (kind, val * times, q / 2, mm, rng)   # 「각」 항의 허용 폭은 곱하지 않는다(해마다 같은 값은 보통 꼭 그 값), rng = 곱한 기간 범위 글
+
+
+def _tight(t: str) -> str:
+    """범위 글 맞대기용 — 빈칸을 빼고 물결 꼴을 하나로(「2 ~ 5차년도」 = 「2∼5차년도」)."""
+    return re.sub(r"\s+", "", re.sub(r"[∼〜\-–]", "~", t))
 
 
 def _sum_checks(src: str) -> tuple[list[tuple[int, int, list]], dict]:
-    """합계 뒤 괄호 식 — (맞는 합계 자리(시작, 끝, 항 수들), 틀린 합계 {수 자리: 글}). 줄마다 괄호 식 20 개까지."""
+    """합계 뒤 괄호 식 — (맞는 합계 자리(시작, 끝, 항 수들, 곱한 기간 범위 글들), 틀린 합계 {수 자리: 글}). 줄마다 괄호 식 20 개까지."""
     good: list = []
     wrong: dict = {}
     pos = 0
@@ -2009,7 +2028,7 @@ def _sum_checks(src: str) -> tuple[list[tuple[int, int, list]], dict]:
             ka = _sum_term(src, am.start(), om.start() + len(om.group(0).rstrip()) - 1)   # A 의 단위는 여는 괄호 앞까지(「24백만원(」)
             if not ka or ka[0] is None or ka[3].start() != am.start():
                 continue
-            kind_a, val_a, tol_a, _ = ka
+            kind_a, val_a, tol_a = ka[0], ka[1], ka[2]
             o = om.end()
             if om.group(1) in "(（":
                 close = src.find(")" if om.group(1) == "(" else "）", o, ls + len(line))
@@ -2049,11 +2068,14 @@ def _sum_checks(src: str) -> tuple[list[tuple[int, int, list]], dict]:
                 continue
             total = sum((t[1] for t in numeric), Decimal(0))
             # 반올림 허용 폭 — 보인 자릿수가 가장 성긴 값의 반 자리(9.4 → 「9백만원」 처럼 반올림해 적은 항을 셈하는 몫)
+            # 틀림은 이 넓은 폭 밖일 때만. 맞음(면제)은 합계 자신의 표시 자릿수 폭(tol_a) 안일 때만 — 항 쪽 반올림으로만 맞는 합은
+            # 근거 대조로 보낸다(판단 안 함, 12-28 보안 검토 9)
             tol = max([tol_a] + [t[2] for t in numeric]) + Decimal("0.0001")
-            if abs(total - val_a) <= tol:
-                good.append((am.start(), am.end(), [t[3] for t in numeric]))
-            else:
+            diff_ = abs(total - val_a)
+            if diff_ > tol:
                 wrong[am.start(1)] = am.group(0).strip()
+            elif diff_ <= tol_a + Decimal("0.0001"):
+                good.append((am.start(), am.end(), [t[3] for t in numeric], [t[4] for t in numeric if t[4]]))
     return good, wrong
 
 
@@ -2115,7 +2137,14 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     # 합계 뒤 괄호 식(「24백만원(9백만원 + 10백만원 + 비예산)」) — 합이 맞고 항이 모두 본 관문을 지나면 그 합계 자리는 근거 있는 값,
     # 합이 틀리면 그 합계는 근거가 있어도 가린다(12-28 v4 1229 요청 18). 「합계 24」 처럼 앞 항을 더하는 꼴은 위 _total_spans
     sum_good, wrong_sums = _sum_checks(src)
-    for a_, b_, terms_ in sum_good:
+    ev_tight = None
+    for a_, b_, terms_, ranges_ in sum_good:
+        if ranges_:
+            # 「각 N × 기간 범위」 로 맞춘 합은 그 범위가 근거에도 있을 때만 면제 — 본문이 지은 기간으로 합을 맞출 수 있다(12-28 보안 검토 9)
+            if ev_tight is None:
+                ev_tight = _ev_get(idx, "tightjoin", lambda: _tight("\n".join(str(e or "") for e in evidence_texts)))
+            if not all(_tight(r_) in ev_tight for r_ in ranges_):
+                continue
         if all(_term_ok(t_) for t_ in terms_):
             spans.append((a_, b_))
     # 증감 폭의 피연산자도 context 면 맥락 대조를 지나야 한다 — 근거의 「15명·50명」 으로 「15개사 → 50개사로 35개사」 의 35 가 받아지던 것
@@ -2462,14 +2491,17 @@ def _mismatched_label(src: str, m: re.Match, evidence_texts: list, idx: dict) ->
         if (ti, a) not in lab_cache:
             lab_cache[(ti, a)] = _label_at(str(evidence_texts[ti]), a, b, memo=_ev_get(idx, "tabtop", dict))
         lab = lab_cache[(ti, a)]
+        o_unit = _occ_unit(str(evidence_texts[ti]), b, lab)
+        if o_unit is not None and o_unit != unit:
+            continue                                   # 단위가 읽히고 다른 자리(「학생 상담 119건」)는 이 수(…명)의 근거가 아니어서 판단에서 뺀다
+        # 아래 면제(빈 라벨·라벨 겹침)는 같은 단위이거나 단위를 못 읽은 자리에만 — 다른 단위 자리의 라벨이 판정을 무력화하지 않게(12-28 보안 검토 9)
         words = [w for w in _LABEL_WORD.findall(_PAREN_UNIT_IN.sub(" ", lab)) if len(w) >= 2]
         if not words:
-            return None                                # 라벨을 못 읽은 자리 — 애매
+            return None                                # 라벨을 못 읽었다(「취업대상자 수(명) ; 600」 처럼 펼친 표) — 애매
         if any(word in w or w in word for w in words) or any(x in w or w in x for x in after_words for w in words):
             return None                                # (나) 같은 것을 가리키는 라벨(줄임·포함, 수 뒤에 적은 이름 「450명 인증」 도)이 있다
-        if _occ_unit(str(evidence_texts[ti]), b, lab) == unit:
-            conflict += 1                              # (다) 같은 단위를 세는 다른 이름에 딸린 자리
-        # 단위가 다르거나 읽히지 않는 자리(쪽 번호 「p.119」·다른 셈)는 이 수(…명)의 근거가 아니어서 판단에서 뺀다
+        if o_unit == unit:
+            conflict += 1                              # (다) 같은 단위를 세는 다른 이름에 딸린 자리(단위 못 읽은 자리는 세지 않는다 — 쪽 번호 「p.119」)
     return m.group(0).strip() if conflict else None
 
 
