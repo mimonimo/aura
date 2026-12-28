@@ -1167,3 +1167,40 @@ def test_security_review_11_equals_reads_whole_left_side():
     assert mask_unsupported("예산(5천원 × 10,000 + 65,000천원 = 75,000천원)", ev, context=True)[1] == ["75,000천"]
     assert mask_unsupported("예산(30,000천원 + 10,000천원 + 65,000천원 = 75,000천원)", ev, context=True)[1] == ["75,000천"]
     assert mask_unsupported("예산(30,000천원, 10,000천원 + 65,000천원 = 75,000천원)", ev, context=True)[1] == []   # 쉼표 앞은 다른 마디
+
+
+def test_money_value_from_count_only_evidence_is_masked():
+    """근거가 「참여 300명 내외」 하나뿐인데 본문 「교원 연수 300천원」 이 통과하던 것 — 표면 숫자 300 만 맞으면 받고, 금액은 맥락 대조도
+    건너뛰었다. 근거의 그 값 자리가 모두 셈 단위·%(금액 아님)로 읽히면 막는다. 단위를 못 읽은 자리·금액 자리가 있으면 예전처럼 통과."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for v in ("300", "1,200", "65,000"):
+        assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명 내외"], context=True)[1] == [f"{v}천"]
+        assert mask_unsupported(f"교원 연수 {v}천원", [f"참여율 {v}%"], context=True)[1] == [f"{v}천"]
+        assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명, 예산 {v}"], context=True)[1] == []      # 단위 못 읽은 자리
+        assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명, 교원 연수 {v}천원"], context=True)[1] == []
+    assert mask_unsupported("교원 연수 3백만원", ["참여 3,000,000명"], context=True)[1] == ["3백만"]
+    assert mask_unsupported("교원 연수 300명", ["참여 300명 내외"], context=True)[1] == []
+
+
+def test_security_review_12_equals_paren_and_count_columns():
+    """12-28 보안 검토 12.
+    (1) 「=」 합계의 왼쪽 식 경계 — 닫힌 괄호 뒤 「=」(「100 − (10 + 65) = 75」「2 × (10 + 65) = 75」「30 + (10 + 65) = 75」)는 괄호 안만
+    읽어 면제하지 않는다. 음수 표시(△)도 연산자. (2) 짧은 행 밀어 읽기의 글 열 근거 — 꽉 찬 행의 「30명」 같은 수+단위 칸·맨 수 칸은
+    셈 열이라 밀어 읽지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["가 10,000천원, 나 65,000천원, 다 30,000천원, 라 100,000천원, 2천원"]
+    for t in ("예산 100,000천원 − (10,000천원 + 65,000천원) = 75,000천원",
+              "예산 2천원 × (10,000천원 + 65,000천원) = 75,000천원",
+              "예산 30,000천원 + (10,000천원 + 65,000천원) = 75,000천원",
+              "예산(△10,000천원 + 65,000천원 = 55,000천원)"):
+        assert mask_unsupported(t, ev, context=True)[1][-1:] in (["75,000천"], ["55,000천"]), t
+    assert mask_unsupported("예산(10,000천원 + 65,000천원 = 75,000천원)", ev, context=True)[1] == []
+    cnt = ["구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 실습 | 학생 | 30명 | 5,000\n"]
+    assert mask_unsupported("교원 연수 300천원", cnt, context=True)[1] == ["300천"]
+    bare = ["구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 실습 | 학생 | 30 | 5,000\n현장 견학 | 학생 | 안내 | 4,000\n"]
+    assert mask_unsupported("교원 연수 300천원", bare, context=True)[1] == ["300천"]
+    # 이름 괄호·이름 번호는 그대로 — 「P1(공간혁신) … 380,000천원 + … 300,000천원 = 680,000천원」「84백만원(설명) + 12백만원(설명) = 96백만원」
+    ev2 = ["반도체 환경 고도화 380,000천원, 피지컬AI 인프라 구축 300,000천원, 개발 84백만원, 수강 12백만원"]
+    assert mask_unsupported("예산: P1(공간혁신) 반도체 환경 고도화 380,000천원 + 피지컬AI 인프라 구축 300,000천원 = 680,000천원.",
+                            ev2, context=True)[1] == []
+    assert mask_unsupported("소요예산은 84백만원(MD 교육과정 개발·운영) + 12백만원(수강지원·학습관리) = 96백만원임", ev2, context=True)[1] == []

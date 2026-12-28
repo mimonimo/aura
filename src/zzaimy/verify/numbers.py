@@ -361,6 +361,7 @@ def _bare_cells(ev: str) -> tuple:
     cap_units: set = set()                             # 캡션의 단위 선언들
     hdr_units: set = set()                             # 머리줄 칸의 표 단위 선언들(「단위: 천원」)
     text_cols: set = set()                             # 이 표에서 폭이 꽉 찬 자료 행이 수 아닌 글을 담은 열(글 열인 근거)
+    count_cols: set = set()                            # 폭이 꽉 찬 자료 행이 맨 수·수+단위를 담은 열(셈 열 근거 — 밀어 읽기 막음)
     pending: list = []                                 # 짧은 행 끝 수 칸 — (out 자리, 열, 그 표의 text_cols, 민 판정) 표를 다 읽은 뒤 정한다
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
@@ -375,6 +376,7 @@ def _bare_cells(ev: str) -> tuple:
         if not in_table:
             in_table = True
             text_cols = set()
+            count_cols = set()
             # 표에 바로 붙은 캡션(「<표 3> 산출 내역 (단위: 천원)」)의 단위 선언 — 그 표 전체의 단위 후보
             cap_units = {_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))] for cap in above for dm in _DECLARED.finditer(cap)}
             hdr_units = set()
@@ -405,7 +407,13 @@ def _bare_cells(ev: str) -> tuple:
         width = max((len(r) for r in head_rows), default=0)
         short = width - len(cells)
         if width and short == 0:
-            text_cols.update(k_ for k_, (_o, c_) in enumerate(cells) if c_ and not _NUMERIC_CELL.fullmatch(c_))
+            for k_, (_o, c_) in enumerate(cells):
+                if not c_:
+                    continue
+                if _NUMERIC_CELL.fullmatch(c_) or re.match(r"[\d.,]+[ \t]*[가-힣%]", c_):
+                    count_cols.add(k_)                 # 맨 수·수+단위 칸(「30명」「5건」「20%」) — 셈 열 근거, 이 열은 밀어 읽지 않는다(12-28 보안 검토 12)
+                else:
+                    text_cols.add(k_)
         tail = set()
         if short > 0:
             for k_ in range(len(cells) - 1, -1, -1):
@@ -423,10 +431,10 @@ def _bare_cells(ev: str) -> tuple:
                 shifted = _judge_cell(src, ls + cells[k][0], head + " " + " ".join(r[k + short][1] for r in head_rows if k + short < len(r)),
                                       row_name, hdr_units, cap_units, memo)
                 if shifted != judged:
-                    pending.append((len(out), k, text_cols, shifted))
+                    pending.append((len(out), k, text_cols, count_cols, shifted))
             out.append((v, judged[1], judged[0], ls + cells[k][0]))
-    for at, k, cols, (money_, unit_) in pending:
-        if k in cols:
+    for at, k, cols, ccols, (money_, unit_) in pending:
+        if k in cols and k not in ccols:
             v, _u, _m, pos_ = out[at]
             out[at] = (v, unit_, money_, pos_)
     return tuple(out)
@@ -536,6 +544,42 @@ def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, der
         # 금액 칸 읽기만 틀림을 푼다 — 단위를 모르는 금액 칸이 있거나, 확정·후보 읽기 가운데 하나와 같으면 단위가 맞을 수 있다
         return not any(e[2] or fv in e[1] for e in entries)
     return True                                        # 금액 아닌 칸(사람 수·비율)에서만 온 수를 금액으로 썼다
+
+
+def _value_kinds(evidence_texts: list) -> dict:
+    """근거 수의 갈래 — 값(맨 숫자, 큰 단위 곱한 값 둘 다) → {"money", "pct", "count", "none"}. 금액(원·금액 단위·금액 열 머리), 백분율,
+    셈 단위(명·건·개사…, 구조 단위 포함), 단위를 못 읽은 수(none). 글 길이에 선형(수마다 한 번)."""
+    kinds: dict = {}
+    for ev in evidence_texts:
+        t = str(ev or "")
+        memo: dict = {}
+        for mm in _NUM_UNIT.finditer(t):
+            if _money_value(t, mm, memo=memo):
+                k = "money"
+            elif t[mm.end():mm.end() + 1] == "%":
+                k = "pct"
+            else:
+                c = _counter_at(t, mm.end(), memo)
+                k = "none" if not c else ("money" if c.endswith("원") or c in _MONEY_UNIT else "count")
+            raw = Decimal(mm.group(1).replace(",", ""))
+            for key in {_fmt(raw), _fmt(raw * _UNIT_VALUE.get(mm.group(2) or "", 1))}:
+                kinds.setdefault(key, set()).add(k)
+    return kinds
+
+
+def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derived) -> bool:
+    """금액으로 쓴 수가 근거에서 셈 단위(명·건·%…)로만 나오는가 — 근거 「참여 300명 내외」 하나로 본문 「교원 연수 300천원」 이 통과하던 것.
+    표면 숫자만 맞으면 _supported 가 받고, 금액은 맥락 대조(_context_fail)도 건너뛰어 갈래가 달라도 근거가 됐다. 근거의 그 값 자리가 모두
+    단위가 읽히고 금액이 아닐 때만 막는다 — 단위를 못 읽은 자리·금액 자리가 하나라도 있으면 예전처럼 둔다(애매하면 통과)."""
+    v = _money_value(src, m, draft=True)
+    if not v or v in money_ok or v in bare_ok or v in derived:
+        return False
+    raw = Decimal(m.group(1).replace(",", ""))
+    keys = {_fmt(raw), _fmt(raw * _UNIT_VALUE.get(m.group(2) or "", 1))} - set(derived)
+    seen = set()
+    for k in keys:
+        seen |= kinds.get(k, set())
+    return bool(seen) and not (seen & {"money", "none"})
 
 
 def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str], bare_ok=frozenset()) -> bool:
@@ -1996,25 +2040,68 @@ def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
     return out
 
 
-_EQ_LEFT_CUT = re.compile(r"[(（=＝;；:：\n]|(?<!\d),|,(?!\d)|다\.|[.!?。](?=\s)")
-_EQ_BAD_OP = re.compile(r"[−\-–—×*÷/xX✕]|각")
+_EQ_BAD_OP = re.compile(r"[−\-–—×*÷/xX✕△▲▽▼]|각")
+# 항 사이·식 앞뒤에 둘 수 있는 글자 — 한글·영문 이름, 빈칸, 「+」, 가운뎃점, 쉼표(수 안), 단위 글자. 그 밖(괄호·연산 기호·음수 표시)이 끼면 면제 없음
+_EQ_SAFE_GAP = re.compile(r"[가-힣A-Za-z \t+＋·ㆍ%]*")
+
+
+def _eq_left_start(src: str, ls: int, eq: int) -> int | None:
+    """「=」 왼쪽 식의 시작 — 「=」 에서 거슬러 가며 괄호 깊이를 세어, 아직 닫히지 않은 여는 괄호나 깊이 0 의 마디 경계(앞 「=」·;·:·줄·
+    수 밖 쉼표·문장 끝) 바로 뒤. 300 자 안에서 못 찾거나 괄호가 맞지 않으면 None."""
+    lo = max(ls, eq - 300)
+    depth = 0
+    i = eq - 1
+    while i >= lo:
+        ch = src[i]
+        if ch in ")）":
+            depth += 1
+        elif ch in "(（":
+            if depth == 0:
+                return i + 1
+            depth -= 1
+        elif depth == 0:
+            if ch in "=＝;；:：\n":
+                return i + 1
+            if ch == "," and not (i > 0 and src[i - 1].isdigit() and src[i + 1:i + 2].isdigit()):
+                return i + 1
+            if ch in ".!?。" and src[i + 1:i + 2].isspace():
+                return i + 1
+        i -= 1
+    if depth != 0 or lo > ls:
+        return None
+    return lo
+
+
+_EQ_PAREN_LABEL = re.compile(r"[(（][^()（）\d]{0,40}[)）]")
 
 
 def _eq_sum_ok(src: str, ls: int, eq: int, kind: str, val: Decimal, term_ok) -> bool:
-    """「=」 왼쪽 식(여는 괄호·마디 경계·앞 「=」 뒤부터 「=」 까지)이 「+」 로만 이은 같은 갈래 항 둘 이상이고, 못 읽은 수·다른 연산자·남는 항
-    없이 모든 항의 합이 val 과 꼭 같고 항이 모두 근거 있는 값일 때만 True. 애매하면 False(면제하지 않고 보통 근거 대조로)."""
-    lo = max(ls, eq - 300)
-    cuts = [m_.end() for m_ in _EQ_LEFT_CUT.finditer(src, lo, eq)]
-    b = cuts[-1] if cuts else lo
-    if not cuts and lo > ls:
-        return False                                   # 왼쪽 식 시작을 300 자 안에서 못 찾았다
-    seg_end = eq
-    terms = list(_NUM_UNIT.finditer(src, b, seg_end))
+    """「=」 왼쪽 식(아직 닫히지 않은 여는 괄호·마디 경계·앞 「=」 뒤부터 「=」 까지)이 「+」 로만 이은 같은 갈래 항 둘 이상이고, 못 읽은 수·
+    다른 연산자·음수 표시·괄호로 묶인 항·남는 항 없이 모든 항의 합이 val 과 꼭 같고 항이 모두 근거 있는 값일 때만 True. 애매하면 False
+    (면제하지 않고 보통 근거 대조로). 수 없는 이름 괄호(「P1(공간혁신)」 의 「(공간혁신)」)와 글자에 붙은 번호(「P1」)는 이름으로 본다."""
+    b = _eq_left_start(src, ls, eq)
+    if b is None:
+        return False
+    terms, labels = [], []
+    for mm in _NUM_UNIT.finditer(src, b, eq):
+        prev = src[mm.start() - 1] if mm.start() > b else ""
+        if prev and re.match(r"[가-힣A-Za-z]", prev) and not mm.group(2) and not _money_value(src, mm, draft=True) \
+                and src[mm.end():mm.end() + 1] != "%" and not _counter_at(src, mm.end()):
+            labels.append(mm)                          # 이름에 붙은 번호(「P1」「과제2」) — 항이 아니다
+            continue
+        terms.append(mm)
     if len(terms) < 2:
         return False
-    gaps = [src[b:terms[0].start()]] + [src[x.end():y.start()] for x, y in zip(terms, terms[1:])] + [src[terms[-1].end():seg_end]]
-    if any(_EQ_BAD_OP.search(g_) for g_ in gaps):
-        return False                                   # 빼기·곱하기·나누기·「각」 이 든 식
+
+    def _gap(x: int, y: int) -> str:
+        g = src[x:y]
+        for lm in labels:
+            if x <= lm.start() and lm.end() <= y:
+                g = g.replace(lm.group(0), "", 1)
+        return _EQ_PAREN_LABEL.sub(" ", g)             # 수 없는 이름 괄호만 걷는다 — 항을 감싼 괄호는 남아 아래에서 막힌다
+    gaps = [_gap(b, terms[0].start())] + [_gap(x.end(), y.start()) for x, y in zip(terms, terms[1:])] + [_gap(terms[-1].end(), eq)]
+    if any(_EQ_BAD_OP.search(g_) or not _EQ_SAFE_GAP.fullmatch(g_) for g_ in gaps):
+        return False                                   # 빼기·곱하기·나누기·음수 표시·「각」·항을 감싼 괄호 등 알려진 안전한 글자 밖이 든 식
     if re.search(r"[+＋]", gaps[0]) or re.search(r"[+＋]", gaps[-1]):
         return False
     if any(len(re.findall(r"[+＋]", g_)) != 1 for g_ in gaps[1:-1]):
@@ -2247,6 +2334,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             bmap_ = _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts))
         if _unit_mismatch(src, mm, bmap_, allowed_money, bare_, derived):
             return False
+        if _kind_mismatch(src, mm, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)), allowed_money, bare_, derived):
+            return False
         if not context:
             return not small_
         return _context_fail(src, mm, occ(), small=small_) is None
@@ -2375,7 +2464,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                     continue
         elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money, bare_) \
                 and not _unit_mismatch(src, m, _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts)),
-                                       allowed_money, bare_, derived):
+                                       allowed_money, bare_, derived) \
+                and not _kind_mismatch(src, m, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)), allowed_money, bare_, derived):
             ctx_label = _context_fail(src, m, occ(), small=False) if context else None
             if ctx_label is None and context:
                 ctx_label = _flipped_label(src, m, evidence_texts, idx) or _mismatched_label(src, m, evidence_texts, idx)   # 반대 뜻·다른 것을 가리키는 라벨에 딸린 값
