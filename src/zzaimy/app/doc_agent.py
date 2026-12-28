@@ -248,6 +248,26 @@ def _squash(t: str) -> str:
     return re.sub(r"\s+", "", t or "")
 
 
+def squeeze_repeats(text: str, min_len: int = 12) -> str:
+    """표 평문 줄 끝에 같은 긴 글이 칸마다 되풀이된 것(가로 병합을 풀어 칸마다 값을 복사한 엑셀·한글 표)을 한 번만 보인다 —
+    「산출식 | 산출식 | •식… | •식… | •식…」 처럼 긴 글이 7~8번 이어져 이어 읽기 한도를 다 써 버려, 바로 아래 산출식 줄을
+    못 읽고 식을 지어냈다(12-28 v4 1229 요청 33). 모델에게 보이는 글에만 쓴다(관문이 읽는 조각 글은 그대로).
+    줄 끝까지 이어진 되풀이만 접어 뒤 열이 당겨지지 않게 하고, 짧은 칸(수·단위)은 접지 않는다."""
+    out = []
+    for ln in (text or "").split("\n"):
+        cells = ln.split(" | ")
+        if len(cells) >= 3:
+            k = len(cells) - 1
+            while k > 0 and cells[k - 1].strip() == cells[-1].strip():
+                k -= 1
+            n = len(cells) - k
+            if n >= 2 and len(cells[-1].strip()) >= min_len:
+                cells = cells[:k + 1]
+                cells[-1] = cells[-1] + f" (같은 글 {n}칸)"
+        out.append(" | ".join(cells))
+    return "\n".join(out)
+
+
 def locate(texts: list[str], words: str) -> tuple[int, int] | None:
     """조각 글 목록에서 낱말(띄어쓰기 무시)이 처음 나오는 (조각, 줄) 위치."""
     want = _squash(words)

@@ -3799,7 +3799,7 @@ def create_app(
             # 모델에게 보일 결과에는 문서 번호를 붙인다(read_found 로 이어 읽을 때 짚는 데) — 절 쓰기 재료(notes)에는 싣지 않는다
             shown = "\n".join(f"《{h['title']}》{(' · ' + h['note']) if h.get('note') else ''}"
                               + (f" (문서 {h['doc_id']})" if h.get("doc_id") is not None else "")
-                              + f"\n{h['text'][:500]}" for h in hits[:4])
+                              + f"\n{doc_agent.squeeze_repeats(h['text'])[:500]}" for h in hits[:4])
             hint = doc_agent.match_hint(query, [h["text"][:500] for h in hits[:4]], extract_nouns)
             joined_ = re.sub(r"\s+", "", "\n".join(h["text"][:500] for h in hits[:4]))
             seen_asks = [x["name"] for x in _asks.pending(db, session_id)
@@ -3952,6 +3952,7 @@ def create_app(
             texts, ids = found_texts(did)
             if not texts:
                 raise doc_agent.Retry("고른 문서에 읽을 글이 없다 — 다른 걸음을 고른다.")
+            texts = [doc_agent.squeeze_repeats(t_) for t_ in texts]   # 칸마다 되풀이된 긴 글은 한 번만(읽기 한도를 되풀이에 다 쓰지 않게)
             note_ = ""
             try:
                 start, line = int(a.get("from") or 0) - 1, max(0, int(a.get("line") or 1) - 1)
