@@ -117,11 +117,26 @@ _PAREN_UNIT = re.compile(r"\s*[(（]\s*(?:단위\s*[:：]?\s*)?(" + _UNIT_ALT + 
 
 
 @lru_cache(maxsize=8)
+def _text_memo_by_content(text: str) -> dict:
+    return {}
+
+
+_TEXT_MEMO_SAME: dict = {}                             # id(글) → (글, 기억) — 같은 글 객체는 내용 비교 없이
+
+
 def _text_memo(text: str) -> dict:
     """글 하나에 딸린 기억(줄바꿈 자리·줄 모양·표 머리줄) — memo 를 따로 넘기지 않은 부름도 같은 글이면 이것을 함께 쓴다.
     숫자마다 그 줄을 처음부터 다시 훑으면 숫자가 수천 개인 긴 줄 하나에서 일이 줄 길이 × 숫자 수로 커졌다(12-28 보안 검토 8차).
-    글 내용이 열쇠라 같은 글이면 결과도 같다."""
-    return {}
+    글 내용이 열쇠라 같은 글이면 결과도 같다. 같은 내용의 다른 글 객체로 부르면 lru_cache 가 부를 때마다 글 전체를 견줘(숫자마다
+    글 길이) 둘째 부름부터 제곱이 됐다(12-29, test_long_line_cost_grows_linearly 가 흔들린 까닭) — 객체가 같으면 먼저 그것으로."""
+    hit = _TEXT_MEMO_SAME.get(id(text))
+    if hit is not None and hit[0] is text:
+        return hit[1]
+    memo = _text_memo_by_content(text)
+    if len(_TEXT_MEMO_SAME) >= 8:
+        _TEXT_MEMO_SAME.pop(next(iter(_TEXT_MEMO_SAME)))
+    _TEXT_MEMO_SAME[id(text)] = (text, memo)           # 글을 함께 쥐어 id 가 다른 글에 다시 쓰이지 않게
+    return memo
 
 
 def _line_shape(text: str, pos: int, memo: dict | None = None) -> tuple[int, int, int, bool, bool, list[int]]:
@@ -376,7 +391,7 @@ def _total_row(r: list) -> bool:
 
 
 # 표 번호만 있는 줄 — 「표2」「<표 3>」「[표 4]」
-_TABLE_NO_LINE = re.compile(r"[ \t]*[<〈\[(（]?[ \t]*표[ \t]*\d{1,3}[ \t]*[>〉\])）]?[ \t]*")
+_TABLE_NO_LINE = re.compile(r"[<〈\[(（]?[ \t]{0,3}표[ \t]{0,3}\d{1,3}[ \t]{0,3}[>〉\])）]?")   # 앞뒤 공백은 strip 으로 — 긴 줄에서 되돌이 없게
 
 
 def _note_cols(cells: list, width: int, text_cols: set, count_cols: set, text_ok: bool = True) -> None:
@@ -475,7 +490,9 @@ def _bare_cells(ev: str) -> tuple:
             # 엑셀 한 시트를 쪽·조각으로 나눠 그리며 표 중간에 「표2」 같은 번호 줄만 끼는 일이 있다 — 그 뒤 행이 머리 없이 읽혀 「예산액」 열의
             # 228·164 가 금액이 아니게 되었다(12-28 v4 1229 요청 38). 번호 줄 하나만 낀 경우, 바로 다음 행이 머리 없는 자료 행이고 칸 수가
             # 앞 표 자료 행과 같을 때만 앞 표의 머리 상태를 잇는다(새 머리가 오면 새 표)
-            if in_table and data_seen and _TABLE_NO_LINE.fullmatch(line):
+            # 머리 후보(pend_head)가 남아 있으면 새 표가 시작된 것일 수 있어 잇지 않는다(보안 검토 25). 줄은 strip 한 뒤 20 자 이하만
+            ln_ = line.strip()
+            if in_table and data_seen and not pend_head and len(ln_) <= 20 and _TABLE_NO_LINE.fullmatch(ln_):
                 carried = (head_rows, hdr_units, cap_units, doubt, text_cols, count_cols, set(widths))
             elif line.strip():
                 carried = None
@@ -901,7 +918,6 @@ _GENERIC_WORDS = {"이상", "이하", "미만", "초과", "내외", "정도", "�
                   "총", "각", "약", "및", "등", "연", "월", "일", "주", "년", "중", "내", "외", "전", "후", "간", "수", "것", "더", "또", "매", "회", "명"}
 _HANGUL_RUN = re.compile(r"[가-힣]{1,6}")
 _COUNTER_RUN = re.compile(r"[가-힣]{1,10}")                 # 단위+끝말(「시간이었습니다」) 이 6 글자를 넘는다
-_AFTER_PAREN_UNIT = re.compile(r"[ \t]{0,3}[가-힣%％]")       # 괄호 뒤 낱말·% — 단위인지 알 수 없어 F 면제 안 함
 _WORD = re.compile(r"[가-힣]+")
 
 
@@ -1048,21 +1064,46 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         if t in _QUALIFIERS:
             return ""
         return _SAME_COUNTER.get(t, t)
-    if _piped_before(text, end, memo) and not re.match(r"[%．.\d]", text[end:end + 1]):
-        head = _table_head_cell(text, end)
-        for u in re.finditer(r"[(（]\s*([가-힣]{1,3}|[%％])\s*[)）]", head or ""):
-            if u.group(1) in _QUALIFIERS:
-                continue                                  # 「건수(누적)」 의 누적은 셈 단위가 아니다
-            if u.group(1) in _RATIO_WORDS:
-                return "%"                                # 「한도(비율)」「(%)」 — 셈 단위가 아니라 % 갈래(12-28 v4 1229 요청 39)
-            if u.group(1) in _INDEX_WORDS:
-                break                                     # 「(지수)」 — 단위 없음
-            if not u.group(1).endswith("원"):
-                return _SAME_COUNTER.get(u.group(1), u.group(1))
-            break
-        if _table_caption_pct(text, end):
-            return "%"                                    # 표 캡션 「(단위: %)」 — 그 표 칸 수는 %
+    k_ = _head_kind(text, end, memo)
+    return "" if k_ == _INDEX_KIND else k_
+
+
+_INDEX_KIND = "\x00지수"                                 # 열 머리 「(지수)」 — 단위는 없지만 작은 수 길로 빼지 않는 표시(셈 단위와 겹치지 않게)
+
+
+def _head_kind(text: str, end: int, memo: dict | None = None) -> str:
+    """표 칸 수의 열 머리·캡션 단위 — 셈 단위, "%"(「한도(비율)」「(%)」·캡션 「(단위: %)」), _INDEX_KIND(「(지수)」), 없으면 ""."""
+    if not (_piped_before(text, end, memo) and not re.match(r"[%．.\d]", text[end:end + 1])):
+        return ""
+    head = _table_head_cell(text, end) or ""
+    for u in re.finditer(r"[(（]\s*([가-힣]{1,3}|[%％])\s*[)）]", head):
+        if u.group(1) in _QUALIFIERS:
+            continue                                      # 「건수(누적)」 의 누적은 셈 단위가 아니다
+        if u.group(1) in _RATIO_WORDS:
+            return "%"                                    # 「한도(비율)」「(%)」 — 셈 단위가 아니라 % 갈래(12-28 v4 1229 요청 39)
+        if u.group(1) in _INDEX_WORDS:
+            return _INDEX_KIND                            # 「(지수)」 — 점수일 수도 % 일 수도 있어 단위 없음, 값은 근거에 있어야
+        if not u.group(1).endswith("원"):
+            return _SAME_COUNTER.get(u.group(1), u.group(1))
+        return ""                                         # 「예산(천원)」 — 열 머리가 제 단위를 밝혔으니 캡션으로 넘어가지 않는다
+    if _DECLARED.search(head) or any(w in head for w in _INDEX_WORDS):
+        return ""                                         # 머리 칸 「단위: 천원」·지수 말 — 캡션 「(단위: %)」 는 열 머리가 단위를 밝히지 않을 때만
+    if _table_caption_pct(text, end):
+        return "%"                                        # 표 캡션 「(단위: %)」 — 그 표 칸 수는 %
     return ""
+
+
+def _small_num(src: str, mm: re.Match, memo: dict | None = None) -> bool:
+    """근거 확인 없이 맥락 대조로만 보는 작은 수(≤10)인가 — 금액·% 가 붙거나, 열 머리·캡션이 % 나 지수로 정한 칸 수는 아니다
+    (보안 검토 25: 「한도(비율)」 아래 근거 없는 ≤10 값이 작은 수 길로 빠져 통과). 그런 칸 수는 리터럴 % 와 같은 길(근거·단위·갈래 대조)."""
+    try:
+        if Decimal(mm.group(1).replace(",", "")) > 10:
+            return False
+    except Exception:
+        return False
+    if mm.group(2) or src[mm.end():mm.end() + 1] == "%":
+        return False
+    return _head_kind(src, mm.end(), memo) not in ("%", _INDEX_KIND)
 
 
 # 열 머리 괄호의 비율 말 — 셈 단위가 아니라 % 갈래 신호. 지수는 단위 없음(점수일 수도 %일 수도)
@@ -1738,222 +1779,6 @@ def _calc_cut_before(src: str, start: int) -> bool:
         if not src[ls:max(0, start - 8) + cm.start()].strip():
             return False                               # 줄머리 「- 」 글머리표
     return True
-
-
-# 「값(식)」 — 값 바로 뒤 괄호 안에 셈식을 적은 꼴(「약 6.7점((80−60)÷3)」「25.0%(5/20×100)」). 괄호 안은 수·사칙 연산·괄호·빈칸만,
-# 연산자가 하나 넘게 있어야 식이다(「(제3조)」「(2024)」 는 아니다). 길이 상한으로 되짚기를 막는다(12-28 v4 1229 요청 34)
-_PAREN_CALC = re.compile(r"(약[ \t]*)?(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)[ \t]*(%|[가-힣]{1,2})?[ \t]*[(\[]"
-                         r"([\d \t,.+\-−×xX*÷/()]{3,80})[)\]]")
-_EXPR_TOK = re.compile(r"\s*(?:(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)|([+\-−×xX*÷/()]))")
-
-
-def _eval_expr(expr: str):
-    """수·사칙 연산·괄호 식 — (값 Fraction, [(수 글, 식 안 시작, 끝)…], 식 나무). 못 읽으면 None. 괄호 깊이 8 까지, 글 길이에 선형.
-    식 나무는 ("n", 수 번호) 또는 (연산 「+」「-」「*」「/」, 왼쪽, 오른쪽) — 받는 꼴(_paren_calc_ok)을 글자가 아니라 짜임으로 본다."""
-    from fractions import Fraction
-    toks, at = [], 0
-    while at < len(expr):
-        if expr[at:].strip() == "":
-            break
-        tm = _EXPR_TOK.match(expr, at)
-        if not tm or tm.end() == at:
-            return None
-        toks.append(("n", tm.group(1), tm.start(1), tm.end(1)) if tm.group(1) else ("o", tm.group(2), 0, 0))
-        at = tm.end()
-    nums: list = []
-    pos = [0]
-    norm = {"+": "+", "-": "-", "−": "-", "×": "*", "x": "*", "X": "*", "*": "*", "÷": "/", "/": "/"}
-
-    def peek():
-        return toks[pos[0]][:2] if pos[0] < len(toks) else (None, None)
-
-    def atom(depth):
-        k, v = peek()
-        if k == "n":
-            t_ = toks[pos[0]]
-            pos[0] += 1
-            nums.append((v.replace(",", ""), t_[2], t_[3]))
-            return Fraction(v.replace(",", "")), ("n", len(nums) - 1)
-        if (k, v) == ("o", "(") and depth < 8:
-            pos[0] += 1
-            r = add(depth + 1)
-            if r is None or peek() != ("o", ")"):
-                return None
-            pos[0] += 1
-            return r
-        return None
-
-    def mul(depth):
-        r = atom(depth)
-        while r is not None and peek()[0] == "o" and peek()[1] in "×xX*÷/":
-            op = norm[peek()[1]]
-            pos[0] += 1
-            b = atom(depth)
-            if b is None or (op == "/" and b[0] == 0):
-                return None
-            r = (r[0] * b[0] if op == "*" else r[0] / b[0], (op, r[1], b[1]))
-        return r
-
-    def add(depth):
-        r = mul(depth)
-        while r is not None and peek()[0] == "o" and peek()[1] in "+-−":
-            op = norm[peek()[1]]
-            pos[0] += 1
-            b = mul(depth)
-            if b is None:
-                return None
-            r = (r[0] + b[0] if op == "+" else r[0] - b[0], (op, r[1], b[1]))
-        return r
-
-    r = add(0)
-    if r is None or pos[0] != len(toks):
-        return None
-    return r[0], nums, r[1]
-
-
-def _paren_calcs(src: str) -> list:
-    """「값(식)」 후보 — 셈이 값과 맞는 것만(보인 자릿수의 반올림, 「약」 이면 0.5% 까지). [(값 일치, 식 시작 자리, 수들, 식 나무)…].
-    면제 여부는 _paren_calc_ok 의 받는 꼴 목록으로만 정한다(12-28 보안 검토 24)."""
-    from fractions import Fraction
-    out = []
-    for pm in _PAREN_CALC.finditer(src):
-        got = _eval_expr(pm.group(4))
-        if got is None:
-            continue
-        res, nums, tree = got
-        if tree[0] == "n":
-            continue                                   # 연산 없는 괄호(「(2024)」)는 식이 아니다
-        want = Fraction(pm.group(2).replace(",", ""))
-        dec = len(pm.group(2).split(".")[1]) if "." in pm.group(2) else 0
-        tol = Fraction(1, 2 * 10 ** dec)
-        if pm.group(1):
-            tol = max(tol, abs(res) / 200)
-        if abs(want - res) <= tol:
-            out.append((pm, pm.start(4), nums, tree))
-    return out
-
-
-def _additive_leaves(tree) -> list | None:
-    """식 나무가 더하기·빼기와 수만으로 되었으면 그 수 번호들, 아니면 None."""
-    if tree[0] == "n":
-        return [tree[1]]
-    if tree[0] in "+-":
-        a_, b_ = _additive_leaves(tree[1]), _additive_leaves(tree[2])
-        return a_ + b_ if a_ is not None and b_ is not None else None
-    return None
-
-
-def _ratio_parts(tree):
-    """비율 꼴 — A÷B×100 · 100×A÷B · A÷B (A·B 는 수 하나씩) 이면 (A 번호, B 번호, 100 번호 또는 None), 아니면 None."""
-    if tree[0] == "/" and tree[1][0] == "n" and tree[2][0] == "n":
-        return tree[1][1], tree[2][1], None
-    if tree[0] == "*" and tree[1][0] == "/" and tree[1][1][0] == "n" and tree[1][2][0] == "n" and tree[2][0] == "n":
-        return tree[1][1][1], tree[1][2][1], tree[2][1]
-    if (tree[0] == "/" and tree[1][0] == "*" and tree[1][1][0] == "n" and tree[1][2][0] == "n" and tree[2][0] == "n"):
-        return tree[1][2][1], tree[2][1], tree[1][1][1]
-    return None
-
-
-def _paren_calc_ok(src: str, cands: list, term_ok, money_ok, occ_fn, kinds_fn=None) -> list:
-    """_paren_calcs 후보 가운데 면제할 값 자리 — 받는 꼴 목록(12-28 보안 검토 24). 목록 밖은 모두 면제 안 함.
-    값 갈래는 값 바로 뒤에 붙은 단위로만 정한다(괄호 뒤 단위 「45(30+15)명」·열 머리로만 정해지는 칸·단위 없는 값은 받지 않음).
-    A 금액 합·차: 값이 금액, 식은 +·− 만, 모든 항을 값 단위로 읽은 금액이 근거 금액.
-    B 셈 합·차: 값이 셈, 식은 +·− 만, 모든 항이 근거에서 값과 같은 셈 단위.
-    C 셈 평균: 값이 셈, (+·− 식, 항 둘 이상)÷정수 n — 분자 항은 모두 값과 같은 셈 단위, n 은 근거에 단위 없이 나오거나 분자 항 개수.
-    D 비율: 값에 % 가 붙고 A÷B×100 · 100×A÷B · A÷B 한 번 — A·B 가 근거에서 같은 셈 단위이거나 둘 다 금액이거나 둘 다 %.
-    E % 합·차: 값에 % 가 붙고 +·− 만, 모든 항이 근거에 %.
-    F 단위 없는 합·차: 값에 단위가 없고 +·− 만, 모든 항이 근거에서 같은 셈 단위(단위 없는 항·섞인 단위·괄호 뒤 단위는 거절).
-    어느 꼴이든 항(100 제외)은 본 관문 항 판정(term_ok)을 지나야 한다."""
-    out = []
-    if occ_fn is None or kinds_fn is None:
-        return out
-    for pm, base, nums, tree in cands:
-        vm = _NUM_UNIT.match(src, pm.start(2))
-        unit_txt = pm.group(3) or ""
-        if not vm or vm.end(1) != pm.end(2):
-            continue
-        o_ = occ_fn()
-        k_ = kinds_fn()
-        if not unit_txt:
-            # F 단위 없는 합·차(「2,377 (344+1,800+233)」) — 식은 +·− 만, 모든 항이 근거에서 같은 셈 단위로 나오고(단위 없는 항이 하나라도
-            # 있거나 단위가 섞이면 거절) 괄호 뒤에 단위가 붙지 않을 때(「45(30+15)명」 은 갈래를 정할 수 없어 거절)
-            add_ = _additive_leaves(tree)
-            if (add_ is None or vm.group(2) or _AFTER_PAREN_UNIT.match(src, pm.end())):
-                continue
-            sets_ = [{o.unit for o in o_.get(nums[i][0], ()) if o.unit} for i in add_]
-            if not all(sets_) or not any(all(any(_same_counter(u, c) for u in st) for st in sets_) for c in sets_[0]):
-                continue
-            ok = True
-            for i_, (n_, s_, e_) in enumerate(nums):
-                tm = _NUM_UNIT.match(src, base + s_)
-                if not tm or tm.end(1) != base + e_ or not term_ok(tm):
-                    ok = False
-                    break
-            if ok:
-                out.append((pm.start(2), pm.end(2)))
-            continue
-
-        def cnt_units(n_):
-            return {o.unit for o in o_.get(n_, ()) if o.unit}
-
-        def same_counter(n_, c_):
-            return any(_same_counter(u, c_) for u in cnt_units(n_))
-
-        def is_kind(n_, kind):
-            return kind in (k_.get(n_) or ())
-
-        skip_100 = None
-        ok = False
-        if unit_txt == "%":
-            parts = _ratio_parts(tree)
-            add_ = _additive_leaves(tree)
-            if parts is not None:
-                a_, b_, h_ = parts
-                na, nb = nums[a_][0], nums[b_][0]
-                if h_ is None or nums[h_][0] == "100":
-                    skip_100 = h_
-                    ok = (any(same_counter(na, u) for u in cnt_units(nb))
-                          or (is_kind(na, "money") and is_kind(nb, "money"))
-                          or (is_kind(na, "pct") and is_kind(nb, "pct")))
-            elif add_ is not None:
-                ok = all(is_kind(nums[i][0], "pct") for i in add_)
-        else:
-            if vm.group(2):
-                kind = "money" if _money_value(src, vm, draft=True) else "other"
-            else:
-                kind = _num_kind(src, vm, draft=True)
-            add_ = _additive_leaves(tree)
-            if kind == "money" and add_ is not None:
-                won = _money_value(src, vm, draft=True)
-                v0 = Decimal(vm.group(1).replace(",", ""))
-                if won and v0:
-                    mult_ = Decimal(won) / v0
-                    ok = all(_fmt(Decimal(nums[i][0]) * mult_) in money_ok for i in add_)
-            elif kind == "count" and not vm.group(2):
-                c_ = _counter_at(src, vm.end())
-                if c_ and add_ is not None:
-                    ok = all(same_counter(nums[i][0], c_) for i in add_)
-                elif c_ and tree[0] == "/" and tree[2][0] == "n":
-                    top = _additive_leaves(tree[1])
-                    n_ = nums[tree[2][1]][0]
-                    if top is not None and len(top) >= 2 and n_.isdigit():
-                        ok = (all(same_counter(nums[i][0], c_) for i in top)
-                              and (int(n_) == len(top) or any(not o.unit for o in o_.get(n_, ()))))
-        if not ok:
-            continue
-        for i_, (n_, s_, e_) in enumerate(nums):
-            if i_ == skip_100:
-                continue
-            tm = _NUM_UNIT.match(src, base + s_)
-            if not tm or tm.end(1) != base + e_ or not term_ok(tm):
-                ok = False
-                break
-        if not ok:
-            continue
-        out.append((pm.start(2), pm.end(2)))
-        if skip_100 is not None:
-            out.append((base + nums[skip_100][1], base + nums[skip_100][2]))
-    return out
 
 
 def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tuple[list[tuple[int, int]], set[str]]:
@@ -2842,8 +2667,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         nonlocal bmap_
         # 크기와 상관없이 먼저 근거 대조·단위 대조, context 면 맥락 대조까지(보안 검토 12-28 3차: 작은 수·구조 숫자를 바로 통과시켜
         # 근거 없는 항으로도 합계가 면제됐다). 작은 항은 맥락 대조 없이는 확인할 수 없으니 context 가 꺼져 있으면 그 합계는 면제하지 않는다
-        sf_ = mm.group(1).replace(",", "")
-        small_ = Decimal(sf_) <= 10 and not mm.group(2) and src[mm.end():mm.end() + 1] != "%"
+        small_ = _small_num(src, mm)
         if not _supported(src, mm, allowed_surface, allowed_canonical, allowed_money, bare_):
             return False
         if bmap_ is None:
@@ -2858,11 +2682,6 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     spans = spans + _total_spans(src, _term_ok)
     # 합계 뒤 괄호 식(「24백만원(9백만원 + 10백만원 + 비예산)」) — 합이 맞고 항이 모두 본 관문을 지나면 그 합계 자리는 근거 있는 값,
     # 합이 틀리면 그 합계는 근거가 있어도 가린다(12-28 v4 1229 요청 18). 「합계 24」 처럼 앞 항을 더하는 꼴은 위 _total_spans
-    # 값 바로 뒤 괄호 계산식(「약 6.7점((80−60)÷3)」「75.0%(60/80×100)」) — 셈이 맞고 항이 모두 본 관문을 지나면 그 값 자리만 면제
-    # (값을 근거 수 목록에 넣지 않는다 — 글 다른 곳의 같은 수까지 근거가 되지 않게). 금액 값은 더하고 빼는 항만으로 된 식이고 각 항을
-    # 값의 단위로 읽은 금액이 근거 금액일 때만, 셈 단위 값은 더하고 빼는 항이 근거에서 같은 셈 단위로 나올 때만(12-28 보안 검토 22)
-    spans = spans + _paren_calc_ok(src, _paren_calcs(src), _term_ok, allowed_money | bare_, occ if context else None,
-                                   lambda: _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)))
     sum_good, wrong_sums = _sum_checks(src)
     for a_, b_, terms_, ranges_ in sum_good:
         if ranges_:
@@ -2878,8 +2697,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     for a_, b_, _x, _y, pa_, pb_ in diff_cands:
         if context:
             ms_ = [_NUM_UNIT.match(src, p_) for p_ in (pa_, pb_)]
-            if not all(ms_) or any(_context_fail(src, mm_, occ(), small=Decimal(mm_.group(1).replace(",", "")) <= 10
-                                                 and not mm_.group(2) and src[mm_.end():mm_.end() + 1] != "%") is not None
+            if not all(ms_) or any(_context_fail(src, mm_, occ(), small=_small_num(src, mm_)) is not None
                                    for mm_ in ms_):
                 continue
         spans.append((a_, b_))
@@ -2900,6 +2718,15 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts))) if context else ""
     # 근거 수를 옮기다 자리가 잘린 수(「+2,300」 → 「+2,30명」) — 쉼표 뒤가 세 자리가 아니면 「2」 와 「30」 으로 따로 보여 30 이 다른 곳의
     # 30 으로 통과했다(12-25 v4 1224b 요청 26: 제조로봇 인력 수요 +2,30명이 두 절에 그대로). 근거에 그 꼴로 시작하는 더 긴 수가 있을 때만
+    # 면제 자리는 합쳐 정렬해 두고 bisect — 숫자마다 면제 목록 전체를 훑으면 숫자 수 × 면제 수가 됐다(12-29 긴 글 시간 점검)
+    import bisect
+    cover_a, cover_b = [], []
+    for a_, b_ in sorted(x for x in spans if x[0] < x[1]):
+        if cover_a and a_ <= cover_b[-1]:
+            cover_b[-1] = max(cover_b[-1], b_)
+        else:
+            cover_a.append(a_)
+            cover_b.append(b_)
     cuts = {}
     for cm in re.finditer(r"(?<![\d,.])(\d{1,3},\d{1,2})(?![\d,])", src):
         dg_ = cm.group(1).replace(",", "")                    # 근거 쪽은 쉼표를 뺀 꼴(「2300」)로 모여 있다
@@ -2920,7 +2747,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 last = m.end(1)
             masked.append(wrong_sums[m.start(1)])
             continue
-        if any(a <= m.start() < b for a, b in spans):
+        k_cov = bisect.bisect_right(cover_a, m.start()) - 1
+        if k_cov >= 0 and m.start() < cover_b[k_cov]:
             continue
         if m.start() in cuts and m.start() >= last:
             end = cuts[m.start()]
@@ -2970,10 +2798,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         if not unit and "." not in surface and _list_count_ok(
                 src, m, _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)))):
             continue                                          # 바로 앞에 나열한 항목 수(「A, B, C, D의 4대축」)
-        try:
-            small = Decimal(surface) <= 10 and not unit and tail != "%"
-        except Exception:
-            small = False
+        small = not unit and _small_num(src, m)
         ctx_label = None
         if small:
             if not context or Decimal(surface) <= 1 or _counter_at(src, m.end()) in _STRUCTURAL:
@@ -3034,11 +2859,11 @@ def _clause_before(text: str, lo: int, pos: int, limit: int = 160) -> str:
     return seg[cuts[-1]:] if cuts else seg
 
 
-def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict | None = None) -> str:
-    """표 수 칸의 라벨 — 같은 행의 왼쪽 글 칸(「〃」 는 윗줄 같은 열 칸으로)과 표 첫 줄의 같은 열 칸."""
+def _row_text_cells(text: str, ls: int, cells: list) -> list:
+    """표 행의 글 칸 (열, 글) — 「〃」 는 윗줄 같은 열 칸으로, 수 칸·빈 칸은 뺀다."""
     parts = []
     prev_rows = None
-    for j in range(k):
+    for j in range(len(cells)):
         c = cells[j][1].strip()
         if not c or _NUMERIC_ONLY.fullmatch(c):
             continue
@@ -3053,7 +2878,20 @@ def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict
                     prev_rows.append([x[1].strip() for x in _cells(pl)])
                     end = st - 1
             c = next((r[j] for r in prev_rows if j < len(r) and r[j] and r[j] not in _DITTO), "")
-        parts.append(c[:_CELL_MAX])
+        parts.append((j, c[:_CELL_MAX]))
+    return parts
+
+
+def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict | None = None) -> str:
+    """표 수 칸의 라벨 — 같은 행의 왼쪽 글 칸(「〃」 는 윗줄 같은 열 칸으로)과 표 첫 줄의 같은 열 칸."""
+    # 행의 글 칸은 행마다 한 번만 모은다 — 칸이 수천인 한 행에서 수마다 왼쪽 칸을 다 훑으면 칸 수의 제곱이 됐다(12-29 긴 글 시간 점검)
+    rkey = ("rowparts", id(text), len(text), ls)
+    row_parts = memo.get(rkey) if memo is not None else None
+    if row_parts is None:
+        row_parts = _row_text_cells(text, ls, cells)
+        if memo is not None:
+            memo[rkey] = row_parts
+    parts = [c for j, c in row_parts if j < k]
     # 표 첫 줄 — 윗줄로 거슬러 찾되, 이미 찾은 줄의 표 첫 줄은 다시 쓴다(같은 표의 수마다 맨 위까지 거스르면 행 수의 제곱이 된다)
     if memo is None:
         memo = {}
@@ -3095,16 +2933,29 @@ def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict
 
 def _label_at(text: str, pos: int, end: int, draft: bool = False, memo: dict | None = None) -> str:
     """수 하나의 라벨 글 — 표 수 칸이면 행 왼쪽 글 칸·열 머리, 글 칸·문단이면 같은 마디의 앞 글(본문은 같은 문장, 같은 단위 앞 수 뒤부터)."""
+    import bisect
     ls = text.rfind("\n", 0, pos) + 1
-    le = text.find("\n", pos)
-    line = text[ls:len(text) if le < 0 else le]
-    if _is_table_line(line):
-        cells = _cells(line)
+    # 표 줄의 칸 나누기는 줄마다 한 번(memo 에) — 칸이 수천인 한 행에서 수마다 줄을 자르고 다시 나누면 칸 수의 제곱이 됐다(12-29 긴 글 시간 점검)
+    ckey = ("cells", id(text), len(text), ls)
+    ent = memo.get(ckey) if memo is not None else None
+    if ent is None:
+        le = text.find("\n", pos)
+        line = text[ls:len(text) if le < 0 else le]
+        ent = False
+        if _is_table_line(line):
+            cells_ = _cells(line)
+            ent = (cells_, [o for o, _c in cells_])
+        if memo is not None:
+            memo[ckey] = ent
+    if ent:
+        cells, starts = ent
         rel = pos - ls
-        k = next((j for j, (o, c) in enumerate(cells) if o <= rel < o + len(c)), None)
+        k = bisect.bisect_right(starts, rel) - 1
+        if k < 0 or not (rel < cells[k][0] + len(cells[k][1])):
+            k = None
         if k is not None:
             if _NUMERIC_ONLY.fullmatch(cells[k][1].strip()):
-                return _table_labels(text, ls, line, k, cells, memo)
+                return _table_labels(text, ls, "", k, cells, memo)
             lo = ls + cells[k][0]
             return text[max(lo, pos - 160):pos] if draft else _clause_before(text, lo, pos)
     if not draft:
@@ -3237,7 +3088,9 @@ def _mismatched_label(src: str, m: re.Match, evidence_texts: list, idx: dict) ->
 
 def _flipped_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> str | None:
     """본문 수가 자료에서 반대 뜻 라벨에만 딸린 값이면 그 수의 글, 아니면 None(애매하면 None)."""
-    d_label = _label_at(src, m.start(1), m.end(), draft=True)
+    # 본문 표 칸 라벨도 글 기억(_text_memo)으로 표 첫 줄을 한 번만 찾는다 — 넘기지 않으면 칸마다 표 맨 위까지 거슬러 행 수의 제곱이 됐다
+    # (12-29 보안 검토 25 뒤 % 머리 칸이 이 길로 오며 드러남)
+    d_label = _label_at(src, m.start(1), m.end(), draft=True, memo=_text_memo(src))
     if not d_label:
         return None
     pct = bool(re.match(r"\s?%", src[m.end():m.end() + 2])) and not m.group(2)
