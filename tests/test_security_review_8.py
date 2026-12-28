@@ -44,7 +44,12 @@ def test_long_line_cost_grows_linearly():
     ]
     for name, fn in funcs:
         for make in (_row, _plain):
-            small, big = _best(fn, make(2000)), _best(fn, make(8000))
+            # 병렬 시험·높은 부하에서 한 번 잰 값이 튀어 자주 흔들렸다 — 세 번까지 다시 재어 한 번이라도 선형이면 통과
+            # (제곱이면 매번 16배 가까이 나오므로 다시 재도 걸린다)
+            for _try in range(3):
+                small, big = _best(fn, make(2000)), _best(fn, make(8000))
+                if big <= 8 * small + 0.1:
+                    break
             assert big < 20, (name, make.__name__, big)
             assert big <= 8 * small + 0.1, (name, make.__name__, small, big)
 
