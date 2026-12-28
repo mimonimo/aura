@@ -1698,3 +1698,18 @@ def test_security_review_32_compound_stacked_jo_and_cells():
                             context=True)[1] == ["9,000천"]        # 금액 머리 열이 아닌 칸의 첫 문단
     from zzaimy.verify.numbers import _bare_cells
     assert [c[0] for c in _bare_cells(head + "재학생 지원 | 상담 | 가 | 2026 / 운영\n교원 지원 | 연수 | 나 | 10,000")] == ["10000"]   # 첫 문단이 연도꼴
+
+
+def test_year_like_cell_in_money_column_is_not_money():
+    """12-29 sec33 — 금액 머리 열의 쉼표 없는 연도꼴 맨 수 칸(「2026」, 칸 첫 문단도)은 금액 근거가 아니다. 쉼표로 적은 「2,026」 칸은 금액.
+    본문 쪽도 큰 단위가 붙거나 쉼표로 적은 연도꼴 수(「2,026천원」)는 연도로 건너뛰지 않고 대조한다."""
+    from zzaimy.verify.numbers import mask_unsupported, scaled_values
+    h = "세부 프로그램명 | 추진 내용 | 비고 | 소요예산 / (천원)\n"
+    for cell in ("2026", "2026 / 운영"):
+        ev = [h + "재학생 지원 | 상담 | 가 | " + cell + "\n교원 지원 | 연수 | 나 | 10,000"]
+        assert "2026000" not in scaled_values(ev[0])
+        assert mask_unsupported("예산 2,026천원", ev, context=True)[1] == ["2,026천"], cell
+        assert mask_unsupported("예산 20억", ev, context=True)[1] == ["20억"], cell
+    ev = [h + "재학생 지원 | 상담 | 가 | 2,026\n교원 지원 | 연수 | 나 | 10,000"]
+    assert mask_unsupported("예산 2,026천원", ev, context=True)[1] == []
+    assert mask_unsupported("2026년 사업", ["가 10"], context=True)[1] == []

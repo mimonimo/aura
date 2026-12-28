@@ -284,6 +284,18 @@ def _money_value(text: str, m: re.Match, draft: bool = False, memo: dict | None 
     return None
 
 
+def _year_cell(src: str, m) -> bool:
+    """m 이 표 칸 하나를 다 차지한(또는 칸 첫 문단인) 쉼표 없는 1990~2040 네 자리 수인가."""
+    g = m.group(1)
+    if not (len(g) == 4 and g.isdigit() and 1990 <= int(g) <= 2040):
+        return False
+    a = src.rfind("|", max(0, m.start(1) - 40), m.start(1))
+    if a < 0 or src[a + 1:m.start(1)].strip():
+        return False
+    rest = src[m.end(1):m.end(1) + 40]
+    return re.match(r"[ \t]*(?:\||$|\n| / )", rest) is not None
+
+
 def scaled_values(text: str) -> set[str]:
     """근거 글의 금액 값(원 단위) — 단위 바꿈 비교는 금액끼리만 한다."""
     text = _defuse(text or "")
@@ -304,6 +316,8 @@ def scaled_values(text: str) -> set[str]:
         # 표 줄인가는 줄마다 한 번만 판정한다 — 숫자마다 줄 전체를 다시 잘라 세면 숫자 수천 개인 긴 줄에서 줄 길이 × 숫자 수(12-28 보안 검토 8차)
         _ls, _le, _first, lead_, many_, _bars = _line_shape(cleaned, m.start(), memo)
         in_table = lead_ or many_
+        if in_table and not m.group(2) and _year_cell(cleaned, m):
+            continue                                   # 표의 쉼표 없는 연도꼴 맨 수 칸(「2026」)은 _bare_cells 처럼 연도 — 열 머리 단위로 금액이 되지 않는다(보안 검토 32 남은 틈)
         v = _money_value(cleaned, m, memo=memo, decl=not in_table)
         if v:
             out.add(v)
@@ -3221,8 +3235,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             masked.append(src[m.start():end].strip())
             last = end
             continue
-        if _YEAR_LIKE.match(surface):
-            continue
+        if _YEAR_LIKE.match(surface) and not unit and "," not in m.group(1):
+            continue                                          # 연도 — 큰 단위가 붙거나 쉼표로 적은 수(「2,026천원」「2026천원」)는 금액이라 본다(보안 검토 32 남은 틈)
         if "." in surface and surface in sec_nos and not unit and not _pct_after(src, m.end()) \
                 and _counter_at(src, m.end()) not in ("명", "원", "건", "회", "개", "곳", "점", "배", "시간"):
             continue                                          # 절 번호를 가리키는 말(「2.2표」「2.1 및」)
