@@ -881,3 +881,25 @@ def test_diagram_asks_skips_plans_from_other_section_documents():
     got = dl.diagram_asks(ev, "절:2.2.3. 자율성과지표-3 : 특성화 직무역량인증 지수")
     assert "배지 단계 구조도" in got and "공통 흐름도" in got and not any("제도 혁신" in g for g in got)
     assert len(dl.diagram_asks(ev)) == 3
+
+
+def test_planned_diagrams_skips_subsection_memo_not_yet_written(monkeypatch):
+    """2.1 만 쓴 절 칸(2.1~2.3 이 한 칸)에서 2.2·2.3 메모의 도식 계획까지 세어 그 도식을 2.1 글 끝에 그리게 했다(12-28 v4 1229 요청 12) —
+    위 번호 절로 올라가 짚은 소제목 자료는 그 소제목이 절 글에 쓰였을 때만 센다."""
+    from types import SimpleNamespace
+    from zzaimy.app import webhwp, webhwp_agent as wa, webhwp_write as ww
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    chunks = {1: [{"content": "도식: 비전 체계도 — 새로 작성"}], 2: [{"content": "도식: 연계 구조"}], 3: [{"content": "도식: 5개년 로드맵"}]}
+    hw.db = SimpleNamespace(list_doc_chunks=lambda i: chunks[i])
+    hw.fid = lambda: 1
+    monkeypatch.setattr(webhwp, "get", lambda db, i: {"id": 1, "path": __file__})
+    monkeypatch.setattr(ww, "field_chapters", lambda data: {"절:2. 특성화 계획": "Ⅰ"})
+    hw._fields = lambda: [{"name": "절:2. 특성화 계획", "kind": "절", "text": "2.1. 특성화 사업 비전 및 목표\n가. 비전\n1) 비전 문구"}]
+    hw.diagram_sections = lambda: set()
+    docs = [{"id": 1, "filename": "메모_Ⅰ 2.1. 특성화 사업 비전 및 목표.docx"}, {"id": 2, "filename": "메모_Ⅰ 2.2. 발전계획 연계.docx"},
+            {"id": 3, "filename": "메모_Ⅰ 2.3. 단계별 추진 로드맵.docx"}]
+    got = hw.planned_diagrams(docs)
+    assert got == [("절:2. 특성화 계획", "메모 Ⅰ 2.1. 특성화 사업 비전 및 목표")] or [t for _, t in got] and all("2.1" in t for _, t in got)
+    hw._fields = lambda: [{"name": "절:2. 특성화 계획", "kind": "절", "text": "2.1. 비전\n글\n2.3. 로드맵\n글"}]
+    got = hw.planned_diagrams(docs)
+    assert any("2.3" in t for _, t in got) and not any("2.2" in t for _, t in got)

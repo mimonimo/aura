@@ -2302,6 +2302,7 @@ class HwpTools:
                 continue
             n_plan = self.planned_count(lines_)
             roman, num = m.group(1), m.group(2)
+            num0_ = num
             hits: list[str] = []
             first_ = True
             while num and not hits:                          # 그 번호의 절이 필드로 없으면(소제목으로만 있는 「Ⅰ 1.1」) 위 번호 절로
@@ -2313,6 +2314,15 @@ class HwpTools:
                     hits = [x["name"] for x in secs if chap.get(x["name"]) == roman and re.match(rf"{re.escape(num)}\.\d", x["name"][2:])]
                 first_ = False
                 num = num.rsplit(".", 1)[0] if "." in num else ""
+            if hits and "." in num0_ and not any(re.match(rf"{re.escape(num0_)}(?:\.|\s)", x["name"][2:]) for x in secs if x["name"] == hits[0]):
+                # 위 번호 절로 올라가 짚은 소제목 자료(「Ⅰ 2.3」 메모 → 「2.」 절)는 그 소제목이 절 글에 쓰였을 때만 — 2.1 만 쓴 요청에서
+                # 2.2·2.3 메모의 도식 계획까지 세어 되짚기가 그 도식을 2.1 글 끝에 그리게 했다(12-28 v4 1229 요청 12)
+                # 절 글이 소제목 줄(같은 위 번호의 「2.N」)을 쓰는 꼴일 때만 — 소제목이 양식 밖에 있어 글에 번호 줄이 없으면 예전처럼 센다
+                body_ = next((str(x.get("text") or "") for x in secs if x["name"] == hits[0]), "")
+                up_ = num0_.rsplit(".", 1)[0]
+                subs_ = {mm.group(1) for ln in body_.splitlines() if (mm := re.match(rf"\s*({re.escape(up_)}\.\d+)(?:\.|\s)", ln))}
+                if subs_ and num0_ not in subs_:
+                    continue
             for h in hits[:1]:
                 if h not in have:
                     if (h, title) not in out:
