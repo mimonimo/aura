@@ -1934,6 +1934,129 @@ def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
     return out
 
 
+# 합계 뒤 괄호 식 — 「24백만원(재학생 지원 9백만원 + 교원 지원 10백만원 + 이행점검 비예산)」 처럼 수 A 바로 뒤 괄호(또는 「=」「:」)에
+# 「+」 로 이은 항이 둘 이상이면 그 합을 A 와 견준다(12-28 v4 1229 요청 18: 9 + 10 = 19 를 24 로 썼는데 24 가 근거 어딘가에 있어 통과).
+# 쉼표로만 나열한 괄호(「총 52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)」)는 A 앞에 「총·합계·계」 가 있을 때만. 「각 N」 은 기간 범위
+# (2~5차년도 = 4개)를 셀 수 있을 때만 곱한다. 수 없는 항(「비예산」「-」)은 0. 막는 규칙이라 애매하면(항 단위가 다르거나 못 읽는 수) 판단하지 않는다.
+_SUM_OPEN = re.compile(r"[ \t]?(?:%|원|[가-힣]{1,3})?[ \t]*([(（]|[=＝]|[:：])[ \t]*")
+_SUM_LABEL_AFTER = re.compile(r"[ \t]*(?:차[ \t]?년도?|차|년도?|단계|분기|학기|월|일|[~∼〜])")
+_SUM_RANGE = re.compile(r"(\d{1,4})[ \t]*[~∼〜\-–][ \t]*(\d{1,4})[ \t]*(?:차[ \t]?년도?|차|년도?|단계|분기|학기)")
+_SUM_LIST_COMMA = re.compile(r"(?<!\d),|,(?!\d{3})")
+
+
+def _sum_term(src: str, lo: int, hi: int):
+    """괄호 식의 항 하나 → (갈래, 원 단위 등으로 바꾼 값, 반올림 허용 폭, 수 자리) — 수 없는 항은 (None, 0, 0, None), 못 읽으면 False."""
+    nums = []
+    for mm in _NUM_UNIT.finditer(src, lo, hi):
+        prev = src[mm.start() - 1] if mm.start() > lo else ""
+        if (prev and prev in "'’‘~∼〜") or (prev and re.match(r"[가-힣A-Za-z]", prev)) or _SUM_LABEL_AFTER.match(src, mm.end()):
+            continue                                       # 연도·차년도·범위·이름에 붙은 번호(「1차년도」「'26년」「과제1」)는 항 값이 아니다
+        nums.append(mm)
+    if not nums:
+        return (None, Decimal(0), Decimal(0), None)
+    if len(nums) > 1:
+        return False
+    mm = nums[0]
+    seg = src[lo:mm.start()]
+    times = 1
+    if re.search(r"각[ \t]*$", seg):
+        rg = _SUM_RANGE.search(seg)
+        if not rg:
+            return False                                   # 「각」 인데 몇 개인지 셀 수 없다
+        times = int(rg.group(2)) - int(rg.group(1)) + 1
+        if times < 2:
+            return False
+    raw = Decimal(mm.group(1).replace(",", ""))
+    dec = len(mm.group(1).partition(".")[2])
+    v = _money_value(src, mm, draft=True)
+    if v:
+        val = Decimal(v)
+        kind = "원"
+    elif src[mm.end():mm.end() + 1] == "%" and not mm.group(2):
+        val, kind = raw, "%"
+    else:
+        c = _counter_at(src, mm.end())
+        if not c or c in _STRUCTURAL:
+            return False
+        val, kind = raw * _UNIT_VALUE.get(mm.group(2) or "", 1), c
+    scale = val / raw if raw else Decimal(1)
+    q = scale * Decimal(1).scaleb(-dec)
+    return (kind, val * times, q / 2, mm)        # 「각」 항의 허용 폭은 곱하지 않는다(해마다 같은 값은 보통 꼭 그 값)
+
+
+def _sum_checks(src: str) -> tuple[list[tuple[int, int, list]], dict]:
+    """합계 뒤 괄호 식 — (맞는 합계 자리(시작, 끝, 항 수들), 틀린 합계 {수 자리: 글}). 줄마다 괄호 식 20 개까지."""
+    good: list = []
+    wrong: dict = {}
+    pos = 0
+    for line in src.split("\n"):
+        ls, pos = pos, pos + len(line) + 1
+        if "(" not in line and "（" not in line and "=" not in line and "＝" not in line and ":" not in line:
+            continue
+        n_ = 0
+        for am in _NUM_UNIT.finditer(src, ls, ls + len(line)):
+            om = _SUM_OPEN.match(src, am.end())
+            if not om:
+                continue
+            n_ += 1
+            if n_ > 20:
+                break
+            prev = src[am.start() - 1] if am.start() > ls else ""
+            if prev and re.match(r"[가-힣A-Za-z'’~]", prev) or _SUM_LABEL_AFTER.match(src, am.end()):
+                continue
+            if re.search(r"\d[ \t]?(?:조|억|천만|백만|만)[ \t]?$", src[max(ls, am.start() - 6):am.start()]):
+                continue                                   # 이어 적은 금액의 뒤 덩이(「1억 2천만원」 의 2천만) — 앞 덩이와 함께 읽어야 한다
+            ka = _sum_term(src, am.start(), om.start() + len(om.group(0).rstrip()) - 1)   # A 의 단위는 여는 괄호 앞까지(「24백만원(」)
+            if not ka or ka[0] is None or ka[3].start() != am.start():
+                continue
+            kind_a, val_a, tol_a, _ = ka
+            o = om.end()
+            if om.group(1) in "(（":
+                close = src.find(")" if om.group(1) == "(" else "）", o, ls + len(line))
+                if close < 0 or "(" in src[o:close] or "（" in src[o:close] or close - o > 300:
+                    continue
+                body_hi = close
+            else:
+                cut = re.search(r"[,;)\]）]|$", src[o:ls + len(line)])
+                body_hi = o + cut.start()
+            body = src[o:body_hi]
+            if "+" in body or "＋" in body:
+                bounds, st = [], o
+                for pm in re.finditer(r"[+＋]", body):
+                    bounds.append((st, o + pm.start()))
+                    st = o + pm.end()
+                bounds.append((st, body_hi))
+            elif om.group(1) in "(（" and kind_a in ("원", "%") and _TOTAL_BEFORE.search(src[max(ls, am.start() - 12):am.start()]):
+                # 쉼표 나열은 금액·백분율만 — 사람 수 나열(「총 14명(위원장 1명, 교내 13명, 간사 1명)」)은 겹쳐 셀 수 있어 애매
+                bounds, st = [], o
+                for pm in _SUM_LIST_COMMA.finditer(body):
+                    bounds.append((st, o + pm.start()))
+                    st = o + pm.end()
+                bounds.append((st, body_hi))
+                if len(bounds) < 2:
+                    continue
+            else:
+                continue
+            terms = [_sum_term(src, x, y) for x, y in bounds]
+            if any(t is False for t in terms):
+                continue
+            numeric = [t for t in terms if t[0] is not None]
+            if len(numeric) < 2:
+                continue
+            if kind_a not in ("원", "%") and len(numeric) < len(terms):
+                continue                                   # 사람 수 식의 수 없는 항(「학과장 위원장+교수 1명」)은 0 이 아니라 한 사람일 수 있다
+            if any(t[0] != kind_a for t in numeric):
+                continue
+            total = sum((t[1] for t in numeric), Decimal(0))
+            # 반올림 허용 폭 — 보인 자릿수가 가장 성긴 값의 반 자리(9.4 → 「9백만원」 처럼 반올림해 적은 항을 셈하는 몫)
+            tol = max([tol_a] + [t[2] for t in numeric]) + Decimal("0.0001")
+            if abs(total - val_a) <= tol:
+                good.append((am.start(), am.end(), [t[3] for t in numeric]))
+            else:
+                wrong[am.start(1)] = am.group(0).strip()
+    return good, wrong
+
+
 def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, context: bool = False) -> tuple[str, list[str]]:
     # 줄 머리 절 번호(「2.2 분야별 추진 실적」)는 값의 근거가 아니다 — 「달성률 2.2%」 가 절 번호 2.2 로 통과했다(11-23)
     idx = _ev_index(evidence_texts)
@@ -1989,6 +2112,12 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             return not small_
         return _context_fail(src, mm, occ(), small=small_) is None
     spans = spans + _total_spans(src, _term_ok)
+    # 합계 뒤 괄호 식(「24백만원(9백만원 + 10백만원 + 비예산)」) — 합이 맞고 항이 모두 본 관문을 지나면 그 합계 자리는 근거 있는 값,
+    # 합이 틀리면 그 합계는 근거가 있어도 가린다(12-28 v4 1229 요청 18). 「합계 24」 처럼 앞 항을 더하는 꼴은 위 _total_spans
+    sum_good, wrong_sums = _sum_checks(src)
+    for a_, b_, terms_ in sum_good:
+        if all(_term_ok(t_) for t_ in terms_):
+            spans.append((a_, b_))
     # 증감 폭의 피연산자도 context 면 맥락 대조를 지나야 한다 — 근거의 「15명·50명」 으로 「15개사 → 50개사로 35개사」 의 35 가 받아지던 것
     # (12-28 보안 검토 5차, 화살표 사슬과 같은 기준)
     for a_, b_, _x, _y, pa_, pb_ in diff_cands:
@@ -2023,6 +2152,19 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                                               for x in allowed_surface if str(x).isdigit()):
             cuts[cm.start(1)] = cm.end(1)
     for m in _NUM_UNIT.finditer(src):
+        if m.start(1) in wrong_sums and m.start() >= last:
+            # 괄호 식의 합과 다른 합계 — 다른 면제·근거와 상관없이 가린다(셈이 틀린 수)
+            if mark:
+                end = m.end()
+                while end < len(src) and src[end] in "%개명원건회배년월일점":
+                    end += 1
+                out.append(src[last:end] + FLAG)
+                last = end
+            else:
+                out.append(src[last:m.start(1)] + "○○")
+                last = m.end(1)
+            masked.append(wrong_sums[m.start(1)])
+            continue
         if any(a <= m.start() < b for a, b in spans):
             continue
         if m.start() in cuts and m.start() >= last:
@@ -2083,7 +2225,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 continue                                      # 구조 숫자·날짜 단위·「1」 은 예전처럼 보지 않는다
             ctx_label = _context_fail(src, m, occ(), small=True)
             if ctx_label is None:
-                ctx_label = _flipped_label(src, m, evidence_texts, idx)   # 반대 뜻 라벨(비특성화 ↔ 특성화)에 딸린 값
+                ctx_label = _flipped_label(src, m, evidence_texts, idx) or _mismatched_label(src, m, evidence_texts, idx)   # 반대 뜻·다른 것을 가리키는 라벨에 딸린 값
                 if ctx_label is None:
                     continue
         elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money, bare_) \
@@ -2091,7 +2233,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                                        allowed_money, bare_, derived):
             ctx_label = _context_fail(src, m, occ(), small=False) if context else None
             if ctx_label is None and context:
-                ctx_label = _flipped_label(src, m, evidence_texts, idx)   # 반대 뜻 라벨(비특성화 ↔ 특성화)에 딸린 값
+                ctx_label = _flipped_label(src, m, evidence_texts, idx) or _mismatched_label(src, m, evidence_texts, idx)   # 반대 뜻·다른 것을 가리키는 라벨에 딸린 값
             if ctx_label is None:
                 continue
         if mark:
@@ -2133,7 +2275,7 @@ def _clause_before(text: str, lo: int, pos: int, limit: int = 160) -> str:
     return seg[cuts[-1]:] if cuts else seg
 
 
-def _table_labels(text: str, ls: int, line: str, k: int, cells: list) -> str:
+def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict | None = None) -> str:
     """표 수 칸의 라벨 — 같은 행의 왼쪽 글 칸(「〃」 는 윗줄 같은 열 칸으로)과 표 첫 줄의 같은 열 칸."""
     parts = []
     prev_rows = None
@@ -2153,23 +2295,46 @@ def _table_labels(text: str, ls: int, line: str, k: int, cells: list) -> str:
                     end = st - 1
             c = next((r[j] for r in prev_rows if j < len(r) and r[j] and r[j] not in _DITTO), "")
         parts.append(c[:_CELL_MAX])
-    head, end = None, ls - 1                             # 표 첫 줄
-    while end > 0:
-        st = text.rfind("\n", 0, end) + 1
-        pl = text[st:end]
-        if not _is_table_line(pl):
+    # 표 첫 줄 — 윗줄로 거슬러 찾되, 이미 찾은 줄의 표 첫 줄은 다시 쓴다(같은 표의 수마다 맨 위까지 거스르면 행 수의 제곱이 된다)
+    if memo is None:
+        memo = {}
+    key0 = (id(text), len(text), ls)
+    head = memo.get(key0, False)
+    if head is False:
+        head, end, seen = None, ls - 1, []
+        while end > 0:
+            st = text.rfind("\n", 0, end) + 1
+            hit = memo.get((id(text), len(text), st), False)
+            if hit is not False:
+                head = hit if hit is not None else st
+                break
+            pl = text[st:end]
+            if not _is_table_line(pl):
+                break
+            head, end = st, st - 1
+            seen.append(st)
+            if ls - st > 20000:
+                break
+        memo[key0] = head
+        for st in seen:
+            memo.setdefault((id(text), len(text), st), head)
+    # 머리줄 — 표 첫 줄부터 수 칸이 나오기 전 줄까지(넷까지, 「교원 수」 아래 「전임교원 | 비전임교원」 같은 둘째 머리줄도)
+    hp = head
+    for _ in range(4):
+        if hp is None or hp >= ls:
             break
-        head, end = pl, st - 1
-        if ls - st > 20000:
+        he = text.find("\n", hp)
+        he = len(text) if he < 0 else he
+        hc = [x[1].strip() for x in _cells(text[hp:he])]
+        if any(_NUMERIC_ONLY.fullmatch(c) for c in hc if c):
             break
-    if head is not None:
-        hc = [x[1].strip() for x in _cells(head)]
-        if k < len(hc):
+        if k < len(hc) and hc[k] and hc[k] not in _DITTO:
             parts.append(hc[k][:_CELL_MAX])
+        hp = he + 1
     return " | ".join(parts)
 
 
-def _label_at(text: str, pos: int, end: int, draft: bool = False) -> str:
+def _label_at(text: str, pos: int, end: int, draft: bool = False, memo: dict | None = None) -> str:
     """수 하나의 라벨 글 — 표 수 칸이면 행 왼쪽 글 칸·열 머리, 글 칸·문단이면 같은 마디의 앞 글(본문은 같은 문장, 같은 단위 앞 수 뒤부터)."""
     ls = text.rfind("\n", 0, pos) + 1
     le = text.find("\n", pos)
@@ -2180,7 +2345,7 @@ def _label_at(text: str, pos: int, end: int, draft: bool = False) -> str:
         k = next((j for j, (o, c) in enumerate(cells) if o <= rel < o + len(c)), None)
         if k is not None:
             if _NUMERIC_ONLY.fullmatch(cells[k][1].strip()):
-                return _table_labels(text, ls, line, k, cells)
+                return _table_labels(text, ls, line, k, cells, memo)
             lo = ls + cells[k][0]
             return text[max(lo, pos - 160):pos] if draft else _clause_before(text, lo, pos)
     if not draft:
@@ -2195,7 +2360,14 @@ def _label_at(text: str, pos: int, end: int, draft: bool = False) -> str:
     for nm_ in _NUM_UNIT.finditer(text, seg_lo, pos):
         if nm_.end() <= pos and _counter_at(text, nm_.end()) == unit and not nm_.group(2):
             seg_lo = nm_.end()
-    return text[seg_lo:pos]
+    return text[seg_lo:pos] + " ‖ " + _after_label(text, end)
+
+
+def _after_label(text: str, end: int) -> str:
+    """본문 수 뒤에 붙인 라벨 — 단위 뒤 같은 마디에서 다음 수 앞까지(24 자). 「119명 비전임」「450명 인증」 처럼 이름을 수 뒤에 적은 꼴."""
+    seg = text[end:end + 24]
+    cut = re.search(r"[\d\n,;，；(（)）]|다\.|[.!?。](?=\s)", seg)
+    return seg[:cut.start()] if cut else seg
 
 
 def _polarity(label: str, word: str) -> str | None:
@@ -2226,6 +2398,81 @@ def _num_occurrences(evidence_texts: list) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 다른 것을 가리키는 라벨
+# 8회차(반대 뜻 라벨)를 넓힌 것 — 수는 자료에 있는데 자료에서 그 수가 딸린 라벨과 본문에서 그 수에 붙인 라벨이 서로 다른 것을 가리키는 경우.
+# 12-28 v4 1229 요청 20: 「공학·ICT계열 취업률 76.4%(교원 54명, 학생 119명)」 의 119 는 자료 표에서 「비전임교원(명)」 열의 값이다.
+# 가리는 조건(막는 규칙이라 애매하면 통과): 본문 수 바로 앞 낱말 L 이 (가) 자료에 낱말로 나오고, (나) 자료에서 그 수의 모든 자리 라벨
+# (열 머리·행 머리·앞 마디)에 L 이 없고 L 과 겹치는 라벨 낱말(서로 포함 — 「전임교원」 ↔ 「교원」, 「재학생」 ↔ 「학생」)도 없으며,
+# (다) 자료 쪽 자리마다 같은 셈 단위(명이면 명)가 읽히고 라벨 낱말이 있을 때만. 낱말 목록은 두지 않는다.
+_LABEL_WORD = re.compile(r"[가-힣A-Za-z][가-힣A-Za-z·]*[가-힣A-Za-z]")
+_LEAD_WORD = re.compile(r"([가-힣A-Za-z][가-힣A-Za-z·]*[가-힣A-Za-z])[ \t]*[:：]?[ \t]*$")
+_PAREN_UNIT_IN = re.compile(r"[(（][ \t]*([가-힣%]{1,3})[ \t]*[)）]")
+_POST_PARTICLE = re.compile(r"(?:은|는|이|가|을|를|의|도|와|과|로|으로|에|에서)$")
+_MISMATCH_MAX_OCC = 30
+
+
+def _occ_unit(text: str, end: int, label: str) -> str | None:
+    """자료 쪽 수 자리의 셈 단위 — 수 뒤 단위, 없으면 라벨(열 머리 「비전임교원(명)」)의 괄호 단위 하나."""
+    c = _counter_at(text, end)
+    if c:
+        return c
+    if text[end:end + 1] == "%":
+        return "%"
+    us = {x.group(1) for x in _PAREN_UNIT_IN.finditer(label)}
+    return next(iter(us)) if len(us) == 1 else None
+
+
+def _mismatched_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> str | None:
+    """본문 수 앞 라벨이 자료에서 그 수가 딸린 라벨과 다른 것을 가리키면 그 수의 글, 아니면 None(애매하면 None)."""
+    ls = src.rfind("\n", 0, m.start(1)) + 1
+    line_end = src.find("\n", m.start(1))
+    if _is_table_line(src[ls:len(src) if line_end < 0 else line_end]):
+        return None                                    # 본문 표 칸은 보지 않는다(라벨이 머리줄·행에 흩어져 애매)
+    lm = _LEAD_WORD.search(src[max(ls, m.start(1) - 24):m.start(1)])
+    if not lm:
+        return None
+    word = _POST_PARTICLE.sub("", lm.group(1)) if len(lm.group(1)) > 2 else lm.group(1)
+    if len(word) < 2 or word in _QUALIFIERS:
+        return None                                    # 「누적·평균·목표」 같은 꾸밈말은 무엇을 세는 이름이 아니다
+    unit = _counter_at(src, m.end())
+    if not unit or m.group(2) or src[m.end():m.end() + 1] == "%" or unit in _STRUCTURAL or unit.startswith("원"):
+        return None                                    # 셈 단위(명·개·건…)로 센 수만 — 비율·금액·구조 숫자는 라벨이 지표 이름이라 맞대기 어렵다
+    ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)))
+    wcache = _ev_get(idx, "labelword", dict)
+    if (word, unit) not in wcache:
+        w_ = re.escape(word)
+        u_ = re.escape(unit)
+        # (가) 자료에서도 같은 단위로 무엇을 세는 이름으로 쓰인 낱말만 — 「학생 2,161명」「학생 수(명)」. 「기준」「입력」 같은 말은 판단하지 않는다
+        wcache[(word, unit)] = bool(re.search(r"(?<![가-힣A-Za-z])" + w_ + r"[ \t]?(?:수)?[ \t]*[:：]?[ \t]*(?:\d[\d,]*[ \t]?" + u_
+                                              + r"(?![가-힣])|[(（][ \t]*" + u_ + r"[ \t]*[)）])", ev_join))
+    if not wcache[(word, unit)]:
+        return None
+    pct = False
+    occs = _ev_get(idx, "numocc", lambda: _num_occurrences(evidence_texts)).get((_fmt(Decimal(m.group(1).replace(",", ""))), pct))
+    if not occs or len(occs) > _MISMATCH_MAX_OCC:
+        return None
+    after_words = [w for w in _LABEL_WORD.findall(_after_label(src, m.end())) if len(w) >= 2]
+    # 수 앞 같은 마디의 다른 낱말(셋까지) — 「전체 정원은 2,161명」 의 「전체」 가 자료 라벨 「전체」 와 겹치면 같은 것을 가리킨다
+    pre = src[max(ls, m.start(1) - 40):m.start(1)]
+    cut_ = [x.end() for x in re.finditer(r"[\d\n,;，；(（)）]|다\.|[.!?。](?=\s)", pre)]
+    after_words += [w for w in _LABEL_WORD.findall(pre[cut_[-1]:] if cut_ else pre) if len(w) >= 2][-3:]
+    lab_cache = _ev_get(idx, "numlabel", dict)
+    conflict = 0
+    for ti, a, b in occs:
+        if (ti, a) not in lab_cache:
+            lab_cache[(ti, a)] = _label_at(str(evidence_texts[ti]), a, b, memo=_ev_get(idx, "tabtop", dict))
+        lab = lab_cache[(ti, a)]
+        words = [w for w in _LABEL_WORD.findall(_PAREN_UNIT_IN.sub(" ", lab)) if len(w) >= 2]
+        if not words:
+            return None                                # 라벨을 못 읽은 자리 — 애매
+        if any(word in w or w in word for w in words) or any(x in w or w in x for x in after_words for w in words):
+            return None                                # (나) 같은 것을 가리키는 라벨(줄임·포함, 수 뒤에 적은 이름 「450명 인증」 도)이 있다
+        if _occ_unit(str(evidence_texts[ti]), b, lab) == unit:
+            conflict += 1                              # (다) 같은 단위를 세는 다른 이름에 딸린 자리
+        # 단위가 다르거나 읽히지 않는 자리(쪽 번호 「p.119」·다른 셈)는 이 수(…명)의 근거가 아니어서 판단에서 뺀다
+    return m.group(0).strip() if conflict else None
+
+
 def _flipped_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> str | None:
     """본문 수가 자료에서 반대 뜻 라벨에만 딸린 값이면 그 수의 글, 아니면 None(애매하면 None)."""
     d_label = _label_at(src, m.start(1), m.end(), draft=True)
@@ -2239,10 +2486,19 @@ def _flipped_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> st
     labels = []
     for ti, a, b in occs:
         if (ti, a) not in lab_cache:
-            lab_cache[(ti, a)] = _label_at(str(evidence_texts[ti]), a, b)
+            lab_cache[(ti, a)] = _label_at(str(evidence_texts[ti]), a, b, memo=_ev_get(idx, "tabtop", dict))
         labels.append(lab_cache[(ti, a)])
     words: set = set()
     plain_cache = _ev_get(idx, "plainword", dict)
+    src_cache = _ev_get(idx, "plainsrc", dict)             # 본문 쪽도 낱말마다 한 번만 찾는다(본문 수가 많으면 수마다 본문 전체를 다시 훑게 된다)
+    if src_cache.get("") is not src:
+        src_cache.clear()
+        src_cache[""] = src
+
+    def _plain_in_src(w: str) -> bool:
+        if w not in src_cache:
+            src_cache[w] = bool(re.search(r"(?<![가-힣])" + re.escape(w), src))
+        return src_cache[w]
     ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)))
     for lab in [d_label] + labels:
         for tm in _NEG_TOKEN.finditer(lab):
@@ -2252,7 +2508,7 @@ def _flipped_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> st
                 if w not in plain_cache:
                     pat = re.compile(r"(?<![가-힣])" + re.escape(w))
                     plain_cache[w] = bool(pat.search(ev_join))
-                if plain_cache[w] or re.search(r"(?<![가-힣])" + re.escape(w), src):
+                if plain_cache[w] or _plain_in_src(w):
                     words.add(w)
                     break
     for w in sorted(words, key=len, reverse=True):

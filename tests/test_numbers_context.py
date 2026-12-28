@@ -968,3 +968,71 @@ def test_opposite_label_rule_false_positive_guards():
     # % 값(99.0%)은 자료의 다른 라벨 셈 값(비특성화 99명)과 같은 값으로 보지 않는다
     ev2 = ["| 구분 | 인원 |\n| 비특성화 분야 | 99명 |\n", "특성화 분야 충원율 99.0%"]
     assert mask_unsupported("특성화 분야 충원율 99.0%", ev2, context=True)[1] == []
+
+
+_EV_1229_18 = ["프로그램 2 예산: 재학생 지원 9백만원, 교원 지원 10백만원, 이행점검 비예산", "1차년도 8백만원, 2~5차년도 각 11백만원, 5개년 52백만원",
+               "1차년도 1백만원, 2차년도 4백만원, 5백만원", "참고: 협력기관 24개, 24백만원 별도"]
+
+
+def test_sum_in_parentheses_must_add_up():
+    """「24백만원(재학생 지원 9백만원 + 교원 지원 10백만원 + 이행점검 비예산)」 — 괄호 식의 합(19)과 다른 합계는 근거에 같은 수가 있어도
+    가린다(12-28 v4 1229 요청 18). 맞게 쓴 꼴(단위 환산·「각」 곱셈)은 그대로 통과."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_18
+    t = ("(5) 1단계 예산: 24백만원(재학생 지원 9백만원 + 교원 지원 10백만원 + 이행점검 비예산), "
+         "5개년 총 52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)")
+    assert mask_unsupported(t, ev, context=True)[1] == ["24백만"]
+    assert mask_unsupported(t.replace("24백만원", "19백만원"), ev + ["1단계 19백만원"], context=True)[1] == []
+    assert mask_unsupported("5백만원(1차년도 1백만원 + 2차년도 4,000천원)", ev, context=True)[1] == []
+    assert mask_unsupported("6백만원(1차년도 1백만원 + 2차년도 4,000천원)", ev + ["6백만원"], context=True)[1] == ["6백만"]
+    assert mask_unsupported("5개년 총 52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)", ev, context=True)[1] == []
+    assert mask_unsupported("5개년 총 53백만원(1차년도 8백만원, 2~5차년도 각 11백만원)", ev + ["53백만원"], context=True)[1] == ["53백만"]
+
+
+def test_sum_in_parentheses_percent_and_ambiguous_cases():
+    """백분율 합(100%)은 보인 자릿수 반올림까지 허용. 애매한 꼴(쉼표만·「각」 인데 셀 수 없음·갈래가 다른 항·이어 적은 금액)은 판단하지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["비율 30%, 70%, 60%, 33.3%, 100%", "교원 10명 학생 20명 30명 31명", "예산 20백만원 60백만원 1억 2천만원 8천만원 4천만원 52백만원 8백만원 11백만원"]
+    assert mask_unsupported("100%(30% + 70%)", ev, context=True)[1] == []
+    assert mask_unsupported("100%(33.3% + 33.3% + 33.3%)", ev, context=True)[1] == []
+    assert mask_unsupported("100%(30% + 60%)", ev, context=True)[1] == ["100"]
+    assert mask_unsupported("30명(교원 10명 + 학생 20명)", ev, context=True)[1] == []
+    assert mask_unsupported("31명(교원 10명 + 학생 20명)", ev, context=True)[1] == ["31"]
+    assert "31" in mask_unsupported("합계 31명 = 10명 + 20명", ev, context=True)[1]
+    # 애매하면 통과
+    assert mask_unsupported("30명(교원 10명 + 예산 20백만원)", ev, context=True)[1] == []          # 갈래가 다르다
+    assert mask_unsupported("52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)", ev, context=True)[1] == []   # 총·합계 없는 쉼표 나열
+    assert mask_unsupported("총 60백만원(각 20백만원)", ev, context=True)[1] == []                   # 몇 개인지 셀 수 없다
+    assert mask_unsupported("1억 2천만원(8천만원 + 4천만원)", ev, context=True)[1] == []             # 이어 적은 금액
+
+
+_EV_1229_20 = ["<표> 계열별 교육역량 현황\n| 계열 구분 | 교원 수 | 교원 수 | 취업률(%) | 운영 교육과정 수 |\n"
+               "| 계열 구분 | 전임교원(명) | 비전임교원(명) | 취업률(%) | 운영 교육과정 수 |\n"
+               "| 공학·ICT계열 | 54명 | 119명 | 76.4% | 57(5.7) |\n| 보건·의료계열 | 51명 | 90명 | 72.6% | 4(1) |\n",
+               "학생 상담: 학생 200명, 재학생 2,161명", "특성화학과 중도탈락률 p.119"]
+
+
+def test_value_from_other_label_is_masked():
+    """수는 자료에 있지만 자료에서 그 수가 딸린 라벨(비전임교원)과 본문 라벨(학생)이 다른 것을 가리키는 경우 — 12-28 v4 1229 요청 20
+    「공학·ICT계열 취업률 76.4%(교원 54명, 학생 119명)」. 119 는 비전임교원 열의 값이다. 쪽 번호 「p.119」 처럼 단위가 다른 자리는 판단에서 뺀다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_20
+    t = "공학·ICT계열 취업률 76.4%(교원 54명, 학생 119명)로 4개 계열 중 최고"
+    assert mask_unsupported(t, ev, context=True)[1] == ["119"]
+    assert mask_unsupported(t.replace("학생 119명", "비전임교원 119명"), ev, context=True)[1] == []
+
+
+def test_other_label_rule_false_positive_guards():
+    """줄임(전임교원 → 교원)·포함(재학생 → 학생)·수 뒤에 적은 이름(「119명 비전임」)·같은 수가 본문 라벨에도 딸린 경우·행 머리만 있는 표는 통과.
+    자료에 같은 단위로 세는 이름으로 나오지 않는 말(「강사」)도 판단하지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_20
+    assert mask_unsupported("공학·ICT계열 교원 54명", ev, context=True)[1] == []
+    assert mask_unsupported("공학·ICT 54명 전임/119명 비전임, 취업률 76.4%", ev, context=True)[1] == []
+    assert mask_unsupported("공학·ICT계열 강사 119명", ev, context=True)[1] == []
+    assert mask_unsupported("학생 2,161명", ["| 구분 | 재학생(명) |\n| 전체 | 2,161 |\n", "학생 200명"], context=True)[1] == []
+    both = ev + ["상담 참여 학생 119명"]
+    assert mask_unsupported("공학·ICT계열 학생 119명", both, context=True)[1] == []
+    rows = ["| 비전임교원 | 119명 |\n| 전임교원 | 54명 |\n", "학생 200명"]
+    assert mask_unsupported("비전임교원 119명, 전임교원 54명", rows, context=True)[1] == []
+    assert mask_unsupported("학생 119명", rows, context=True)[1] == ["119"]
