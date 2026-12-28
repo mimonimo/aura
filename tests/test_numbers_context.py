@@ -1204,3 +1204,66 @@ def test_security_review_12_equals_paren_and_count_columns():
     assert mask_unsupported("예산: P1(공간혁신) 반도체 환경 고도화 380,000천원 + 피지컬AI 인프라 구축 300,000천원 = 680,000천원.",
                             ev2, context=True)[1] == []
     assert mask_unsupported("소요예산은 84백만원(MD 교육과정 개발·운영) + 12백만원(수강지원·학습관리) = 96백만원임", ev2, context=True)[1] == []
+
+
+def test_security_review_13_paren_ops_count_cells_and_kinds():
+    """12-28 보안 검토 13 과 같은 갈래 스스로 훑기.
+    (1) 「=」 식의 이름 괄호 걷기 전 원래 틈에서 연산자 먼저 — 「(-)」「(−)」「(△)」 는 이름이 아니다. 항 사이의 글자 붙은 번호(「나머지5」)는
+    이름으로 걷지 않는다(걷으면 합이 줄어 틀린 합계가 맞아 보임).
+    (2) 짧은 행 밀어 읽기 — 꽉 찬 행의 「약 30명」「총 5건」「10~20명」「(30명)」 같은 수량 칸도 셈 열 근거.
+    (3) 갈래 읽기 — 금액은 정확한 통화 단위만(「연구원」 은 금액 아님), 라틴·기호·괄호 단위는 셈, 목록 머리 번호는 지움.
+    (4) 거꾸로 — 근거에 금액으로만 있는 값을 사람 수로, 사람 수로만 있는 값을 %로 쓴 것도 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["가 10,000천원, 나 65,000천원, 다 5천원"]
+    for t in ("예산(10,000천원 (-) + 65,000천원 = 75,000천원)", "예산(10,000천원 (−) + 65,000천원 = 75,000천원)",
+              "예산((△) 10,000천원 + 65,000천원 = 75,000천원)", "예산(10,000천원 + 나머지5 + 65,000천원 = 75,000천원)"):
+        assert "75,000천" in mask_unsupported(t, ev, context=True)[1], t
+    assert mask_unsupported("예산(가 사업 10,000천원 + 나 사업 65,000천원 = 75,000천원)", ev, context=True)[1] == []
+    for cell in ("약 30명", "총 5건", "10~20명", "(30명)", "20%"):
+        tb = [f"구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 실습 | 학생 | {cell} | 5,000\n현장 견학 | 학생 | 안내 | 4,000\n"]
+        assert mask_unsupported("교원 연수 300천원", tb, context=True)[1] == ["300천"], cell
+    assert mask_unsupported("교원 연수 300천원", ["연구원 300원로"], context=True)[1] == []           # 「원로」 — 금액 아님이 애매하면 통과
+    assert mask_unsupported("장비 30천원", ["무게 30 kg"], context=True)[1] == ["30천"]
+    assert mask_unsupported("장비 20천원", ["인원 20(명)"], context=True)[1] == ["20천"]
+    assert mask_unsupported("참여 300명", ["예산 300천원"], context=True)[1] == ["300"]
+    assert mask_unsupported("참여율 30%", ["참여 30명"], context=True)[1] == ["30"]
+    assert mask_unsupported("참여 300명", ["예산 300천원, 참여 300명"], context=True)[1] == []
+
+
+def test_stacked_table_new_header_unit():
+    """엑셀 한 시트에 표가 빈 줄 없이 이어지면(「추진일정」 표 밑 「1단계 세부 추진계획 … 소요예산 / (천원)」) 아래 표의 금액이 앞 표 머리
+    (「학과구조 개편연계」)로 읽혀 천원이 붙지 않았다 — 「450,000천원」 이 가려지고 「200,000천원」 은 빠졌다(12-28 v4 1229 요청 26).
+    자료 행 뒤 수 없는 행 묶음에 단위가 적힌 칸이 있으면 새 머리로. 단위 없는 행은 머리를 바꾸지 않고, 새 머리가 사람 수면 금액 아님."""
+    from zzaimy.verify.numbers import mask_unsupported
+    top = ("세부프로그램명 | 2026. 하반기 | 2027 | 학과구조 개편연계\n"
+           "반도체 분야 실습기자재 확충 | ● | ● | 개편 모집단위 우선 배정\n")
+    ev = [top + "1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획\n"
+          "세부프로그램명 | 항목 | 추진 내용 및 방법 | 소요예산 / (천원)\n"
+          "반도체 분야 실습기자재 확충 | 주관부서 | · 실습 기자재 확충 | 450,000\n"
+          "피지컬AI 분야 실습기자재 확충 | 주관부서 | · 피지컬AI 실습 장비 | 200,000\n"]
+    assert mask_unsupported("반도체 분야 실습기자재 확충: 주관 특성화학과, 450,000천원", ev, context=True)[1] == []
+    assert mask_unsupported("피지컬AI 분야 실습기자재 확충 200,000천원", ev, context=True)[1] == []
+    assert mask_unsupported("반도체 분야 실습기자재 확충 450,000백만원", ev, context=True)[1] == ["450,000백만"]
+    textrow = [top + "비고 | 내용 | 운영 방식 | 연중 상시\n반도체 분야 실습기자재 확충 | 주관부서 | 장비 | 450,000\n"]
+    assert mask_unsupported("반도체 분야 실습기자재 확충 450,000천원", textrow, context=True)[1] == ["450,000천"]
+    people = [top + "세부프로그램명 | 항목 | 내용 | 참여 인원(명)\n반도체 분야 실습기자재 확충 | 주관부서 | 장비 | 450,000\n(단위: 천원)"]
+    assert mask_unsupported("반도체 분야 실습기자재 확충 450,000천원", people, context=True)[1] == ["450,000천"]
+    second = ["(단위: 백만원)\n구분 | 2026년 | 2027년\n구분 | 예산액 | 예산액\n가 사업 | 34 | 56\n"]   # 단위 없는 둘째 머리줄은 위 단위를 이어 씀
+    assert mask_unsupported("가 사업 56백만원", second, context=True)[1] == []
+    # 세로로 합친 세부프로그램명 칸 아래 행은 첫 칸이 빈 칸(「 | 주관부서 | ·AI-X추진단 |  |  | 50,000」) — 첫 칸을 버리지 않는다(요청 27)
+    merged = ["1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획 | 1단계 세부 추진계획\n"
+              "세부프로그램명 | 항목 | 세부내용 | 추진 내용 및 방법 | 추진 내용 및 방법 | 소요예산 / (천원)\n"
+              " | 주관부서 | ·AI-X추진단, / 취업지원처 |  |  | 6,000\n | 추진일정 | ·2026.10.~2027.02. |  |  | 6,000\n"
+              " | 주관부서 | ·AI-X추진단 |  |  | 50,000\n | 추진일정 | ·2027.03.~2027.08. |  |  | 50,000\n"]
+    assert mask_unsupported("AI 진로설계 시스템 구축: 주관 AI-X추진단, 2027.03.~2027.08., 50,000천원", merged, context=True)[1] == []
+    assert mask_unsupported("AI 진로설계 시스템 구축 50,000백만원", merged, context=True)[1] == ["50,000백만"]
+
+
+def test_spaced_label_number_list_particle():
+    """「프로그램 1·3과의 연계」 의 3 은 띄어 쓴 이름 뒤 번호 목록의 번호, 「과의」 는 조사 — 학과 셈 「3과」 로 가렸다(12-28 v4 1229 요청 28).
+    번호 목록(「·」「,」「~」 로 이은 번호)일 때만 띄어 쓴 이름 번호로 보고, 번호 하나(「학생 3과를」)는 셈 단위로 그대로 본다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["프로그램 1 운영, 학과 3개"]
+    for t in ("⑥ 프로그램 1·3과의 연계", "과제 2, 4와는 별도로 운영", "표 3~5와의 비교"):
+        assert mask_unsupported(t, ev, context=True)[1] == [], t
+    assert mask_unsupported("학생 3과를 신설", ev, context=True)[1] == ["3과"]

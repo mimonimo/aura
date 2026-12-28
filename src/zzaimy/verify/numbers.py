@@ -326,7 +326,9 @@ def _cells(line: str) -> list[tuple[int, str]]:
     """표 줄의 칸 (줄 안 시작 자리, 글) — 앞 「|」 로 시작하는 줄과 「 | 」 로만 이은 줄 둘 다."""
     out, at = [], 0
     parts = line.split("|")
-    lead = line.lstrip().startswith("|")
+    # 「 | 주관부서 | … | 50,000」 처럼 「 | 」 로 시작하는 줄은 첫 칸이 빈 칸(세로로 합친 이름 칸 아래)이다 — 마크다운 앞 「|」 로 보고
+    # 첫 칸을 버리면 행이 한 칸 짧아져 50,000 이 「소요예산 (천원)」 아닌 앞 열로 읽혔다(12-28 v4 1229 요청 27)
+    lead = line.lstrip().startswith("|") and not line.startswith(" | ")
     for k, part in enumerate(parts):
         if not (lead and k == 0):
             out.append((at, part))
@@ -362,6 +364,7 @@ def _bare_cells(ev: str) -> tuple:
     hdr_units: set = set()                             # 머리줄 칸의 표 단위 선언들(「단위: 천원」)
     text_cols: set = set()                             # 이 표에서 폭이 꽉 찬 자료 행이 수 아닌 글을 담은 열(글 열인 근거)
     count_cols: set = set()                            # 폭이 꽉 찬 자료 행이 맨 수·수+단위를 담은 열(셈 열 근거 — 밀어 읽기 막음)
+    pend_head: list = []                               # 자료 행 뒤에 온 수 없는 행들(다음 표 머리줄 후보)
     pending: list = []                                 # 짧은 행 끝 수 칸 — (out 자리, 열, 그 표의 text_cols, 민 판정) 표를 다 읽은 뒤 정한다
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
@@ -377,10 +380,29 @@ def _bare_cells(ev: str) -> tuple:
             in_table = True
             text_cols = set()
             count_cols = set()
+            pend_head = []
             # 표에 바로 붙은 캡션(「<표 3> 산출 내역 (단위: 천원)」)의 단위 선언 — 그 표 전체의 단위 후보
             cap_units = {_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))] for cap in above for dm in _DECLARED.finditer(cap)}
             hdr_units = set()
             above = []
+        if not nums and data_seen:
+            # 빈 줄 없이 이어 붙은 다음 표의 머리줄 — 엑셀 한 시트에 표 여럿(「추진일정」 표 바로 밑 「1단계 세부 추진계획 … 소요예산 / (천원)」).
+            # 앞 표 머리로 읽어 450,000 이 「학과구조 개편연계」 열이 되어 천원이 붙지 않았다(12-28 v4 1229 요청 26). 수 없는 행을 모아 두고,
+            # 그 묶음에 단위가 적힌 칸(「(천원)」「단위: 천원」)이 있을 때만 다음 수 행부터 새 머리로 쓴다 — 단위 없는 둘째 머리줄
+            # (「예산액 | 비율」, 위 머리줄의 단위를 이어 씀)이나 글만 든 자료 행은 머리를 바꾸지 않는다
+            pend_head.append(cells)
+            if len(pend_head) > 4:
+                pend_head.pop(0)
+            continue
+        if pend_head:
+            if any(_CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX]) for r in pend_head for _o, c in r):
+                head_rows, text_cols, count_cols, hdr_units = list(pend_head), set(), set(), set()
+                for r in pend_head:
+                    for _o, c in r:
+                        dm = _DECLARED.search(c[:_CELL_MAX])
+                        if dm and not re.search(r"[(（]", c[:dm.start()][-3:]):
+                            hdr_units.add(_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))])
+            pend_head = []
         if not nums and not data_seen:
             for _o, c in cells:                        # 머리줄 칸의 「단위: 천원」(괄호 없는 선언) — 표 전체의 단위 후보(캡션보다 먼저)
                 dm = _DECLARED.search(c[:_CELL_MAX])
@@ -410,8 +432,10 @@ def _bare_cells(ev: str) -> tuple:
             for k_, (_o, c_) in enumerate(cells):
                 if not c_:
                     continue
-                if _NUMERIC_CELL.fullmatch(c_) or re.match(r"[\d.,]+[ \t]*[가-힣%]", c_):
-                    count_cols.add(k_)                 # 맨 수·수+단위 칸(「30명」「5건」「20%」) — 셈 열 근거, 이 열은 밀어 읽지 않는다(12-28 보안 검토 12)
+                if _NUMERIC_CELL.fullmatch(c_) or any(_num_kind(c_, x_) in ("count", "pct") for x_ in _NUM_UNIT.finditer(c_)):
+                    # 맨 수 칸·수량 칸(「30명」「약 30명」「총 5건」「10~20명」「(30명)」「20%」) — 셈 열 근거, 이 열은 밀어 읽지 않는다
+                    # (12-28 보안 검토 12·13: 칸을 훑어 수+셈·% 가 하나라도 있으면). 그런 수량이 없는 칸만 글 열
+                    count_cols.add(k_)
                 else:
                     text_cols.add(k_)
         tail = set()
@@ -546,21 +570,40 @@ def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, der
     return True                                        # 금액 아닌 칸(사람 수·비율)에서만 온 수를 금액으로 썼다
 
 
+# 수 뒤 라틴·기호·괄호 단위(「30 kg」「20(명)」「15㎡」) — 셈 쪽 단위로 본다(금액 괄호 단위는 _money_value 가 먼저 읽는다)
+_OTHER_UNIT_AFTER = re.compile(r"[ \t]?(?:[A-Za-z㎡㎏㎞㎝㎜°℃]+(?![가-힣])|[(（][ \t]*[가-힣A-Za-z%]{1,3}[ \t]*[)）])")
+
+
+def _num_kind(t: str, mm: re.Match, memo: dict | None = None, draft: bool = False) -> str:
+    """수 하나의 갈래 — money(원·금액 단위, 금액 열 머리 표 칸), pct(%), count(셈 단위·라틴·기호·괄호 단위), none(단위를 못 읽음).
+    금액은 정확한 통화 단위(원·_MONEY_UNIT 열쇠)만 — 「…원」 으로 끝나는 다른 낱말(「연구원」「지원」)은 금액이 아니다."""
+    end = mm.end()
+    if not mm.group(2) and "\n" in t[mm.end(1):end]:
+        end = mm.end(1)                                # 줄 끝 칸(「… | 27.83\n교육…」) — 다음 줄 첫 낱말을 단위로 읽지 않는다
+    if t[end:end + 1] == "%" or t.startswith("퍼센트", end):
+        return "pct"
+    # 셈 단위를 먼저 — 「(단위: 천원)」 표의 「인원(명)」 열 칸 12 는 단위 선언으로 금액처럼 읽혀도 사람 수다
+    c = _counter_at(t, end, memo) if memo is not None else _counter_at(t, end)
+    if c:
+        if c in ("%", "퍼센트", "％"):
+            return "pct"                               # 열 머리 「(%)」 아래 칸
+        return "money" if (c == "원" or c in _MONEY_UNIT) else "count"
+    if _money_value(t, mm, draft=draft, memo=memo):
+        return "money"
+    if _COUNTER_AFTER.match(t, end) or _OTHER_UNIT_AFTER.match(t, end):
+        return "count"
+    return "none"
+
+
 def _value_kinds(evidence_texts: list) -> dict:
-    """근거 수의 갈래 — 값(맨 숫자, 큰 단위 곱한 값 둘 다) → {"money", "pct", "count", "none"}. 금액(원·금액 단위·금액 열 머리), 백분율,
-    셈 단위(명·건·개사…, 구조 단위 포함), 단위를 못 읽은 수(none). 글 길이에 선형(수마다 한 번)."""
+    """근거 수의 갈래 — 값(맨 숫자, 큰 단위 곱한 값 둘 다) → {"money", "pct", "count", "none"} (_num_kind). 목록 머리 번호(「1. 」)는
+    다른 추출기처럼 먼저 지운다. 글 길이에 선형(수마다 한 번)."""
     kinds: dict = {}
     for ev in evidence_texts:
-        t = str(ev or "")
+        t = _LIST_MARKER.sub("\n", str(ev or ""))
         memo: dict = {}
         for mm in _NUM_UNIT.finditer(t):
-            if _money_value(t, mm, memo=memo):
-                k = "money"
-            elif t[mm.end():mm.end() + 1] == "%":
-                k = "pct"
-            else:
-                c = _counter_at(t, mm.end(), memo)
-                k = "none" if not c else ("money" if c.endswith("원") or c in _MONEY_UNIT else "count")
+            k = _num_kind(t, mm, memo)
             raw = Decimal(mm.group(1).replace(",", ""))
             for key in {_fmt(raw), _fmt(raw * _UNIT_VALUE.get(mm.group(2) or "", 1))}:
                 kinds.setdefault(key, set()).add(k)
@@ -568,18 +611,29 @@ def _value_kinds(evidence_texts: list) -> dict:
 
 
 def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derived) -> bool:
-    """금액으로 쓴 수가 근거에서 셈 단위(명·건·%…)로만 나오는가 — 근거 「참여 300명 내외」 하나로 본문 「교원 연수 300천원」 이 통과하던 것.
-    표면 숫자만 맞으면 _supported 가 받고, 금액은 맥락 대조(_context_fail)도 건너뛰어 갈래가 달라도 근거가 됐다. 근거의 그 값 자리가 모두
-    단위가 읽히고 금액이 아닐 때만 막는다 — 단위를 못 읽은 자리·금액 자리가 하나라도 있으면 예전처럼 둔다(애매하면 통과)."""
-    v = _money_value(src, m, draft=True)
-    if not v or v in money_ok or v in bare_ok or v in derived:
+    """본문 수의 갈래(금액·%·셈)가 근거에서 그 값이 나오는 갈래 어디에도 없는가 — 근거 「참여 300명 내외」 하나로 본문 「교원 연수 300천원」 이,
+    거꾸로 「예산 300천원」 하나로 「참여 300명」·「30명」 하나로 「30%」 가 통과하던 것(표면 숫자만 맞으면 받고, 금액·%는 맥락 대조도
+    건너뛰며, 맥락 대조는 금액 자리를 모르고 지나갔다). 근거의 그 값 자리가 모두 단위가 읽히고 본문과 갈래가 다를 때만 막는다 —
+    단위를 못 읽은 자리가 하나라도 있으면 예전처럼 둔다(애매하면 통과). 셈 단위끼리(명·건)는 맥락 대조가 본다."""
+    d = _num_kind(src, m, draft=True)
+    if d == "none":
         return False
+    if d == "count":
+        c = _counter_at(src, m.end())
+        if c and c in _STRUCTURAL:
+            return False                               # 구조 숫자(단계·차년도·월)는 갈래 대조 밖
+    if d == "money":
+        v = _money_value(src, m, draft=True)
+        if v in money_ok or v in bare_ok or v in derived:
+            return False
     raw = Decimal(m.group(1).replace(",", ""))
-    keys = {_fmt(raw), _fmt(raw * _UNIT_VALUE.get(m.group(2) or "", 1))} - set(derived)
+    keys = {_fmt(raw), _fmt(raw * _UNIT_VALUE.get(m.group(2) or "", 1))}
+    if keys & set(derived):
+        return False                                   # 셈한 값
     seen = set()
     for k in keys:
         seen |= kinds.get(k, set())
-    return bool(seen) and not (seen & {"money", "none"})
+    return bool(seen) and "none" not in seen and d not in seen
 
 
 def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str], bare_ok=frozenset()) -> bool:
@@ -736,7 +790,9 @@ def _particle_chain(w: str) -> bool:
 
 
 def _label_number(text: str, end: int) -> bool:
-    """end 바로 앞 수가 앞 이름에 붙은 번호인가 — 「프로그램3」「과제2」, 또는 그런 번호에 「·」「,」 로 이은 번호(「프로그램1·3」)."""
+    """end 바로 앞 수가 앞 이름에 붙은 번호인가 — 「프로그램3」「과제2」, 또는 그런 번호에 「·」「,」「~」 로 이은 번호(「프로그램1·3」).
+    이름과 띄어 쓴 번호는 번호 목록일 때만(「프로그램 1·3과의」「과제 2, 4와」「표 3~5와」) — 12-28 v4 1229 요청 28: 「프로그램 1·3과의 연계」 의
+    3 이 학과 셈 「3과」 로 읽혀 가려졌다. 띄어 쓴 번호 하나(「학생 3과를」)는 셈일 수 있어 그대로 본다(보안 검토 12-28)."""
     if end == 0 or text[end - 1].isspace():
         return False                                   # 수 뒤에 빈칸이 있으면 끝말이 수에 붙지 않았다
     i = end
@@ -744,13 +800,27 @@ def _label_number(text: str, end: int) -> bool:
         i -= 1
     if i == end or i == 0:
         return False
+    lo = max(0, i - 80)                                # 되짚기는 짧은 폭만
+    listed = 0
+    while True:
+        k = i
+        while k > lo and text[k - 1] in " \t":
+            k -= 1
+        if k > lo and text[k - 1] in "·,，~∼〜":
+            k -= 1
+            while k > lo and text[k - 1] in " \t":
+                k -= 1
+            j = k
+            while j > lo and text[j - 1].isdigit():
+                j -= 1
+            if j < k and j > lo:
+                i, listed = j, listed + 1
+                continue
+        break
     if re.match(r"[가-힣A-Za-z]", text[i - 1]):
         return True
-    if text[i - 1] in "·,，" and i >= 2 and text[i - 2].isdigit():
-        j = i - 1
-        while j > 0 and text[j - 1].isdigit():
-            j -= 1
-        return j > 0 and bool(re.match(r"[가-힣A-Za-z]", text[j - 1]))
+    if listed and text[i - 1] in " \t" and i >= 2 and re.match(r"[가-힣A-Za-z]", text[i - 2]):
+        return True
     return False
 
 
@@ -1447,6 +1517,22 @@ def _differences(src: str) -> list[tuple[int, int, str, str, int, int]]:
 _YEAR_RANGE_N = re.compile(r"((?:19|20)\d{2})\s*(?:년)?\s*[~∼〜\-–]\s*((?:19|20)?\d{2})\s*년?[^\d\n]{0,12}?(\d{1,2})\s*(?:년|개년)")
 
 
+_CALC_CUT_BEFORE = re.compile(r"(?:[−\-–—×*÷/✕△▲▽▼+＋]|[(（][ \t]*[−\-–△▲▽▼][ \t]*[)）])[ \t(（]*$")
+
+
+def _calc_cut_before(src: str, start: int) -> bool:
+    """셈 식 바로 앞(빈칸·여는 괄호 건너)이 연산자·음수 표시면 True — 식의 앞부분이 빠졌다. 줄머리 글머리표 「- 」 는 아니다."""
+    seg = src[max(0, start - 8):start]
+    cm = _CALC_CUT_BEFORE.search(seg)
+    if not cm:
+        return False
+    if seg[cm.start():cm.start() + 1] in "-–—" and src[max(0, start - 8) + cm.start() + 1:start][:1] in " \t":
+        ls = src.rfind("\n", 0, start) + 1
+        if not src[ls:max(0, start - 8) + cm.start()].strip():
+            return False                               # 줄머리 「- 」 글머리표
+    return True
+
+
 def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tuple[list[tuple[int, int]], set[str]]:
     """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다.
     ev_years(근거에 있는 연도)를 주면 연도 범위 햇수는 범위 양 끝이 근거에 있을 때만 — 연도는 수치 대조에서 빠져 지어낸 범위로 통과하지 않게."""
@@ -1458,6 +1544,8 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
         got, want = _eval_calc(m.group(1)), _amount_value(m.group(2))
         if got is None or want is None:
             continue
+        if _calc_cut_before(src, m.start()):
+            continue                                   # 식이 앞에서 잘렸다 — 「(△) 10 + 65 = 75」「100 − 10 + 65」 의 앞부분이 빠진 채 셈(12-28 보안 검토 13)
         if abs(want - got) <= max(abs(got) / 200, 0.5):
             spans.append((m.start(2), m.end(2)))
             vals.add(_fmt(Decimal(want.numerator) / Decimal(want.denominator)))   # 결과 전체 값만(「1억 800만」 의 800 따로는 아니다)
@@ -2072,7 +2160,8 @@ def _eq_left_start(src: str, ls: int, eq: int) -> int | None:
     return lo
 
 
-_EQ_PAREN_LABEL = re.compile(r"[(（][^()（）\d]{0,40}[)）]")
+# 이름 괄호 — 글자로 시작하고 수·연산자·부호·「각」 이 없는 것만(「(공간혁신)」). 「(-)」「(−)」「(△)」 는 이름이 아니다(12-28 보안 검토 13)
+_EQ_PAREN_LABEL = re.compile(r"[(（][ \t]*[가-힣A-Za-z][^()（）\d−\-–—×*÷/✕△▲▽▼+＋=＝각]{0,39}[)）]")
 
 
 def _eq_sum_ok(src: str, ls: int, eq: int, kind: str, val: Decimal, term_ok) -> bool:
@@ -2085,13 +2174,17 @@ def _eq_sum_ok(src: str, ls: int, eq: int, kind: str, val: Decimal, term_ok) -> 
     terms, labels = [], []
     for mm in _NUM_UNIT.finditer(src, b, eq):
         prev = src[mm.start() - 1] if mm.start() > b else ""
-        if prev and re.match(r"[가-힣A-Za-z]", prev) and not mm.group(2) and not _money_value(src, mm, draft=True) \
-                and src[mm.end():mm.end() + 1] != "%" and not _counter_at(src, mm.end()):
-            labels.append(mm)                          # 이름에 붙은 번호(「P1」「과제2」) — 항이 아니다
-            continue
+        if (not terms and prev and re.match(r"[가-힣A-Za-z]", prev) and not mm.group(2) and not _money_value(src, mm, draft=True)
+                and src[mm.end():mm.end() + 1] != "%" and not _counter_at(src, mm.end())):
+            labels.append(mm)                          # 첫 항 앞 이름에 붙은 번호(「P1」「과제2」) — 항이 아니다. 항 사이의 번호는 이름으로 치지 않는다
+            continue                                   # (「+ 나머지5 +」 를 걷으면 합이 줄어 틀린 합계가 맞아 보인다, 12-28 보안 검토 13)
         terms.append(mm)
     if len(terms) < 2:
         return False
+
+    raw_gaps = [src[b:terms[0].start()]] + [src[x.end():y.start()] for x, y in zip(terms, terms[1:])] + [src[terms[-1].end():eq]]
+    if any(_EQ_BAD_OP.search(g_) for g_ in raw_gaps):
+        return False                                   # 걷기 전 원래 틈에서 먼저 — 「(−)」「(△)」 가 이름 괄호로 사라지지 않게
 
     def _gap(x: int, y: int) -> str:
         g = src[x:y]
@@ -2458,6 +2551,9 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             if not context or Decimal(surface) <= 1 or _counter_at(src, m.end()) in _STRUCTURAL:
                 continue                                      # 구조 숫자·날짜 단위·「1」 은 예전처럼 보지 않는다
             ctx_label = _context_fail(src, m, occ(), small=True)
+            if ctx_label is None and _kind_mismatch(src, m, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)),
+                                                    allowed_money, bare_, derived):
+                ctx_label = m.group(0).strip()             # 근거에서 다른 갈래(금액·%·셈)로만 나오는 값
             if ctx_label is None:
                 ctx_label = _flipped_label(src, m, evidence_texts, idx) or _mismatched_label(src, m, evidence_texts, idx)   # 반대 뜻·다른 것을 가리키는 라벨에 딸린 값
                 if ctx_label is None:
