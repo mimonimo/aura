@@ -37,7 +37,7 @@ def test_blank_slots_skip_rows_with_person_labels():
     d["text"] = rd.render_table_text(d)
     assert rd.table_text(json.dumps(d), keep_blanks=True).split("\n") == ["성명 | 홍길동", "감축 | 70명"]   # 사람 라벨 든 표는 통째로
     for w in (*pii._NAME_LABELS, *pii._TITLES):
-        assert rd._PII_ROW.search(w), w
+        assert rd._PII_ROW.search(w) and rd._pii_label_cell(w) and rd._pii_label_cell(" ".join(w)), w
 
 
 def test_masker_collapses_blank_cells_and_table_gate():
@@ -64,3 +64,19 @@ def test_outbound_vault_collapses_blank_cells():
     v = outbound.Vault()
     out = v.mask("성명 |  | 홍길동")
     assert "홍길동" not in out
+
+
+def test_table_keeps_blanks_when_label_is_only_inside_a_name():
+    """표 전체 빈 자리 빼기는 사람 라벨 칸일 때만 — 「·교수학습지원센터」 의 「교수」 로 사업 표 전체를 접어 예산 값이 앞 열로
+    당겨졌다(12-28 v4 1229 요청 24). 라벨 칸·띄어 쓴 라벨 낱말은 지금처럼 통째로 접는다."""
+    import json
+    from zzaimy.app import render as rd
+    d = {"n_rows": 2, "n_cols": 4, "cells": [[0, 0, 1, 1, 0, "세부프로그램"], [0, 1, 1, 1, 0, "주관부서"], [0, 2, 1, 1, 0, "추진 내용 및 방법"], [0, 3, 1, 1, 0, "소요예산 (천원)"],
+                                            [1, 0, 1, 1, 0, "AI 역량강화 특강"], [1, 1, 1, 1, 0, "·교수학습지원센터"], [1, 2, 1, 1, 0, ""], [1, 3, 1, 1, 0, "65,000"]]}
+    d["text"] = rd.render_table_text(d)
+    assert rd.table_text(json.dumps(d), keep_blanks=True).split("\n")[1] == "AI 역량강화 특강 | ·교수학습지원센터 |  | 65,000"
+    for head in ("담당 교수", "지도교수", "연락처(휴대폰)", "전화번호", "성명: 홍길동"):
+        d2 = json.loads(json.dumps(d))
+        d2["cells"][2][5] = head
+        d2["text"] = rd.render_table_text(d2)
+        assert "|  |" not in rd.table_text(json.dumps(d2), keep_blanks=True), head

@@ -360,6 +360,8 @@ def _bare_cells(ev: str) -> tuple:
     above: list[str] = []                              # 표에 바로 붙은 위 글 줄(캡션) 둘까지 — 빈 줄이 끼면 비운다
     cap_units: set = set()                             # 캡션의 단위 선언들
     hdr_units: set = set()                             # 머리줄 칸의 표 단위 선언들(「단위: 천원」)
+    text_cols: set = set()                             # 이 표에서 폭이 꽉 찬 자료 행이 수 아닌 글을 담은 열(글 열인 근거)
+    pending: list = []                                 # 짧은 행 끝 수 칸 — (out 자리, 열, 그 표의 text_cols, 민 판정) 표를 다 읽은 뒤 정한다
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         if not (line.lstrip().startswith("|") or line.count(" | ") >= 2):
@@ -372,6 +374,7 @@ def _bare_cells(ev: str) -> tuple:
         nums = [(k, cm) for k, (_o, c) in enumerate(cells) if len(c) <= _CELL_MAX for cm in [_PLAIN_CELL.fullmatch(c)] if cm]
         if not in_table:
             in_table = True
+            text_cols = set()
             # 표에 바로 붙은 캡션(「<표 3> 산출 내역 (단위: 천원)」)의 단위 선언 — 그 표 전체의 단위 후보
             cap_units = {_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))] for cap in above for dm in _DECLARED.finditer(cap)}
             hdr_units = set()
@@ -401,6 +404,8 @@ def _bare_cells(ev: str) -> tuple:
         # 사람 수·비율이면 금액으로 읽지 않는다
         width = max((len(r) for r in head_rows), default=0)
         short = width - len(cells)
+        if width and short == 0:
+            text_cols.update(k_ for k_, (_o, c_) in enumerate(cells) if c_ and not _NUMERIC_CELL.fullmatch(c_))
         tail = set()
         if short > 0:
             for k_ in range(len(cells) - 1, -1, -1):
@@ -410,29 +415,62 @@ def _bare_cells(ev: str) -> tuple:
         for k, cm in nums:
             v = _fmt(Decimal(cm.group(1).replace(",", "")))
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
-            if k in tail and not (_CELL_UNIT.search(head) or _MONEY_HEAD.search(head) or _NOT_MONEY_HEAD.search(head)):
-                # 제 자리 열 머리가 단위·금액·셈 말이 없는 글 열(「추진 내용 및 방법」)일 때만 — 제 자리 머리로 이미 읽히는 칸은 판정을 바꾸지 않는다
-                head += " " + " ".join(r[k + short][1] for r in head_rows if k + short < len(r))
-            head_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(head)}
-            if _NOT_MONEY_HEAD.search(head):
-                money = False
-            elif not _MONEY_HEAD.search(head):
-                # 금액 말이 행 이름에서만 왔으면 행 이름도 사람 수·건수·비율 말이 없어야 한다(「예산 집행 건수」「사업비 집행률」)
-                money = bool(_MONEY_HEAD.search(row_name)) and not _NOT_MONEY_HEAD.search(row_name)
-            else:
-                # 열 머리가 금액 말(「집행 실적」「소요」)이어도 금액 단위가 적혀 있지 않으면, 행 이름이 사람 수·건수·비율이면 금액이 아니다
-                money = bool(head_cu) or not _NOT_MONEY_HEAD.search(row_name)
-            # 칸 단위 — 열 머리 단위 → 머리줄 선언 → 표에 붙은 캡션 → 같은 덩이의 가장 가까운 선언. 같은 층의 선언끼리 다르면 애매(후보 집합)
-            row_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(row_name)}
-            unit = None
-            for layer in (head_cu, row_cu, hdr_units, cap_units):
-                if layer:
-                    unit = next(iter(layer)) if len(layer) == 1 else frozenset(layer)
-                    break
-            if unit is None:
-                unit = _decl_at(src, ls + cells[k][0], memo, keep_won=True)
-            out.append((v, unit, money, ls + cells[k][0]))
+            judged = _judge_cell(src, ls + cells[k][0], head, row_name, hdr_units, cap_units, memo)
+            if (k in tail and not (_CELL_UNIT.search(head) or _MONEY_HEAD.search(head) or _NOT_MONEY_HEAD.search(head))
+                    and not _countable_head(src, head, memo)):
+                # 제 자리 열 머리가 단위·금액·셈 말이 없고 셀 수 있는 이름도 아닌 열이면 민 열 머리로도 읽어 두되, 표를 다 읽고
+                # 그 열이 글 열임이 보일 때만(폭이 꽉 찬 자료 행이 그 열에 글을 담음) 민 판정을 쓴다(12-28 보안 검토 11)
+                shifted = _judge_cell(src, ls + cells[k][0], head + " " + " ".join(r[k + short][1] for r in head_rows if k + short < len(r)),
+                                      row_name, hdr_units, cap_units, memo)
+                if shifted != judged:
+                    pending.append((len(out), k, text_cols, shifted))
+            out.append((v, judged[1], judged[0], ls + cells[k][0]))
+    for at, k, cols, (money_, unit_) in pending:
+        if k in cols:
+            v, _u, _m, pos_ = out[at]
+            out[at] = (v, unit_, money_, pos_)
     return tuple(out)
+
+
+def _countable_head(src: str, head: str, memo: dict) -> bool:
+    """열 머리 낱말이 근거에서 셈 단위로 센 이름으로 쓰였는가(「참여 30명」 의 「참여」) — 그 열 값은 사람·건수일 수 있다."""
+    words = [w for w in re.findall(r"[가-힣]{2,}", head)]
+    for w in words:
+        key = ("cnt_head", w)
+        if key not in memo:
+            hit = False
+            for mm in re.finditer(re.escape(w) + r"[ \t]*[:：]?[ \t]*(\d[\d,.]*)[ \t]?", src):
+                c = _counter_at(src, mm.end(1))
+                if c and c not in _STRUCTURAL and not c.endswith("원") and c not in _MONEY_UNIT:
+                    hit = True
+                    break
+            memo[key] = hit
+        if memo[key]:
+            return True
+    return False
+
+
+def _judge_cell(src: str, at: int, head: str, row_name: str, hdr_units: set, cap_units: set, memo: dict) -> tuple:
+    """표 수 칸 하나의 (금액 칸인가, 칸 단위) — 열 머리 글·행 이름·표 단위 선언으로."""
+    head_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(head)}
+    if _NOT_MONEY_HEAD.search(head):
+        money = False
+    elif not _MONEY_HEAD.search(head):
+        # 금액 말이 행 이름에서만 왔으면 행 이름도 사람 수·건수·비율 말이 없어야 한다(「예산 집행 건수」「사업비 집행률」)
+        money = bool(_MONEY_HEAD.search(row_name)) and not _NOT_MONEY_HEAD.search(row_name)
+    else:
+        # 열 머리가 금액 말(「집행 실적」「소요」)이어도 금액 단위가 적혀 있지 않으면, 행 이름이 사람 수·건수·비율이면 금액이 아니다
+        money = bool(head_cu) or not _NOT_MONEY_HEAD.search(row_name)
+    # 칸 단위 — 열 머리 단위 → 머리줄 선언 → 표에 붙은 캡션 → 같은 덩이의 가장 가까운 선언. 같은 층의 선언끼리 다르면 애매(후보 집합)
+    row_cu = {_MONEY_UNIT[re.sub(r"\s", "", x.group(1) or x.group(2))] for x in _CELL_UNIT.finditer(row_name)}
+    unit = None
+    for layer in (head_cu, row_cu, hdr_units, cap_units):
+        if layer:
+            unit = next(iter(layer)) if len(layer) == 1 else frozenset(layer)
+            break
+    if unit is None:
+        unit = _decl_at(src, at, memo, keep_won=True)
+    return money, unit
 
 
 def _bare_money(evidence_texts: list[str]) -> frozenset:
@@ -1935,8 +1973,12 @@ def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
             if it is None or i < 2:
                 continue
             before_ = src[max(ls, it[0].start() - 12):it[0].start()]
-            # 「10,000천원 + 65,000천원 = 75,000천원」 의 「=」 도 합계 표시 — 앞 항의 합과 꼭 같고 항이 모두 근거 있을 때만(12-28 v4 1229 요청 24)
-            if not (_TOTAL_BEFORE.search(before_) or re.search(r"[=＝][ \t]*$", before_)):
+            if not _TOTAL_BEFORE.search(before_):
+                eq_ = re.search(r"[=＝][ \t]*$", before_)
+                # 「10,000천원 + 65,000천원 = 75,000천원」 의 「=」 — 왼쪽 식 전체가 「+」 로만 이은 항이고 그 합이 꼭 같을 때만(12-28 v4 1229 요청 24,
+                # 보안 검토 11: 뒤에서부터 일부 항만 더해 맞추면 「100 − 10 + 65 = 75」「30 + 10 + 65 = 75」 가 통과했다)
+                if eq_ and _eq_sum_ok(src, ls, max(ls, it[0].start() - 12) + eq_.start(), it[1], it[2], term_ok):
+                    out.append((it[0].start(), it[0].end()))
                 continue
             mm, kind, val = it
             acc, terms = Decimal(0), []
@@ -1952,6 +1994,45 @@ def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
                 if acc > val:
                     break
     return out
+
+
+_EQ_LEFT_CUT = re.compile(r"[(（=＝;；:：\n]|(?<!\d),|,(?!\d)|다\.|[.!?。](?=\s)")
+_EQ_BAD_OP = re.compile(r"[−\-–—×*÷/xX✕]|각")
+
+
+def _eq_sum_ok(src: str, ls: int, eq: int, kind: str, val: Decimal, term_ok) -> bool:
+    """「=」 왼쪽 식(여는 괄호·마디 경계·앞 「=」 뒤부터 「=」 까지)이 「+」 로만 이은 같은 갈래 항 둘 이상이고, 못 읽은 수·다른 연산자·남는 항
+    없이 모든 항의 합이 val 과 꼭 같고 항이 모두 근거 있는 값일 때만 True. 애매하면 False(면제하지 않고 보통 근거 대조로)."""
+    lo = max(ls, eq - 300)
+    cuts = [m_.end() for m_ in _EQ_LEFT_CUT.finditer(src, lo, eq)]
+    b = cuts[-1] if cuts else lo
+    if not cuts and lo > ls:
+        return False                                   # 왼쪽 식 시작을 300 자 안에서 못 찾았다
+    seg_end = eq
+    terms = list(_NUM_UNIT.finditer(src, b, seg_end))
+    if len(terms) < 2:
+        return False
+    gaps = [src[b:terms[0].start()]] + [src[x.end():y.start()] for x, y in zip(terms, terms[1:])] + [src[terms[-1].end():seg_end]]
+    if any(_EQ_BAD_OP.search(g_) for g_ in gaps):
+        return False                                   # 빼기·곱하기·나누기·「각」 이 든 식
+    if re.search(r"[+＋]", gaps[0]) or re.search(r"[+＋]", gaps[-1]):
+        return False
+    if any(len(re.findall(r"[+＋]", g_)) != 1 for g_ in gaps[1:-1]):
+        return False                                   # 항 사이가 모두 「+」 하나여야 한다(쉼표 나열·덧셈 없는 이음은 아님)
+    total = Decimal(0)
+    for mm in terms:
+        v = _money_value(src, mm, draft=True)
+        if v:
+            k_, x_ = "원", Decimal(v)
+        else:
+            c = _counter_at(src, mm.end())
+            if not c or c in _STRUCTURAL or mm.group(2):
+                return False                           # 못 읽은 수(연도·번호·단위 없는 수)
+            k_, x_ = c, Decimal(mm.group(1).replace(",", ""))
+        if k_ != kind:
+            return False
+        total += x_
+    return total == val and all(term_ok(t) for t in terms)
 
 
 # 합계 뒤 괄호 식 — 「24백만원(재학생 지원 9백만원 + 교원 지원 10백만원 + 이행점검 비예산)」 처럼 수 A 바로 뒤 괄호(또는 「=」「:」)에

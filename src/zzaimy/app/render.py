@@ -225,8 +225,11 @@ def _row_texts(data: dict, keep_blanks: bool = False) -> list[list[str]]:
             grid[r + dr][c] = t
             fresh[r + dr][c] = dr == 0
         budget -= rs_
-    if keep_blanks and any(_PII_ROW.search(v) for row_ in grid for v in row_ if v):
-        keep_blanks = False                               # 사람 정보 라벨이 든 표는 통째로 빈 자리 없이(행을 건너는 가리기 대비, 보안 점검)
+    if keep_blanks and any(_pii_label_cell(v) for row_ in grid for v in row_ if v):
+        # 사람 정보 라벨 칸이 든 표는 통째로 빈 자리 없이(행을 건너는 가리기 대비, 보안 점검). 라벨이 긴 이름의 일부일 뿐인 칸
+        # (「·교수학습지원센터」 의 「교수」)까지 걸어 사업 표 전체의 빈 자리를 지워 값이 앞 열로 당겨졌다 — 수치 관문이 65,000(천원)을
+        # 글 열 값으로 읽어 가렸다(12-28 v4 1229 요청 24). 표 전체는 라벨 칸일 때만, 행 단위(아래)는 지금처럼 넓게
+        keep_blanks = False
     out = []
     for r in range(n_rows):
         if not any(fresh[r]):
@@ -235,7 +238,7 @@ def _row_texts(data: dict, keep_blanks: bool = False) -> list[list[str]]:
             out.append([v for v in grid[r] if v])
             continue
         flat_ = [v for v in grid[r] if v]
-        if _PII_ROW.search(" ".join(flat_)):
+        if any(_pii_label_cell(v) for v in flat_):
             # 사람 정보 라벨이 든 행은 빈 자리를 넣지 않는다 — 「성명 |  | 홍길동」 꼴은 밖으로 보낼 때의 라벨 뒤 가리기가 놓친다(보안 점검)
             out.append(flat_)
             continue
@@ -253,6 +256,25 @@ _PII_LABELS = ("성명", "이름", "학생명", "성함", "대표자명", "담�
                "연락처", "전화", "휴대", "이메일", "메일", "주소", "주민", "계좌",
                "과장", "국장", "실장", "팀장", "부장", "사무관", "주무관", "서기관", "연구관", "교수", "부교수", "조교수", "강사",
                "총장", "학장", "처장", "센터장", "원장", "소장", "대표", "차장", "계장", "주임")
+def _pii_label_cell(v: str) -> bool:
+    """칸이 사람 정보 라벨 칸인가 — 칸 글(빈칸·글머리표·괄호 속 뺌)이 라벨로 시작하거나 라벨로 끝나고 나머지가 짧을 때
+    (「성명」「연락처(휴대폰)」「전화번호」「담당자:」「지도교수」「성명: 홍길동」). 라벨이 긴 이름 안에 들었을 뿐이면(「교수학습지원센터」) 아니다.
+    애매한 짧은 칸은 라벨로 친다(가리기 쪽으로)."""
+    if _PII_WORD.search(str(v or "")):
+        return True                                       # 띄어 쓴 낱말로 든 라벨 — 「참여 교수 명단」「담당 교수」
+    t = re.sub(r"\([^()]*\)|[\s·•∙\-–*※○●◦▪■□:：/|]", "", str(v or ""))
+    if not t:
+        return False
+    for w in _PII_LABELS:
+        if t.startswith(w) and len(t) - len(w) <= 4:
+            return True
+        if t.endswith(w) and len(t) - len(w) <= 4:
+            return True
+    return False
+
+
+_PII_WORD = re.compile(r"(?:^|[\s·•/|(])(?:" + "|".join(re.escape(w) for w in sorted(_PII_LABELS, key=len, reverse=True))
+                       + r")(?=$|[\s:：(/|,])")
 _PII_ROW = re.compile("|".join(r"\s*".join(re.escape(ch) for ch in w) for w in sorted(_PII_LABELS, key=len, reverse=True)))
 
 
