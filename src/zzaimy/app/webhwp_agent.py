@@ -1800,6 +1800,39 @@ def restore_lost_pics(raw: bytes, data: bytes, field: str) -> tuple[bytes, int]:
         return data, 0
 
 
+
+def _subhead_re(num: str) -> re.Pattern:
+    """번호 「1.2」 로 시작하는 소제목 줄(「1.2.」「1.2 」, 줄 머리의 #·** 꾸밈은 넘김)."""
+    return re.compile(rf"(?m)^[ \t]*(?:#+[ \t]*|\*\*)?{re.escape(num)}\.?(?:[ \t]|\*\*|$)")
+
+
+def _dup_subheads(prev: str, text: str, first_num: str = "") -> list[str]:
+    """덧붙일 글(text)의 첫 줄이 아닌 자리에서, 절 글(prev)에 이미 있는 두 단계 이상 번호 소제목 줄 — 표 줄(「|」)·``` 블록 안은 보지 않는다.
+    first_num: 첫 줄이 그 덩이를 바꾸는 소제목이면 그 번호 — 그 아래 번호(「1.2.1」)는 바꾸는 덩이에 드는 것이라 뺀다."""
+    from zzaimy.app import delegate as _dg
+    out, fence, k = [], False, 0                             # k: 글이 든 줄 차례(1부터)
+    for ln in (text or "").splitlines():
+        s_ = ln.strip()
+        if s_.startswith("```"):
+            fence = not fence
+            k += 1
+            continue
+        if not s_ or fence:
+            continue
+        k += 1
+        if k == 1:
+            continue                                         # 첫 줄은 앞의 덩이 바꾸기 규칙이 맡는다
+        if s_.startswith("|"):
+            continue
+        num = _dg.part_num(re.sub(r"^(?:#+\s*|\*\*)", "", s_))
+        if not num or "." not in num or not _subhead_re(num).match(ln):
+            continue
+        if first_num and (num.startswith(first_num + ".") or (num == first_num and k == 2)):
+            continue                                         # 바꾸는 덩이의 아래 번호, 바로 다음 줄에 되풀이한 같은 머리(merge_part 가 하나로 줄인다)
+        if _subhead_re(num).search(prev or "") and s_ not in out:
+            out.append(s_)
+    return out
+
 class HwpTools:
     def __init__(self, db, base: Path, session_id: int, owner: str, dept: str, project: dict | None, project_docs):
         self.db, self.base, self.sid, self.owner = db, Path(base), int(session_id), owner
@@ -3987,6 +4020,15 @@ class HwpTools:
                 from zzaimy.app import delegate as _dg
                 first_ = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
                 num_ = _dg.part_num(first_)
+                # 첫 줄이 아닌 자리에 이 절에 이미 있는 소제목 줄이 들었으면 쓰지 않고 돌려준다 — 표 캡션으로 시작한 덧붙이기 글 중간에
+                # 「1.2.」 덩이를 통째로 다시 넣어 1.2 가 둘이 되었다(12-28 v4 1229 요청 10). 자리는 코드가 정하지 않고 모델이 고른다
+                dup_ = _dup_subheads(prev, text, num_ if num_ and "." in num_ and _subhead_re(num_).search(prev) else "")
+                if dup_:
+                    return ("쓰지 않았다 — 덧붙일 글 안에 이 절에 이미 있는 소제목 줄이 들었다: "
+                            + "·".join(f"「{x[:40]}」" for x in dup_[:4])
+                            + " — 그대로 붙이면 같은 소제목 덩이가 둘이 된다. 그 소제목 글을 고치려면 hwp_revise {field, instruction} 로, "
+                            "그 덩이를 통째로 바꾸려면 글을 그 소제목 줄로 시작해 append: true 로 다시 쓰고(그 덩이만 바뀐다 — 한 번에 소제목 하나), "
+                            "새 내용만 더하려면 소제목 줄 없이 덧붙인다.")
                 new_part = text
                 if num_ and "." in num_ and any(re.match(rf"\s*{re.escape(num_)}\.?(?:\s|$)", ln) for ln in prev.split("\n")):
                     text = _dg.merge_part(prev, first_, text)

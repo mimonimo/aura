@@ -2752,6 +2752,70 @@ def _right_align_ragged(tb: "_Table", r0: int, c0: int, values: list) -> tuple[l
     return out, c0 - k, f" · 다른 줄보다 긴 값 줄({', '.join(str(r0 + i + 1) + '행' for i, _ in over[:4])})은 오른쪽 끝 열에 맞춰 넣음"
 
 
+_CAP_IN_SENTENCE = re.compile(r"^\s*[<\[〈]\s*(?:표|그림)\s*\d*(?:-\d+)?\s*[>\]〉]\s*(?:은|는|이|가|을|를|에|에서|과|와|의|로|으로|처럼|참조)(?:\s|[.,)]|$)")
+
+
+def _caption_text(frag: str) -> str:
+    """문단 하나가 캡션 한 줄(「<표 N> …」「[표 n-m] …」)만 든 문단이면 그 글, 아니면 "". 표·그림·글 상자·구역 설정이 든 문단,
+    80자 넘는 줄, 「[표 3] 은 …」 처럼 문장 속에서 표를 가리킨 줄은 캡션으로 보지 않는다."""
+    if any(x in frag for x in ("<hp:tbl", "<hp:pic", "<hp:subList", "<hp:secPr")):
+        return ""
+    t_ = _text(frag)
+    if not t_ or len(t_) > 80 or not _CAPTION.match(t_) or _CAP_IN_SENTENCE.match(t_):
+        return ""
+    return t_
+
+
+def _caption_cut(frag: str) -> str:
+    """캡션 문단을 지운 자리에 남길 것 — 누름틀이 그 문단 안에서 열리고 닫히면 문단째 지우고(""), 절 칸처럼 이 문단에서 열리기만
+    하거나 닫히기만 하는 누름틀·다른 조종 글자가 있으면 문단은 두고 글만 비운다(칸 짜임이 깨지지 않게)."""
+    begins = set(re.findall(r'<hp:fieldBegin\b[^>]*\bid="(\d+)"', frag))
+    ends = set(re.findall(r'<hp:fieldEnd\b[^>]*\bbeginIDRef="(\d+)"', frag))
+    other_ctrl = re.sub(r"<hp:ctrl>\s*<hp:fieldBegin\b.*?</hp:fieldBegin>\s*</hp:ctrl>|<hp:ctrl>\s*<hp:fieldBegin\b[^>]*/>\s*</hp:ctrl>"
+                        r"|<hp:ctrl>\s*<hp:fieldEnd\b[^>]*/>\s*</hp:ctrl>", "", frag, flags=re.S)
+    if begins == ends and "<hp:ctrl" not in other_ctrl:
+        return ""
+    return _strip_ls(re.sub(r"(<hp:t\b[^>]*>).*?(</hp:t>)", r"\1\2", frag, flags=re.S))
+
+
+def _table_captions(sx: str, t: dict):
+    """지울 표의 캡션 문단 — (표 위 캡션, 표 아래 캡션), 각각 (시작, 끝, 글, 남길 것) 또는 None.
+    표를 품은 문단과 같은 깊이에서 바로 붙은 문단만 본다. 위 캡션은 그 위가 표·그림 문단이 아니어야(앞 표의 아래 캡션일 수 있다),
+    아래 캡션은 위 캡션이 없고 이 구역의 다른 캡션이 대개 표·그림 아래에 있을 때만(논문 판) — 그 아래가 표·그림이면 다음 표의 캡션이라 둔다.
+    애매하면 지우지 않는다."""
+    paras = _paras(sx)
+    box = [p for p in paras if p[0] <= t["s"] and t["e"] <= p[1]]
+    if not box:
+        return None, None
+    con = max(box, key=lambda p: p[2])
+    sibs = [p for p in paras if p[2] == con[2]]
+    k = sibs.index(con)
+
+    def near(i, j):                                          # 두 문단이 사이 글 없이 붙었나(같은 부모 안)
+        a_, b_ = (sibs[i], sibs[j]) if i < j else (sibs[j], sibs[i])
+        return not sx[a_[1]:b_[0]].strip()
+
+    def obj(i):
+        return 0 <= i < len(sibs) and ("<hp:tbl" in sx[sibs[i][0]:sibs[i][1]] or "<hp:pic" in sx[sibs[i][0]:sibs[i][1]])
+
+    def cap(i):
+        return _caption_text(sx[sibs[i][0]:sibs[i][1]]) if 0 <= i < len(sibs) else ""
+
+    above = below = None
+    if k >= 1 and near(k - 1, k) and (c_ := cap(k - 1)) and not (k >= 2 and near(k - 2, k - 1) and obj(k - 2)):
+        above = (sibs[k - 1][0], sibs[k - 1][1], c_, _caption_cut(sx[sibs[k - 1][0]:sibs[k - 1][1]]))
+    if not above and k + 1 < len(sibs) and near(k, k + 1) and (c_ := cap(k + 1)) and not (k + 2 < len(sibs) and near(k + 1, k + 2) and obj(k + 2)):
+        up = down = 0                                        # 이 구역의 다른 캡션이 표·그림 위에 붙었나 아래에 붙었나
+        for i in range(len(sibs)):
+            if i in (k - 1, k + 1) or not cap(i):
+                continue
+            up += bool(i + 1 < len(sibs) and near(i, i + 1) and obj(i + 1))
+            down += bool(i >= 1 and near(i - 1, i) and obj(i - 1))
+        if down > up:
+            below = (sibs[k + 1][0], sibs[k + 1][1], c_, _caption_cut(sx[sibs[k + 1][0]:sibs[k + 1][1]]))
+    return above, below
+
+
 REBUILD_TIP = ("견본 행(OOO·고정된 묶음 수)이 자료와 맞지 않으면 새 표를 만들지 말고 op: rebuild {head_rows, values, merge_cols} 한 번으로 "
                "머리줄·칸 모양은 두고 본문 행을 자료대로 다시 짠다(같은 값이 이어지는 묶음 열은 세로로 합침)")
 
@@ -2782,13 +2846,22 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
         if t.get("outer"):
             raise EditError(f"표{t['no']} 안에 다른 표가 들었다 — 통째로 지우지 않는다.")
         sx = doc.secs[t["sec"]]
+        # 그 표의 캡션 줄(「<표 7> 충원율 …」)도 함께 — 표만 지워 캡션 줄 4개가 본문에 남았다(12-28 v4 1229 요청 10).
+        # 캡션 자리는 문서마다 다르다(사업계획서는 표 위, 논문 판은 표 아래 「[표 n-m] …」) — 캡션이 아닌 글은 지우지 않는다
+        above_, below_ = _table_captions(sx, t)
+        if below_:                                           # 뒤에서부터 지워야 앞 자리 값이 그대로다
+            sx = sx[:below_[0]] + below_[3] + sx[below_[1]:]
         sx = sx[:t["s"]] + sx[t["e"]:]
         ps = [p for p in _paras(sx) if p[0] <= t["s"] < p[1]]
         if ps:
             p = max(ps, key=lambda p: p[2])
             sx = sx[:p[0]] + _strip_ls(sx[p[0]:p[1]]) + sx[p[1]:]
+        if above_:
+            sx = sx[:above_[0]] + above_[3] + sx[above_[1]:]
         doc.secs[t["sec"]] = sx
-        return (doc if keep_doc else doc.pack()), f"표{t['no']} 을 통째로 지웠다(뒤 표 번호가 하나씩 당겨진다 — 다음 표 도구 전에 hwp_tables 로 번호를 다시 본다)."
+        caps_ = "".join(f" 그 표의 캡션 「{c_[2]}」 도 함께 지웠다." for c_ in (above_, below_) if c_)
+        return (doc if keep_doc else doc.pack()), (f"표{t['no']} 을 통째로 지웠다(뒤 표 번호가 하나씩 당겨진다 — 다음 표 도구 전에 hwp_tables 로 "
+                                                   f"번호를 다시 본다).{caps_}")
     xml = _table_xml(doc, t)
     tb = _Table(xml)
     count = _int(a.get("count"), "count", 1, 100, default=1)
@@ -6936,7 +7009,7 @@ TOOLS: list[dict] = [
              "묶음 수가 정해진 양식 표(과제마다 프로그램 2칸)에 자료의 묶음 수가 다를 때, 같은 값이 이어지는 묶음 열은 세로로 합침) · split {cells: [행, 열], rows, cols}(둘 다 비우면 합친 칸 풀기) · "
              "widths {widths: [비율…]} · head {rows: 머리줄 행 수, fill} · align {align: 가운데|왼쪽|오른쪽|양쪽, cells|row|col} · "
              "valign {valign: 위|가운데|아래, cells|row|col} · shade {fill: 색(#RRGGBB·회색·연파랑·노랑·없음), cells|row|col} · "
-             "delete_table {}(잘못 만든 표를 통째로 지움 — 칸 필드가 든 서식 표는 지우지 않음)",
+             "delete_table {}(잘못 만든 표를 통째로 지움, 바로 붙은 그 표의 캡션 한 줄도 함께 — 칸 필드가 든 서식 표는 지우지 않음)",
      "args": {"table": "any", "op": "str"}},
     {"name": "hwp_table_clone", "writes": True, "label": "표 복제", "doing": "표 하나 더 만드는 중",
      "desc": "표 복제 — 서식의 예시 표처럼 모양(테두리·음영·합친 칸·열 비율)을 그대로 살릴 표를 바로 아래에 하나 더 둔다. 그다음 hwp_table_edit 로 "
