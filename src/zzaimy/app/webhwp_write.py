@@ -1075,6 +1075,111 @@ def marker_level(line: str) -> int | None:
     return None
 
 
+# 항목 단계보다 위인 제목 줄 — 「Ⅱ. 」「2.1 추진배경」「1.1.1」「# 제목」. 그 아래 항목 번호는 새로 1 부터 센다
+_ORDER_RESET = re.compile(r"^\s*(?:#+\s|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\.?\s|[IVX]+\.\s|\d{1,2}(?:\.\d{1,2})+\.?\s|\d{1,2}-\d{1,2}\.?\s)")
+
+
+def marker_order_slips(text: str) -> list[dict]:
+    """본문 항목 부호의 차례가 꼬인 줄 — 단계별로 번호를 따라가 본다(12-28 특성화 회차 1229 요청 8: 「1) 가) (1)(2) 나) (1)(2)」 뒤
+    「2)」 여야 할 줄을 「(2)」 로 써 같은 단계 번호가 거듭되고, 「다)」 뒤 「(1)」 이어야 할 줄을 「가)」 로 다시 시작했다).
+    · 같은 단계 앞 항목(형제) 번호보다 같거나 작다(거듭·거꾸로·1 로 다시) — 그 사이에 더 위 단계 항목이 없을 때만
+    · 위 단계 항목 바로 아래로 새로 내려간 단계가 1 이 아닌 수로 시작한다(글 맨 처음 항목은 앞 절에서 이어질 수 있어 보지 않는다)
+    단계의 깊이는 이 글에 처음 나온 차례 — 쓰기가 문서 꼴로 바꿀 때(unify_markers) 쓰는 기준과 같아, 모델이 「1) → 가.」 처럼 공문서
+    차례와 다르게 써도 문서에 들어갈 모양대로 본다. 표 줄·도식 블록·날짜 줄은 건너뛰고,
+    부호 없는 소제목·문단 줄은 차례를 끊지 않는다. 「2.1」「Ⅱ.」 같은 위 제목 줄은 모든 단계를 새로 센다.
+    돌려주는 것: {"line": 줄 글, "kind": "거듭"|"거꾸로"|"다시 1"|"첫 번호", "prev": 앞 형제 부호, "want": 기대 부호, "up": [위 단계 이어 부호]}"""
+    lines = list(_order_lines(text))
+    rank: dict[int, int] = {}                   # 단계 → 깊이(이 글에 처음 나온 차례)
+    for x in lines:
+        lv = marker_level(x)
+        if lv is not None and lv not in rank and _small_number(x) and _line_number(x):
+            rank[lv] = len(rank)
+    stack: list[tuple[int, int]] = []           # (단계, 지금 번호) — 바깥부터
+    out: list[dict] = []
+    head = False                                # 앞 항목 뒤에 부호 없는 소제목 줄이 있었나
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if _ORDER_RESET.match(s):
+            stack = []
+            continue
+        lv = marker_level(ln)
+        n = _line_number(ln) if lv is not None and _small_number(ln) else None
+        if not n:
+            head = head or (lv is None and _plain_head(s))
+            continue
+        while stack and rank[stack[-1][0]] > rank[lv]:
+            stack.pop()
+        after_head, head = head, False
+        loose = lv == len(_LEVELS) - 1          # ①②③ 은 단계를 나누는 데만 쓰고 차례는 보지 않는다 — 글머리표처럼 아무 단계에나 쓰인다
+        if stack and stack[-1][0] == lv:
+            prev = stack[-1][1]
+            # 맨 바깥 단계가 부호 없는 소제목(「[프로그램 2] …」) 아래에서 1 로 다시 시작하는 것은 맞다 — 그 소제목이 위 단계 노릇을 한다.
+            # 위 단계 항목 아래(가) 나) 다) 뒤 가))에서는 소제목이 있어도 차례를 끊지 않는다
+            if n <= prev and not loose and not (n == 1 and after_head and len(stack) == 1):
+                kind = "거듭" if n == prev else ("다시 1" if n == 1 else "거꾸로")
+                up = [_marker_text(a, b + 1) for a, b in stack[:-1]]
+                out.append({"line": s[:50], "kind": kind, "prev": _marker_text(lv, prev), "want": _marker_text(lv, prev + 1),
+                            "up": up, "down": _marker_text(_next_level(rank, lv), 1) if kind == "다시 1" else ""})
+            stack[-1] = (lv, n)
+        else:
+            if stack and n != 1 and not loose:
+                out.append({"line": s[:50], "kind": "첫 번호", "prev": _marker_text(stack[-1][0], stack[-1][1]),
+                            "want": _marker_text(lv, 1), "up": [], "down": ""})
+            stack.append((lv, n))
+    return out
+
+
+def _line_number(ln: str) -> int | None:
+    """항목 줄의 순번 — 「3)」 은 3, 「다.」 는 3, 「③」 은 3. 한 줄에 ①②… 를 둘 넘게 늘어놓은 줄(「③ 지수 ④ 취업률」)은 항목 줄이 아니다."""
+    m = _MARK_TOKEN.match(ln)
+    if m:
+        return _marker_value(m.group(3))
+    s = ln.lstrip()
+    if len(re.findall(r"[①-⑳]", s)) > 1:
+        return None
+    return ord(s[0]) - ord("①") + 1 if s and "①" <= s[0] <= "⑳" else None
+
+
+def _plain_head(s: str) -> bool:
+    """부호 없는 짧은 소제목 줄 — 문장 끝(함·임·음·다·.)이 없고 짧다. 붙임표·점 목록 줄은 아니다."""
+    return (len(s) <= 60 and not re.match(r"[-•·▪*>※○◦]", s)
+            and not re.search(r"(?:함|임|음|됨|다|요)[.。]?$|[.。:：]$", s))
+
+
+def _order_lines(text: str):
+    """차례를 볼 줄 — 표·도식 줄은 빼되, 표 머리줄 첫 칸이 항목 부호로 시작하면(「| 3) [프로그램 3] … | [증빙] … |」 처럼 항목 제목을
+    표 칸에 앉힌 것) 그 칸 글을 항목 줄로 본다. 표 안 다른 줄의 번호는 표 차례라 보지 않는다."""
+    fence, prev_bar = False, False
+    for ln in (text or "").split("\n"):
+        s = ln.strip()
+        if s.startswith("```"):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        bar = s.startswith("|") and s.endswith("|")
+        if bar:
+            if not prev_bar:
+                cell = s.strip("|").split("|")[0].strip()
+                if marker_level(cell) is not None:
+                    yield cell
+            prev_bar = True
+            continue
+        prev_bar = False
+        yield ln
+
+
+def _next_level(rank: dict[int, int], lv: int) -> int:
+    """이 글에서 lv 바로 아래 단계 — 글에 쓴 다음 깊이의 단계, 없으면 공문서 차례에서 아직 안 쓴 다음 단계."""
+    order = sorted(rank, key=rank.get)
+    i = order.index(lv)
+    if i + 1 < len(order):
+        return order[i + 1]
+    return next((x for x in range(lv + 1, len(_LEVELS)) if x not in rank), min(lv + 1, len(_LEVELS) - 1))
+
+
 class _LevelStyles:
     """항목 단계별 문단 모양 — 바탕 문단 모양을 복제해 왼쪽 여백(단계 × 한 글자)과 내어쓰기(부호 + 빈칸 폭)를 준 paraPr 를 header 에
     한 번씩 등록한다. 둘째 줄은 내용 시작 자리에 맞는다. 부호 없는 줄은 바로 앞 항목의 내용 자리에서 시작한다."""

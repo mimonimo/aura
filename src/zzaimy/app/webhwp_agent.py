@@ -14,7 +14,7 @@
   hwp_page_break·hwp_text_style·hwp_footnote·hwp_picture·hwp_diagram·hwp_replace·hwp_undo·hwp_live): 기안기 기능을 파일 직접 고치기·열린 기안기 명령으로.
 - delegate_section {section, gist, form, length} 또는 {sections: […]}: 긴 절을 같은 모델의 깨끗한 문맥(서브)에 맡긴다 — 여럿이면 동시에(app/delegate, ADR-0065 4번, ZZAIMY_DELEGATE).
 - hwp_revise {field, instruction}: 이미 쓴 절을 담당자 지시대로 고친다 — 서브가 지시를 점검표로 만들고 코드가 셀 수 있는 것만 점검(app/delegate.Reviser, ADR-0068).
-절 쓰기는 메인이 직접 쓰든 서브가 쓰든 같은 관문(check_body)을 지난다 — 양식 예시 글자(○○·000), 근거에 없는 수치, 길이 상한.
+절 쓰기는 메인이 직접 쓰든 서브가 쓰든 같은 관문(check_body)을 지난다 — 양식 예시 글자(○○·000), 근거에 없는 수치, 항목 번호 차례, 길이 상한.
 남은 문맥이 모자란데 긴 본문을 직접 쓰려 하면 거절하고 절 맡기기를 안내한다(관문만 — 맡길지는 에이전트가 정한다).
 쓰기는 공동 편집(webhwp_coedit, ADR-0070)의 한 참여자로 한다 — 칸 값은 사람과 같은 길(임대·판 번호·알림)로 넣고 바로 임대를 놓는다,
 절 본문은 서버에서 파일을 고치고 판을 남긴다(webhwp.save, 고친 사람 「AURA」). 사람이 임대를 쥔 칸(지금 그 칸을 쓰는 중)은 쓰지 않고 알린다 —
@@ -35,6 +35,7 @@ from pathlib import Path
 
 from zzaimy.app import storage, webhwp
 from zzaimy.app import webhwp_blocks as _wb
+from zzaimy.app import webhwp_write as _ww
 from zzaimy.app.step_timing import stage as _stage
 
 _log = logging.getLogger(__name__)
@@ -244,10 +245,11 @@ def _is_head_line(body: str) -> bool:
 def _nest_numbers(lines: list[str]) -> list[str]:
     """「1) 소제목 → 가) 소제목 → 1) 문장」 처럼 바깥 번호(1))를 가) 아래 항목에 다시 쓴 글 — 가) 아래 문장 항목을 (1) 로.
     개조식 단계는 1) → 가) → (1) 인데 가) 아래 문장이 1)·2) 로 적혀 차례가 1) 2) 가) 1) 2) 가) … 로 얽혔다(12-27 v4 1227 요청 17).
-    1) 이 소제목으로도 쓰인 글에서만, 가) 소제목 바로 아래 이어진 문장 항목만 바꾼다(소제목 1) 은 그대로)."""
+    1) 이 소제목으로도 쓰인 글에서만, 바깥 1) 아래 가) 묶음 안에서 1 부터 차례로 이어진 항목만 바꾼다(소제목 1) 2) 는 그대로).
+    고친 결과의 번호 차례는 쓰기 관문의 차례 검사(webhwp_write.marker_order_slips)가 다시 본다."""
     if not any((m := _NUM_PAREN.match(x)) and _is_head_line(m.group(3)) for x in lines):
         return lines
-    out, under_han, inside = [], False, False
+    out, under_han, inside, want, outer = [], False, False, 1, 0
     for ln in lines:
         if ln.strip().startswith("```"):
             inside = not inside
@@ -255,14 +257,23 @@ def _nest_numbers(lines: list[str]) -> list[str]:
             out.append(ln)
             continue
         m = _NUM_PAREN.match(ln)
+        lv = _ww.marker_level(ln)
         if _HAN_PAREN.match(ln):
-            under_han = True
-        elif m and _is_head_line(m.group(3)):
-            under_han = False                                 # 바깥 소제목 1) 2) — 그대로, 가) 묶음이 끝남
-        elif m and under_han:
+            # 가) 위에 바깥 1) 2) 가 있을 때만 — 가) 가 맨 바깥이면(「가) 개요 → 1) 목적 2) 대상」) 그 아래 1) 은 바깥 번호와 겹치지 않는다
+            # (12-27 v4 1228 「2) 산업체 공동참여형 …」: 「1) 목적: …」 만 (1) 로 바뀌고 「2) 대상」 은 그대로라 차례가 (1) 2) 3) 으로 꼬임)
+            under_han, want = outer > 0, 1
+        elif m and under_han and int(m.group(2)) == want and not (_is_head_line(m.group(3)) and int(m.group(2)) == outer + 1):
+            # 가) 아래에서 1 부터 차례로 이어지는 것만, 바깥 번호의 다음 소제목(「2) 소제목」)은 빼고 — 「다) …」 뒤 「2) 긴 문장 소제목」 은
+            # 바깥 1) 의 다음 항목인데 (2) 로 바꿔 같은 단계 번호가 거듭됐다(12-24 v4 1014 「1. 대내·외 여건 분석」, 12-28 차례 검사로 찾음)
             ln = f"{m.group(1)}({m.group(2)}) {m.group(3)}"
+            want += 1
+        elif m:
+            under_han, outer = False, int(m.group(2))         # 바깥 항목 1) 2) — 그대로, 가) 묶음이 끝남
+        elif lv is not None and lv <= 1:
+            under_han, outer = False, 0                       # 「다.」「2.」 같은 위 단계 항목 — 바깥 번호도 새로
         out.append(ln)
     return out
+
 
 
 _PIPE_ITEM = re.compile(r"^(\s*)([-•·*]|\d+[.)]|[가-하][.)])\s+([^|｜]+?)\s*[|｜]\s*(.+?)\s*[|｜]?\s*$")
@@ -657,6 +668,33 @@ def mask_numbers(text: str, evidence: list[str]) -> tuple[str, list[str]]:
     return out, list(dict.fromkeys(bad))[:12]
 
 
+def order_note(text: str) -> str | None:
+    """항목 번호 차례가 꼬인 줄을 짚은 거절 까닭 — 없으면 None. 코드는 번호를 고치지 않는다(어느 단계 항목인지는 글 뜻으로 정할 일이라
+    모델이 고친다). 12-28 특성화 회차 1229 요청 8: 「1) 가) (1)(2) 나) (1)(2)」 뒤 「2)」 여야 할 줄을 「(2)」 로 쓰고, 「다)」 뒤 문장을
+    「가)」 로 다시 시작해 차례가 꼬인 채 들어갔다."""
+    slips = _ww.marker_order_slips(text)
+    if not slips:
+        return None
+    parts = []
+    for x in slips[:3]:
+        line = f"「{x['line'][:40]}」"
+        if x["kind"] == "첫 번호":
+            parts.append(f"{line}: {x['prev']} 아래 처음 항목인데 {x['line'].split()[0]} 로 시작 — 이 단계는 {x['want']} 부터")
+            continue
+        what = {"거듭": f"같은 단계 앞 항목도 {x['prev']}", "거꾸로": f"같은 단계 앞 항목이 {x['prev']} 인데 번호가 거꾸로 감",
+                "다시 1": f"같은 단계 앞 항목이 {x['prev']} 인데 1 로 다시 시작"}[x["kind"]]
+        alt = [f"이어지는 항목이면 {x['want']}"]
+        if x["up"]:
+            alt.append("위 단계 항목이면 " + " 또는 ".join(x["up"][::-1]))
+        if x["down"]:
+            alt.append(f"{x['prev']} 의 아래 내용이면 {x['down']}")
+        parts.append(f"{line}: {what} — " + ", ".join(alt))
+    more = f" 외 {len(slips) - 3}곳" if len(slips) > 3 else ""
+    return ("항목 번호 차례가 꼬였다(같은 단계 번호는 하나씩 늘고, 위 단계로 돌아오면 그 단계의 다음 번호, 새로 내려간 단계는 1 부터): "
+            + " / ".join(parts) + more
+            + " — 각 줄이 어느 단계 항목인지 글 뜻으로 정해 부호를 고친 본문 전체를 다시 쓴다(내용은 그대로).")
+
+
 _PROBE = re.compile(r"\b(?:PLACEHOLDER\w*|TODO|DUMMY\w*|LOREM\w*|TEST_\w+|[A-Z]{3,}_[A-Z0-9]+(?:_[A-Z0-9]+)*)\b")
 
 
@@ -665,6 +703,7 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
     - 양식 예시 글자(○○·OO·000·□□)가 남은 줄
     - 자료에 없는 한자·중국어 낱말(foreign_han)
     - 근거(요청·찾은 근거·작업본의 양식 글·담당자 글)에 없는 수치 — evidence 가 None 이면(근거를 모르는 호출부) 보지 않는다
+    - 항목 번호 차례가 꼬인 줄(같은 단계 번호 거듭·거꾸로·1 로 다시, 새로 내려간 단계가 1 아닌 수로 시작 — order_note)
     - 길이: 문맥 한도의 BODY_SHARE 를 넘는 본문"""
     from zzaimy.app import llm_budget
     from zzaimy.verify.numbers import mask_unsupported
@@ -711,6 +750,9 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
     han = foreign_han(text, evidence)
     if han:
         return han_note(han)
+    order_ = order_note(tidy_lines(body_))
+    if order_:
+        return order_
     if llm_budget.estimate_tokens(text) > int(limit * BODY_SHARE):
         return f"본문이 너무 길다(문맥 한도의 {int(BODY_SHARE * 100)}% 넘음) — 절을 나눠 쓰거나 줄인다."
     if evidence is not None and numbers:
