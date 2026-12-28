@@ -534,6 +534,17 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
                 cur_chunks[cid] = []
         return cur_chunks[cid]
 
+    def twin_pool(ref, ref_part):
+        # 짝 후보 — 기준 판이 묶음 문서 조각이면 그 파일 조각 가운데 그 규정 것만(다른 규정의 같은 조 번호로 바꾸지 않게, 보안 검토 8차)
+        ch = chunks_of(ref["id"])
+        return _rr.part_chunks(db, ref["id"], ref_part, ch) if ref_part else ch
+
+    def repealed_title(h, by):
+        # 폐지된 규정 — 빼지 않고 제목에 밝힌다(「아직 유효해?」 에 「폐지됐다」 고 답하려면 그 조각이 있어야 한다, 12-27)
+        by = by or {}
+        return dict(h, reg_title=f"{h.get('reg_title') or '규정'} (폐지 — 「{by.get('name') or '다른 규정'}」"
+                                 f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 적용하지 않음)")
+
     def swappable(cur):
         # 바꿀 만한 판 — 구판·확정 전(안) 판이고 현행 판의 날짜가 더 늦다(확정 전 판은 같은 날이어도). 날짜가 같은 두 확정 판은 바꾸지 않는다
         if not (cur and scope_kw is not None and _swap_ok(cur)):
@@ -556,11 +567,7 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
         except Exception:
             cur = None
         if cur and cur.get("why") == "폐지":
-            by = cur.get("by") or {}
-            # 폐지된 규정 — 빼지 않고 제목에 밝힌다(「아직 유효해?」 에 「폐지됐다」 고 답하려면 그 조각이 있어야 한다, 12-27)
-            h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (폐지 — 「{by.get('name') or '다른 규정'}」"
-                                  f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 적용하지 않음)")
-            out.append(h)
+            out.append(repealed_title(h, cur.get("by")))
             continue
         if cur and cur.get("why") == "미확인":
             # 믿지 못할 판(관리자 등록·학교 원본이 아닌 올림)이 현행을 차지한 묶음의 그 판 조각 — 빼지 않되 확인되지 않은 판임을 밝힌다.
@@ -572,13 +579,19 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
         if cur is None and did is not None:
             # 묶음 문서 조각 — 그 안의 구판·확정 전 규정 가운데 이 조각과 본문이 크게 겹치는 현행 판 조항이 있으면 그것으로 바꾼다
             try:
-                # 날짜를 못 읽은 조각은 옛 판인지 알 수 없어 바꾸지 않는다(연도를 짚어 묻는 2014 사업 지침 조각이 2016 판으로 바뀌던 것)
-                cands = [c for c in _rr.old_parts(db, int(did)) if swappable(c) and (c.get("of") or c.get("why") == "확정 전")]
+                parts_ = _rr.old_parts(db, int(did))
             except Exception:
-                cands = []
+                parts_ = []
+            # 폐지된 규정의 조각 — 이 조각이 그 규정 글의 것일 때만 「폐지」 를 밝힌다. 현행 판으로 바꿔 끼우지 않는다(보안 검토 8차)
+            rep_ = next((c for c in parts_ if c.get("why") == "폐지" and _rr.part_chunks(db, int(did), c.get("part") or "", [h])), None)
+            if rep_ is not None:
+                out.append(repealed_title(h, rep_.get("by")))
+                continue
+            # 날짜를 못 읽은 조각은 옛 판인지 알 수 없어 바꾸지 않는다(연도를 짚어 묻는 2014 사업 지침 조각이 2016 판으로 바뀌던 것)
+            cands = [c for c in parts_ if swappable(c) and (c.get("of") or c.get("why") == "확정 전")]
             best = None
             for c in cands:
-                t = _rr.counterpart(h, chunks_of(c["id"]), min_score=_rr.PART_MATCH_MIN)
+                t = _rr.counterpart(h, twin_pool(c, c.get("cur_part") or ""), min_score=_rr.PART_MATCH_MIN)
                 if t is not None:
                     sc = len(_rr._g6(h.get("content") or "") & _rr._g6(t.get("content") or ""))
                     if best is None or sc > best[0]:
@@ -589,8 +602,13 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
         if cur and swappable(cur):
             # 구판 조각 — 현행 판에서 같은 조항 조각을 찾아 그 자리에 건넨다(12-27 규정 QA 옛판본: 2012 판 수치로 답함).
             # 「구판」 표시만 달면 답이 그 수치를 그대로 옮겼다. 현행 판 조각이 함께 잡혔어도 같은 조항이 아니면 넣는다. 못 찾으면 아래처럼
+            # 기준 판이 묶음 문서 조각이면 그 규정 글 안의 조각만 후보로, 겹침도 PART_MATCH_MIN 이상일 때만 — 못 찾으면 옛 조각을 그대로 두고
+            # 아래에서 표시만 단다(fail-closed, 보안 검토 8차: 묶음 파일의 다른 규정 「제11조」 로 바꿔 끼울 수 있었다)
             try:
-                twin = _rr.counterpart(h, chunks_of(cur["id"]))
+                if cur.get("part"):
+                    twin = _rr.counterpart(h, twin_pool(cur, cur["part"]), min_score=_rr.PART_MATCH_MIN)
+                else:
+                    twin = _rr.counterpart(h, chunks_of(cur["id"]))
             except Exception:
                 twin = None
             if twin is not None:
@@ -637,7 +655,12 @@ def label_rule_copies(db, grant_hits: list[dict]) -> list[dict]:
     out = []
     for h in grant_hits:
         c = notes.get(int(h["doc_id"])) if h.get("doc_id") is not None else None
-        if c:
+        if c and c.get("why") == "폐지":
+            by = c.get("by") or {}
+            # 폐지된 규정의 사본 — 「현행 판」 이라 부르지 않는다(12-28 보안 검토 8차)
+            h = dict(h, path=[*(h.get("path") or []), f"폐지된 규정 사본 — 《{c['name']}》 은 「{by.get('name') or '다른 규정'}」"
+                                                      f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 기준으로 인용하지 않음"])
+        elif c:
             h = dict(h, path=[*(h.get("path") or []), f"구판 사본 — 현행 판은 《{c['name']}》"
                                                       f"(최종 개정 {c.get('latest') or '날짜 미상'}), 지금 기준으로 인용하지 않음"])
         out.append(h)

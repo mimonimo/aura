@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 import threading
 
 _CODE = re.compile(r"^\s*(\d{1,2}(?:-\d{1,3}){1,3})\s+")
@@ -496,6 +497,14 @@ def old_parts(db, doc_id: int) -> list[dict]:
     where, args = shared_where(db)
     out = []
     for g in registry(db, where, args):
+        if g.get("repealed_by"):
+            # 폐지된 규정의 조각 — superseded 와 같은 규칙으로 「폐지」 와 폐지한 규정(by)을 돌려준다. 현행 판으로 바꿔 끼우지 않는다
+            # (폐지한 규정의 판은 다른 규정이다, 12-28 보안 검토 8차). 폐지 표시는 믿을 판의 폐지 문장에서만 나온다(build)
+            for v in g["versions"]:
+                if v["id"] == int(doc_id) and v.get("part"):
+                    out.append({**g["current"], "why": "폐지", "by": g["repealed_by"], "of": v["latest"], "part": v["part"],
+                                "cur_part": g["current"].get("part") or ""})
+            continue
         ref = trusted_ref(g)
         if ref is None or ref["id"] == int(doc_id):
             continue
@@ -503,7 +512,9 @@ def old_parts(db, doc_id: int) -> list[dict]:
             if v["id"] == int(doc_id) and v.get("part"):
                 st = v["status"] if ref is g["current"] else _status_vs(v, ref)
                 if st != "현행":
-                    out.append({**ref, "why": st, "of": v["latest"], "part": v["part"]})
+                    # part 는 이 묶음 문서 속 규정 이름, cur_part 는 기준 판이 또 다른 묶음 문서 조각일 때 그 안의 규정 이름
+                    # (기준 판 파일의 조각 가운데 그 규정 것만 짝 후보로 쓰게, part_chunks)
+                    out.append({**ref, "why": st, "of": v["latest"], "part": v["part"], "cur_part": ref.get("part") or ""})
     return out
 
 
@@ -530,6 +541,11 @@ def rule_copy(db, filename: str, text: str = "") -> dict | None:
     for g in registry(db, where, args):
         if k not in g.get("keys", ()):
             continue
+        if g.get("repealed_by"):
+            # 폐지된 규정의 사본 — 「현행 판」 이라 부르지 않고 폐지를 밝힌다(superseded 와 같은 규칙, 12-28 보안 검토 8차)
+            fd = [_date(*m.groups()) for m in _FN_DATE.finditer(filename or "")]
+            mine = max([x for x in [dates_of(text or "")["latest"], *fd] if x], default="")
+            return {**g["current"], "name": g["name"], "why": "폐지", "by": g["repealed_by"], "of": mine}
         # 현행 판이 믿지 못할 판이면 가장 새 믿을 판(확정 전 제외)과 견준다 — 믿지 못할 새 판 하나로 표시를 막지 못하게, 없으면 표시 안 함(보안 검토 12-28)
         cur = trusted_ref(g)
         if cur is None:
@@ -548,6 +564,45 @@ def rule_copy(db, filename: str, text: str = "") -> dict | None:
 _ART_NO = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
 PART_MATCH_MIN = 0.5       # 묶음 문서 조각이 그 규정의 것으로 볼 6글자 조각 겹침 하한 — 같은 규정 판의 같은 조항은 대개 0.6 넘게 겹친다
 COUNTERPART_MIN = 0.2      # 조 번호로 못 찾을 때 구판 조각과 현행 판 조각의 6글자 조각 겹침 하한 — 이보다 낮으면 같은 조항으로 보지 않는다
+
+
+@lru_cache(maxsize=2)                                # 글 하나가 20만 자까지라 조각 집합이 크다 — 둘만 기억
+def _parts_grams(text: str) -> tuple:
+    """묶음 문서 글의 규정 조각마다 (이름, 6글자 조각 전체) — 조각 글 전체를 본다(_g6 처럼 앞 4천 자로 자르지 않는다)."""
+    out = []
+    for p in parts_of(text):
+        t = re.sub(r"\s+", "", p["text"])
+        out.append((p["title"], frozenset(t[i:i + 6] for i in range(max(0, len(t) - 5)))))
+    return tuple(out)
+
+
+def part_chunks(db, doc_id: int, part: str, chunks: list[dict]) -> list[dict]:
+    """묶음 문서(doc_id) 조각 가운데 그 안의 규정 part 의 것만 — 조각 본문이 그 규정 글과 PART_MATCH_MIN 넘게 겹치고, 다른 어느
+    규정 글보다 더 겹칠 때만. 묶음 문서 파일의 조각에는 다른 규정 조항(같은 「제11조」)도 섞여 있어, 그대로 짝 후보로 쓰면 엉뚱한
+    규정 조항으로 바꿔 끼울 수 있었다(12-28 보안 검토 8차). 글을 못 읽거나 나눌 수 없으면 빈 목록(바꾸지 않고 표시만 단다)."""
+    if not part:
+        return list(chunks or [])
+    if not chunks:
+        return []
+    try:
+        with db._conn() as conn:
+            row = conn.execute("SELECT SUBSTR(COALESCE(masked_text, ''), 1, 200000) FROM documents WHERE id = ?",
+                               (int(doc_id),)).fetchone()
+        parts = _parts_grams(str(row[0] or "") if row else "")
+    except Exception:
+        return []
+    if not any(t == part for t, _g in parts):
+        return []
+    out = []
+    for c in chunks:
+        g = _g6(c.get("content") or "")
+        if not g:
+            continue
+        sc = {t: len(g & pg) / len(g) for t, pg in parts}
+        mine = sc.get(part, 0.0)
+        if mine >= PART_MATCH_MIN and all(v < mine for t, v in sc.items() if t != part):
+            out.append(c)
+    return out
 
 
 def _art_no(heading: str) -> str:

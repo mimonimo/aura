@@ -116,26 +116,52 @@ _DECLARED = re.compile(r"단위\s*[:：]?\s*(" + _UNIT_ALT + r")")
 _PAREN_UNIT = re.compile(r"\s*[(（]\s*(?:단위\s*[:：]?\s*)?(" + _UNIT_ALT + r")\s*[)）]")
 
 
+@lru_cache(maxsize=8)
+def _text_memo(text: str) -> dict:
+    """글 하나에 딸린 기억(줄바꿈 자리·줄 모양·표 머리줄) — memo 를 따로 넘기지 않은 부름도 같은 글이면 이것을 함께 쓴다.
+    숫자마다 그 줄을 처음부터 다시 훑으면 숫자가 수천 개인 긴 줄 하나에서 일이 줄 길이 × 숫자 수로 커졌다(12-28 보안 검토 8차).
+    글 내용이 열쇠라 같은 글이면 결과도 같다."""
+    return {}
+
+
+def _line_shape(text: str, pos: int, memo: dict | None = None) -> tuple[int, int, int, bool, bool, list[int]]:
+    """pos 가 든 줄의 (시작, 끝, 첫 글자 자리, 앞 「|」 줄인가, 「 | 」 가 둘 이상인가, 「|」 자리들) — 줄마다 한 번만 셈한다."""
+    if memo is None:
+        memo = _text_memo(text)
+    ls, le = _line_bounds(text, pos, memo)
+    info = memo.get(("shape", ls))
+    if info is None:
+        line = text[ls:le]
+        body = line.lstrip()
+        info = memo[("shape", ls)] = (le, ls + len(line) - len(body), body.startswith("|"), line.count(" | ") >= 2,
+                                      [ls + i for i, ch in enumerate(line) if ch == "|"])
+    return (ls,) + info
+
+
+def _piped_before(text: str, pos: int, memo: dict | None = None) -> bool:
+    """text[줄 시작:pos].lstrip().startswith("|") 와 같은 판정 — 줄의 첫 글자가 「|」 이고 pos 앞에 있는가. 줄을 자르지 않는다."""
+    _ls, _le, first, lead, _many, _bars = _line_shape(text, pos, memo)
+    return lead and first < pos
+
+
 def _decl_at(text: str, pos: int, memo: dict | None = None, keep_won: bool = False) -> int | None:
     """그 숫자에 걸리는 단위 선언 — 같은 덩이(빈 줄로 나뉜 문단·표) 안에서 그 숫자와 가장 가까운 선언 하나(표 위·아래 어느 쪽이든).
     보안: 글 어딘가의 선언을 모두 곱해 보면, 선언을 여러 개 넣는 것만으로 아무 숫자나 근거 값과 맞출 수 있다."""
+    import bisect
     if memo is None:
-        a = text.rfind("\n\n", 0, pos)
-    else:
-        import bisect
-        bl = memo.get("bl")
-        if bl is None:
-            bl = memo["bl"] = [m_.start() for m_ in re.finditer(r"(?=\n\n)", text)]
-        k = bisect.bisect_left(bl, pos - 1)               # rfind(…, 0, pos) — 끝이 pos 안에 드는 마지막 자리
-        a = bl[k - 1] if k else -1
+        memo = _text_memo(text)
+    bl = memo.get("bl")
+    if bl is None:
+        bl = memo["bl"] = [m_.start() for m_ in re.finditer(r"(?=\n\n)", text)]
+    k = bisect.bisect_left(bl, pos - 1)               # rfind(…, 0, pos) — 끝이 pos 안에 드는 마지막 자리
+    a = bl[k - 1] if k else -1
     start = 0 if a < 0 else a
-    decls = memo.get(("d", start)) if memo is not None else None
+    decls = memo.get(("d", start))
     if decls is None:
         b = text.find("\n\n", pos)
         end = len(text) if b < 0 else b
-        decls = [(d.start(), d.group(1)) for d in _DECLARED.finditer(text, start, end)]
-        if memo is not None:
-            memo[("d", start)] = decls       # 같은 덩이의 숫자마다 덩이 전체를 다시 훑던 것(12-10 관문 칸마다 수 초)
+        decls = memo[("d", start)] = [(d.start(), d.group(1)) for d in _DECLARED.finditer(text, start, end)]
+        # 같은 덩이의 숫자마다 덩이 전체를 다시 훑던 것(12-10 관문 칸마다 수 초)
     best, gap = None, None
     for d_at, d_unit in decls:
         g = abs(d_at - pos)
@@ -149,29 +175,12 @@ def _decl_at(text: str, pos: int, memo: dict | None = None, keep_won: bool = Fal
 def _col_unit(text: str, pos: int, bare: bool = False, memo: dict | None = None) -> int | None:
     """표 칸 숫자의 열 머리 단위 — 같은 표(이어진 「|」 줄)의 첫 줄에서 같은 열 머리 칸이 「금액(천원)」 처럼 금액 단위를 품으면 그 배수.
     선언과 달리 그 열 하나에만 걸린다(다른 열·다른 표의 숫자에 번지지 않게)."""
+    # 같은 글의 숫자마다 줄 자리·줄 모양·「|」 수를 다시 세던 것 — 줄바꿈 없는 20만 자 작업본 글에서 숫자 4천 개 × 줄 전체(12-10)
+    import bisect
     if memo is None:
-        ls = text.rfind("\n", 0, pos) + 1
-        le = text.find("\n", pos)
-        line = text[ls:len(text) if le < 0 else le]
-        lead = line.lstrip().startswith("|")
-        many = line.count(" | ") >= 2
-        before = text[ls:pos].count("|")
-    else:
-        # 같은 글의 숫자마다 줄 자리·줄 모양·「|」 수를 다시 세던 것 — 줄바꿈 없는 20만 자 작업본 글에서 숫자 4천 개 × 줄 전체(12-10)
-        import bisect
-        nl = memo.get("nl")
-        if nl is None:
-            nl = memo["nl"] = [i for i, ch in enumerate(text) if ch == "\n"]
-        k = bisect.bisect_left(nl, pos)
-        ls = nl[k - 1] + 1 if k else 0
-        info = memo.get(("l", ls))
-        if info is None:
-            le = nl[k] if k < len(nl) else len(text)
-            line = text[ls:le]
-            info = memo[("l", ls)] = (line.lstrip().startswith("|"), line.count(" | ") >= 2,
-                                      [ls + i for i, ch in enumerate(line) if ch == "|"])
-        lead, many, bars = info
-        before = bisect.bisect_left(bars, pos)
+        memo = _text_memo(text)
+    ls, _le, _first, lead, many, bars = _line_shape(text, pos, memo)
+    before = bisect.bisect_left(bars, pos)
     lead = bool(lead)
     # 앞 「|」 없이 칸을 「 | 」 로 이은 줄(엑셀·한글 표를 읽은 근거 글 「2026.04.07 | 홍보비 | 450000」)도 표 줄이다 — bare 는 근거 쪽만
     if not lead and not (bare and many):
@@ -181,19 +190,18 @@ def _col_unit(text: str, pos: int, bare: bool = False, memo: dict | None = None)
         return t.lstrip().startswith("|") if lead else t.count(" | ") >= 2
     col = before - (1 if lead else 0)
     key = ("h", ls, lead)
-    head = memo.get(key) if memo is not None else None
+    head = memo.get(key)
     if head is None:
         head = ls
         while head > 0:                                   # 표의 첫 줄(머리줄)까지 거슬러
-            if memo is not None and ("h", head, lead) in memo and head != ls:
+            if ("h", head, lead) in memo and head != ls:
                 head = memo[("h", head, lead)]            # 윗줄의 머리줄을 이미 찾았다 — 표의 행마다 맨 위까지 다시 거스르던 것
                 break
             prev = text.rfind("\n", 0, head - 1) + 1
             if not _row(text[prev:head - 1]):
                 break
             head = prev
-        if memo is not None:
-            memo[key] = head
+        memo[key] = head
     if head == ls:
         return None                                       # 이 줄이 머리줄이면 단위를 매기지 않는다
     he = text.find("\n", head)
@@ -223,12 +231,12 @@ def _money_value(text: str, m: re.Match, draft: bool = False, memo: dict | None 
     # 단위 선언으로 금액이 되는 것은 표 칸의 숫자만, 뒤에 셈 단위(명·건·%·개…)가 붙지 않은 것만 — 문장 속 아무 숫자나
     # 선언 하나로 금액이 되어 근거의 금액과 맞춰지지 않게(보안)
     if not m.group(2) and not _COUNTER_AFTER.match(text, m.end()):
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        if text[line_start:m.start()].lstrip().startswith("|") or not draft:
+        piped = _piped_before(text, m.start(), memo)      # 숫자마다 줄을 자르지 않는다(12-28 보안 검토 8차)
+        if piped or not draft:
             cu = _col_unit(text, m.start(), bare=not draft, memo=memo)     # 열 머리 「금액(천원)」 — 11-17 예산 표 10배 오기를 놓치던 것
             if cu:
                 return _fmt(num * cu)
-        if decl and (not draft or text[line_start:m.start()].lstrip().startswith("|")):   # 근거 쪽은 믿는 글이라 문단 선언도
+        if decl and (not draft or piped):   # 근거 쪽은 믿는 글이라 문단 선언도
             d = _decl_at(text, m.start(), memo)
             if d:
                 return _fmt(num * d)
@@ -252,10 +260,9 @@ def scaled_values(text: str) -> set[str]:
             if money and isinstance(unit, int) and unit >= 1:
                 out.add(_fmt(Decimal(m.group(1).replace(",", "")) * unit))
             continue
-        ls_ = cleaned.rfind("\n", 0, m.start()) + 1
-        le_ = cleaned.find("\n", m.start())
-        row_ = cleaned[ls_:len(cleaned) if le_ < 0 else le_]
-        in_table = row_.lstrip().startswith("|") or row_.count(" | ") >= 2
+        # 표 줄인가는 줄마다 한 번만 판정한다 — 숫자마다 줄 전체를 다시 잘라 세면 숫자 수천 개인 긴 줄에서 줄 길이 × 숫자 수(12-28 보안 검토 8차)
+        _ls, _le, _first, lead_, many_, _bars = _line_shape(cleaned, m.start(), memo)
+        in_table = lead_ or many_
         v = _money_value(cleaned, m, memo=memo, decl=not in_table)
         if v:
             out.add(v)
@@ -486,7 +493,7 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
     # 열 머리가 「집행액(천원)」 인 칸에 근거의 원 단위 금액(9,800,000)을 그대로 넣으면 천 배다 — 표면 글자는 근거에 있어도 받지 않는다.
     # 11-23 3차 녹화 01: 세목별 집행액(천원) 표에 9,800,000·22,700,000 이 들어감. 근거가 이 수를 원 금액으로 가질 때만 본다(좁게)
     if (not unit and v and v not in money_ok and _fmt(Decimal(s)) in money_ok and Decimal(v) > Decimal(s)
-            and src[src.rfind("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("|")):
+            and _piped_before(src, m.start())):
         return False
     if s in surface_ok or s in canon_ok or _fmt(Decimal(s) * _UNIT_VALUE.get(unit or "", 1)) in canon_ok:
         return True
@@ -656,11 +663,9 @@ _COPULA_END = re.compile(r"(?:(?:이었|였)(?:으며|으나|으므로|으니|�
 def _line_bounds(text: str, pos: int, memo: dict | None = None) -> tuple[int, int]:
     """pos 가 든 줄의 (시작, 끝). memo 가 있으면 줄바꿈 자리를 한 번만 구해 bisect — 줄바꿈 없는 20만 자 글에서 숫자마다
     앞뒤로 글 전체를 훑던 것(12-10)."""
-    if memo is None:
-        ls = text.rfind("\n", 0, pos) + 1
-        le = text.find("\n", pos)
-        return ls, (len(text) if le < 0 else le)
     import bisect
+    if memo is None:
+        memo = _text_memo(text)
     nl = memo.get("nl")
     if nl is None:
         nl = memo["nl"] = [i for i, ch in enumerate(text) if ch == "\n"]
@@ -728,8 +733,7 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         if t in _QUALIFIERS:
             return ""
         return _SAME_COUNTER.get(t, t)
-    ls = _line_bounds(text, end, memo)[0]
-    if text[ls:end].lstrip().startswith("|") and not re.match(r"[%．.\d]", text[end:end + 1]):
+    if _piped_before(text, end, memo) and not re.match(r"[%．.\d]", text[end:end + 1]):
         head = _table_head_cell(text, end)
         for u in re.finditer(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or ""):
             if u.group(1) in _QUALIFIERS:
@@ -755,8 +759,7 @@ def _qualifier_at(text: str, end: int) -> str:
     if m:
         t = _counter_word(m.group(0))
         return t if t in _QUALIFIERS else ""
-    ls = text.rfind("\n", 0, end) + 1
-    if text[ls:end].lstrip().startswith("|"):
+    if _piped_before(text, end):
         head = _table_head_cell(text, end)
         for u in re.finditer(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or ""):
             if u.group(1) in _QUALIFIERS:
@@ -771,18 +774,28 @@ _QUALIFIERS = frozenset({"누적", "누계", "연간", "평균", "예정", "목�
 
 def _table_head_cell(text: str, pos: int) -> str:
     """표 칸 숫자의 같은 열 머리 칸 글(첫 「|」 줄)."""
-    ls = text.rfind("\n", 0, pos) + 1
-    col = text[ls:pos].count("|") - 1
-    head = ls
-    while head > 0:
-        prev = text.rfind("\n", 0, head - 1) + 1
-        if not text[prev:head - 1].lstrip().startswith("|"):
-            break
-        head = prev
+    import bisect
+    memo = _text_memo(text)
+    ls, _le, _first, _lead, _many, bars = _line_shape(text, pos, memo)
+    col = bisect.bisect_left(bars, pos) - 1
+    head = memo.get(("th", ls))
+    if head is None:
+        head = ls
+        while head > 0:
+            if ("th", head) in memo and head != ls:
+                head = memo[("th", head)]                 # 윗줄의 머리줄을 이미 찾았다 — 표의 행마다 맨 위까지 다시 거스르지 않게
+                break
+            prev = text.rfind("\n", 0, head - 1) + 1
+            if not text[prev:head - 1].lstrip().startswith("|"):
+                break
+            head = prev
+        memo[("th", ls)] = head
     if head == ls:
         return ""
-    he = text.find("\n", head)
-    cells = text[head:len(text) if he < 0 else he].strip().strip("|").split("|")
+    cells = memo.get(("thc", head))
+    if cells is None:
+        he = text.find("\n", head)
+        cells = memo[("thc", head)] = text[head:len(text) if he < 0 else he].strip().strip("|").split("|")
     return cells[col] if 0 <= col < len(cells) else ""
 
 
@@ -802,6 +815,8 @@ def _same_counter(a: str, b: str) -> bool:
 def _near_words(text: str, start: int, end: int, unit: str, before: int = 14, after: int = 10, memo: dict | None = None) -> set[str]:
     """숫자 둘레(같은 줄 앞 before 글자·단위 뒤 after 글자)의 내용 낱말 — 낱말 앞 두 글자(어간)로 견준다(「참여자」≈「참여」).
     표 칸이면 그 행 첫 칸과 열 머리 칸도 둘레로 본다."""
+    if memo is None:
+        memo = _text_memo(text)                       # 줄 단위 사실을 숫자마다 다시 셈하지 않게(12-28 보안 검토 8차)
     ls, _ = _line_bounds(text, start, memo)
     le = _line_bounds(text, end, memo)[1]
     a0 = end + len(unit)
@@ -1415,15 +1430,19 @@ def _evidence_years(evidence_texts: list[str]) -> frozenset:
 def _line_year_spans(src: str, pos: int, ev_years=frozenset()) -> set[int]:
     """pos 가 든 줄의 연도 범위마다 햇수(끝 포함·뺌 둘 다) — 「2023~2025」 → {3, 2}. 범위 양 끝 연도가 둘 다 근거에 있을 때만
     (연도는 수치 대조에서 빠지므로, 지어낸 범위로 햇수를 통과시키지 않게)."""
-    ls = src.rfind("\n", 0, pos) + 1
-    le = src.find("\n", pos)
-    line = src[ls:le if le >= 0 else len(src)]
+    memo = _text_memo(src)
+    ls, le = _line_bounds(src, pos, memo)
+    got = memo.get(("ys", ls, ev_years))
+    if got is not None:
+        return got                                    # 줄마다 한 번만(12-28 보안 검토 8차)
+    line = src[ls:le]
     out: set[int] = set()
     for m in _YEAR_RANGE.finditer(line):
         a, b = int(m.group(1)), m.group(2)
         b = int(b) if len(b) == 4 else int(str(a)[:2] + b)
         if 0 < b - a <= 30 and a in ev_years and b in ev_years:
             out |= {b - a + 1, b - a}
+    out = memo[("ys", ls, ev_years)] = frozenset(out)
     return out
 
 
@@ -2017,9 +2036,9 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             continue
         surface = m.group(1).replace(",", "")
         unit = m.group(2)
-        line_start = src.rfind("\n", 0, m.start()) + 1
         after = src[m.end():m.end() + 2]
-        if src[line_start:m.start()].strip() == "" and re.match(r"[.)]\s", after):
+        # 숫자 앞이 줄 머리 공백뿐인가 — 줄의 첫 글자 자리로 본다(숫자마다 줄 앞을 자르지 않게, 12-28 보안 검토 8차)
+        if _line_shape(src, m.start())[2] >= m.start() and re.match(r"[.)]\s", after):
             continue                                          # 목록 번호 「1. 」「2) 」
         if m.start() < last:
             continue
