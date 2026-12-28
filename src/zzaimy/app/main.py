@@ -4761,8 +4761,9 @@ def create_app(
                     miss_p = []
                 if miss_p:
                     raise doc_agent.Retry("끝내기 전에: 이번에 쓴 절의 자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식이 없거나 계획한 수보다 적다(「계획 N개 중 M개」) — 그 자료를 read_found 로 "
-                                          "읽어 계획이 이 절에 맞으면 hwp_diagram {spec, at: {field: 절}} 으로 그린다(칸 내용은 근거로). 계획이 맞지 않으면 "
-                                          "그대로 두고 끝내는 말에 까닭을 적는다.",
+                                          "읽어 계획이 이 절에 맞으면 hwp_diagram {spec, at: {field: 절}} 으로 그린다(칸 내용은 근거로). 자료의 도식 계획은 문서를 쓰는 사람이 "
+                                          "정한 짜임이라, 같은 수치를 표로 이미 보였다는 것은 생략할 까닭이 아니다(표는 수치, 도식은 흐름·구조·비교를 보인다). "
+                                          "계획의 주제가 다른 절 것이거나 그릴 칸 내용이 자료에 없을 때만 그대로 두고 끝내는 말에 그 까닭을 적는다.",
                                           data="; ".join(f"「{f_.split(':', 1)[-1]}」(《{t_[:40]}》)" for f_, t_ in miss_p[:8]))
             if touched_ and hw is not None and hw.fid():
                 _tidy_written()
