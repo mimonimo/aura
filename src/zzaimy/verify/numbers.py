@@ -1694,7 +1694,116 @@ def _calc_cut_before(src: str, start: int) -> bool:
     return True
 
 
-def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tuple[list[tuple[int, int]], set[str]]:
+# 「값(식)」 — 값 바로 뒤 괄호 안에 셈식을 적은 꼴(「약 6.7점((80−60)÷3)」「25.0%(5/20×100)」). 괄호 안은 수·사칙 연산·괄호·빈칸만,
+# 연산자가 하나 넘게 있어야 식이다(「(제3조)」「(2024)」 는 아니다). 길이 상한으로 되짚기를 막는다(12-28 v4 1229 요청 34)
+_PAREN_CALC = re.compile(r"(약[ \t]*)?(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)[ \t]*(%|[가-힣]{1,2})?[ \t]*[(\[]"
+                         r"([\d \t,.+\-−×xX*÷/()]{3,80})[)\]]")
+_EXPR_TOK = re.compile(r"\s*(?:(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)|([+\-−×xX*÷/()]))")
+
+
+def _eval_expr(expr: str):
+    """수·사칙 연산·괄호 식의 값(Fraction)과 식 안 수들 — 못 읽으면 None. 괄호 깊이 8 까지, 글 길이에 선형."""
+    from fractions import Fraction
+    toks, at = [], 0
+    while at < len(expr):
+        if expr[at:].strip() == "":
+            break
+        tm = _EXPR_TOK.match(expr, at)
+        if not tm or tm.end() == at:
+            return None
+        toks.append(("n", tm.group(1)) if tm.group(1) else ("o", tm.group(2)))
+        at = tm.end()
+    nums: list = []
+    pos = [0]
+
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else (None, None)
+
+    def atom(depth):
+        k, v = peek()
+        if k == "n":
+            pos[0] += 1
+            nums.append(v.replace(",", ""))
+            return Fraction(v.replace(",", ""))
+        if (k, v) == ("o", "(") and depth < 8:
+            pos[0] += 1
+            r = add(depth + 1)
+            if r is None or peek() != ("o", ")"):
+                return None
+            pos[0] += 1
+            return r
+        return None
+
+    def mul(depth):
+        r = atom(depth)
+        while r is not None and peek()[0] == "o" and peek()[1] in "×xX*÷/":
+            op = peek()[1]
+            pos[0] += 1
+            b = atom(depth)
+            if b is None or (op in "÷/" and b == 0):
+                return None
+            r = r * b if op in "×xX*" else r / b
+        return r
+
+    def add(depth):
+        r = mul(depth)
+        while r is not None and peek()[0] == "o" and peek()[1] in "+-−":
+            op = peek()[1]
+            pos[0] += 1
+            b = mul(depth)
+            if b is None:
+                return None
+            r = r + b if op == "+" else r - b
+        return r
+
+    res = add(0)
+    if res is None or pos[0] != len(toks):
+        return None
+    return res, nums
+
+
+def _paren_calc_spans(src: str, ev_nums, ev_kinds=None) -> tuple[list, set]:
+    """「값(식)」 — 식의 수가 모두 근거에 있고 셈이 값과 맞으면(보인 자릿수의 반올림, 「약」 이면 0.5% 까지) 값 자리를 면제.
+    % 값의 「×100」 의 100 은 근거에 없어도 된다(백분율 꼴). 식이 값과 다르면 아무것도 하지 않는다(값은 다른 판정대로)."""
+    from fractions import Fraction
+    spans, vals = [], set()
+    if ev_nums is None:
+        return spans, vals
+    for pm in _PAREN_CALC.finditer(src):
+        expr = pm.group(4)
+        if len(re.findall(r"[+\-−×xX*÷/]", expr)) < 1:
+            continue
+        got = _eval_expr(expr)
+        if got is None:
+            continue
+        res, nums = got
+        pct = pm.group(3) == "%"
+        if not nums or not all(n in ev_nums or (pct and n == "100" and re.search(r"[×xX*][ \t]*100(?![\d.,])", expr))
+                               for n in nums):
+            continue
+        # 값의 갈래(금액·셈·%)가 식 안 수의 근거 갈래와 어긋나면 받지 않는다 — 근거에 사람 수로만 있는 수를 더해 금액 합계로 쓰는 길.
+        # 갈래 정보가 없으면(ev_kinds 없음) 받지 않는다(애매하면 면제 없음). % 값은 갈래가 다른 수끼리 나눈 비율이 본디 꼴이라 보지 않는다
+        if ev_kinds is None:
+            continue
+        vm = _NUM_UNIT.match(src, pm.start(2))
+        d_kind = _num_kind(src, vm, draft=True) if vm else "none"
+        if d_kind not in ("none", "pct") and any((ev_kinds.get(n) or {"none"}).isdisjoint({d_kind, "none"}) for n in nums if not (pct and n == "100")):
+            continue
+        want = Fraction(pm.group(2).replace(",", ""))
+        dec = len(pm.group(2).split(".")[1]) if "." in pm.group(2) else 0
+        tol = Fraction(1, 2 * 10 ** dec)
+        if pm.group(1):
+            tol = max(tol, abs(res) / 200)
+        if abs(want - res) <= tol:
+            spans.append((pm.start(2), pm.end(2)))
+            vals.add(_fmt(Decimal(pm.group(2).replace(",", ""))))
+            if pct and "100" not in ev_nums:
+                for hm in re.finditer(r"[×xX*][ \t]*(100)(?![\d.,])", expr):   # 맞은 백분율 식의 ×100 — 셈의 일부(근거 수가 아니다)
+                    spans.append((pm.start(4) + hm.start(1), pm.start(4) + hm.end(1)))
+    return spans, vals
+
+
+def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None, ev_kinds=None) -> tuple[list[tuple[int, int]], set[str]]:
     """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다.
     ev_years(근거에 있는 연도)를 주면 연도 범위 햇수는 범위 양 끝이 근거에 있을 때만 — 연도는 수치 대조에서 빠져 지어낸 범위로 통과하지 않게."""
     from fractions import Fraction
@@ -1729,6 +1838,9 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
             if abs(want_ - got) <= tol:
                 spans.append((m.start(2), m.end(2)))
     sp_, va_ = _row_ratios(src)
+    spans += sp_
+    vals |= va_
+    sp_, va_ = _paren_calc_spans(src, ev_nums, ev_kinds)
     spans += sp_
     vals |= va_
     sp_, va_ = _sentence_ratios(src)
@@ -2552,7 +2664,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     src = text or ""
     spans, derived = derived_spans(src, _ev_get(idx, "years", lambda: _evidence_years(evidence_texts)),
                                    _ev_get(idx, "units", lambda: _evidence_units(evidence_texts)),
-                                   _ev_get(idx, "whole", lambda: frozenset(n.replace(",", "") for e in evidence_texts for n in _NUMBER.findall(e or ""))))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
+                                   _ev_get(idx, "whole", lambda: frozenset(n.replace(",", "") for e in evidence_texts for n in _NUMBER.findall(e or ""))),
+                                   _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)))   # 맞게 셈한 결과는 근거 있는 값(같은 값을 뒤에 다시 써도)
     diff_cands = [d_ for d_ in _differences(src)          # 증감 폭 — 두 피연산자가 근거에 있을 때만 그 자리 하나(맥락 대조는 아래)
                   if all(_fmt(Decimal(z)) in allowed_canonical or z in allowed_surface for z in (d_[2], d_[3]))]
     # 말로 적은 셈 — 「'27년 2,211명은 '26년 2,161명에 신설 50명을 더한 값」「2,211명에서 감축 70명을 차감한 2,141명」. 식(=)이 없어

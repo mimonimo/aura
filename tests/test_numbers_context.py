@@ -1373,3 +1373,20 @@ def test_memo_name_number_supports_count():
     assert mask_unsupported("과제 3명", ["과제3 인재육성"], context=True)[1] == ["3명"]
     assert mask_unsupported("추진전략 3명", ["추진전략 3) 인재 양성"], context=True)[1] == ["3명"]
     assert mask_unsupported("과제 3명", ["과제1 운영", "과제2 운영", "과제3·과제4"], context=True)[1] == ["3명"]   # 번호 이름은 근거 전체에서 본다
+
+
+def test_value_with_paren_formula():
+    """「값(식)」 — 값 바로 뒤 괄호의 셈식(「약 6.7점((80−60)÷3)」「75.0%(60/80×100)」)이 근거 수로만 되어 있고 셈이 값과 맞으면 면제
+    (12-28 v4 1229 요청 34). 셈이 다르거나(7.5·「약」 이라도 6.9), 식 안 수가 근거에 없거나(61), 식이 아니면(「(제3조)」) 그대로 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["직무역량인증 지수 목표: 1차 40점, 2차 60점, 5차 80점, 3년"]
+    assert mask_unsupported("2차 이후 연평균 증가폭은 약 6.7점((80−60)÷3)으로 둔화됨", ev, context=True)[1] == []
+    assert mask_unsupported("달성률 75.0%(60/80×100)", ev, context=True)[1] == []
+    assert mask_unsupported("증가폭 7.5점((80−60)÷3)", ev, context=True)[1] == ["7.5점"]
+    assert mask_unsupported("증가폭 약 6.9점((80−60)÷3)", ev, context=True)[1] == ["6.9점"]
+    assert "6.7점" in mask_unsupported("증가폭 6.7점((80−61)÷3)", ev, context=True)[1]
+    assert mask_unsupported("달성률 76.0%(60/80×100)", ev, context=True)[1] == ["76.0", "100"]
+    assert mask_unsupported("제3조 6.7점(제3조)", ev, context=True)[1] == ["6.7점"]
+    # 식 안 수가 근거에 사람 수로만 있으면 금액 합계로 받지 않는다(갈래 어긋남)
+    assert "75,000천" in mask_unsupported("합계 75,000천원(10,000+65,000)", ["참여 10,000명, 방문 65,000명"], context=True)[1]
+    assert mask_unsupported("합계 75,000천원(10,000+65,000)", ["가 10,000천원, 나 65,000천원"], context=True)[1] == []
