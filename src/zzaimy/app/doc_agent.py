@@ -34,6 +34,7 @@ from typing import Callable
 import contextvars
 
 _STEP: contextvars.ContextVar = contextvars.ContextVar("doc_agent_step", default=None)   # (이번 단계, 단계 한도)
+_EP: contextvars.ContextVar = contextvars.ContextVar("doc_agent_episode", default=None)   # 지금 도는 루프의 걸음 기록(끝내기 점검용)
 READ_PER_DOC = 4                   # 한 요청에서 한 문서를 이어 읽는 횟수 상한
 MAX_STEPS = 14                     # 절마다 찾기에 걸음이 여럿 들어 10걸음이면 세 절째에서 끊긴다
 MAX_WRITES = 4
@@ -419,6 +420,24 @@ def _tool_call_text(msg) -> str:
         return ""
 
 
+def current_steps() -> list[dict]:
+    """지금 도는 에이전트 루프에서 지난 걸음들 — 루프 밖이면 빈 목록."""
+    ep_ = _EP.get()
+    return list(ep_.steps) if ep_ is not None else []
+
+
+def unreplaced_finds(steps: list[dict]) -> list[str]:
+    """이번 요청의 hwp_replace 에서 「찾지 못했다(0곳)」 로 끝나고 다른 호출·범위에서도 바꾼 적 없는 찾을 글(앞 30자 — 결과 글 꼴)."""
+    failed, done = [], set()
+    for s_ in steps:
+        if s_.get("action") != "hwp_replace":
+            continue
+        obs = str(s_.get("observation") or "")
+        done |= set(re.findall(r"「([^」]{1,80})」 → 「[^」]*」 \d+곳을 바꿨다", obs))
+        failed += [m for m in re.findall(r"「([^」]{1,80})」 을 찾지 못했다", obs) if m not in failed]
+    return [f_ for f_ in failed if f_ not in done]
+
+
 def step_info() -> tuple[int, int] | None:
     """지금 도는 에이전트 루프의 (이번 단계, 단계 한도) — 상태 글이 남은 단계를 보여 줄 때 쓴다. 루프 밖이면 None."""
     return _STEP.get()
@@ -760,6 +779,7 @@ def run(client, request: str, state: Callable[[], str], tools: list[Tool], *, on
     ceiling = max(max_steps, effort.steps(step_ceiling)) if step_ceiling else max_steps
     near_told = False
     ep = Episode()
+    _EP.set(ep)
     turns: list[tuple[str, str]] = []                  # 지난 걸음 (고른 JSON, 결과 글)
     shown: list[tuple[int, str, str]] = []             # 지난 걸음마다 모델에 실제로 건넨 (걸음 번호, 결과 글, 안내) — 되풀이 안내 줄이기(trim_repeats)
     log: list[str] = []                                # 지금까지 한 걸음 — 한 줄씩

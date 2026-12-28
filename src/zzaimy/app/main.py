@@ -4542,6 +4542,7 @@ def create_app(
         nag_checked: list = []
 
         refused_checked: list = []
+        replace_claim_checked: list = []
 
         def t_finish(a: dict) -> str:
             if a.get("message"):
@@ -4554,6 +4555,17 @@ def create_app(
                 raise doc_agent.Retry("끝내기 전에: 이번 요청에서 쓰기가 막힌 채 다시 쓰지 않은 칸이 있다 — 막힌 까닭대로 고쳐 다시 쓰거나, "
                                       "못 쓴 것이면 finish 글에 「넣지 못했다」 와 까닭을 적는다(쓴 것처럼 적지 않는다).",
                                       data=" / ".join(f"「{k}」: {v}" for k, v in list(ref_.items())[:4]))
+            msg_r = str(a.get("message") or "")
+            if msg_r and not replace_claim_checked:
+                # 바꾸기가 0곳으로 끝난 글을 「통일 완료(65,000천원→65백만원)」 로 보고했다 — 그 값은 수치 관문이 이미 「확인 필요」 로 바꿔
+                # 찾을 글이 없었다(12-28 v4 1229 요청 24). 끝내는 말에 바꾸지 못한 찾을 글이 나오면 한 번 돌려보낸다
+                miss_r = [f_ for f_ in doc_agent.unreplaced_finds(doc_agent.current_steps()) if len(f_.strip()) >= 2 and f_ in msg_r]
+                if miss_r:
+                    replace_claim_checked.append(1)
+                    raise doc_agent.Retry("끝내기 전에: 끝내는 말에 적은 바꾸기 가운데 실제로는 0곳이라 바뀌지 않은 것이 있다 — 바꾼 것처럼 적지 않는다. "
+                                          "그 글이 문서에 없는 까닭(이미 다른 글로 바뀜·수치 관문이 「확인 필요」 로 둠 등)을 hwp_review 로 확인해 "
+                                          "필요하면 그 자리를 고치고, 아니면 끝내는 말에 바꾸지 못했다고 적는다.",
+                                          data="0곳: " + ", ".join(f"「{f_}」" for f_ in miss_r[:6]))
             if not nag_checked and str(a.get("message") or "").strip():
                 # 앞 답에서 이미 알린 「확인 필요」 칸을 이번 요청과 관계없이 다시 묻는다 — 매 답 끝에 「학번 알려 주세요」(12-06 65~67차 A·G). 한 번 돌려보낸다
                 nag_checked.append(1)
