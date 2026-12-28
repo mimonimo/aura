@@ -1730,6 +1730,128 @@ def _row_ratios(src: str) -> tuple[list[tuple[int, int]], set[str]]:
     return spans, vals
 
 
+# 표 % 열(합계 대비 몫) 머리 — 「정원 비중」「구성비」「점유율」「비율(%)」
+_SHARE_HEAD = re.compile(r"비중|비율|구성비|점유율|[(（]\s*%\s*[)）]")
+_SHARE_NUM = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?")
+_SHARE_MAX_COLS = 40
+
+
+def _share_spans(src: str, term_ok) -> list[tuple[int, int]]:
+    """본문 표의 % 열 칸(「정원 비중」 42.4) — 같은 행의 다른 수 열 값 ÷ 같은 열 합계 행 값 × 100 이 보인 자릿수 반올림으로 맞고, 맞는 열이
+    하나뿐이며 그 두 값이 본 관문(term_ok)을 지날 때만 그 칸 자리. 합계 행의 100(.0) 은 그 % 열의 몫이 모두 한 열로 맞았고 그 열 합계가
+    관문을 지날 때만. 합계 행이 없거나 둘 이상이면 판단하지 않는다(12-29 v4 1230 요청 9: 입학정원 917 ÷ 합계 2,161 = 42.4%)."""
+    out: list[tuple[int, int]] = []
+    pos, block = 0, []
+    lines = []
+    for line in src.split("\n"):
+        lines.append((pos, line))
+        pos += len(line) + 1
+    tables, cur = [], []
+    for ls, line in lines:
+        if line.lstrip().startswith("|"):
+            if not _SEP_ROW.fullmatch(line.strip()):
+                cur.append((ls, line))
+        elif cur:
+            tables.append(cur)
+            cur = []
+    if cur:
+        tables.append(cur)
+    for rows in tables:
+        if len(rows) < 3:
+            continue
+        grid = []
+        for ls, line in rows:
+            cells = [(ls + o, c) for o, c in _cells(line)]
+            if line.rstrip().endswith("|") and cells and not cells[-1][1].strip():
+                cells = cells[:-1]
+            grid.append(cells)
+        head = grid[0]
+        w = len(head)
+        if w > _SHARE_MAX_COLS or any(len(r) != w for r in grid):
+            continue
+        totals = [i for i, r in enumerate(grid[1:], 1) if _TOTAL_WORD.search(r[0][1].strip()[:_CELL_MAX])]
+        if len(totals) != 1:
+            continue
+        ti = totals[0]
+        pct_cols = [j for j in range(1, w) if _SHARE_HEAD.search(head[j][1][:_CELL_MAX])]
+        if not pct_cols:
+            continue
+
+        def num(cell):
+            off, c = cell
+            st = c.strip()
+            m_ = _SHARE_NUM.fullmatch(st.rstrip("%％ ").strip()) if len(st) <= 24 else None
+            if not m_:
+                return None
+            at = off + (len(c) - len(c.lstrip()))
+            return Decimal(m_.group(0).replace(",", "")), len(m_.group(2) or ""), at, at + len(m_.group(0))
+
+        def gate_ok(cell) -> bool:
+            n_ = num(cell)
+            if not n_:
+                return False
+            mm = _NUM_UNIT.match(src, n_[2])
+            return bool(mm) and mm.end(1) == n_[3] and term_ok(mm)
+
+        for p in pct_cols:
+            used, ok_rows = set(), []
+            for i, r in enumerate(grid[1:], 1):
+                if i == ti:
+                    continue
+                v = num(r[p])
+                if not v:
+                    continue
+                q = Decimal(1).scaleb(-v[1])
+                cands = []
+                for j in range(1, w):
+                    if j in pct_cols:
+                        continue
+                    a, t = num(r[j]), num(grid[ti][j])
+                    if not a or not t or not t[0]:
+                        continue
+                    if abs((a[0] / t[0] * 100).quantize(q) - v[0]) <= q / 2:
+                        cands.append(j)
+                if len(cands) != 1:
+                    continue
+                j = cands[0]
+                if gate_ok(r[j]) and gate_ok(grid[ti][j]):
+                    used.add(j)
+                    ok_rows.append((v[2], v[3]))
+            if not ok_rows:
+                continue
+            out += ok_rows
+            tv = num(grid[ti][p])
+            if tv and tv[0] == 100 and len(used) == 1:
+                out.append((tv[2], tv[3]))                 # 합계 행 100(.0)% — 몫이 모두 같은 열로 맞았다
+    return out
+
+
+def _rounded_money_spans(src: str, money_sorted: list) -> list[tuple[int, int]]:
+    """본문의 큰 단위 금액(「175.2억」「72.5억」)이 근거 원 단위 금액을 보인 자릿수로 반올림한 값이면 그 자리 — 17,520,942,513원 → 175.2억.
+    값 v 와 보인 마지막 자리 반 단위 h 로 [v − h, v + h) 안에 근거 금액이 있을 때만(12-29 v4 1230 요청 9). 금액 환산과 같은 길(_money_value).
+    소수 자리를 보인 값만 — 정수 「20억」 은 반 단위가 5천만이라 작업본 연도꼴 수(2,026백만)에 걸려 풀렸다."""
+    import bisect
+    out = []
+    if not money_sorted:
+        return out
+    for m in _NUM_UNIT.finditer(src):
+        big = m.group(2)
+        if not big or _UNIT_VALUE.get(big, 1) < 10**4 or "." not in m.group(1):
+            continue                                       # 소수로 보인 값만 — 「20억」 처럼 정수면 반 단위(5천만)가 넓어 다른 금액이 걸린다(정확히 맞아야)
+        v = _money_value(src, m, draft=True)
+        if not v:
+            if _COUNTER_AFTER.match(src, m.end()) or _COUNTER_RUN.match(src, m.end()) and not src.startswith("원", m.end()):
+                continue                                   # 「175.2만명」 처럼 셈 단위가 붙은 수는 금액이 아니다
+            v = _fmt(Decimal(m.group(1).replace(",", "")) * _UNIT_VALUE[big])   # 「175.2억→135.5억」 — 원 없이 쓴 큰 단위 금액
+        dec = len(m.group(1).partition(".")[2])
+        h = Decimal(_UNIT_VALUE[big]) / 2 / (Decimal(10) ** dec)
+        lo, hi = Decimal(v) - h, Decimal(v) + h
+        k = bisect.bisect_left(money_sorted, lo)
+        if k < len(money_sorted) and money_sorted[k] < hi:
+            out.append((m.start(1), m.end()))
+    return out
+
+
 _SENT_PCT = re.compile(r"(\d{1,3}(?:\.\d{1,2})?)\s*%")
 _SENT_NUM = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|(?<![\d.,])\d+(?:\.\d+)?(?![\d,.%])")
 
@@ -2822,6 +2944,11 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         spans.append((a_, b_))
     # 화살표 연차 줄의 처음→끝 차이·배수(「15개사 → … → 50개사로 3.3배 증가」) — 사슬 값마다 본 관문(_term_ok)을 지날 때만
     spans = spans + _arrow_change_spans(src, _term_ok, allowed_money | bare_)
+    # 본문 표 % 열(합계 대비 몫) — 같은 행 수 열 ÷ 같은 열 합계 행 × 100 이 맞고 두 값이 본 관문을 지날 때만 그 칸
+    spans = spans + _share_spans(src, _term_ok)
+    # 큰 단위 금액의 반올림(「175.2억」 ← 근거 17,520,942,513원) — 보인 자릿수 반 단위 안에 근거 금액이 있을 때만
+    money_sorted_ = _ev_get(idx, "money_sorted", lambda: sorted(Decimal(x) for x in (allowed_money | bare_) if re.fullmatch(r"\d+(?:\.\d+)?", str(x))))
+    spans = spans + _rounded_money_spans(src, money_sorted_)
     if derived:
         # 셈한 값을 다음 식에 다시 쓴 이어진 금액(「2억 2,500만 원 + …」)은 합친 값으로 본다 — 「2억」「2,500만」 을 따로 보면 근거 없음이 된다
         for am in re.finditer(r"(?:" + _BIG + r"\s?)+(?:\d{1,3}(?:,\d{3})+|\d+)?", src):

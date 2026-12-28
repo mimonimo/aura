@@ -1571,3 +1571,30 @@ def test_doc_header_cuts_unit_scope_and_doc_numbers_are_not_values():
     ev = ["회의 메모: 단위 백만원", "다른 표 (단위: 천원)\n구분 | 금액\n가 | 10", "《자료》 (문서 3)\n표1\n영역 | 과제 | 과제 예산\n① | 정원 감축 | 20\n"]
     assert mask_unsupported("연도별 20억 원", ev, context=True)[1] == ["20억"]
     assert mask_unsupported("과제 예산 20백만원", ev, context=True)[1] == []
+
+
+def test_table_share_of_total_column():
+    """12-29 v4 1230 요청 9 — 본문 표 % 열(「정원 비중」)은 같은 행 수 열 ÷ 같은 열 합계 행 × 100 이 보인 자릿수 반올림으로 맞고, 맞는 열이 하나이며
+    두 값이 근거로 통과할 때만. 합계 행 100.0 도. 어긋난 값·근거 없는 분자·합계 행 없음은 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["입학정원 2,161 / 공학·ICT 10개 917, 보건·의료 383, 인문사회 680, 예체능 181"]
+    d = ("| 계열 구분 | 입학정원(명) | 정원 비중 |\n|---|---|---|\n| 공학·ICT계열 | 917 | 42.4% |\n| 보건·의료계열 | 383 | 17.7% |\n"
+         "| 인문사회계열 | 680 | 31.5% |\n| 예체능계열 | 181 | 8.4% |\n| 합계 | 2,161 | 100.0% |")
+    assert mask_unsupported(d, ev, context=True)[1] == []
+    assert mask_unsupported(d.replace("42.4%", "42.6%"), ev, context=True)[1] == ["42.6"]
+    assert set(mask_unsupported(d.replace("| 917 |", "| 920 |"), ev, context=True)[1]) == {"920", "42.4"}
+    assert "42.4" in mask_unsupported(d.replace("| 합계 |", "| 기타 |"), ev, context=True)[1]
+    assert "42.4" in mask_unsupported("전체 정원의 42.4%(917명)", ev, context=True)[1]
+
+
+def test_big_unit_money_rounding():
+    """12-29 v4 1230 요청 9 — 근거 원 단위 금액을 보인 자릿수로 반올림한 큰 단위 금액(17,520,942,513원 → 175.2억)은 근거. 반올림이 다른 값·셈 단위가
+    붙은 수는 가리고, 실제 감소율 22.6% 를 22.8% 로 쓴 것도 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["구분 | 2025년 | 2026년 | 비고\n전문대학 혁신지원사업 | 13,394,942,513원 | 7,247,986,600원 | 가\n"
+          "앵커 사업 | 4,126,000,000원 | 5,306,000,000원 | 나\n합계 | 17,520,942,513원 | 13,553,986,600원 | 다\n"]
+    assert mask_unsupported("합계 175.2억→135.5억, 혁신지원사업 133.9억→72.5억", ev, context=True)[1] == []
+    assert mask_unsupported("합계 175.3억 원", ev, context=True)[1] == ["175.3억"]
+    assert mask_unsupported("합계 175억 원", ev, context=True)[1] == ["175억"]   # 정수는 정확히 맞아야
+    assert mask_unsupported("참여 175.2만명", ev, context=True)[1] == ["175.2만"]
+    assert mask_unsupported("합계는 22.8% 감소", ev, context=True)[1] == ["22.8"]
