@@ -2169,6 +2169,25 @@ def parse_body(text: str) -> list[tuple[str, object]]:
 
 
 
+NEXT_HEAD = "[다음 칸 제목 — 여기부터는 다음 칸의 자리다. 이 칸의 주제가 아니다]"
+
+
+def _mark_next_head(tail: str, next_name: str) -> str:
+    """쓸 자리 뒤 양식 글에서 다음 필드의 제목 줄을 찾아 「다음 칸 제목」 으로 표시하고, 그 뒤(다음 칸의 안내)는 뺀다.
+    12-28 v4 1229 요청 24: 「(2) 1단계 세부 추진계획#10」 의 앞뒤 글이 「… [이 자리에 쓴다] 2) 특성화 전담교원 교수법·신기술 역량 강화」 라
+    서브가 다음 프로그램 제목을 제 칸의 주제로 읽고(계획에 「이 절은 프로그램 2 … 《양식 지시》」) 프로그램 1 칸에 프로그램 2 글을 썼다.
+    다음 필드 이름(머리·#번호·띄어쓰기·따옴표 갈래를 뺀 것)과 같은 줄이 없으면 그대로 둔다."""
+    key = lambda t: re.sub(r"[\s’‘`´']+", "", re.sub(r"#\d+$", "", re.sub(r"^(?:절|칸|입력|이어):", "", str(t or "").strip())))
+    want = key(next_name)
+    if not tail or not want:
+        return tail
+    lines = tail.split("\n")
+    at = next((i for i, ln in enumerate(lines) if key(ln) == want), None)
+    if at is None:
+        return tail
+    return "\n".join(lines[:at] + [NEXT_HEAD, lines[at]])
+
+
 def section_contexts(data: bytes, before: int = 900, after: int = 300) -> dict[str, str]:
     """필드마다 앞뒤의 양식 글 — 제목·작성방법 상자·예시처럼 그 자리를 쓸 때 볼 안내(앞 필드 끝 ~ 이 필드, 이 필드 끝 ~ 다음 필드).
     서브 에이전트(절 맡기기)가 그 절의 양식 글·작성방법만 보고 쓰게 하고, 상태 글이 절마다 작성방법이 요구한 요소를 보이는 데 쓴다."""
@@ -2192,6 +2211,8 @@ def section_contexts(data: bytes, before: int = 900, after: int = 300) -> dict[s
                                              and (s_ := _span(xml, c.group(1), c.end()))])
             head = txt(xml[prev_end:m.start()])[-before:]
             tail = txt(xml[(sp[1] if sp else m.end()):nxt])[:after]
+            if k + 1 < len(begins):
+                tail = _mark_next_head(tail, _unq(begins[k + 1].group(2)))
             out.setdefault(_unq(m.group(2)), (head + ("\n[이 자리에 쓴다]\n" if head or tail else "") + tail).strip())
             prev_end = sp[1] if sp else m.end()
     return out

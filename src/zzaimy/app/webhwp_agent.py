@@ -1059,6 +1059,43 @@ def _squash(s: str) -> str:
     return re.sub(r"[’‘`´]", "'", re.sub(r"\s+", "", s or ""))
 
 
+def program_drift(paths: dict, field: str, text: str) -> tuple[str, str] | None:
+    """같은 이름 칸(「(2) 1단계 세부 추진계획#10·#16」)에 쓸 글이 이 칸의 위 제목(프로그램 이름)보다 같은 이름의 다른 칸 위 제목과
+    훨씬 더 맞는가 — 맞으면 (이 칸 위 제목, 더 맞는 위 제목), 아니면 None.
+    12-28 v4 1229 요청 24: 서브가 #10(프로그램 1 아래) 칸에 프로그램 2 글·표를 썼다. 칸 이름(#번호)으로는 어느 프로그램인지 알 수 없어
+    모델이 헷갈린다. 위 제목 낱말 가운데 여러 위 제목에 두루 나오는 낱말(운영·구축 등)은 빼고, 뚜렷한 낱말이 글에 얼마나 있는지만 센다."""
+    base = lambda n: re.sub(r"#\d+$", "", str(n or ""))
+    chain = [str(t) for t in (paths.get(field) or [])]
+    if not chain or not text:
+        return None
+    sibs = [n for n in paths if n != field and base(n) == base(field) and paths.get(n)]
+    own = chain[-1]
+    others = list(dict.fromkeys(str(paths[n][-1]) for n in sibs if _squash(str(paths[n][-1])) != _squash(own)))
+    if not others:
+        return None
+    words = lambda t: {w for w in re.findall(r"[가-힣A-Za-z]{2,}", str(t or ""))}
+    # 흔한 낱말 — 문서의 여러 제목(위 제목 사슬·절 이름)에 두루 나오는 낱말(특성화·분야·운영 등)은 프로그램을 가르지 못한다
+    heads = {_squash(re.sub(r"^(?:절|칸|입력):|#\d+$", "", str(t))): str(t) for n, p in paths.items() for t in [n, *(p or [])]}
+    freq: dict[str, int] = {}
+    for t in heads.values():
+        for w in words(t):
+            freq[w] = freq.get(w, 0) + 1
+    common = {w for w, c in freq.items() if c >= 3}
+    flat = re.sub(r"\s+", "", text)
+
+    def score(t: str) -> tuple[int, int]:
+        ws = words(t) - common
+        return sum(1 for w in ws if w in flat), max(1, len(ws))
+    own_hit, _ = score(own)
+    ranked = sorted(((score(t), t) for t in others), key=lambda x: -x[0][0])
+    (hit, size), other = ranked[0]
+    second = ranked[1][0][0] if len(ranked) > 1 else 0
+    # 이 칸 위 제목의 뚜렷한 낱말은 하나도 없고, 다른 위 제목의 뚜렷한 낱말이 셋 이상·그 제목의 60% 이상 있고, 다음 후보보다 확실히 많을 때만
+    if own_hit == 0 and hit >= 3 and hit >= 0.6 * size and hit - second >= 2:
+        return own, other
+    return None
+
+
 def _house_tables(data: bytes, put: list[str]) -> bytes:
     """방금 쓴 절에 새로 넣은 자료 표(첫 행이 모두 글 = 머리줄)를 학교 표 모양으로 — 머리줄 음영·굵게·가운데, 바깥 굵은 선.
     서식 표 모양을 못 찾으면 머리줄도 본문 칸과 같은 모양이라 원본(머리줄 음영 표)과 달리 밋밋하고 지저분해 보였다(11-12 특성화 재현).
@@ -3249,6 +3286,11 @@ class HwpTools:
         under = _squash(str(a.get("under") or ""))
         if under and sibs:
             hit = [n for n in sibs if under in _squash(_wb.path_text(paths[n], 999) + " " + n)]
+            if field in paths and re.search(r"#\d+$", field) and field not in hit:
+                # 「…#10」 처럼 칸을 짚어 왔는데 under 는 다른 칸(#16) 위 제목이다 — 어느 쪽이 맞는지 모르니 고르지 않고 묻는다(12-28 v4 1229:
+                # 같은 이름 칸을 헷갈려 프로그램 1 칸에 프로그램 2 글이 들어갔다). 예전에는 under 쪽 칸으로 말없이 바꿔 썼다
+                return (f"쓰지 않았다 — 「{field[2:]}」 는 {where(field)} 자리인데 under 「{a.get('under')}」 는 다른 칸을 가리킨다. 칸들: "
+                        + "; ".join(f"「{n[2:]}」({where(n)})" for n in (hit or sibs)[:8]) + " — 쓸 칸 이름(#번호)과 under 를 맞춰 다시 쓴다.")
             if len(hit) == 1:
                 return hit[0]
             if field in hit:
@@ -3278,6 +3320,29 @@ class HwpTools:
             return ""
         return (f"쓰지 않았다 — 「{field}」 는 {where(field)} 자리다. 요청한 절 아래 같은 이름 칸: "
                 + ", ".join(f"「{n}」({where(n)})" for n in ok[:3]) + " — field 를 그 이름으로 다시 쓴다(또는 under 로 위 제목을 준다).")
+
+    def _drift_note(self, field: str, text: str) -> str:
+        """같은 이름 칸에 쓸 글이 이 칸 위 제목(프로그램)보다 다른 같은 이름 칸의 위 제목과 훨씬 더 맞으면 한 번 돌려보낸다(program_drift).
+        같은 field 로 다시 쓰면 넣는다(맞게 쓴 글일 수 있다 — 막지 않고 한 번 확인하게). 서브 글은 이 까닭으로 delegate._repair 가 한 번 고쳐 쓴다.
+        지난 시험 회차 839개 같은 이름 칸 글에 대 보면 걸린 12개가 모두 다른 프로그램 글이 섞이거나 통째로 든 칸이었다(12-28)."""
+        told = self.__dict__.setdefault("_drift_told", set())
+        if field in told:
+            return ""
+        try:
+            paths = self._paths()
+        except Exception:
+            return ""
+        got = program_drift(paths, field, text) if paths else None
+        if not got:
+            return ""
+        told.add(field)
+        own, other = got
+        base = re.sub(r"#\d+$", "", field)
+        right = [n for n in paths if n != field and re.sub(r"#\d+$", "", n) == base and paths[n] and _squash(str(paths[n][-1])) == _squash(other)]
+        return (f"쓰지 않았다(한 번 확인) — 「{field[2:]}」 는 「{own[:40]}」 아래 칸인데 글은 「{other[:40]}」 내용과 훨씬 더 맞다. "
+                "같은 이름 칸은 #번호로 프로그램을 가르니, 칸마다 위 제목을 보고 그 프로그램 내용만 쓴다: "
+                + (f"그 글은 「{right[0][2:]}」({other[:30]} 아래)에 쓰고, " if right else "")
+                + f"이 칸에는 「{own[:40]}」 의 목표·수치·일정·예산만 남겨 다시 쓴다. 이 칸에 맞는 글이면 같은 field 로 다시 쓰면 넣는다.")
 
     # ── 요청 범위 알림(12-11) — 범위 밖 자리·점검 요청의 고치기·장이 갈리는 번호를 한 번 알리고, 같은 호출을 다시 내면 한다 ──
     @property
@@ -4159,6 +4224,10 @@ class HwpTools:
                     self.__dict__["_num_masked"] = masked
         if why:
             return "쓰지 않았다 — " + why
+        if by in ("메인", "서브") and field.startswith("절:"):
+            drift_ = self._drift_note(field, text)
+            if drift_:
+                return drift_
         if by in ("메인", "서브") and field.startswith("절:") and field not in self.repeat_notes:
             # 다른 절과 같은 문장을 여럿 되풀이했으면 한 번 돌려준다(막지는 않는다 — 같은 field 로 다시 쓰면 그대로 넣는다).
             # 서브 글도 — 알림만 주던 때 과제마다 같은 대외 배경 문단이 붙어 문서에 5번 되풀이됐다(12-28 v4 1229 요청 21).

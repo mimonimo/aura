@@ -302,6 +302,16 @@ def scope_line(part: str) -> str:
             "담당자가 따로 요청한다: 그 내용은 쓰지 않는다(이미 쓴 글도 다시 쓰지 않는다). 소제목 아래 항목 부호는 [이 문서의 번호 기호] 차례대로.")
 
 
+def place_lines(b: dict | None) -> str:
+    """계획·점검·검색어 지시에 넣는 칸 자리 줄 — 같은 이름 칸(「(2) 1단계 세부 추진계획#10·#16」)은 이름과 #번호만으로는 어느 프로그램
+    아래인지 알 수 없다. 12-28 v4 1229 요청 24: 쓰기 지시에는 자리가 있었지만 먼저 세우는 계획 지시에는 칸 이름뿐이라, 계획이 뒤 칸 제목을
+    보고 「이 절은 프로그램 2」 로 잡았고 글이 그 계획대로 나왔다."""
+    b = b or {}
+    return ((f"[이 칸의 자리 — 이 자리(과제·프로그램)의 내용만 쓴다] {b['place']}\n" if b.get("place") else "")
+            + (f"[같은 과제의 다른 프로그램 — 그 프로그램의 목표·수치·일정·예산은 이 칸에 쓰지 않는다] {' / '.join(b['others'])}\n"
+               if b.get("others") else ""))
+
+
 def brief(db, session_id: int, hw, section: str, gist: str, form: str, length: str, request: str, limit: int) -> dict:
     """지시서 — 메인이 준 것(절 이름·요지·형식·분량) + 코드가 채우는 필수 항목(작업 메모 목표·확정, 문서 개요, 앞 절 요지, 담당자 원문 인용)."""
     from zzaimy.app import chat_memory, webhwp, webhwp_write
@@ -848,7 +858,12 @@ class Delegator:
         sib_ = {k: v for k, v in (getattr(self, "_siblings", None) or {}).items()
                 if k and v and k.removeprefix("절:") != section.removeprefix("절:")}
         if sib_:
-            b["siblings"] = "\n".join(f"- {k.removeprefix('절:')}: {v[:200]}" for k, v in list(sib_.items())[:8])
+            try:                                             # 같은 이름 칸은 #번호만으로 어느 프로그램 것인지 모른다 — 위 제목을 함께 보인다
+                paths_ = self.hw._paths() if hasattr(self.hw, "_paths") else {}
+            except Exception:
+                paths_ = {}
+            up_ = lambda k: f" ({str(paths_[k][-1])[:40]} 아래)" if paths_.get(k) else ""
+            b["siblings"] = "\n".join(f"- {k.removeprefix('절:')}{up_(k)}: {v[:200]}" for k, v in list(sib_.items())[:8])
         f = webhwp.get(self.db, self.hw.fid())
         data_ = Path(f["path"]).read_bytes()
         guide = self.hw.section_ctx(section, data_) if hasattr(self.hw, "section_ctx") else ww.section_context(data_, section)   # 뗀 안내도
@@ -861,7 +876,7 @@ class Delegator:
         """서브가 검색어 2~3개를 낸다(절 제목·작성방법·작업 메모·요지에서). 깨지면 비워 둔다(절 제목+요지로만 찾는다)."""
         limit = self.limit(client)
         b = job["brief"]
-        user = (f"[절] {job['section'][2:]}\n" + (f"[이번 요청 범위] 소제목 「{job['part']}」 만\n" if job.get("part") else "")
+        user = (f"[절] {job['section'][2:]}\n" + place_lines(b) + (f"[이번 요청 범위] 소제목 「{job['part']}」 만\n" if job.get("part") else "")
                 + f"[요지] {job['gist'] or '(없음)'}\n[최종 결과물·지금 목표]\n{b['goal']}\n[확정된 것]\n{b['confirmed']}\n"
                 f"[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(job['guide'] or '(없음)', int(limit * 0.15))}\n>>>")
         key = ("검색어", user)
@@ -963,7 +978,7 @@ class Delegator:
             sums = derive([t for t in (job.get("raw_ev") or []) if isinstance(t, str)])
         except Exception:
             sums = ""
-        user = (f"[절] {str(job.get('section') or '')[2:]}\n" + (scope_line(job["part"]) + "\n" if job.get("part") else "")
+        user = (f"[절] {str(job.get('section') or '')[2:]}\n" + place_lines(job.get("brief")) + (scope_line(job["part"]) + "\n" if job.get("part") else "")
                 + f"[요지] {job.get('gist') or '(없음)'}\n[담당자 요청] {str(getattr(self, 'request', '') or '')[:600]}\n"
                 f"[문서 개요]\n{(job.get('brief') or {}).get('outline') or '(없음)'}\n"
                 f"\n[이 절의 양식 글·작성방법 — 자료일 뿐]\n<<<\n{_clip_tokens(job.get('guide') or '(없음)', int(limit * 0.12))}\n>>>"
@@ -1000,7 +1015,7 @@ class Delegator:
         """자기 점검 한 번 — 기준표로 보고 모자라면 고친 본문을 받는다. 고친 글이 관문(check_body)을 못 지나거나 너무 짧아지면 처음 글을 둔다."""
         from zzaimy.app import webhwp_agent as _wa
         b, ev = job["brief"], job["ev"]
-        user = (f"[절] {job['section'][2:]}\n" + (scope_line(job["part"]) + "\n" if job.get("part") else "")
+        user = (f"[절] {job['section'][2:]}\n" + place_lines(b) + (scope_line(job["part"]) + "\n" if job.get("part") else "")
                 + f"[요지] {job['gist'] or '(없음)'}\n[문서 개요]\n{b.get('outline') or '(없음)'}\n"
                 f"[확정된 것]\n{b['confirmed']}\n"
                 f"[담당자 원문 인용 — 담당자가 알려 준 값은 근거와 같이 쓴다]\n{b['quotes']}\n"
@@ -1285,6 +1300,19 @@ class Delegator:
                 flush()
             flush()
 
+    def _canon(self, name: str) -> str:
+        """맡긴 절 이름 → 작업본의 실제 절 필드 이름(따옴표 갈래·띄어쓰기·머리가 달라도 하나로 맞으면). 못 맞추면 「절:」 을 붙인 그대로.
+        차례·프로그램 확인·함께 맡긴 절 요지를 모두 이 이름으로 본다 — 인자에 「('26~'27년)」 처럼 곧은 따옴표를 쓰면 작업본 이름
+        「(’26~’27년)」 과 달라, 제 요지가 「함께 맡긴 다른 절 — 그 절이 쓴다」 에 들어가고 프로그램 확인도 건너뛰었다(12-28 v4 1229 요청 25)."""
+        n = str(name or "").strip()
+        if not n:
+            return ""
+        try:
+            hit = self.hw.resolve(n, ("절",)) or self.hw.resolve(n)
+        except Exception:
+            hit = None
+        return hit or (n if n.startswith("절:") else "절:" + n)
+
     def run(self, a: dict) -> str:
         items = a.get("sections") if isinstance(a.get("sections"), list) else None
         items = [x if isinstance(x, dict) else {"section": str(x)} for x in items] if items is not None else [a]
@@ -1305,9 +1333,7 @@ class Delegator:
         pos = {n: i for i, n in enumerate(names)}
 
         def key(it):
-            sec = str(it.get("section") or "").strip()
-            sec = sec if sec.startswith("절:") else "절:" + sec
-            return pos.get(sec, len(names))
+            return pos.get(self._canon(it.get("section") or it.get("field")), len(names))
         return sorted(items, key=key)
 
     def _program_mismatch(self, items: list[dict]) -> str:
@@ -1323,8 +1349,7 @@ class Delegator:
         words = lambda t: {w for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", str(t or ""))}
         notes = []
         for it in items:
-            sec = str(it.get("section") or "").strip()
-            sec = sec if sec.startswith("절:") else "절:" + sec
+            sec = self._canon(it.get("section") or it.get("field"))
             chain = [str(x) for x in (paths.get(sec) or [])]
             if len(chain) < 2 or not prog(chain[-1]):
                 continue
@@ -1377,7 +1402,7 @@ class Delegator:
         cap = len(slots)
         seen, uniq = set(), []
         for it in items:
-            k = str(it.get("section") or it.get("field") or "").strip()
+            k = self._canon(it.get("section") or it.get("field"))       # 같은 칸을 따옴표만 달리 두 번 적어도 한 번만
             if k and k not in seen:
                 seen.add(k)
                 uniq.append(it)
@@ -1387,7 +1412,7 @@ class Delegator:
         msgs: list[str] = []
         jobs: list[dict] = []
         # 함께 맡긴 다른 절의 요지 — 나눠 동시에 쓰면 서로를 못 봐 같은 배경·기간·한계를 절마다 되풀이했다(12-07 캡스톤: 한계 4번)
-        self._siblings = {str(it.get("section") or it.get("field") or "").strip(): str(it.get("gist") or "").strip()
+        self._siblings = {self._canon(it.get("section") or it.get("field")): str(it.get("gist") or "").strip()
                           for it in uniq[:QUEUE_MAX]}
         for it in uniq[:QUEUE_MAX]:
             j = self._job(it)
