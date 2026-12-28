@@ -1176,7 +1176,7 @@ def test_money_value_from_count_only_evidence_is_masked():
     for v in ("300", "1,200", "65,000"):
         assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명 내외"], context=True)[1] == [f"{v}천"]
         assert mask_unsupported(f"교원 연수 {v}천원", [f"참여율 {v}%"], context=True)[1] == [f"{v}천"]
-        assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명, 예산 {v}"], context=True)[1] == []      # 단위 못 읽은 자리
+        assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명, 예산 {v}"], context=True)[1] == [f"{v}천"]   # 단위 못 읽은 맨 수로는 금액을 받지 않는다(보안 검토 31)
         assert mask_unsupported(f"교원 연수 {v}천원", [f"참여 {v}명, 교원 연수 {v}천원"], context=True)[1] == []
     assert mask_unsupported("교원 연수 3백만원", ["참여 3,000,000명"], context=True)[1] == ["3백만"]
     assert mask_unsupported("교원 연수 300명", ["참여 300명 내외"], context=True)[1] == []
@@ -1222,7 +1222,7 @@ def test_security_review_13_paren_ops_count_cells_and_kinds():
     for cell in ("약 30명", "총 5건", "10~20명", "(30명)", "20%"):
         tb = [f"구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 실습 | 학생 | {cell} | 5,000\n현장 견학 | 학생 | 안내 | 4,000\n"]
         assert mask_unsupported("교원 연수 300천원", tb, context=True)[1] == ["300천"], cell
-    assert mask_unsupported("교원 연수 300천원", ["연구원 300원로"], context=True)[1] == []           # 「원로」 — 금액 아님이 애매하면 통과
+    assert mask_unsupported("교원 연수 300천원", ["연구원 300원로"], context=True)[1] == ["300천"]   # 단위 붙은 같은 값이 없다(보안 검토 31)
     assert mask_unsupported("장비 30천원", ["무게 30 kg"], context=True)[1] == ["30천"]
     assert mask_unsupported("장비 20천원", ["인원 20(명)"], context=True)[1] == ["20천"]
     assert mask_unsupported("참여 300명", ["예산 300천원"], context=True)[1] == ["300"]
@@ -1647,3 +1647,26 @@ def test_whole_eok_rounding_of_full_won_amount():
     assert mask_unsupported("합계 176억", ev, context=True)[1] == ["176억"]
     assert mask_unsupported("예산 20억", ["예산 2,026백만원"], context=True)[1] == ["20억"]
     assert mask_unsupported("앵커 41억", ["가 4,126,000,000원, 나 4,090,000,000원"], context=True)[1] == ["41억"]
+
+
+def test_security_review_30_31_jo_compound_and_small_money_units():
+    """12-29 보안 검토 30·31 — 조는 조문 번호(「제3조」)·조 편성(「2조 편성」)만 금액이 아니고, 「8조 규모」「8조 5,000억원」 은 억과 같은 규칙.
+    이어 적은 금액은 전체 값으로만 판정하고 이어진 토큰도 함께 가린다. 만·천 단위도 금액으로 읽히면 단위 붙은 근거·원 값·금액 칸만."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["규정 제3조, 학생 2조 편성\n구분 | 1차 | 2차\n지원 | 8 | 5,000"]
+    assert mask_unsupported("8조 규모", ev, context=True)[1] == ["8조"]
+    assert mask_unsupported("8조 5,000억원", ev, context=True)[1] == ["8조", "5,000억"]
+    assert mask_unsupported("제3조 위반", ev, context=True)[1] == []
+    assert mask_unsupported("2조 편성", ev, context=True)[1] == []
+    assert mask_unsupported("1억 2천만원", ["예산 1억원"], context=True)[1] == ["1억", "2천만"]
+    assert mask_unsupported("1억 2천만원", ["예산 120,000,000원"], context=True)[1] == []
+    assert mask_unsupported("5천만원", ["구분 | 1차\n지원 | 5"], context=True)[1] == ["5천만"]
+    assert mask_unsupported("5천만원", ["예산 50,000,000원"], context=True)[1] == []
+
+
+def test_money_cell_first_paragraph_number():
+    """12-29 보안 검토 31 뒤 — 칸 안 여러 문단이 「 / 」 로 이어 읽힌 금액 칸(「9,000 / 상담창구· / 설명회 운영」, 소요예산(천원))은 첫 문단 수가 칸 값."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["세부 프로그램명 | 추진 내용 | 소요예산 / (천원)\n재학생 지원 | 상담 | 9,000 / 상담창구· / 설명회 운영\n교원 지원 | 연수 | 10,000"]
+    assert mask_unsupported("재학생 지원 9,000천원", ev, context=True)[1] == []
+    assert mask_unsupported("재학생 지원 9,000백만원", ev, context=True)[1] == ["9,000백만"]
