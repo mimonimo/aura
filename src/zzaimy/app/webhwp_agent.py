@@ -932,6 +932,29 @@ def body_shape(text: str) -> dict:
             "sources": bool(re.search(r"출처|자료\s*[:：]|《[^》]+》", text or ""))}
 
 
+def masked_prose_note(text: str, limit: int = 3) -> str:
+    """수치 관문이 「확인 필요」 로 바꾼 자리 가운데 본문 문장(표 줄·도식 밖)에 든 것을 짚는 알림.
+    12-29 v4 1230 요청 9·11: 모델이 셈한 값(정원 비중·「약 4주」)이 가려져 「약 [확인 필요] 단계적 절차」「전체 정원의 [확인 필요]」
+    처럼 깨진 문장이 그대로 남았다 — 알림이 「근거를 찾으면 그 자리만 고친다」 뿐이라 근거가 없으면 손대지 않았다.
+    표 칸은 비워 둘 자리라 짚지 않는다. 고칠지(수를 빼고 다듬을지·근거를 찾을지)는 모델이 정한다."""
+    from zzaimy.app import webhwp_write as ww
+    hits = []
+    for kind, val in ww.parse_body(text or ""):
+        if kind != "text":
+            continue
+        for line in str(val).split("\n"):
+            ln = line.strip()
+            if "[확인 필요]" in ln and not ln.startswith("|"):
+                i = ln.find("[확인 필요]")
+                hits.append(ln[max(0, i - 30):i + 40])
+    if not hits:
+        return ""
+    return (f"\n[깨진 문장] 본문 문장 {len(hits)}곳에 「확인 필요」 가 들어가 읽히지 않는다: "
+            + " / ".join(f"「…{h}…」" for h in hits[:limit])
+            + " — 근거가 없으면 그 수 없이도 뜻이 서게 문장을 다듬고(hwp_replace, 「약」「전체의」 같은 꾸밈도 함께), "
+              "꼭 수가 있어야 하는 문장이면 근거를 찾는다.")
+
+
 def missing_needs(need: list[str], shape: dict) -> list[str]:
     have = {"표": shape.get("tables", 0) > 0, "도식": shape.get("diagrams", 0) > 0, "출처": shape.get("sources", False)}
     return [n for n in need if not have.get(n, True)]
@@ -3650,8 +3673,12 @@ class HwpTools:
                 box_.pop(key_, None)
         masked = self.__dict__.pop("_num_masked", None)
         if masked:
+            try:
+                prose_ = masked_prose_note(self.current_body(self._target_field(a)))
+            except Exception:
+                prose_ = ""
             out = (str(out) + f" (같은 본문이 수치 관문에 다시 와서 근거에 없는 수치 {', '.join(masked[:8])} 는 「확인 필요」 로 바꿔 넣었다 — "
-                   "근거를 찾으면 그 자리만 고친다)")
+                   "근거를 찾으면 그 자리만 고친다)" + prose_)
         return out + tail if tail and isinstance(out, str) else out
 
     def fill(self, a: dict) -> str:

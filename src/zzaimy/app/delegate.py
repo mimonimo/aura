@@ -1232,7 +1232,7 @@ class Delegator:
         return (f"「{section[2:]}」 을 맡겨 썼다({len(body)}자" + (f", 요청 분량 약 {want}자" if want else "") + f"{short}).\n"
                 + (f"[도식 계획] 이 절 자료에 도식 계획 줄 {len(plan_)}개가 있는데 쓴 글에 도식이 없다 — 계획이 이 절에 맞으면 "
                    "자료를 read_found 로 보고 hwp_diagram 으로 그린다(칸 내용은 근거로). 표로 같은 수치를 보였다는 것은 생략할 까닭이 아니다.\n" if no_dia_ else "")
-                + (f"근거에 없는 수치 {masked_} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다.\n" if masked_ else "")
+                + (f"근거에 없는 수치 {masked_} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다.{_wa.masked_prose_note(body)}\n" if masked_ else "")
                 + (f"범위: 소제목 「{job['part']}」 만 — 같은 절의 다른 소제목은 쓰지 않았다(담당자가 따로 요청한다)"
                    + (", 절에 있던 글 뒤에 이었다" if rec.get("merged") else "") + ".\n" if job.get("part") else "")
                 + f"쓴 값: {', '.join(facts_in(body)) or '(수치 없음)'}\n"
@@ -1739,7 +1739,8 @@ class Reviser:
         if not rec["written"]:
             return f"「{field[2:]}」 고친 글이 관문에서 막혔다 — {res}"
         sb, sa = _wa.body_shape(current), _wa.body_shape(body)
-        tail = (f"\n근거에 없는 수치 {', '.join(masked[:8])} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다." if masked else "") + tail
+        tail = (f"\n근거에 없는 수치 {', '.join(masked[:8])} 는 「확인 필요」 로 바꿔 넣었다 — 근거를 찾으면 그 자리만 고친다."
+                + _wa.masked_prose_note(body) if masked else "") + tail
         return (f"「{field[2:]}」 을 고쳐 썼다({rec['before_chars']}자 → {rec['after_chars']}자, 표 {sb['tables']} → {sa['tables']}, "
                 f"도식 {sb['diagrams']} → {sa['diagrams']}). 점검표: {plan.get('의도') or instruction[:60]}"
                 + (f"\n못 지킨 점: {'; '.join(probs[:3])}" if probs else "\n점검표 셀 수 있는 항목 모두 지킴")
