@@ -1741,6 +1741,26 @@ def _han_words(data: bytes) -> set[str]:
     return out
 
 
+def new_table_note(data: bytes, put) -> str:
+    """절 쓰기로 새로 든 표의 지금 번호 — 「새 표는 표35(구분 | 내용)」. 같은 절의 서식 표가 그대로인지 모델이 번호로 헷갈리지 않게
+    (12-28 v4 1229 요청 16: 새 표가 서식 표 앞 표31 로 들어가 「서식 표가 덮였다」 고 여겨 제 표를 총괄표 꼴로 다시 짰다)."""
+    from zzaimy.app import webhwp_edit_ops as eo
+    mine = {str(x) for x in put or []}
+    doc = eo._Doc(data)
+    out = []
+    for t in eo.list_tables(doc):
+        if t.get("outer"):
+            continue
+        xml = doc.secs[t["sec"]]
+        k = xml.rfind("<hp:p ", 0, t["s"])
+        m = re.match(r'<hp:p\b[^>]*\bid="(\d+)"', xml[k:]) if k >= 0 else None
+        if m and m.group(1) in mine and t["rows"] * t["cols"] > 1:      # 한 칸 상자(「> 」 줄)는 빼고
+            out.append(f"표{t['no']}({t['head'][:24]})")
+    if not out:
+        return ""
+    return f" 이 쓰기로 든 새 표: {'·'.join(out[:4])} — 이 절에 남은 서식 표 뒤에 붙고 서식 표는 건드리지 않는다."
+
+
 def pics_in_section(data: bytes, field: str, tag: str = "pic") -> int:
     """절 하나에 든 그림(도식 그림 포함) 수 — tag="tbl" 이면 표 수."""
     from zzaimy.app import webhwp_write as ww
@@ -4409,6 +4429,10 @@ class HwpTools:
         self._note_last(fid, field)                          # 요청 번호에 장이 없을 때의 맥락(last_chapter)
         self.writes += 1
         msg = f"「{field[2:]}」 을 썼다(문단·표 {len(put) + 1}개)." + self.__dict__.pop("_kid_cut_note", "")
+        try:
+            msg += new_table_note(data, put)
+        except Exception:
+            pass
         try:
             from zzaimy.app import webhwp_style as _wst
             fails_ = _wst.diagram_fails()

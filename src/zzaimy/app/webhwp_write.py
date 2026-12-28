@@ -1353,14 +1353,27 @@ def section_form_heads(data: bytes, name: str) -> list[list[str]]:
     return []
 
 
+def _has_values(rows: list[str], labels: list[list[str]] | None = None) -> bool:
+    """표 행들(<hp:tr> XML)의 값 칸(첫 열 행 이름 밖)에 견본 글(○○·000·예) …)·머리 낱말(labels — 두 줄 머리의 아래 줄)이 아닌 글이 있는가."""
+    from zzaimy.app.webhwp_edit_ops import _hint_cell
+    keys = {_hkey(x) for h in (labels or []) for x in h}
+    for r in rows:
+        for t in _cell_texts(r)[1:]:
+            t = t.strip()
+            if t and not _hint_cell(t) and _hkey(t) not in keys and not re.fullmatch(r"[\s\-–—·.,:/()%명원개건회년월일]*", t):
+                return True
+    return False
+
+
 def _drop_empty_form_tables(tail: str, form_sid: str | None = None, cols: set[int] | None = None,
-                            keep_sid: str | None = None, heads: list[list[str]] | None = None) -> str:
+                            keep_sid: str | None = None, heads: list[list[str]] | None = None, where: bool = False):
     """본문이 표를 들고 왔을 때, 같은 절(다음 절 필드 앞까지)에 남은 양식의 빈 표를 지운다 — 본문 표 밑에 같은 꼴 빈 표가 겹쳐 남지 않게.
     「빈 틀」은 사용자 글이 있는가로 가른다: 코드로 짠 양식의 표는 양식 글에 「양식 틀」 표시가 있어(webhwp_fields.mark_form_text)
     라벨·2단 머리줄·합계 행 이름이 있어도 사용자 글이 없으면 지운다. 표시가 없는 표(학교 서식)는 머리줄 말고 글자가 한 칸이라도 들면 둔다.
     cols — 본문이 넣은 표들의 열 수. 빈 틀 가운데 열 수가 같은 것이 있으면 그것만 지운다(한 절에 표가 둘인 양식 — 지표 표와 SWOT 격자 —
     에서 본문이 지표 표만 쓰면 SWOT 틀은 남게). 같은 것이 없으면 본문 표가 양식 표를 다른 꼴로 바꾼 것이라 빈 틀을 모두 지운다.
-    머리줄 없는 라벨·값 격자와 「양식 틀 고정」(keep_sid — 결재란·서명란) 표는 지우지 않는다."""
+    머리줄 없는 라벨·값 격자와 「양식 틀 고정」(keep_sid — 결재란·서명란) 표는 지우지 않는다.
+    where=True 면 (새 tail, 지운 첫 표가 있던 자리 또는 None) — 본문 표가 그 빈 틀 자리에 들어가게(write_section)."""
     nxt = next((m.start() for m in _BEGIN.finditer(tail) if _unq(m.group(2)).startswith("절:")), len(tail))
     nxt = min(nxt, len(tail))
     cut = []
@@ -1378,10 +1391,16 @@ def _drop_empty_form_tables(tail: str, form_sid: str | None = None, cols: set[in
         judged = wf.user_text_in_table(frag, form_sid)
         # 본문이 이 서식 표와 같은 머리줄의 표를 들고 왔다 — 서식 표의 칸(견본 라벨·빈 칸)을 본문 표가 채운 것이니 서식 표를 둔 채 같은 표가
         # 두 번 남지 않게 본문 표로 바꾼다(11-10 대화 190: 새 <표> 아래 견본 표 「OO학과 00명」이 그대로). 사용자가 쓴 표(judged)는 두고
-        matched = bool(heads) and not judged and any(same_head(_head_cells(frag), h) for h in heads)
+        # 자리 채우기는 머리가 정말 같은 표만 — 열 수가 같고 머리 글자가 같다. 학교 서식(판정 못 함, judged None)은 값 칸(머리 두 줄
+        # 아래, 행 이름 열 밖)이 비었거나 견본 글뿐일 때만. 「구분 | …」 처럼 흔한 머리 하나 겹친 것으로 이미 채운 서식 표를 지우지 않는다
+        # (12-28 v4 1229 요청 16 점검: 채운 정원 감축 총괄표가 이 판정 하나로 지워질 수 있던 길)
+        m_cols = re.search(r'<hp:tbl\b[^>]*\bcolCnt="(\d+)"', frag)
+        n_cols = int(m_cols.group(1)) if m_cols else max((len(_cell_texts(r)) for r in rows), default=-1)
+        matched = bool(heads) and not judged and any(len(h) == n_cols and same_head(_head_cells(frag), h) for h in heads)
+        if matched and judged is None and _has_values(rows[1:], heads):
+            matched = False
         if matched:
-            m = re.search(r'<hp:tbl\b[^>]*\bcolCnt="(\d+)"', frag)
-            cut.append((a, b, -1 if not m else int(m.group(1))))
+            cut.append((a, b, n_cols))
             continue
         if judged:
             continue
@@ -1402,7 +1421,48 @@ def _drop_empty_form_tables(tail: str, form_sid: str | None = None, cols: set[in
         cut = [x for x in cut if x[2] in cols or x in keep_matched]
     for a, b, _n in reversed(cut):
         tail = tail[:a] + tail[b:]
+    if where:
+        return tail, (min(a for a, _b, _n in cut) if cut else None)
     return tail
+
+
+_SECTION_STOP = re.compile(r"^\s*[\[［<〈(（]?\s*(?:붙임|별첨|첨부)(?:\s|\d|[\]］>〉)）.:]|$)")   # 붙임 서식 머리 줄
+
+
+def _after_kept_tables(tail: str) -> int:
+    """절 쓰기가 새 표·도식(과 그 뒤 글)을 넣을 자리 — 이 절(다음 절 필드 앞까지)에 남는 표가 있으면 그 마지막 표 바로 뒤, 없으면 0(절 제목 바로 뒤).
+    12-28 v4 1229 요청 16: 새 표가 절 제목 바로 아래, 이미 채운 서식 표(정원 감축 총괄표) 앞에 들어가 서식 표 번호가 표31→표32 로 밀렸다.
+    모델은 「표31 — 구분 | 내용」 을 보고 서식 표가 덮였다고 여겨 제 새 표를 총괄표 꼴로 다시 짜다 짜임을 망쳤다. 남는 표 뒤에 두면
+    그 절의 서식 표(칸 필드·합친 칸·채운 값)는 자리도 번호도 그대로다. 사람 칸(입력:) 표·장 제목·붙임 줄을 만나면 거기서 멈춘다
+    (끝 절 뒤의 결재 표·붙임 서식까지 넘어가지 않게)."""
+    nxt = next((m.start() for m in _BEGIN.finditer(tail) if _unq(m.group(2)).startswith("절:")), len(tail))
+    at = 0
+    for a, b in _top_paras(tail, nxt):
+        if b > nxt:
+            break
+        frag = tail[a:b]
+        if "<hp:tbl" in frag:
+            if any(_kind(_unq(m.group(2))) == "입력" for m in _BEGIN.finditer(frag)):
+                break
+            at = b
+            continue
+        t_ = re.sub(r"<[^>]+>", "", _PARAMS.sub("", frag)).strip()
+        if t_ and (_CHAPTER_LINE.match(t_) or _SECTION_STOP.match(t_)):
+            break
+    return at
+
+
+def _object_slot(tail: str, items: list, header: str) -> tuple[str, int]:
+    """절 필드 문단 뒤 꼬리 → (빈 서식 틀을 뗀 꼬리, 새 표·도식을 넣을 자리). 본문이 표를 들고 왔으면 같은 절의 빈 서식 틀을 떼고
+    (_drop_empty_form_tables) 그 첫 틀 자리에, 아니면 남는 표 뒤(_after_kept_tables)."""
+    cut_at = None
+    if any(k == "table" for k, _ in items):
+        ncols = {max((len(r) for r in v if isinstance(r, (list, tuple))), default=0)
+                 for k, v in items if k == "table" and isinstance(v, list) and v}
+        heads = [[str(c) for c in v[0]] for k, v in items if k == "table" and isinstance(v, list) and v]
+        tail, cut_at = _drop_empty_form_tables(tail, wf.form_style_id(header), ncols,
+                                               keep_sid=wf.form_style_id(header, wf.FORM_KEEP_STYLE), heads=heads, where=True)
+    return tail, (cut_at if cut_at is not None else _after_kept_tables(tail))
 
 
 def drop_spare_form_tables(data: bytes, section: str) -> bytes:
@@ -1654,6 +1714,18 @@ def write_section(data: bytes, name: str, items: list[tuple[str, object]], writt
                 s_ += "</hp:t></hp:run></hp:p>" + m_.group(1) + m_.group(2) + "<hp:t>" + m_.group(3)
             return s_
 
+        # 새 표·도식(과 그 뒤 글)이 들어갈 자리 — 이 절에 남는 표(채운 서식 표·칸 필드가 든 표·표 도구로 넣은 표)가 있으면 그 뒤에.
+        # 본문 표가 같은 머리의 빈 서식 틀을 대신하면 그 틀이 있던 자리에(_object_slot). 여기서는 옮길지만 본다 — 자리는 필드 글을 넣은 뒤 다시 잰다
+        at = _object_slot(xml[pb[1]:], items, header)[1] if any(k != "text" for k, _ in segs) else 0
+        if at and len(segs) > 1 and segs[0][0] == "text" and segs[1][0] != "text":
+            # 첫 글 덩이 끝의 표 제목 줄(「<표 N> …」)은 절 필드에 두지 않고 제 표와 함께 옮긴다 — 서식 표 위에 남는 제목이 되지 않게
+            from zzaimy.app import webhwp_dress as _wd
+            lines0 = list(segs[0][1])
+            k0 = len(lines0)
+            while k0 > 0 and _wd._CAP.match(lines0[k0 - 1]):
+                k0 -= 1
+            if k0 < len(lines0):
+                segs = ([("text", lines0[:k0])] if k0 else []) + [("text", lines0[k0:])] + segs[1:]
         # 첫 글 덩이는 절 필드 안에 — 첫 줄은 필드가 든 문단에(빈 필드의 안내 글이 본문 위에 남지 않게), 나머지 줄은 필드 안 새 문단
         first = segs[0][1] if segs and segs[0][0] == "text" else []
         rest_segs = segs[1:] if first else segs
@@ -1721,15 +1793,10 @@ def write_section(data: bytes, name: str, items: list[tuple[str, object]], writt
                 put.append(pid)
         # 줄 배치 캐시는 글이 바뀐 필드 문단에서만 지운다(새 문단·표는 처음부터 없다). 문서 전체에서 지우면 상자 밖으로 글이 넘친다
         field_p = hf.strip_linesegs(xml[pb[0]:pb[1]])[0]
-        head_ = xml[:pb[0]] + field_p + "".join(chunks)
-        tail_ = xml[pb[1]:]
-        if any(k == "table" for k, _ in items):
-            ncols = {max((len(r) for r in v if isinstance(r, (list, tuple))), default=0)
-                     for k, v in items if k == "table" and isinstance(v, list) and v}
-            heads = [[str(c) for c in v[0]] for k, v in items if k == "table" and isinstance(v, list) and v]
-            tail_ = _drop_empty_form_tables(tail_, wf.form_style_id(header), ncols,
-                                            keep_sid=wf.form_style_id(header, wf.FORM_KEEP_STYLE), heads=heads)
-        new[n] = head_ + tail_
+        tail_, at = _object_slot(xml[pb[1]:], items, header)
+        if not chunks:
+            at = 0
+        new[n] = xml[:pb[0]] + field_p + tail_[:at] + "".join(chunks) + tail_[at:]
         if levels.cache:
             header = levels.header
         break
@@ -2072,7 +2139,10 @@ def _pipe_rows(tbl: str) -> str:
 
 
 def section_body(data: bytes, name: str, pids=()) -> str:
-    """절의 지금 글(문서 차례대로) — 절 필드 안 글, 그 뒤에 넣은 표(pids, 마크다운 표 줄로)·이어 쓰기 필드 글. 절 필드가 없으면 빈 글."""
+    """절의 지금 글(문서 차례대로) — 절 필드 안 글, 그 뒤에 넣은 표(pids, 마크다운 표 줄로)·이어 쓰기 필드 글. 절 필드가 없으면 빈 글.
+    AURA 가 쓴 것(필드 안·이어 쓰기 필드·pids 문단)만 읽는다 — 그 사이에 든 서식 표·양식 글은 절 글이 아니다. 새 표가 서식 표 뒤에
+    들어가면서(write_section) 처음부터 끝까지 한 덩이로 읽으면 서식 표가 마크다운 표로 읽혀, 덧붙이기(지금 글 + 새 글을 다시 쓰기)가
+    서식 표를 새 표로 하나 더 만들었다(12-28 v4 1229 요청 16)."""
     _, secs = _open(data)
     for n in sorted(secs):
         xml = secs[n]
@@ -2082,12 +2152,13 @@ def section_body(data: bytes, name: str, pids=()) -> str:
         pb = _para_bounds(xml, hit.start())
         a = pb[0] if pb else hit.start()
         sp = _span(xml, hit.group(1), hit.end())
-        b = xml.find("</hp:p>", sp[1]) + 7 if sp else (pb[1] if pb else hit.end())
+        spans = [(a, xml.find("</hp:p>", sp[1]) + 7 if sp else (pb[1] if pb else hit.end()))]
         for m in _BEGIN.finditer(xml):
             if is_cont(_unq(m.group(2))) and section_of(_unq(m.group(2))) == name and m.start() > a:
                 s_ = _span(xml, m.group(1), m.end())
+                cb = _para_bounds(xml, m.start())
                 if s_:
-                    b = max(b, xml.find("</hp:p>", s_[1]) + 7)
+                    spans.append((cb[0] if cb else m.start(), xml.find("</hp:p>", s_[1]) + 7))
         for pid in pids:
             m = re.search(rf'<hp:p id="{re.escape(str(pid))}"[^>]*>', xml)
             if not m or m.start() < a:
@@ -2096,9 +2167,15 @@ def section_body(data: bytes, name: str, pids=()) -> str:
             for t in re.finditer(r"<hp:p\b|</hp:p>", xml[m.start():]):
                 depth += 1 if t.group(0) != "</hp:p>" else -1
                 if depth == 0:
-                    b = max(b, m.start() + t.end())
+                    spans.append((m.start(), m.start() + t.end()))
                     break
-        frag = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml[a:b], flags=re.S)
+        parts, end_ = [], -1
+        for s0, e0 in sorted(spans):                       # 겹치는 덩이(필드 안 문단 id 도 pids 에 있다)는 한 번만
+            if e0 <= end_:
+                continue
+            parts.append(xml[max(s0, end_):e0])
+            end_ = e0
+        frag = re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", "\n".join(parts), flags=re.S)
         frag = re.sub(r"<hp:tbl\b.*?</hp:tbl>", lambda t: "\n" + _pipe_rows(t.group(0)) + "\n", frag, flags=re.S)
         frag = re.sub(r"</hp:p>|<hp:lineBreak\s*/>", "\n", frag)
         return "\n".join(ln.strip() for ln in _unq(re.sub(r"<[^>]+>", "", frag)).split("\n") if ln.strip())
