@@ -1390,3 +1390,15 @@ def test_value_with_paren_formula():
     # 식 안 수가 근거에 사람 수로만 있으면 금액 합계로 받지 않는다(갈래 어긋남)
     assert "75,000천" in mask_unsupported("합계 75,000천원(10,000+65,000)", ["참여 10,000명, 방문 65,000명"], context=True)[1]
     assert mask_unsupported("합계 75,000천원(10,000+65,000)", ["가 10,000천원, 나 65,000천원"], context=True)[1] == []
+
+
+def test_security_review_22_paren_formula():
+    """12-28 보안 검토 22 — 「값(식)」 면제는 그 자리만(글 다른 곳의 같은 수는 근거가 되지 않음), 금액 값은 항을 값의 단위로 읽은 금액이
+    근거일 때만(근거 「10,000원」 으로 「…천원」 합계 아님), 항은 본 관문(맥락 포함)을 지나야 하고 더하고 빼는 셈 항은 같은 셈 단위."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["직무역량인증 지수 목표: 1차 40점, 2차 60점, 5차 80점, 3년"]
+    ev30 = ["직무역량인증 지수 목표: 1차 30점, 2차 60점, 5차 80점, 3년"]
+    assert mask_unsupported("증가폭 약 16.7점((80−30)÷3), 별도 과정 16.7점", ev30, context=True)[1] == ["16.7"]
+    assert "75,000천" in mask_unsupported("합계 75,000천원(10,000+65,000)", ["가 10,000원, 나 65,000원"], context=True)[1]
+    assert mask_unsupported("합계 75,000천원(10,000+65,000)", ["가 10,000천원, 나 65,000천원"], context=True)[1] == []
+    assert "6.7점" in mask_unsupported("증가폭 약 6.7점((80−60)÷3)", ["참여 80명, 60명, 3년"], context=True)[1]
