@@ -2083,11 +2083,15 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 continue                                      # 구조 숫자·날짜 단위·「1」 은 예전처럼 보지 않는다
             ctx_label = _context_fail(src, m, occ(), small=True)
             if ctx_label is None:
-                continue
+                ctx_label = _flipped_label(src, m, evidence_texts, idx)   # 반대 뜻 라벨(비특성화 ↔ 특성화)에 딸린 값
+                if ctx_label is None:
+                    continue
         elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money, bare_) \
                 and not _unit_mismatch(src, m, _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts)),
                                        allowed_money, bare_, derived):
             ctx_label = _context_fail(src, m, occ(), small=False) if context else None
+            if ctx_label is None and context:
+                ctx_label = _flipped_label(src, m, evidence_texts, idx)   # 반대 뜻 라벨(비특성화 ↔ 특성화)에 딸린 값
             if ctx_label is None:
                 continue
         if mark:
@@ -2102,6 +2106,169 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         masked.append(ctx_label or m.group(0).strip())
     out.append(src[last:])
     return "".join(out), masked
+
+
+# ---------------------------------------------------------------- 반대 뜻 라벨
+# 수는 자료에 있는데 그 수가 「반대 뜻의 라벨」(비특성화 ↔ 특성화, 비전임 ↔ 전임)에 딸린 값인 경우 — 12-28 v4 1229 요청 13: 「6개 특성화 학과는 …
+# 정원 1,443명」 의 1,443명은 자료에서 「비특성화 분야」 행의 값이라 사실이 뒤집혔는데 수가 자료에 있어 관문을 지났다.
+# 부정 접두(비·미·무·불·非)는 떼어 낸 나머지가 자료·본문에 접두 없이도 낱말로 쓰일 때만 접두로 본다(「비율·비용·미래」 는 나머지가 한 글자거나
+# 따로 쓰이지 않아 접두가 아니다 — 낱말 목록 없이 자료로 판단). 막는 규칙이라 애매하면 통과: 자료 쪽 그 수의 자리가 모두 반대 라벨이고,
+# 본문 쪽 그 수 앞(같은 문장·같은 표 행)에 한쪽 꼴만 있을 때만 근거 없음으로 본다.
+_NEG_CH = "비미무불非"
+_NEG_TOKEN = re.compile(r"(?<![가-힣])[비미무불非]([가-힣]{2,8})")
+_NUMERIC_ONLY = re.compile(r"[\d.,]+\s*[가-힣%]{0,3}")
+_DITTO = {"〃", "″", '"', "”", "''", "〃〃"}
+_CLAUSE_CUT = re.compile(r"(?<!\d),|,(?!\d)|[;，；\n]|다\.|[.!?。](?=\s)")    # 숫자 사이 쉼표(1,585)는 마디 끝이 아니다
+_POLAR_MAX_OCC = 200
+
+
+def _is_table_line(line: str) -> bool:
+    return line.lstrip().startswith("|") or line.count(" | ") >= 2
+
+
+def _clause_before(text: str, lo: int, pos: int, limit: int = 160) -> str:
+    """pos 앞 같은 마디(쉼표·문장 끝 뒤)의 글 — 자료 쪽 수의 라벨 자리."""
+    seg = text[max(lo, pos - limit):pos]
+    cuts = [x.end() for x in _CLAUSE_CUT.finditer(seg)]
+    return seg[cuts[-1]:] if cuts else seg
+
+
+def _table_labels(text: str, ls: int, line: str, k: int, cells: list) -> str:
+    """표 수 칸의 라벨 — 같은 행의 왼쪽 글 칸(「〃」 는 윗줄 같은 열 칸으로)과 표 첫 줄의 같은 열 칸."""
+    parts = []
+    prev_rows = None
+    for j in range(k):
+        c = cells[j][1].strip()
+        if not c or _NUMERIC_ONLY.fullmatch(c):
+            continue
+        if c in _DITTO:
+            if prev_rows is None:                       # 윗줄들(같은 표, 30 줄까지)
+                prev_rows, end = [], ls - 1
+                while end > 0 and len(prev_rows) < 30:
+                    st = text.rfind("\n", 0, end) + 1
+                    pl = text[st:end]
+                    if not _is_table_line(pl):
+                        break
+                    prev_rows.append([x[1].strip() for x in _cells(pl)])
+                    end = st - 1
+            c = next((r[j] for r in prev_rows if j < len(r) and r[j] and r[j] not in _DITTO), "")
+        parts.append(c[:_CELL_MAX])
+    head, end = None, ls - 1                             # 표 첫 줄
+    while end > 0:
+        st = text.rfind("\n", 0, end) + 1
+        pl = text[st:end]
+        if not _is_table_line(pl):
+            break
+        head, end = pl, st - 1
+        if ls - st > 20000:
+            break
+    if head is not None:
+        hc = [x[1].strip() for x in _cells(head)]
+        if k < len(hc):
+            parts.append(hc[k][:_CELL_MAX])
+    return " | ".join(parts)
+
+
+def _label_at(text: str, pos: int, end: int, draft: bool = False) -> str:
+    """수 하나의 라벨 글 — 표 수 칸이면 행 왼쪽 글 칸·열 머리, 글 칸·문단이면 같은 마디의 앞 글(본문은 같은 문장, 같은 단위 앞 수 뒤부터)."""
+    ls = text.rfind("\n", 0, pos) + 1
+    le = text.find("\n", pos)
+    line = text[ls:len(text) if le < 0 else le]
+    if _is_table_line(line):
+        cells = _cells(line)
+        rel = pos - ls
+        k = next((j for j, (o, c) in enumerate(cells) if o <= rel < o + len(c)), None)
+        if k is not None:
+            if _NUMERIC_ONLY.fullmatch(cells[k][1].strip()):
+                return _table_labels(text, ls, line, k, cells)
+            lo = ls + cells[k][0]
+            return text[max(lo, pos - 160):pos] if draft else _clause_before(text, lo, pos)
+    if not draft:
+        return _clause_before(text, ls, pos)
+    # 본문: 같은 문장 앞부분, 같은 셈 단위의 앞 수가 있으면 그 뒤부터(「비전임 12명, 전임 30명」 의 30 은 「전임」 만)
+    seg_lo = max(ls, pos - 200)
+    seg = text[seg_lo:pos]
+    cuts = [x.end() for x in re.finditer(r"다\.|[.!?。](?=\s)", seg)]
+    if cuts:
+        seg_lo += cuts[-1]
+    unit = _counter_at(text, end)
+    for nm_ in _NUM_UNIT.finditer(text, seg_lo, pos):
+        if nm_.end() <= pos and _counter_at(text, nm_.end()) == unit and not nm_.group(2):
+            seg_lo = nm_.end()
+    return text[seg_lo:pos]
+
+
+def _polarity(label: str, word: str) -> str | None:
+    """라벨 글에서 낱말의 꼴 — 접두 없는 꼴만 있으면 "plain", 부정 접두 꼴만 있으면 "neg", 둘 다이거나 없으면 None."""
+    plain = neg = False
+    for mm in re.finditer(re.escape(word), label):
+        i = mm.start()
+        c = label[i - 1] if i else ""
+        if c and c in _NEG_CH and (i < 2 or not ("가" <= label[i - 2] <= "힣")):
+            neg = True
+        elif not c or not ("가" <= c <= "힣"):
+            plain = True
+    if plain == neg:
+        return None
+    return "plain" if plain else "neg"
+
+
+def _num_occurrences(evidence_texts: list) -> dict:
+    out: dict = {}
+    for ti, e in enumerate(evidence_texts):
+        for nm_ in _NUMBER.finditer(str(e or "")):
+            try:
+                key = _fmt(Decimal(nm_.group(0).replace(",", "")))
+            except Exception:
+                continue
+            pct = bool(re.match(r"\s?%", str(e)[nm_.end():nm_.end() + 2]))     # % 값과 셈 값(99% ↔ 99명)은 다른 값
+            out.setdefault((key, pct), []).append((ti, nm_.start(), nm_.end()))
+    return out
+
+
+def _flipped_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> str | None:
+    """본문 수가 자료에서 반대 뜻 라벨에만 딸린 값이면 그 수의 글, 아니면 None(애매하면 None)."""
+    d_label = _label_at(src, m.start(1), m.end(), draft=True)
+    if not d_label:
+        return None
+    pct = bool(re.match(r"\s?%", src[m.end():m.end() + 2])) and not m.group(2)
+    occs = _ev_get(idx, "numocc", lambda: _num_occurrences(evidence_texts)).get((_fmt(Decimal(m.group(1).replace(",", ""))), pct))
+    if not occs or len(occs) > _POLAR_MAX_OCC:
+        return None
+    lab_cache = _ev_get(idx, "numlabel", dict)          # 자료 쪽 자리의 라벨은 묶음마다 한 번(표 머리까지 거스르는 일을 수마다 되풀이하지 않게)
+    labels = []
+    for ti, a, b in occs:
+        if (ti, a) not in lab_cache:
+            lab_cache[(ti, a)] = _label_at(str(evidence_texts[ti]), a, b)
+        labels.append(lab_cache[(ti, a)])
+    words: set = set()
+    plain_cache = _ev_get(idx, "plainword", dict)
+    ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)))
+    for lab in [d_label] + labels:
+        for tm in _NEG_TOKEN.finditer(lab):
+            rest = tm.group(1)
+            for n_ in range(len(rest), 1, -1):          # 접두 없는 꼴로도 쓰이는 가장 긴 앞부분(「특성화분야는」 → 「특성화분야」·「특성화」)
+                w = rest[:n_]
+                if w not in plain_cache:
+                    pat = re.compile(r"(?<![가-힣])" + re.escape(w))
+                    plain_cache[w] = bool(pat.search(ev_join))
+                if plain_cache[w] or re.search(r"(?<![가-힣])" + re.escape(w), src):
+                    words.add(w)
+                    break
+    for w in sorted(words, key=len, reverse=True):
+        side = _polarity(d_label, w)
+        if side is None:
+            continue
+        other = "neg" if side == "plain" else "plain"
+        sides = [_polarity(lab, w) for lab in labels]
+        # 같은 수가 접두 없는(같은 꼴) 라벨이나 두 꼴이 섞인 라벨에도 있으면 통과. 라벨에 그 낱말이 없는 자리(「〃」 를 풀지 못한 첫 줄·
+        # 다른 맥락의 같은 수)는 판단에서 빼되, 그런 자리가 반대 라벨 자리보다 많으면 애매로 보고 통과
+        if any(x is not None and x != other for x in sides) or any(w in lab and x is None for lab, x in zip(labels, sides)):
+            continue
+        n_other = sum(1 for x in sides if x == other)
+        if n_other and n_other >= len(sides) - n_other:
+            return m.group(0).strip()
+    return None
 
 
 def scale_slips(bad: list[str], evidence_texts: list[str]) -> list[str]:

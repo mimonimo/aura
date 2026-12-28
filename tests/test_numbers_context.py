@@ -917,3 +917,54 @@ def test_security_review_1228e_non_money_cells_only_signal():
     # 같은 수의 금액 칸이 따로 있으면 그 칸의 읽기로 푼다
     both = people + "\n<표 2> 내역 (단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 캠프 | 12 | - |\n"
     assert mask_unsupported("캠프 12백만원", [both], context=True)[1] == []
+
+
+_EV_1229_13 = [
+    "| 연차 | 구분 | 학과 수 | 정원 | 비율 |\n"
+    "| 3차년도 | 특성화 / 분야 | 7개 학과(21.9%) | 627명 | 30.3% |\n"
+    "| 〃 | 비특성화 / 분야 | 25개 학과(78.1%) | 1,443명 | 69.7% |\n"
+    "| 〃 | 대학 전체 | 32개 학과(100.0%) | 2,070명 | 100% |\n",
+    "▪ 특성화분야 정원은 576명(26.7%)에서 627명(30.3%)으로 51명 증가, 비특성화분야는 1,585명에서 1,443명으로 142명 감소",
+]
+
+
+def test_value_from_opposite_label_is_masked():
+    """수는 자료에 있지만 반대 뜻 라벨(비특성화)의 값을 접두 없는 낱말(특성화)의 값으로 쓴 경우 — 12-28 v4 1229 요청 13
+    「6개 특성화 학과는 … 정원 1,443명」. 1,443명은 자료에서 비특성화 행의 값이다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_13
+    t = "6개 특성화 학과는 전체 32개 학과 중 18.8%이나, 정원 1,443명(전체 2,070명의 69.7%)에 해당함"
+    assert "1,443" in mask_unsupported(t, ev, context=True)[1]
+    # 표 행으로 써도
+    assert mask_unsupported("| 구분 | 정원 | 비율 |\n| 특성화 분야 | 1,443명 | 69.7% |", ev, context=True)[1] == ["1,443", "69.7"]
+    # 바르게 쓰면 통과
+    assert mask_unsupported("비특성화 분야는 25개 학과, 정원 1,443명(69.7%)임", ev, context=True)[1] == []
+    assert mask_unsupported("| 구분 | 정원 | 비율 |\n| 비특성화 분야 | 1,443명 | 69.7% |", ev, context=True)[1] == []
+    assert mask_unsupported("특성화 분야 정원은 627명(30.3%)으로 늘어남", ev, context=True)[1] == []
+    # 반대로(자료는 접두 없음, 본문은 「비…」)
+    assert "30.3" in mask_unsupported("비특성화 분야 비율은 30.3%로 늘어남", ev, context=True)[1]
+
+
+def test_value_from_opposite_label_full_time_staff():
+    """비전임 ↔ 전임 — 같은 꼴. 한 문장에 둘 다 있으면 각 수 바로 앞(같은 단위 앞 수 뒤)의 라벨로 본다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["| 구분 | 인원 |\n| 전임교원 | 12명 |\n| 비전임교원 | 30명 |\n"]
+    assert mask_unsupported("전임교원 12명, 비전임교원 30명을 배치함", ev, context=True)[1] == []
+    assert mask_unsupported("전임교원 30명을 배치함", ev, context=True)[1] == ["30"]
+    assert mask_unsupported("비전임교원 12명을 배치함", ev, context=True)[1] == ["12"]
+    assert mask_unsupported("비전임교원 12명, 전임교원 30명을 배치함", ev, context=True)[1] == ["12", "30"]
+
+
+def test_opposite_label_rule_false_positive_guards():
+    """접두처럼 보이는 낱말(비율·비용)은 접두가 아니고, 같은 수가 두 라벨 모두에 있으면 통과, % 값과 셈 값은 다른 값."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = _EV_1229_13 + ["비율 69.7%, 운영 비용 1,443천원"]
+    assert mask_unsupported("특성화 분야 비율 69.7%", ["특성화 분야 비율 69.7%"], context=True)[1] == []
+    assert mask_unsupported("운영 비용 1,443천원", ["운영 비용 1,443천원"], context=True)[1] == []
+    assert mask_unsupported("비율 69.7%, 비용 1,443", ev, context=True)[1] == []
+    both = ["| 구분 | 인원 |\n| 전임교원 | 30명 |\n| 비전임교원 | 30명 |\n"]
+    assert mask_unsupported("전임교원 30명", both, context=True)[1] == []
+    assert mask_unsupported("비전임교원 30명", both, context=True)[1] == []
+    # % 값(99.0%)은 자료의 다른 라벨 셈 값(비특성화 99명)과 같은 값으로 보지 않는다
+    ev2 = ["| 구분 | 인원 |\n| 비특성화 분야 | 99명 |\n", "특성화 분야 충원율 99.0%"]
+    assert mask_unsupported("특성화 분야 충원율 99.0%", ev2, context=True)[1] == []
