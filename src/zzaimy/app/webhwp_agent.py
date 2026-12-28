@@ -952,7 +952,7 @@ def masked_prose_note(text: str, limit: int = 3) -> str:
     return (f"\n[깨진 문장] 본문 문장 {len(hits)}곳에 「확인 필요」 가 들어가 읽히지 않는다: "
             + " / ".join(f"「…{h}…」" for h in hits[:limit])
             + " — 근거가 없으면 그 수 없이도 뜻이 서게 문장을 다듬고(hwp_replace, 「약」「전체의」 같은 꾸밈도 함께), "
-              "꼭 수가 있어야 하는 문장이면 근거를 찾는다.")
+              "꼭 수가 있어야 하는 문장이면 근거를 찾는다(셈한 비율은 근거 수로 결과까지 적은 식 「917÷2,161×100=42.4%」 을 함께 쓰면 통과한다).")
 
 
 def missing_needs(need: list[str], shape: dict) -> list[str]:

@@ -2022,15 +2022,35 @@ def _calc_cut_before(src: str, start: int) -> bool:
     return True
 
 
-# 비율 식의 백분율 상수 — 「917÷2,161×100=42.4%」「60/80×100」 의 ×100·÷100(곱하기·나누기 기호 바로 뒤 100 하나). 항은 근거 수여야 한다는
-# 조건에서 이 상수만 빼고, 식이 맞을 때 그 식 안 상수 자리만 면제한다
-_CALC_PCT_CONST = re.compile(r"[×xX*÷/][ \t]*(100)(?![\d.,])")
+# 비율 식의 백분율 상수 — 「917÷2,161×100=42.4%」「60/80×100=75%」 의 ×100. 면제는 결과가 % 이고 식 꼴이 「근거 수(들) ÷ 근거 수(들) × 100」
+# (상수 아닌 근거 항 둘 이상, 나누기 하나 이상, ×100 정확히 한 번, 식에 단위 없음)일 때 그 식 안 100 자리만(12-29 보안 검토 29). 그 밖의 식은 100 까지
+# 모든 항이 근거 수여야 한다
+_CALC_X100 = re.compile(r"[×xX*][ \t]*(100)(?![\d.,])")
+_CALC_PLAIN = re.compile(r"[\d,.\s×xX*÷/()]+")
 
 
-def _calc_consts(m) -> list[tuple[int, int]]:
-    """맞게 셈한 식(derived_spans 가 결과를 받은 식) 안의 ×100·÷100 상수 자리 — 그 식 안에서만 면제(12-29). 틀린 식은 여기 오지 않는다."""
+def _pct_formula(m, ev_nums) -> bool:
+    """셈 일치 m 이 근거 수끼리의 백분율 식인가 — 결과 % ·퍼센트, 식은 수·곱하기·나누기·괄호만, ×100 한 번, 나머지 항은 둘 이상 모두 근거 수."""
+    if ev_nums is None:
+        return False
+    expr, res = m.group(1), m.group(2)
+    if re.sub(r"[\d,.\s]", "", res) not in ("%", "퍼센트") or not _CALC_PLAIN.fullmatch(expr):
+        return False
+    x = list(_CALC_X100.finditer(expr))
+    if len(x) != 1:
+        return False
+    rest = expr[:x[0].start()] + expr[x[0].end():]
+    terms = _NUMBER.findall(rest)
+    return (len(terms) >= 2 and ("÷" in rest or "/" in rest)
+            and all(t.replace(",", "") in ev_nums for t in terms))
+
+
+def _calc_consts(m, ev_nums) -> list[tuple[int, int]]:
+    """근거 수끼리의 백분율 식(_pct_formula)이 맞게 셈해졌을 때 그 식 안 ×100 의 100 자리. 아니면 빈 목록."""
+    if not _pct_formula(m, ev_nums):
+        return []
     b = m.start(1)
-    return [(b + c.start(1), b + c.end(1)) for c in _CALC_PCT_CONST.finditer(m.group(1))]
+    return [(b + c.start(1), b + c.end(1)) for c in _CALC_X100.finditer(m.group(1))]
 
 
 def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tuple[list[tuple[int, int]], set[str]]:
@@ -2048,7 +2068,7 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
             continue                                   # 식이 앞에서 잘렸다 — 「(△) 10 + 65 = 75」「100 − 10 + 65」 의 앞부분이 빠진 채 셈(12-28 보안 검토 13)
         if abs(want - got) <= max(abs(got) / 200, 0.5):
             spans.append((m.start(2), m.end(2)))
-            spans += _calc_consts(m)
+            spans += _calc_consts(m, ev_nums)
             vals.add(_fmt(Decimal(want.numerator) / Decimal(want.denominator)))   # 결과 전체 값만(「1억 800만」 의 800 따로는 아니다)
             continue
         # 항은 맨숫자, 결과만 단위(「104+6,436=6,540백만원」「1.04+64.36=65.40%」 — 표 단위가 머리에 있는 값끼리의 셈). 12-25 v4 1224b 요청 38:
@@ -2059,7 +2079,7 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
         # 허용 오차는 보인 자릿수의 반올림만(「약」 이 붙을 때만 0.5%)
         terms_ = _unlabel(m.group(1))
         if (len(nums_) == 1 and unit_ and ev_nums is not None and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", terms_.strip())
-                and all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(_CALC_PCT_CONST.sub(lambda c: c.group(0)[:-3], terms_)))
+                and (_pct_formula(m, ev_nums) or all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(terms_)))
                 and (unit_ in ("%", "퍼센트") or (ev_units is not None and unit_ in ev_units))):
             want_ = Fraction(nums_[0].replace(",", ""))
             dec = len(nums_[0].split(".")[1]) if "." in nums_[0] else 0
@@ -2068,7 +2088,7 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
                 tol = max(tol, abs(got) / 200)
             if abs(want_ - got) <= tol:
                 spans.append((m.start(2), m.end(2)))
-                spans += _calc_consts(m)
+                spans += _calc_consts(m, ev_nums)
     sp_, va_ = _row_ratios(src)
     spans += sp_
     vals |= va_

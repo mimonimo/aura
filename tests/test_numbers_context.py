@@ -1609,3 +1609,16 @@ def test_ratio_formula_hundred_constant_only_in_matched_formula():
     assert mask_unsupported("충원율 75%(60/80×100=75%)", ev, context=True)[1] == []
     assert "100" in mask_unsupported("전체 정원의 42.9%(917÷2,161×100=42.9%)", ev, context=True)[1]
     assert mask_unsupported("정원 100명 가운데 42.4%(917÷2,161×100=42.4%)", ev, context=True)[1] == ["100"]
+
+
+def test_security_review_29_hundred_constant_only_in_percent_ratio():
+    """12-29 보안 검토 29 — ×100 면제는 결과가 % 이고 식이 「근거 수 ÷ 근거 수 × 100」 꼴일 때만. 단위 붙은 100 항·% 아닌 결과·÷100 은
+    100 까지 모든 항이 근거 수여야 한다(근거에 100 이 없으면 가림)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["입학정원 2,161 / 공학·ICT 10개 917, 정원 80 중 60, 단가 50만원"]
+    assert mask_unsupported("50만원 × 100명 = 5,000만원", ev, context=True)[1] == ["100"]
+    assert "100" in mask_unsupported("917÷100=9.17%", ev, context=True)[1]
+    assert "100" in mask_unsupported("60×100=6,000백만원", ev, context=True)[1]
+    assert "100" in mask_unsupported("917÷2,161×100×100=4243%", ev, context=True)[1]
+    assert mask_unsupported("917÷2,161×100=42.4%", ev, context=True)[1] == []
+    assert mask_unsupported("60/80×100=75%", ev, context=True)[1] == []
