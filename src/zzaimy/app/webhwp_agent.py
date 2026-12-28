@@ -695,6 +695,19 @@ def order_note(text: str) -> str | None:
             + " — 각 줄이 어느 단계 항목인지 글 뜻으로 정해 부호를 고친 본문 전체를 다시 쓴다(내용은 그대로).")
 
 
+def empty_head_note(text: str) -> str | None:
+    """같은 단계 형제 항목에는 본문이 있는데 혼자 본문 없이 끝난 소제목을 짚은 거절 까닭 — 없으면 None(webhwp_write.empty_heads).
+    코드는 지우지도 채우지도 않는다 — 쓸 내용이 자료에 있으면 본문을, 없으면 소제목을 빼는 것은 모델이 정한다.
+    12-28 특성화 회차 1229 요청 17: 「1) 기본계획의 정원 감축 필수 조건 …」 아래 문장이 빠지고 바로 「2) 대학 현황 …」 이 이어졌다."""
+    heads = _ww.empty_heads(text)
+    if not heads:
+        return None
+    more = f" 외 {len(heads) - 3}곳" if len(heads) > 3 else ""
+    return ("본문 없는 소제목: " + " / ".join(f"「{h[:40]}」" for h in heads[:3]) + more
+            + " — 같은 단계의 다른 항목에는 아래 글이 있는데 이 소제목 아래에는 글이 없다. 자료 근거로 그 아래 본문을 쓰거나, "
+              "쓸 내용이 없으면 그 소제목 줄을 빼고(뒤 항목 번호는 차례대로 당긴다) 본문 전체를 다시 쓴다.")
+
+
 _PROBE = re.compile(r"\b(?:PLACEHOLDER\w*|TODO|DUMMY\w*|LOREM\w*|TEST_\w+|[A-Z]{3,}_[A-Z0-9]+(?:_[A-Z0-9]+)*)\b")
 
 
@@ -704,6 +717,7 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
     - 자료에 없는 한자·중국어 낱말(foreign_han)
     - 근거(요청·찾은 근거·작업본의 양식 글·담당자 글)에 없는 수치 — evidence 가 None 이면(근거를 모르는 호출부) 보지 않는다
     - 항목 번호 차례가 꼬인 줄(같은 단계 번호 거듭·거꾸로·1 로 다시, 새로 내려간 단계가 1 아닌 수로 시작 — order_note)
+    - 형제 항목에는 본문이 있는데 혼자 본문 없이 끝난 소제목(empty_head_note)
     - 길이: 문맥 한도의 BODY_SHARE 를 넘는 본문"""
     from zzaimy.app import llm_budget
     from zzaimy.verify.numbers import mask_unsupported
@@ -753,6 +767,9 @@ def check_body(text: str, evidence: list[str] | None, limit: int, numbers: bool 
     order_ = order_note(tidy_lines(body_))
     if order_:
         return order_
+    head_ = empty_head_note(tidy_lines(text or ""))
+    if head_:
+        return head_
     if llm_budget.estimate_tokens(text) > int(limit * BODY_SHARE):
         return f"본문이 너무 길다(문맥 한도의 {int(BODY_SHARE * 100)}% 넘음) — 절을 나눠 쓰거나 줄인다."
     if evidence is not None and numbers:
@@ -1628,10 +1645,11 @@ def eval_talk_hit(text: str, evidence: str = ""):
 
 def strip_eval_talk(text: str, evidence: str = "") -> str:
     """평가자에게 하는 말(「배점 30점」·「평가위원에게」)을 뺀 글 — 괄호 안이면 그 괄호만, 아니면 그 줄을 뺀다. 근거에 같은 줄이 그대로 있으면 둔다.
-    서브는 거절을 받아 고쳐 쓸 수 없어 8분 쓴 글 전체가 한 구절로 버려졌다(12-22 v4 요청 24)."""
+    서브는 거절을 받아 고쳐 쓸 수 없어 8분 쓴 글 전체가 한 구절로 버려졌다(12-22 v4 요청 24).
+    줄을 빼면 그 위 소제목만 남는 자리(empty_heads)는 빼지 않고 그대로 둔다 — 관문이 막아 모델이 고친다."""
     if not text:
         return text
-    out = []
+    out, dropped = [], []
     for ln in text.split("\n"):
         if not _EVAL_TALK.search(ln) or _line_in_evidence(ln, evidence):
             out.append(ln)
@@ -1639,7 +1657,22 @@ def strip_eval_talk(text: str, evidence: str = "") -> str:
         ln2 = re.sub(r"\s*[(（][^()（）]*?(?:" + _EVAL_TALK.pattern + r")[^()（）]*[)）]", "", ln)
         if ln2 != ln and not _EVAL_TALK.search(ln2) and ln2.strip():
             out.append(ln2)
-    return "\n".join(out)
+        else:
+            dropped.append(len(out))                       # 이 줄을 뺀 자리(out 의 이 차례 앞)
+            out.append(None)
+    if not dropped:
+        return "\n".join(out)
+    # 줄을 빼서 그 위 소제목만 남으면(형제 항목에는 본문이 있는데) 빼지 않는다 — 관문이 평가 말로 막아 모델이 그 줄을 고쳐 쓰게 한다.
+    # 12-28 특성화 회차 1229 요청 17: 「1) 기본계획의 정원 감축 필수 조건 …」 아래 「기본계획은 … 요구함」 줄만 빠져 소제목만 남았다
+    kept = [x for x in out if x is not None]
+    new_heads = set(_ww.empty_heads("\n".join(kept))) - set(_ww.empty_heads(text))
+    if new_heads:
+        src = text.split("\n")
+        for i in dropped:
+            above = next((out[k].strip() for k in range(i - 1, -1, -1) if out[k] is not None and out[k].strip()), "")
+            if above in new_heads:
+                out[i] = src[i]
+    return "\n".join(x for x in out if x is not None)
 
 
 def foreign_latin(text: str, evidence: str = "") -> list[str]:

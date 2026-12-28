@@ -1131,6 +1131,81 @@ def marker_order_slips(text: str) -> list[dict]:
     return out
 
 
+def _head_body(ln: str) -> str:
+    """항목 줄에서 부호를 뗀 글 — 「1) 대학 현황」 은 「대학 현황」."""
+    m = _MARK_TOKEN.match(ln)
+    if m:
+        return ln[m.end():].strip()
+    s = ln.strip()
+    return s[1:].strip() if s and "①" <= s[0] <= "⑳" else s
+
+
+def _short_head(body: str) -> bool:
+    """항목 글이 짧은 소제목꼴인가 — 40자 이하, 문장 끝(함·임·음·됨·다·요·.)이 없고, 「목적: 산업 수요 반영」 처럼 쌍점 뒤에 값을 바로 단 줄이 아니다."""
+    b = body.strip()
+    return (0 < len(b) <= 40 and not re.search(r"(?:함|임|음|됨|다|요)[.。]?$|[.。]$", b)
+            and not re.search(r"[:：]\s*\S", b))
+
+
+def empty_heads(text: str) -> list[str]:
+    """같은 단계 형제 항목들은 본문(아래 글·아래 단계 항목)이 있는데 혼자만 본문 없이 끝난 소제목 줄 — 돌려주는 것은 그 줄 글(앞뒤 빈칸 뗌).
+    12-28 특성화 회차 1229 요청 17: 「1) 기본계획의 정원 감축 필수 조건 …」 아래 문장이 빠져 다음 줄이 바로 「2) 대학 현황 …」 이었다
+    (2)·3) 아래에는 본문이 있다). 단계 판단은 차례 검사(marker_order_slips)와 같다 — 깊이는 이 글에 처음 나온 차례, 「2.1」「Ⅱ.」 같은 위 제목 줄은
+    형제 묶음을 새로 연다. 본문 없음은 바로 다음 항목이 같은 단계 다음 번호거나 위 단계(또는 글 끝)이고 그 사이에 글이 한 줄도 없는 것 —
+    표 줄·도식 블록·표 제목·바로 뒤 위 제목 줄도 그 아래 글로 친다. 형제가 둘 이상이고 그 가운데 절반 넘게 본문이 있을 때만 본다(짧은 항목만 늘어놓은 목록은 정상).
+    코드는 고치지 않는다 — 본문을 쓸지 소제목을 뺄지는 모델이 정한다."""
+    ents: list[tuple] = []                      # ("item", 단계, 줄, 번호) | ("reset",) | ("text",)
+    fence = False
+    for ln in (text or "").split("\n"):
+        s = ln.strip()
+        if s.startswith("```"):
+            fence = not fence
+            ents.append(("text",))
+            continue
+        if not s:
+            continue
+        if fence or (s.startswith("|") and s.endswith("|")):
+            ents.append(("text",))
+            continue
+        if _ORDER_RESET.match(s):
+            ents.append(("reset",))
+            continue
+        lv = marker_level(ln)
+        if lv is not None and _small_number(ln) and _line_number(ln):
+            ents.append(("item", lv, s, _line_number(ln)))
+        else:
+            ents.append(("text",))
+    rank: dict[int, int] = {}
+    for e in ents:
+        if e[0] == "item" and e[1] not in rank:
+            rank[e[1]] = len(rank)
+    groups: dict[tuple, list[tuple[str, bool]]] = {}   # (위 항목 자리, 단계, 묶음 차례) → [(줄, 본문 있음)]
+    stack: list[tuple[int, int]] = []           # (단계, 항목 자리)
+    epoch = 0
+    for i, e in enumerate(ents):
+        if e[0] == "reset":
+            stack, epoch = [], epoch + 1
+            continue
+        if e[0] != "item":
+            continue
+        lv = e[1]
+        while stack and rank[stack[-1][0]] >= rank[lv]:
+            stack.pop()
+        nxt = ents[i + 1] if i + 1 < len(ents) else None
+        # 바로 뒤 위 제목 줄(「3-1.」「2.1」)은 이 항목의 아래 제목일 수도 있어 본문으로 친다 — 정답 글 「3. 특성화분야 현황」 → 「3-1. …」
+        # 같은 단계라도 다음 번호(n+1)가 아니면(「① 1단계 목표」 → 「① 정량 목표」 처럼 같은 부호를 아래 단계에 다시 쓴 것) 아래 항목으로 본다
+        body = nxt is not None and (nxt[0] in ("text", "reset")
+                                    or (nxt[0] == "item" and (rank[nxt[1]] > rank[lv] or (nxt[1] == lv and nxt[3] != e[3] + 1))))
+        groups.setdefault((stack[-1][1] if stack else -1, lv, epoch), []).append((e[2], body))
+        stack.append((lv, i))
+    out = []
+    for sibs in groups.values():
+        if len(sibs) < 2 or sum(b for _, b in sibs) * 2 <= len(sibs):
+            continue
+        out += [s for s, b in sibs if not b and _short_head(_head_body(s))]
+    return out
+
+
 def _line_number(ln: str) -> int | None:
     """항목 줄의 순번 — 「3)」 은 3, 「다.」 는 3, 「③」 은 3. 한 줄에 ①②… 를 둘 넘게 늘어놓은 줄(「③ 지수 ④ 취업률」)은 항목 줄이 아니다."""
     m = _MARK_TOKEN.match(ln)
