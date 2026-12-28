@@ -1321,6 +1321,42 @@ def _name_before(text: str, start: int) -> str:
     return nm_.group(1) if nm_ else ""
 
 
+def _draft_name_at(text: str, start: int) -> str:
+    """본문 수 앞 이름 — 바로 앞 이름(「교내 3명」) 또는 이름 바로 뒤 괄호의 첫 수(「예산중복방지위원회(7명, 단장)」)."""
+    nm_ = _name_before(text, start)
+    if not nm_ and start > 0 and text[start - 1] in "(（":
+        nm_ = _name_before(text, start - 1)
+    return nm_
+
+
+_OCC_NAMES: dict = {}                                  # id(occ) → (occ, 이름 모음) — 근거 묶음마다 한 번
+
+
+def _occ_names(occ: dict) -> frozenset:
+    hit = _OCC_NAMES.get(id(occ))
+    if hit is not None and hit[0] is occ:
+        return hit[1]
+    names = frozenset(o.name for os_ in occ.values() for o in os_ if o.name and not o.unit)
+    if len(_OCC_NAMES) >= 8:
+        _OCC_NAMES.pop(next(iter(_OCC_NAMES)))
+    _OCC_NAMES[id(occ)] = (occ, names)
+    return names
+
+
+def _name_refers(draft: str, ev_name: str, occ: dict) -> bool:
+    """본문 이름이 근거 이름+수의 그 이름인가 — 같거나, 근거가 줄임 이름일 때(「예산중복방지위」 → 「예산중복방지위원회」). 줄임은 근거 이름이
+    세 글자 넘게 본문 이름의 앞이고 본문이 두 글자까지만 더하며, 근거의 이름+수 가운데 본문 이름의 앞이 되는 이름이 그것 하나일 때만
+    (애매하면 아님, 12-29 v4 1230 요청 4)."""
+    if not draft or not ev_name:
+        return False
+    if draft == ev_name:
+        return True
+    if len(ev_name) < 3 or not draft.startswith(ev_name) or len(draft) - len(ev_name) > 2:
+        return False
+    names = _occ_names(occ)
+    return draft not in names and sum(1 for n in names if draft.startswith(n)) == 1
+
+
 # 월·일 날짜 — 「10월 11일」「10. 11.」「2026.10.11」
 _DATE_ANCHOR = re.compile(r"(?<![\d.])(0?[1-9]|1[0-2])\s*(?:월\s*(0?[1-9]|[12]\d|3[01])\s*일|\.\s*(0?[1-9]|[12]\d|3[01])\s*\.(?!\d))")
 
@@ -1444,7 +1480,7 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
     found = occ.get(surface, [])
     if small:
         words = _near_words(src, m.start(), m.end(), unit)
-        draft_name = _name_before(src, m.start(1))
+        draft_name = _draft_name_at(src, m.start(1))
         date = _date_before(src, m.start(), 40)
         wide = None
         for o in found:
@@ -1460,8 +1496,8 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
                     return None
             if not o.unit and (o.cell or o.given) and (words & o.words):   # 단위 없는 표 칸·집계 줄은 행·열·항목 이름이 겹칠 때만
                 return None
-            if (not o.unit and o.name and o.name == draft_name
-                    and not (any(x.label == draft_name for x in occ.get("1", ())) and any(x.label == draft_name for x in occ.get("2", ())))):
+            if (not o.unit and o.name and _name_refers(draft_name, o.name, occ)
+                    and not (any(x.label == o.name for x in occ.get("1", ())) and any(x.label == o.name for x in occ.get("2", ())))):
                 # 메모·요약의 「이름+수」(「교내3·교외5」) — 본문이 같은 이름 바로 뒤에 수+셈 단위로 썼으면(「교내 3명」) 그 수의 근거.
                 # 이름이 같아야 하고, 근거 쪽은 이름 뒤 수가 구분 기호·괄호·줄 끝으로 끝나며 번호 이름(1·2 가 다 있음)이 아니어야 한다
                 # (12-28 v4 1229 요청 31: 「교내 [확인 필요]」). 금액·%·연도는 여기까지 오지 않는다. 번호 이름은 근거 전체에서 그 이름 바로

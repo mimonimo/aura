@@ -1530,3 +1530,18 @@ def test_security_review_27_pct_tail_and_bare_heads():
     assert mask_unsupported(t.format(h="값"), ev + ["간접비 7"], context=True)[1] == []
     dated = "| 구분 | 일시 |\n|---|---|\n| 1회 | 2026. 8. 5.(수) |"
     assert mask_unsupported(dated, ["일시: 2026. 8. 4.(화) ~ 8. 6.(목), 1회"], context=True)[1] == []
+
+
+def test_memo_short_name_refers_to_full_name():
+    """12-29 v4 1230 요청 4 — 메모 「예산중복방지위 7(단장) / 추진위 9(총장, 교내6·교외2)」 를 본문이 「예산중복방지위원회(7명, 단장)」
+    「추진위원회(9명, …)」 로 쓰면 근거. 이름 뒤 괄호의 첫 수도 이름 수로, 근거 이름이 본문 이름의 앞(세 글자 넘게, 본문이 두 글자까지 더함)이고
+    그런 근거 이름이 하나일 때만. 다른 이름의 수·애매한 줄임·많이 더한 이름은 그대로 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["위원 수: 혁신위 14(총장) / 예산중복방지위 7(단장) / 추진위 9(총장, 교내6·교외2) / 특성화자체평가위 9(교학부총장, 교내3·교외5)"]
+    d = "- 예산중복방지위원회(7명, 단장): 중복 방지\n- 추진위원회(9명, 총장 — 교내 6명·교외 2명): 점검\n- 특성화자체평가위원회(9명, 교학부총장): 평가"
+    assert mask_unsupported(d, ev, context=True)[1] == []
+    assert mask_unsupported("- 예산중복방지위원회(9명, 단장): 중복 방지", ev, context=True)[1] == ["9명"]
+    assert mask_unsupported("- 혁신추진단(7명): 운영", ev, context=True)[1] == ["7명"]
+    assert mask_unsupported("- 추진위원회의장단(9명): 운영", ev, context=True)[1] == ["9명"]
+    ev2 = ["위원 수: 추진위 9(총장) / 추진위원 5(교내)"]
+    assert mask_unsupported("- 추진위원회(9명): 점검", ev2, context=True)[1] == ["9명"]
