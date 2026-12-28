@@ -100,6 +100,20 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
     while i < len(lines):
         ln = lines[i]
         if ln.strip().startswith("```"):
+            if not inside and re.match(r"^\s*```\s*(?:도식|diagram)", ln):
+                # 울타리 바로 앞(빈 줄 건너) 「제목: …」「- 제목: …」「도식: …」 줄은 그 도식의 제목 — 울타리 밖에 두면 그림 위에
+                # 「- 제목: 성과 공유·확산 대상별 체계」 가 본문 글로 남았다(12-28 v4 1229 요청 37·30 등 8곳)
+                k_ = len(out) - 1
+                while k_ >= 0 and not out[k_].strip():
+                    k_ -= 1
+                tm_ = re.match(r"^\s*(?:[-·•]\s*)?(제목|도식|그림)\s*[:：]\s*(\S.*)$", out[k_]) if k_ >= 0 else None
+                if tm_:
+                    del out[k_:]
+                    out.append(ln)
+                    out.append(f"제목: {tm_.group(2).strip()}")
+                    inside = True
+                    i += 1
+                    continue
             inside = not inside
             out.append(ln)
             i += 1
@@ -144,10 +158,14 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
         items = sum(1 for x in lines[i:j] if _DIAG_ITEM.match(x) and not _DIAG_KW.match(x))
         # 항목 줄 없이 「열: 제목 | 내용」 갈래 줄만 셋 넘게 이은 도식도(12-23 v4 재회차 2.1 트랙 도식이 글로 남음)
         kw_piped = sum(1 for x in lines[i:j] if _DIAG_KW.match(x) and "|" in x)
-        if (items >= 2 and (kws >= 2 or piped >= 2)) or kw_piped >= 3:
+        # 위계(조직도) 갈래 줄 하나 + 들여쓴 항목 셋 이상도 도식 — 조직도는 「|」 없이 들여쓰기로 아래 조직을 적어 위 조건에 걸리지 않고
+        # 「위계: 특성화사업 전담조직 체계」「- 총장」… 이 본문 글로 남았다(12-28 v4 1229 요청 31 서브)
+        tree_ = (kws == 1 and re.match(r"^\s*(?:[-·•]\s*)?위계\s*[:：]", ln) and items >= 3
+                 and any(re.match(r"^\s{2,}[-·•]", x) for x in lines[i:j]))
+        if (items >= 2 and (kws >= 2 or piped >= 2)) or kw_piped >= 3 or tree_:
             title = []
-            if out and re.match(r"^\s*제목\s*[:：]", out[-1]):
-                title = [out.pop().strip()]                   # 이미 「제목: …」 줄 — 그대로 도식 안으로
+            if out and re.match(r"^\s*(?:[-·•]\s*)?제목\s*[:：]", out[-1]):
+                title = [re.sub(r"^[-·•]\s*", "", out.pop().strip())]   # 이미 「제목: …」 줄 — 그대로 도식 안으로
             elif out and re.match(r"^(?!(?:\d{1,2}|[가-하])[.)]|[-·•|<>])\S.{1,40}[:：]\s*\S.{0,60}$", out[-1].strip()) and not out[-1].rstrip().endswith(("다.", "함", "임", "음")):
                 head_, rest_ = re.split(r"[:：]", out.pop().strip(), maxsplit=1)
                 # 「로드맵: 3단계 × 3대 축」 → 제목 띠(머리 | 요지). 「도식: 연도별 … 차트」 의 「도식」 은 이름표라 요지만 제목으로(12-23 요청 16)
