@@ -901,6 +901,7 @@ _GENERIC_WORDS = {"이상", "이하", "미만", "초과", "내외", "정도", "�
                   "총", "각", "약", "및", "등", "연", "월", "일", "주", "년", "중", "내", "외", "전", "후", "간", "수", "것", "더", "또", "매", "회", "명"}
 _HANGUL_RUN = re.compile(r"[가-힣]{1,6}")
 _COUNTER_RUN = re.compile(r"[가-힣]{1,10}")                 # 단위+끝말(「시간이었습니다」) 이 6 글자를 넘는다
+_AFTER_PAREN_UNIT = re.compile(r"[ \t]{0,3}[가-힣%％]")       # 괄호 뒤 낱말·% — 단위인지 알 수 없어 F 면제 안 함
 _WORD = re.compile(r"[가-힣]+")
 
 
@@ -1747,8 +1748,8 @@ _EXPR_TOK = re.compile(r"\s*(?:(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)|([+\
 
 
 def _eval_expr(expr: str):
-    """수·사칙 연산·괄호 식 — (값 Fraction, [(수 글, 식 안 시작, 끝, 곱셈·나눗셈 항인가)…]). 못 읽으면 None. 괄호 깊이 8 까지, 글 길이에 선형.
-    곱셈·나눗셈 항은 그 자리(같은 괄호 층)에서 ×·÷ 로 묶인 수 — 나머지는 더하고 빼는 항이다."""
+    """수·사칙 연산·괄호 식 — (값 Fraction, [(수 글, 식 안 시작, 끝)…], 식 나무). 못 읽으면 None. 괄호 깊이 8 까지, 글 길이에 선형.
+    식 나무는 ("n", 수 번호) 또는 (연산 「+」「-」「*」「/」, 왼쪽, 오른쪽) — 받는 꼴(_paren_calc_ok)을 글자가 아니라 짜임으로 본다."""
     from fractions import Fraction
     toks, at = [], 0
     while at < len(expr):
@@ -1761,6 +1762,7 @@ def _eval_expr(expr: str):
         at = tm.end()
     nums: list = []
     pos = [0]
+    norm = {"+": "+", "-": "-", "−": "-", "×": "*", "x": "*", "X": "*", "*": "*", "÷": "/", "/": "/"}
 
     def peek():
         return toks[pos[0]][:2] if pos[0] < len(toks) else (None, None)
@@ -1770,127 +1772,187 @@ def _eval_expr(expr: str):
         if k == "n":
             t_ = toks[pos[0]]
             pos[0] += 1
-            nums.append([v.replace(",", ""), t_[2], t_[3], False])
-            return Fraction(v.replace(",", "")), len(nums) - 1
+            nums.append((v.replace(",", ""), t_[2], t_[3]))
+            return Fraction(v.replace(",", "")), ("n", len(nums) - 1)
         if (k, v) == ("o", "(") and depth < 8:
             pos[0] += 1
             r = add(depth + 1)
             if r is None or peek() != ("o", ")"):
                 return None
             pos[0] += 1
-            return r, None
+            return r
         return None
 
     def mul(depth):
-        first = atom(depth)
-        if first is None:
-            return None
-        r, idxs = first[0], [first[1]]
-        while peek()[0] == "o" and peek()[1] in "×xX*÷/":
-            op = peek()[1]
+        r = atom(depth)
+        while r is not None and peek()[0] == "o" and peek()[1] in "×xX*÷/":
+            op = norm[peek()[1]]
             pos[0] += 1
             b = atom(depth)
-            if b is None or (op in "÷/" and b[0] == 0):
+            if b is None or (op == "/" and b[0] == 0):
                 return None
-            r = r * b[0] if op in "×xX*" else r / b[0]
-            idxs.append(b[1])
-        if len(idxs) > 1:
-            for i_ in idxs:
-                if i_ is not None:
-                    nums[i_][3] = True
+            r = (r[0] * b[0] if op == "*" else r[0] / b[0], (op, r[1], b[1]))
         return r
 
     def add(depth):
         r = mul(depth)
         while r is not None and peek()[0] == "o" and peek()[1] in "+-−":
-            op = peek()[1]
+            op = norm[peek()[1]]
             pos[0] += 1
             b = mul(depth)
             if b is None:
                 return None
-            r = r + b if op == "+" else r - b
+            r = (r[0] + b[0] if op == "+" else r[0] - b[0], (op, r[1], b[1]))
         return r
 
-    res = add(0)
-    if res is None or pos[0] != len(toks):
+    r = add(0)
+    if r is None or pos[0] != len(toks):
         return None
-    return res, [tuple(x) for x in nums]
+    return r[0], nums, r[1]
 
 
 def _paren_calcs(src: str) -> list:
-    """「값(식)」 후보 — 셈이 값과 맞는 것만(보인 자릿수의 반올림, 「약」 이면 0.5% 까지). [(값 일치, 식 시작 자리, 항들, % 인가)…].
-    면제 여부(항의 근거·맥락·단위 크기)는 _rewrite_unsupported 가 본 관문 항 판정(_term_ok)으로 정한다(12-28 보안 검토 22)."""
+    """「값(식)」 후보 — 셈이 값과 맞는 것만(보인 자릿수의 반올림, 「약」 이면 0.5% 까지). [(값 일치, 식 시작 자리, 수들, 식 나무)…].
+    면제 여부는 _paren_calc_ok 의 받는 꼴 목록으로만 정한다(12-28 보안 검토 24)."""
     from fractions import Fraction
     out = []
     for pm in _PAREN_CALC.finditer(src):
         got = _eval_expr(pm.group(4))
-        if got is None or not re.search(r"[+\-−×xX*÷/]", pm.group(4)):
+        if got is None:
             continue
-        res, nums = got
+        res, nums, tree = got
+        if tree[0] == "n":
+            continue                                   # 연산 없는 괄호(「(2024)」)는 식이 아니다
         want = Fraction(pm.group(2).replace(",", ""))
         dec = len(pm.group(2).split(".")[1]) if "." in pm.group(2) else 0
         tol = Fraction(1, 2 * 10 ** dec)
         if pm.group(1):
             tol = max(tol, abs(res) / 200)
-        if nums and abs(want - res) <= tol:
-            out.append((pm, pm.start(4), nums, pm.group(3) == "%"))
+        if abs(want - res) <= tol:
+            out.append((pm, pm.start(4), nums, tree))
     return out
 
 
+def _additive_leaves(tree) -> list | None:
+    """식 나무가 더하기·빼기와 수만으로 되었으면 그 수 번호들, 아니면 None."""
+    if tree[0] == "n":
+        return [tree[1]]
+    if tree[0] in "+-":
+        a_, b_ = _additive_leaves(tree[1]), _additive_leaves(tree[2])
+        return a_ + b_ if a_ is not None and b_ is not None else None
+    return None
+
+
+def _ratio_parts(tree):
+    """비율 꼴 — A÷B×100 · 100×A÷B · A÷B (A·B 는 수 하나씩) 이면 (A 번호, B 번호, 100 번호 또는 None), 아니면 None."""
+    if tree[0] == "/" and tree[1][0] == "n" and tree[2][0] == "n":
+        return tree[1][1], tree[2][1], None
+    if tree[0] == "*" and tree[1][0] == "/" and tree[1][1][0] == "n" and tree[1][2][0] == "n" and tree[2][0] == "n":
+        return tree[1][1][1], tree[1][2][1], tree[2][1]
+    if (tree[0] == "/" and tree[1][0] == "*" and tree[1][1][0] == "n" and tree[1][2][0] == "n" and tree[2][0] == "n"):
+        return tree[1][2][1], tree[2][1], tree[1][1][1]
+    return None
+
+
 def _paren_calc_ok(src: str, cands: list, term_ok, money_ok, occ_fn, kinds_fn=None) -> list:
-    """_paren_calcs 후보 가운데 면제할 값 자리 — 항마다 본 관문(term_ok), % 값의 「×100」 의 100 만 예외. 금액 값: 곱셈·나눗셈 없는 식이고
-    항×값 단위가 근거 금액(money_ok). 셈 단위 값: 더하고 빼는 항이 근거에서 같은 셈 단위로 나옴(occ_fn 이 없으면 면제 없음).
-    단위 없는 값은 항 판정만."""
+    """_paren_calcs 후보 가운데 면제할 값 자리 — 받는 꼴 목록(12-28 보안 검토 24). 목록 밖은 모두 면제 안 함.
+    값 갈래는 값 바로 뒤에 붙은 단위로만 정한다(괄호 뒤 단위 「45(30+15)명」·열 머리로만 정해지는 칸·단위 없는 값은 받지 않음).
+    A 금액 합·차: 값이 금액, 식은 +·− 만, 모든 항을 값 단위로 읽은 금액이 근거 금액.
+    B 셈 합·차: 값이 셈, 식은 +·− 만, 모든 항이 근거에서 값과 같은 셈 단위.
+    C 셈 평균: 값이 셈, (+·− 식, 항 둘 이상)÷정수 n — 분자 항은 모두 값과 같은 셈 단위, n 은 근거에 단위 없이 나오거나 분자 항 개수.
+    D 비율: 값에 % 가 붙고 A÷B×100 · 100×A÷B · A÷B 한 번 — A·B 가 근거에서 같은 셈 단위이거나 둘 다 금액이거나 둘 다 %.
+    E % 합·차: 값에 % 가 붙고 +·− 만, 모든 항이 근거에 %.
+    F 단위 없는 합·차: 값에 단위가 없고 +·− 만, 모든 항이 근거에서 같은 셈 단위(단위 없는 항·섞인 단위·괄호 뒤 단위는 거절).
+    어느 꼴이든 항(100 제외)은 본 관문 항 판정(term_ok)을 지나야 한다."""
     out = []
-    for pm, base, nums, pct in cands:
+    if occ_fn is None or kinds_fn is None:
+        return out
+    for pm, base, nums, tree in cands:
         vm = _NUM_UNIT.match(src, pm.start(2))
-        if not vm:
+        unit_txt = pm.group(3) or ""
+        if not vm or vm.end(1) != pm.end(2):
             continue
-        ok = True
-        for n_, s_, e_, mult in nums:
-            if pct and mult and n_ == "100" and re.search(r"[×xX*][ \t]*$", src[max(0, base + s_ - 4):base + s_]):
-                continue                               # 백분율의 ×100
+        o_ = occ_fn()
+        k_ = kinds_fn()
+        if not unit_txt:
+            # F 단위 없는 합·차(「2,377 (344+1,800+233)」) — 식은 +·− 만, 모든 항이 근거에서 같은 셈 단위로 나오고(단위 없는 항이 하나라도
+            # 있거나 단위가 섞이면 거절) 괄호 뒤에 단위가 붙지 않을 때(「45(30+15)명」 은 갈래를 정할 수 없어 거절)
+            add_ = _additive_leaves(tree)
+            if (add_ is None or vm.group(2) or _AFTER_PAREN_UNIT.match(src, pm.end())):
+                continue
+            sets_ = [{o.unit for o in o_.get(nums[i][0], ()) if o.unit} for i in add_]
+            if not all(sets_) or not any(all(any(_same_counter(u, c) for u in st) for st in sets_) for c in sets_[0]):
+                continue
+            ok = True
+            for i_, (n_, s_, e_) in enumerate(nums):
+                tm = _NUM_UNIT.match(src, base + s_)
+                if not tm or tm.end(1) != base + e_ or not term_ok(tm):
+                    ok = False
+                    break
+            if ok:
+                out.append((pm.start(2), pm.end(2)))
+            continue
+
+        def cnt_units(n_):
+            return {o.unit for o in o_.get(n_, ()) if o.unit}
+
+        def same_counter(n_, c_):
+            return any(_same_counter(u, c_) for u in cnt_units(n_))
+
+        def is_kind(n_, kind):
+            return kind in (k_.get(n_) or ())
+
+        skip_100 = None
+        ok = False
+        if unit_txt == "%":
+            parts = _ratio_parts(tree)
+            add_ = _additive_leaves(tree)
+            if parts is not None:
+                a_, b_, h_ = parts
+                na, nb = nums[a_][0], nums[b_][0]
+                if h_ is None or nums[h_][0] == "100":
+                    skip_100 = h_
+                    ok = (any(same_counter(na, u) for u in cnt_units(nb))
+                          or (is_kind(na, "money") and is_kind(nb, "money"))
+                          or (is_kind(na, "pct") and is_kind(nb, "pct")))
+            elif add_ is not None:
+                ok = all(is_kind(nums[i][0], "pct") for i in add_)
+        else:
+            if vm.group(2):
+                kind = "money" if _money_value(src, vm, draft=True) else "other"
+            else:
+                kind = _num_kind(src, vm, draft=True)
+            add_ = _additive_leaves(tree)
+            if kind == "money" and add_ is not None:
+                won = _money_value(src, vm, draft=True)
+                v0 = Decimal(vm.group(1).replace(",", ""))
+                if won and v0:
+                    mult_ = Decimal(won) / v0
+                    ok = all(_fmt(Decimal(nums[i][0]) * mult_) in money_ok for i in add_)
+            elif kind == "count" and not vm.group(2):
+                c_ = _counter_at(src, vm.end())
+                if c_ and add_ is not None:
+                    ok = all(same_counter(nums[i][0], c_) for i in add_)
+                elif c_ and tree[0] == "/" and tree[2][0] == "n":
+                    top = _additive_leaves(tree[1])
+                    n_ = nums[tree[2][1]][0]
+                    if top is not None and len(top) >= 2 and n_.isdigit():
+                        ok = (all(same_counter(nums[i][0], c_) for i in top)
+                              and (int(n_) == len(top) or any(not o.unit for o in o_.get(n_, ()))))
+        if not ok:
+            continue
+        for i_, (n_, s_, e_) in enumerate(nums):
+            if i_ == skip_100:
+                continue
             tm = _NUM_UNIT.match(src, base + s_)
             if not tm or tm.end(1) != base + e_ or not term_ok(tm):
                 ok = False
                 break
         if not ok:
             continue
-        expr_ = pm.group(4)
-        if pct:
-            # 비율 꼴(나눗셈, ×100 은 있어도 됨)만. 더하기·빼기뿐인 % 식은 모든 항이 근거에 % 로 나올 때만, 그 밖(곱셈만 등)은 거절
-            # (12-28 보안 검토 23)
-            if not re.search(r"[÷/]", expr_):
-                if re.search(r"[×xX*]", expr_) or kinds_fn is None:
-                    continue
-                k_ = kinds_fn()
-                if not all("pct" in (k_.get(n_) or ()) for n_, *_x in nums):
-                    continue
-        else:
-            kind = _num_kind(src, vm, draft=True)
-            if vm.group(2) and kind != "money":
-                continue                               # 금액 아닌 값에 크기 단위(만·천) — 항과 크기를 맞출 수 없어 면제 안 함(검토 23)
-            if kind == "money":
-                won = _money_value(src, vm, draft=True)
-                mult_ = Decimal(won) / Decimal(vm.group(1).replace(",", "")) if won and Decimal(vm.group(1).replace(",", "")) else None
-                if (mult_ is None or any(m_ for *_x, m_ in nums)
-                        or not all(_fmt(Decimal(n_) * mult_) in money_ok for n_, *_x in nums)):
-                    continue
-            elif kind == "count":
-                c_ = _counter_at(src, vm.end())
-                if occ_fn is None or not c_:
-                    continue
-                o_ = occ_fn()
-                same_ = [any(o.unit and _same_counter(o.unit, c_) for o in o_.get(n_, ())) for n_, *_x in nums]
-                # 더하고 빼는 항은 모두 같은 셈 단위, 그리고 같은 셈 단위로 근거에 나온 항이 적어도 하나(「6점(18÷3)」 처럼 곱·나눗셈 항만이면
-                # 그중 하나는 같은 단위여야 — 빈 목록으로 참이 되지 않게, 검토 23)
-                if not any(same_) or not all(sm_ for sm_, (*_x, m_) in zip(same_, nums) if not m_):
-                    continue
         out.append((pm.start(2), pm.end(2)))
-        if pct:
-            for n_, s_, e_, mult in nums:
-                if mult and n_ == "100" and re.search(r"[×xX*][ \t]*$", src[max(0, base + s_ - 4):base + s_]):
-                    out.append((base + s_, base + e_))
+        if skip_100 is not None:
+            out.append((base + nums[skip_100][1], base + nums[skip_100][2]))
     return out
 
 
