@@ -1320,3 +1320,17 @@ def test_security_review_16_doubt_stack_shift_total():
     for row in ("[합계] | 예산(천원) | 비고", "합계(A) | 예산(천원) | 비고", "1. 소계 | 예산(천원) | 비고", "내용 | 예산(천원) | 비고"):
         assert mask_unsupported("특강 120천원", [old + row + "\n특강 | 120 | -\n"], context=True)[1] == ["120천"], row
     assert mask_unsupported("특강 120천원", [old + "구분 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []
+
+
+def test_security_review_17_total_brackets_and_all_columns():
+    """12-28 보안 검토 17. (1) 괄호 속 합계 말(「(합계)」「【소계】」)도 합계 행 — 사람 수 머리가 아닌 옛 머리 아래에서도.
+    (2) 분명한 머리 칸이 없으면 단위 칸 열만이 아니라 옛 머리(쌓인 애매 문맥 포함)의 모든 열을 본다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    plain = "구분 | 참여 | 비고\n특강 | 12 | -\n"
+    for row in ("(합계) | 예산(천원) | 비고", "【소계】 | 예산(천원) | 비고", "[합계] | 예산(천원) | 비고"):
+        hit = mask_unsupported("특강 120천원", [plain + row + "\n특강 | 120 | -\n"], context=True)[1]
+        assert hit == ["120천"], (row, hit)
+    other_col = "구분 | 금액 | 인원(명)\n특강 | 5 | 12\n내용 | 예산(천원) | 비고\n특강 | 120 | 3\n"
+    assert mask_unsupported("특강 120천원", [other_col], context=True)[1] == ["120천"]
+    # 분명한 머리는 그대로 통과
+    assert mask_unsupported("특강 120천원", [plain + "구분 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []
