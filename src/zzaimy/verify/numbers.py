@@ -1306,6 +1306,7 @@ class _Occ:
     count_line: bool = False  # 코드가 센 목록 항목 수 줄(「[셈] … 항목 수: 4개 4회」)
     name: str = ""            # 단위 없이 이름 바로 뒤에 적은 수의 이름(메모 「교내3·교외5」 의 교내) — _name_before·_occ_one
     label: str = ""           # 끝 꼴과 상관없이 수 바로 앞 이름(번호 이름 찾기 — 「과제1 …」 「프로그램 2 세부」)
+    near: str = ""            # 단위·끝 꼴과 상관없이 수 바로 앞(또는 이름 바로 뒤 괄호 첫 수) 이름 — 줄임 이름 애매 판정용(_occ_names)
 
 
 # 수 바로 앞 이름 낱말(붙거나 한 칸) — 「교내3」「혁신위 14(총장)」 의 교내·혁신위, 본문 「교내 3명」 의 교내
@@ -1336,22 +1337,38 @@ def _occ_names(occ: dict) -> frozenset:
     hit = _OCC_NAMES.get(id(occ))
     if hit is not None and hit[0] is occ:
         return hit[1]
-    names = frozenset(o.name for os_ in occ.values() for o in os_ if o.name and not o.unit)
+    # 애매 판정은 근거에서 수 바로 앞에 오는 모든 이름으로 — 「추진위원회 12명」「추진위원 5명」 처럼 셈 단위가 붙은 이름도(보안 검토 28)
+    names = frozenset(n_ for os_ in occ.values() for o in os_ for n_ in (o.near, o.name) if n_)
     if len(_OCC_NAMES) >= 8:
         _OCC_NAMES.pop(next(iter(_OCC_NAMES)))
     _OCC_NAMES[id(occ)] = (occ, names)
     return names
 
 
+_OCC_EV: dict = {}                                     # id(occ) → (occ, 근거 글을 이은 것) — 줄임 맞춤의 「온이름이 근거에 있나」 확인용
+
+
+def _occ_register(occ: dict, evidence_texts) -> dict:
+    if _OCC_EV.get(id(occ), (None,))[0] is not occ:
+        if len(_OCC_EV) >= 8:
+            _OCC_EV.pop(next(iter(_OCC_EV)))
+        _OCC_EV[id(occ)] = (occ, "\n".join(str(e or "") for e in evidence_texts or []))
+    return occ
+
+
 def _name_refers(draft: str, ev_name: str, occ: dict) -> bool:
-    """본문 이름이 근거 이름+수의 그 이름인가 — 같거나, 근거가 줄임 이름일 때(「예산중복방지위」 → 「예산중복방지위원회」). 줄임은 근거 이름이
-    세 글자 넘게 본문 이름의 앞이고 본문이 두 글자까지만 더하며, 근거의 이름+수 가운데 본문 이름의 앞이 되는 이름이 그것 하나일 때만
-    (애매하면 아님, 12-29 v4 1230 요청 4)."""
+    """본문 이름이 근거 이름+수의 그 이름인가 — 정확히 같거나, 정해진 줄임 꼴 하나: 근거 이름이 「…위」 이고 본문이 정확히 「원회」 를 더한 것
+    (「예산중복방지위」 → 「예산중복방지위원회」, 12-29 v4 1230 요청 4). 줄임 맞춤은 (가) 본문 온이름이 근거 어디에도 그대로 나오지 않고
+    (나) 근거에서 수 바로 앞에 오는 이름들(셈 단위 유무와 상관없이) 가운데 본문 온이름과 같거나 그 앞이 되는 이름이 그 줄임 하나일 때만
+    (보안 검토 28: 「추진위원회 12명」「추진위원 5명」 이 있어도 「추진위 9」 로 받던 것). 근거 글을 모르면 줄임 맞춤 안 함."""
     if not draft or not ev_name:
         return False
     if draft == ev_name:
         return True
-    if len(ev_name) < 3 or not draft.startswith(ev_name) or len(draft) - len(ev_name) > 2:
+    if not (len(ev_name) >= 3 and ev_name.endswith("위") and draft == ev_name + "원회"):
+        return False
+    reg = _OCC_EV.get(id(occ))
+    if reg is None or reg[0] is not occ or draft in reg[1]:
         return False
     names = _occ_names(occ)
     return draft not in names and sum(1 for n in names if draft.startswith(n)) == 1
@@ -1428,7 +1445,7 @@ def _occ_one(text: str, is_given: bool) -> tuple:
         occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit, memo=memo)),
                    is_given or lead[ls].startswith("◇ 집계"),
                    head0.startswith("|"), _date_before(src, m.start(), 40, memo),
-                   head0.startswith("[셈]") and "항목 수" in src[ls:m.start()], name, label)
+                   head0.startswith("[셈]") and "항목 수" in src[ls:m.start()], name, label, _draft_name_at(src, m.start(1)))
         idx.setdefault(occ.value, []).append(occ)
     return tuple((v, tuple(o)) for v, o in idx.items())
 
@@ -1497,7 +1514,8 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
             if not o.unit and (o.cell or o.given) and (words & o.words):   # 단위 없는 표 칸·집계 줄은 행·열·항목 이름이 겹칠 때만
                 return None
             if (not o.unit and o.name and _name_refers(draft_name, o.name, occ)
-                    and not (any(x.label == o.name for x in occ.get("1", ())) and any(x.label == o.name for x in occ.get("2", ())))):
+                    and not any(any(x.label == n_ for x in occ.get("1", ())) and any(x.label == n_ for x in occ.get("2", ()))
+                                for n_ in {o.name, draft_name})):   # 번호 이름 거름은 근거 이름·본문 이름 둘 다(보안 검토 28)
                 # 메모·요약의 「이름+수」(「교내3·교외5」) — 본문이 같은 이름 바로 뒤에 수+셈 단위로 썼으면(「교내 3명」) 그 수의 근거.
                 # 이름이 같아야 하고, 근거 쪽은 이름 뒤 수가 구분 기호·괄호·줄 끝으로 끝나며 번호 이름(1·2 가 다 있음)이 아니어야 한다
                 # (12-28 v4 1229 요청 31: 「교내 [확인 필요]」). 금액·%·연도는 여기까지 오지 않는다. 번호 이름은 근거 전체에서 그 이름 바로
@@ -2703,7 +2721,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
 
     def occ() -> dict:                                   # 맥락 대조가 실제로 필요한 숫자가 나올 때만 근거 자리를 모은다(숫자 없는 칸 값은 건너뜀)
         if not occ_box:
-            occ_box.append(_ev_get(idx, "occ", lambda: _occurrences(evidence_texts)) if context else {})
+            occ_box.append(_occ_register(_ev_get(idx, "occ", lambda: _occurrences(evidence_texts)), evidence_texts) if context else {})
         return occ_box[0]
     out, masked, last = [], [], 0
     src = text or ""

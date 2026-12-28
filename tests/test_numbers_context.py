@@ -1545,3 +1545,18 @@ def test_memo_short_name_refers_to_full_name():
     assert mask_unsupported("- 추진위원회의장단(9명): 운영", ev, context=True)[1] == ["9명"]
     ev2 = ["위원 수: 추진위 9(총장) / 추진위원 5(교내)"]
     assert mask_unsupported("- 추진위원회(9명): 점검", ev2, context=True)[1] == ["9명"]
+
+
+
+def test_security_review_28_short_name_ambiguous_with_counted_names():
+    """12-29 보안 검토 28 — 줄임 맞춤은 정해진 꼴(근거 「…위」 + 본문 「원회」)만. 본문 온이름이 근거에 그대로 있거나, 근거에서 수 바로 앞에
+    오는 이름(셈 단위가 붙은 「추진위원회 12명」「추진위원 5명」 도) 가운데 겹치는 이름이 있으면 받지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    for ev in (["위원 수: 추진위 9(총장) / 추진위원회 12명"], ["위원 수: 추진위 9(총장) / 추진위원 5명"],
+               ["위원 수: 추진위 9(총장) / 추진위원회 5명"]):
+        assert mask_unsupported("- 추진위원회(9명): 점검", ev, context=True)[1] == ["9명"], ev
+    ev = ["위원 수: 추진위 9(총장) / 혁신위 14(총장)"]
+    assert mask_unsupported("- 추진위원회(9명): 점검", ev, context=True)[1] == []
+    assert mask_unsupported("- 추진위원장(9명): 점검", ev, context=True)[1] == ["9명"]
+    assert mask_unsupported("- 추진위간사(9명): 점검", ev, context=True)[1] == ["9명"]
+    assert mask_unsupported("- 연구원장 5명: 점검", ["참여 기관: 연구원 5(부설) / 혁신위 14(총장)"], context=True)[1] == ["5명"]
