@@ -980,6 +980,15 @@ FOCUS_MIN_CHUNKS = 200
 # 풀에 정답이 들어오는 비율(0.827→0.893)이 천장이다.
 HYBRID_TOP_K = 20
 CANDIDATE_LIMIT = 20
+# 어휘 축 몫 — 융합(RRF) 순위와 관계없이 후보에 꼭 넣는 어휘 상위 조각 수. 환경변수 ZZAIMY_LEXICAL_RESERVE 로 바꾼다.
+# 어휘 가중 0.4 로는 어휘 1위(0.4/61)도 임베딩 20위(1/80)보다 낮아, 임베딩 상위 20개가 늘 차 있는 운영에서는
+# 어휘로만 찾은 조각이 후보에 한 번도 들지 못했다(12-28 규정 QA: 조문 낱말이 질문과 딱 맞는 조각이 임베딩 41위라 빠짐).
+# 규정 QA 313문항 모의(리랭커 점수 그대로): 상위 4 안 정답 245→248, 1위는 그대로.
+LEXICAL_RESERVE = 5
+# 리랭크 뒤 순위대로 적어도 남기는 조각 수 — rerank.prune_scored(min_keep). 환경변수 ZZAIMY_RERANK_MIN_KEEP.
+# 학습본 리랭커 눈금이 가팔라 1위 대비 25% 꼬리 자르기만으로는 64% 문항이 조각 1개만 받았다.
+# 규정 QA 313문항 모의: 상위 4 안 정답 204→245(검색누락 43문항 중 실제 검색어로 찾은 것 22→27), 1위는 그대로.
+RERANK_MIN_KEEP = 4
 # 조각별 질문 축(doc2query)의 융합 가중 — 0 이면 쓰지 않는다. 환경변수 ZZAIMY_QUESTION_W 로 잰다.
 # 색인은 scripts/111(질문 생성)·112(임베딩)로 만든다. 켜는 값은 측정 뒤에 정한다.
 HYBRID_W_Q = 0.0
@@ -1143,7 +1152,32 @@ def hybrid_candidates(
                  if cid in allowed]
         if q_ids:
             merged = rrf_merge(merged, q_ids, w_a=1.0, w_b=w_q)
-    return select_candidates(merged, {c["id"]: c for c in chunks}, limit)
+    by_id = {c["id"]: c for c in chunks}
+    out = select_candidates(merged, by_id, limit)
+    return _with_lexical_share(out, lexical_ids, by_id, limit)
+
+
+def _with_lexical_share(cands: list[dict], lexical_ids: list[int], by_id: dict[int, dict], limit: int) -> list[dict]:
+    """융합 후보에 어휘 상위 조각(LEXICAL_RESERVE 개, 품질 관문 통과한 것)이 빠져 있으면 융합 후보의 꼬리를 비워 넣는다.
+
+    융합 순서는 그대로 두고 넣은 조각은 끝에 붙인다 — 리랭커가 다시 줄 세우므로 후보 자리를 얻는 것이 목적이다."""
+    n = int(os.environ.get("ZZAIMY_LEXICAL_RESERVE", LEXICAL_RESERVE) or 0)
+    if n <= 0 or not lexical_ids or limit <= n:
+        return cands
+    reserve = select_candidates(lexical_ids[:HYBRID_TOP_K], by_id, n)
+    reserve_ids = {c["id"] for c in reserve}
+    bodies = {re.sub(r"\s+", " ", c.get("content") or "").strip() for c in cands}
+    missing = [c for c in reserve if c["id"] not in {x["id"] for x in cands}
+               and re.sub(r"\s+", " ", c.get("content") or "").strip() not in bodies]
+    if not missing:
+        return cands
+    kept = list(cands)
+    i = len(kept) - 1
+    while len(kept) + len(missing) > limit and i >= 0:   # 꼬리부터 빼되 어휘 몫 조각은 남긴다
+        if kept[i]["id"] not in reserve_ids:
+            kept.pop(i)
+        i -= 1
+    return kept + missing
 
 
 def drop_near_duplicates(chunks: list[dict]) -> list[dict]:
@@ -1189,7 +1223,9 @@ def find_relevant(
     scored = rerank_scored(query_text, candidates)
     if scored is None:            # 리랭커가 없는 환경 — 융합 순위를 그대로 쓴다
         return candidates[:top_k]
-    kept, weak = prune_scored(scored)
+    # 순위대로 적어도 min(top_k, RERANK_MIN_KEEP) 개는 남긴다 — 1위 대비 비율로만 자르면 정답이 2~4위일 때 늘 빠졌다
+    min_keep = min(top_k, int(os.environ.get("ZZAIMY_RERANK_MIN_KEEP", RERANK_MIN_KEEP) or 0))
+    kept, weak = prune_scored(scored, min_keep)
     # 근거가 약할 때만 질의 확장 — 규정 용어를 모르고 상황으로 물은 질문을 규정 용어 검색어로 풀어
     # 다시 찾는다. 평가(바꿔 말한 질의 150): R@5 0.593→0.647, MRR 0.462→0.498,
     # 정확한 질의 150 은 5건만 확장되고 지표 변화 없음. 확장본의 1위가 더 나을 때만 바꾼다.
@@ -1203,7 +1239,7 @@ def find_relevant(
                 s2 = rerank_scored(query_text, c2) if c2 else None   # 원 질문 기준으로 다시 잰다
                 if s2 and s2[0][1] > scored[0][1]:
                     scored = s2
-                    kept, weak = prune_scored(scored)
+                    kept, weak = prune_scored(scored, min_keep)
     by_score = dict(zip((id(c) for c, _ in scored), (s for _, s in scored)))
     out = []
     for c in drop_near_duplicates(kept)[:top_k]:

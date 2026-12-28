@@ -175,11 +175,15 @@ def rerank_scored(query: str, chunks: list[dict],
         return None
 
 
-def prune_scored(scored: list[tuple[dict, float]]) -> tuple[list[dict], bool]:
+def prune_scored(scored: list[tuple[dict, float]], min_keep: int = 0) -> tuple[list[dict], bool]:
     """(남길 조각, 근거가 약한가) — 하한을 넘은 것만. 하나도 없으면 1위만 남기고 약함 표시.
 
     조용히 0건으로 만들지 않는 이유: 담당자에게는 "약한 근거라도 하나"가 "아무것도
     없음"보다 낫다. 대신 약하다는 사실을 데이터로 남겨 화면·답변이 밝힐 수 있게 한다.
+
+    min_keep: 점수와 관계없이 순위대로 적어도 이만큼은 남긴다(약함 표시는 1위 점수로 그대로 정한다).
+    학습본 리랭커는 1위만 1.0 가깝고 나머지는 0.00x 로 눈금이 가팔라, 1위 대비 비율로 자르면 거의 늘 1개만 남는다 —
+    12-28 규정 QA 313문항에서 64%(198문항)가 조각 1개만 받았고, 정답이 2~4위인 문항이 모두 잘렸다.
     """
     if not scored:
         return [], False
@@ -188,9 +192,10 @@ def prune_scored(scored: list[tuple[dict, float]]) -> tuple[list[dict], bool]:
     ratio = float(os.environ.get("ZZAIMY_RERANK_TAIL_RATIO", RERANK_TAIL_RATIO))
     cut = top * ratio if top > 0 else float("-inf")
     kept = [c for c, s in scored if s >= max(cut, abs_min)]
-    if kept:
-        return kept, bool(abs_min and top < abs_min)
-    return [scored[0][0]], True
+    weak = not kept or bool(abs_min and top < abs_min)
+    if len(kept) < max(min_keep, 1):
+        kept = [c for c, _ in scored[:max(min_keep, 1)]]
+    return kept, weak
 
 
 def rerank_chunks(query: str, chunks: list[dict], text_key: str = "content",

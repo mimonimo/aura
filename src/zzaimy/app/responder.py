@@ -785,7 +785,8 @@ def merge_rule_hits(first: list[dict], more: list[list[dict]], cap: int = 8) -> 
                 seen.add(k)
                 (weak if h.get("weak_evidence") else out).append(h)
         i += 1
-    return out[:cap] if out else weak[:1]
+    # 센 근거가 하나도 없으면 약한 근거를 셋까지 — 하나만 남기면 리랭커 1위가 빗나간 상황 질문(정답 2~3위)에서 늘 놓쳤다(12-28 규정 QA)
+    return out[:cap] if out else weak[:3]
 
 
 def compose_system(profile: dict, audience: str = "staff") -> str:
@@ -1005,6 +1006,11 @@ class AgentResponder:
                 kw_ = dict(sector=scope.get("sector"), **reg_kwargs(scope))
                 first = find_relevant(db, attachment_text or search_q, **kw_)
                 qs = [] if (attachment_text or _agent_found) else rule_queries(question, _recent)
+                # 에이전트가 고쳐 쓴 질문 뒤에 담당자 원문을 붙인 꼴이면 원문만으로도 한 번 더 찾는다 — 둘을 이은 긴 검색어는
+                # 원문 하나보다 정답 조각을 덜 올렸다(12-28 규정 QA 검색누락 43건 중 5건: 원문이면 상위 4, 이은 글이면 밖)
+                orig_ = question.split(ORIGINAL_MARK, 1)[1].strip() if ORIGINAL_MARK in question else ""
+                if orig_ and not attachment_text and orig_ != search_q and orig_ not in qs:
+                    qs = [orig_] + qs
                 self.last_timing["rule_queries"] = qs
                 more = [find_relevant(db, x, **kw_) for x in qs]
                 merged = merge_rule_hits(first, more)

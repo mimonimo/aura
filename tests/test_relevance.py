@@ -141,7 +141,8 @@ def test_find_relevant_marks_weak_evidence(db, monkeypatch):
                         lambda: SimpleNamespace(
                             predict=lambda pairs, show_progress_bar=False: [0.1] * len(pairs)))
     hits = find_relevant(db, "장학금 지급 대상")
-    assert len(hits) == 1 and hits[0]["weak_evidence"] is True
+    # 하한 미달이어도 순위대로 몇 개는 남기되(정답이 2~3위인 상황 질문) 모두 「약함」 으로 표시한다(12-28 규정 QA)
+    assert 1 <= len(hits) <= 3 and all(h["weak_evidence"] is True for h in hits)
 
 
 def test_rerank_absolute_floor_can_declare_no_evidence(monkeypatch):

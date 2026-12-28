@@ -3666,6 +3666,24 @@ def create_app(
                                       "지금까지 찾은 근거로 answer_question 을 부른다(근거에 없는 대목은 답에서 「확인되지 않는다」 고 밝힌다). "
                                       "꼭 필요한 문서가 하나 더 있을 때만 한 번 더 찾는다.")
 
+        def _with_rule_hits(query: str, hits: list[dict]) -> list[dict]:
+            """문서함 찾기에 규정 색인의 센 근거(약함 표시 없는 것) 둘까지를 함께 — 문서함 결과 둘 뒤에 끼운다.
+            사업 지침·공고·기본계획·작성 지침 같은 기준 문서는 규정 색인에만 있고 문서함(사업 문서 색인)에는 없다(두 색인은 따로 둔다, 절대 규칙 6).
+            질문에 답하는 요청에서 에이전트가 문서함만 찾다가 「2013 기술사관육성사업 지침」·사업 공고문의 답 조각을 끝내 못 봤다 — 12-28 규정 QA
+            검색누락 43건 중 10건은 그 문서함 검색어를 규정 색인에 대면 정답 조각이 2위 안에 센 근거로 나왔다. 절 쓰기·작업본이 있는 요청에서는 하지 않는다."""
+            try:
+                from zzaimy.app.responder import prefer_current as _pc
+                kw_ = _reg_kwargs(scope)
+                got_ = [h for h in find_relevant(db, query, top_k=2, **kw_) if not h.get("weak_evidence")]
+                got_ = _pc(db, got_, scope_kw=kw_) if got_ else []
+            except Exception:
+                return hits
+            seen_ = {(h.get("doc_id"), (h.get("text") or "")[:80]) for h in hits}
+            rule_ = [{"title": h.get("reg_title") or "규정", "text": h.get("content") or "", "doc_id": h.get("doc_id"),
+                      "note": " · ".join(x for x in ((h.get("heading") or "").strip(), "규정·지침 색인") if x), "rule": True}
+                     for h in got_ if (h.get("doc_id"), (h.get("content") or "")[:80]) not in seen_]
+            return hits[:2] + rule_ + hits[2:] if rule_ else hits
+
         def t_search(a: dict) -> str:
             src, query = str(a.get("source") or "library"), str(a.get("query") or "").strip()
             if not query:
@@ -3703,6 +3721,8 @@ def create_app(
                 if fn is None:
                     return "source 는 project·criteria·library·rules 가운데 하나."
                 hits = fn(query)
+                if src == "library" and not (hw is not None and hw.fid()) and not _looks_like_drafting(q):
+                    hits = _with_rule_hits(query, hits)
                 if src == "project":
                     # 이 대화에서 만든·연 한글 작업본 본문도 이 프로젝트의 근거다 — 「이 사업계획서를 바탕으로 공문」 처럼 방금 쓴 문서가 근거인
                     # 요청에서 작업본을 읽을 길이 없어 공고만 되풀이해 읽다 멈췄다(11-09 운영 대화 161). 작업본 글을 앞에 둔다
