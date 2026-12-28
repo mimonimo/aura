@@ -375,6 +375,10 @@ def _total_row(r: list) -> bool:
     return False
 
 
+# 표 번호만 있는 줄 — 「표2」「<표 3>」「[표 4]」
+_TABLE_NO_LINE = re.compile(r"[ \t]*[<〈\[(（]?[ \t]*표[ \t]*\d{1,3}[ \t]*[>〉\])）]?[ \t]*")
+
+
 def _note_cols(cells: list, width: int, text_cols: set, count_cols: set, text_ok: bool = True) -> None:
     """폭이 꽉 찬 행의 열 근거 — 맨 수 칸·수량 칸(「30명」「약 30명」「10~20명」「(30명)」「20%」)은 셈 열(밀어 읽기를 막는 근거),
     그 밖의 칸은 글 열(밀어 읽기를 여는 근거). 글 열은 실제 수 값이 든 자료 행(text_ok)에서만, 자리표시 글(「미정」「별도」「-」)은 빼고 —
@@ -463,9 +467,18 @@ def _bare_cells(ev: str) -> tuple:
     pend_head: list = []                               # 자료 행 뒤에 온 수 없는 행들(다음 표 머리줄 후보)
     doubt = None                                       # 애매하게 올린 새 머리일 때 옛 (머리줄, 머리 단위) — 두 머리 판정이 다르면 금액 아님
     pending: list = []                                 # 짧은 행 끝 수 칸 — (out 자리, 열, 그 표의 text_cols, 민 판정) 표를 다 읽은 뒤 정한다
+    widths: set = set()                                # 이 표 자료 행들의 칸 수
+    carried = None                                     # 표 번호 줄(「표2」)로 끊긴 표의 머리 상태 — 바로 다음 자료 행이 같은 폭이면 잇는다
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         if not (line.lstrip().startswith("|") or line.count(" | ") >= 2):
+            # 엑셀 한 시트를 쪽·조각으로 나눠 그리며 표 중간에 「표2」 같은 번호 줄만 끼는 일이 있다 — 그 뒤 행이 머리 없이 읽혀 「예산액」 열의
+            # 228·164 가 금액이 아니게 되었다(12-28 v4 1229 요청 38). 번호 줄 하나만 낀 경우, 바로 다음 행이 머리 없는 자료 행이고 칸 수가
+            # 앞 표 자료 행과 같을 때만 앞 표의 머리 상태를 잇는다(새 머리가 오면 새 표)
+            if in_table and data_seen and _TABLE_NO_LINE.fullmatch(line):
+                carried = (head_rows, hdr_units, cap_units, doubt, text_cols, count_cols, set(widths))
+            elif line.strip():
+                carried = None
             if pend_head:                              # 표가 끝났다 — 모아 둔 행은 이 표의 막는 근거로만
                 w_ = max((len(r) for r in head_rows), default=0)
                 for r in pend_head:
@@ -488,6 +501,11 @@ def _bare_cells(ev: str) -> tuple:
             cap_units = {_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))] for cap in above for dm in _DECLARED.finditer(cap)}
             hdr_units = set()
             above = []
+            widths = set()
+            if carried is not None and nums and len(cells) in carried[6]:
+                head_rows, hdr_units, cap_units, doubt, text_cols, count_cols, widths = carried
+                data_seen = True
+            carried = None
         if not nums and data_seen:
             # 빈 줄 없이 이어 붙은 다음 표의 머리줄 — 엑셀 한 시트에 표 여럿(「추진일정」 표 바로 밑 「1단계 세부 추진계획 … 소요예산 / (천원)」,
             # 12-28 v4 1229 요청 26). 수 없는 행을 모으고, 값 칸(_value_cell)이 든 행이 오면 모은 것과 함께 이 표의 자료 행(막는 근거로만)
@@ -537,6 +555,7 @@ def _bare_cells(ev: str) -> tuple:
                 head_rows.pop(0)
             continue
         data_seen = True
+        widths.add(len(cells))
         # 수 칸 — 쉼표 없는 연도꼴(2026·2023.3)만 연도로 빼고, 소수·쉼표 든 값은 모두 판정한다(근거 금액 값도 이 판정을 쓴다)
         nums = [(k, cm) for k, cm in nums if "," in cm.group(1) or not _YEAR_LIKE.match(cm.group(1))]
         # 행 이름 — 첫 글 칸 뒤 첫 수 칸의 왼쪽 글 칸 전부(여러 층 이름 「② 특성화 | 5. 교원 역량강화 | ② 교수법 강화」), 뒤쪽 비고 열은 빼고.
@@ -1030,13 +1049,39 @@ def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
         return _SAME_COUNTER.get(t, t)
     if _piped_before(text, end, memo) and not re.match(r"[%．.\d]", text[end:end + 1]):
         head = _table_head_cell(text, end)
-        for u in re.finditer(r"[(（]\s*([가-힣]{1,3})\s*[)）]", head or ""):
+        for u in re.finditer(r"[(（]\s*([가-힣]{1,3}|[%％])\s*[)）]", head or ""):
             if u.group(1) in _QUALIFIERS:
                 continue                                  # 「건수(누적)」 의 누적은 셈 단위가 아니다
+            if u.group(1) in _RATIO_WORDS:
+                return "%"                                # 「한도(비율)」「(%)」 — 셈 단위가 아니라 % 갈래(12-28 v4 1229 요청 39)
+            if u.group(1) in _INDEX_WORDS:
+                break                                     # 「(지수)」 — 단위 없음
             if not u.group(1).endswith("원"):
                 return _SAME_COUNTER.get(u.group(1), u.group(1))
             break
+        if _table_caption_pct(text, end):
+            return "%"                                    # 표 캡션 「(단위: %)」 — 그 표 칸 수는 %
     return ""
+
+
+# 열 머리 괄호의 비율 말 — 셈 단위가 아니라 % 갈래 신호. 지수는 단위 없음(점수일 수도 %일 수도)
+_RATIO_WORDS = frozenset({"%", "％", "비율", "비중", "율", "률", "퍼센트"})
+_INDEX_WORDS = frozenset({"지수"})
+_CAPTION_PCT = re.compile(r"단위\s*[:：]?\s*(?:%|％|퍼센트)\s*[)）\]]?\s*$")
+
+
+def _table_caption_pct(text: str, pos: int) -> bool:
+    """pos 가 든 표 바로 위 캡션 줄(머리줄 위 한 줄)이 「(단위: %)」 로 끝나는가."""
+    memo = _text_memo(text)
+    ls = _line_shape(text, pos, memo)[0]
+    _table_head_cell(text, pos)                       # 머리줄 자리를 memo 에 채운다
+    head = memo.get(("th", ls), ls)
+    if head <= 0:
+        return False
+    key = ("cap_pct", head)
+    if key not in memo:                               # 표마다 한 번만 — 칸마다 윗줄을 거슬러 자르지 않게(글 길이에 선형)
+        memo[key] = bool(_CAPTION_PCT.search(text[max(0, head - 1 - 60):head - 1].rsplit("\n", 1)[-1]))
+    return memo[key]
 
 
 def _counter_word(raw: str) -> str:
@@ -1317,7 +1362,7 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
                 if o.given or (words_ & o.words):
                     return None
             return m.group(1) + q_
-    if not unit or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
+    if not unit or unit == "%" or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
         return None
     label = m.group(1) + unit
     found = occ.get(surface, [])

@@ -1416,3 +1416,28 @@ def test_security_review_23_paren_formula_kinds():
     assert mask_unsupported("달성률 45%(30+15)", ["가 30%, 나 15%"], context=True)[1] == []
     assert "60" in mask_unsupported("달성률 60%(30×2)", ["가 30%, 나 2%"], context=True)[1]
     assert mask_unsupported("달성률 75.0%(60/80×100)", ["2차 60점, 5차 80점"], context=True)[1] == []
+
+
+def test_table_number_line_inside_table_keeps_head():
+    """엑셀 한 시트를 나눠 그리며 표 중간에 「표2」 번호 줄만 끼면, 그 뒤 행이 머리 없이 읽혀 「예산액」 열의 228·164 가 금액이 아니게 됐다
+    (12-28 v4 1229 요청 38). 번호 줄 하나 뒤 바로 같은 폭 자료 행이면 앞 표 머리를 잇는다 — 새 머리가 오거나, 폭이 다르거나, 다른 글 줄이 끼면 잇지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    cap = "(단위: 백만원)\n구분 | 1차년도 예산액 | 비율 | 2차년도 예산액 | 비율\n가 | 10 | 1.0 | 20 | 2.0\n"
+    assert mask_unsupported("나 228백만원, 연 164백만원", [cap + "표2\n나 | 228 | 11.4 | 164 | 8.2\n"], context=True)[1] == []
+    assert mask_unsupported("나 228백만원", [cap + "표2\n구분 | 참여 인원(명) | 비율 | 참여 인원(명) | 비율\n나 | 228 | 11.4 | 164 | 8.2\n"],
+                            context=True)[1] == ["228백만"]
+    assert mask_unsupported("나 228백만원", [cap + "표2\n나 | 228 | 11.4\n"], context=True)[1] == ["228백만"]
+    assert mask_unsupported("나 228백만원", [cap + "표2\n설명 글 한 줄\n나 | 228 | 11.4 | 164 | 8.2\n"], context=True)[1] == ["228백만"]
+
+
+def test_draft_table_ratio_head_and_pct_caption():
+    """본문 표 열 머리 「한도(비율)」 를 셈 단위 「비율」 로 읽어 가렸다(12-28 v4 1229 요청 39). 비율·비중·율·(%) 머리와 캡션 「(단위: %)」 는
+    % 갈래 — 근거에 % 로 있으면 통과, 근거에 다른 갈래(명)로만 있으면 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["인건비는 총 사업비의 25% 이내, 그 밖의 사업운영경비는 10% 이내로 편성한다. 간접비는 5% 이내."]
+    d = ("<표 114> 비목별 한도 (단위: %)\n| 비목 | 한도(비율) | 비고 |\n|---|---|---|\n| 인건비 | 25 | 기본계획 상한 25% 준수 |\n"
+         "| 그 밖의 사업운영경비 | 10 | 기본계획 상한 10% 준수 |\n| 간접비 | 5 | 5% 이내 편성 가능 |")
+    assert mask_unsupported(d, ev, context=True)[1] == []
+    assert mask_unsupported(d.replace("한도(비율)", "한도"), ev, context=True)[1] == []
+    ev2 = ["인건비 25명, 사업운영경비 10명, 간접비 5명"]
+    assert set(mask_unsupported(d.replace("한도(비율)", "한도"), ev2, context=True)[1]) == {"25", "10", "5"}
