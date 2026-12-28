@@ -1071,3 +1071,21 @@ def test_security_review_9_other_label_unit_first():
     # 단위를 못 읽은 자리(펼친 표 「취업대상자 수(명) ; 600」)의 빈 라벨은 여전히 애매 — 통과(ep_1018 실제 본문)
     ev2 = ["체험캠프 참여 600명, 학생 200명", "‖ 특성화학과 취업대상자 수(명) ; 600 ; 620⟧", "취업대상자 200명, 취업자 444명"]
     assert mask_unsupported("'26 취업자 444명/취업대상자 600명", ev2, context=True)[1] == []
+
+
+def test_security_review_10_sum_label_boundary_and_range_match():
+    """12-28 보안 검토 10 — 괄호 합계 식.
+    (1) 「3차량비」「5일반관리비」 의 3·5 는 이름표 번호가 아니다(이름표 뒤 경계). 크기 단위·금액·% 가 붙은 수를 이름표로 건너뛰면 못 읽는 항.
+    (2) 「각 N × 기간 범위」 면제는 범위를 숫자 경계로 찾고, 범위와 N 이 근거의 같은 줄(표 행)에 함께 있을 때만."""
+    from zzaimy.verify import numbers as n
+    from zzaimy.verify.numbers import mask_unsupported
+    assert n._sum_checks("총 12백만원(7백만원 + 5백만원 + 3차량비)")[0] == []
+    assert n._sum_checks("총 12백만원(7백만원 + 5백만원 + 5일반관리비)")[0] == []
+    assert n._sum_checks("총 12백만원(7백만원 + 5백만원 + 참가 3만 일)") == ([], {})
+    assert n._sum_checks("총 12백만원(1차년도 7백만원 + 2차년도 5백만원)")[0] != []
+    assert n._sum_checks("총 12백만원(1차년도에 7백만원 + '27년 5백만원)")[0] != []
+    t = "5개년 총 52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)"
+    assert mask_unsupported(t, ["1차년도 8백만원, 12~5차년도 11백만원"], context=True)[1] == ["52백만"]
+    assert mask_unsupported(t, ["1차년도 8백만원, 2~50차년도 11백만원"], context=True)[1] == ["52백만"]
+    assert mask_unsupported(t, ["1차년도 8백만원, 2~5차년도 운영", "연 11백만원"], context=True)[1] == ["52백만"]
+    assert mask_unsupported(t, ["1차년도 8백만원", "| 2 ~ 5차년도 | 각 11백만원 |"], context=True)[1] == []

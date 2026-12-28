@@ -1939,8 +1939,12 @@ def _total_spans(src: str, term_ok) -> list[tuple[int, int]]:
 # 쉼표로만 나열한 괄호(「총 52백만원(1차년도 8백만원, 2~5차년도 각 11백만원)」)는 A 앞에 「총·합계·계」 가 있을 때만. 「각 N」 은 기간 범위
 # (2~5차년도 = 4개)를 셀 수 있을 때만 곱한다. 수 없는 항(「비예산」「-」)은 0. 막는 규칙이라 애매하면(항 단위가 다르거나 못 읽는 수) 판단하지 않는다.
 _SUM_OPEN = re.compile(r"[ \t]?(?:%|원|[가-힣]{1,3})?[ \t]*([(（]|[=＝]|[:：])[ \t]*")
-_SUM_LABEL_AFTER = re.compile(r"[ \t]*(?:차[ \t]?년도?|차|년도?|단계|분기|학기|월|일|[~∼〜])")
-_SUM_RANGE = re.compile(r"(\d{1,4})[ \t]*[~∼〜\-–][ \t]*(\d{1,4})[ \t]*(?:차[ \t]?년도?|차|년도?|단계|분기|학기)")
+# 이름표 토큰 뒤 경계 — 끝·한글 아닌 글자·조사 한 덩이일 때만(「3차량비」「5일반관리비」 의 3·5 는 이름표가 아니다, 12-28 보안 검토 10)
+_SUM_LABEL_END = r"(?=$|[^가-힣]|(?:은|는|이|가|을|를|의|에|도|와|과|로|별|부터|까지|에서|에는|으로)(?![가-힣]))"
+_SUM_LABEL_WORD = r"(?:차[ \t]?년도?|차|년도?|단계|분기|학기|월|일)"
+_SUM_LABEL_AFTER = re.compile(r"[ \t]*(?:" + _SUM_LABEL_WORD + _SUM_LABEL_END
+                              + r"|[~∼〜][ \t]*\d{1,4}[ \t]*" + _SUM_LABEL_WORD + _SUM_LABEL_END + ")")
+_SUM_RANGE = re.compile(r"(\d{1,4})[ \t]*[~∼〜\-–][ \t]*(\d{1,4})[ \t]*(" + _SUM_LABEL_WORD.replace("|월|일", "") + ")" + _SUM_LABEL_END)
 _SUM_LIST_COMMA = re.compile(r"(?<!\d),|,(?!\d{3})")
 
 
@@ -1952,7 +1956,11 @@ def _sum_term(src: str, lo: int, hi: int):
         covered += sum(ch.isdigit() for ch in mm.group(0))
         prev = src[mm.start() - 1] if mm.start() > lo else ""
         if _SUM_LABEL_AFTER.match(src, mm.end()):
-            continue                                       # 차년도·단계·범위 앞 번호(「1차년도」「2~5차년도」 의 2)는 항 값이 아니다
+            # 차년도·단계·범위 앞 번호(「1차년도」「2~5차년도」 의 2)는 항 값이 아니다. 크기 단위(만·억…)·금액·% 가 붙은 수는 이름표가 아니라
+            # 못 읽는 항이다(12-28 보안 검토 10)
+            if mm.group(2) or _money_value(src, mm, draft=True) or src[mm.end():mm.end() + 1] == "%":
+                return False
+            continue
         if (prev and prev in "'’‘~∼〜") or (prev and re.match(r"[가-힣A-Za-z]", prev)):
             # 연도·이름에 붙은 번호(「'26년」「과제1」)만 건너뛴다 — 금액·%·셈 단위가 붙은 수(「3~5백만원」 의 5백만원, 「A반 30명」)를
             # 건너뛰면 그 항이 0 으로 셈해지므로 식 전체를 판단하지 않는다(12-28 보안 검토 9)
@@ -1979,7 +1987,7 @@ def _sum_term(src: str, lo: int, hi: int):
         times = int(rg.group(2)) - int(rg.group(1)) + 1
         if times < 2:
             return False
-        rng = rg.group(0)
+        rng = (rg.group(1), rg.group(2), re.sub(r"\s+", "", rg.group(3)), mm.group(1))   # 범위 앞뒤 수·이름표·곱한 수
     raw = Decimal(mm.group(1).replace(",", ""))
     dec = len(mm.group(1).partition(".")[2])
     v = _money_value(src, mm, draft=True)
@@ -1998,9 +2006,17 @@ def _sum_term(src: str, lo: int, hi: int):
     return (kind, val * times, q / 2, mm, rng)   # 「각」 항의 허용 폭은 곱하지 않는다(해마다 같은 값은 보통 꼭 그 값), rng = 곱한 기간 범위 글
 
 
-def _tight(t: str) -> str:
-    """범위 글 맞대기용 — 빈칸을 빼고 물결 꼴을 하나로(「2 ~ 5차년도」 = 「2∼5차년도」)."""
-    return re.sub(r"\s+", "", re.sub(r"[∼〜\-–]", "~", t))
+def _range_in_evidence(rng: tuple, segs: list) -> bool:
+    """「각 N × 기간 범위」 의 범위와 N 이 근거의 같은 마디(줄·표 행)에 함께 있는가 — 숫자 경계로 찾는다(「12~5차년도」「2~50」 은 아님)."""
+    lo_, hi_, lab, n_ = rng
+    lab_re = r"[ \t]?".join(re.escape(ch) for ch in lab)
+    r_pat = re.compile(r"(?<![\d.,~∼〜])" + re.escape(lo_) + r"[ \t]*[~∼〜\-–][ \t]*" + re.escape(hi_) + r"(?![\d.,])[ \t]*" + lab_re)
+    n_pat = re.compile(r"(?<![\d.,~∼〜])" + re.escape(n_) + r"(?![\d]|[.,]\d)")
+    for seg in segs:
+        rm = r_pat.search(seg)
+        if rm and (n_pat.search(seg, 0, rm.start()) or n_pat.search(seg, rm.end())):
+            return True
+    return False
 
 
 def _sum_checks(src: str) -> tuple[list[tuple[int, int, list]], dict]:
@@ -2137,13 +2153,12 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     # 합계 뒤 괄호 식(「24백만원(9백만원 + 10백만원 + 비예산)」) — 합이 맞고 항이 모두 본 관문을 지나면 그 합계 자리는 근거 있는 값,
     # 합이 틀리면 그 합계는 근거가 있어도 가린다(12-28 v4 1229 요청 18). 「합계 24」 처럼 앞 항을 더하는 꼴은 위 _total_spans
     sum_good, wrong_sums = _sum_checks(src)
-    ev_tight = None
     for a_, b_, terms_, ranges_ in sum_good:
         if ranges_:
-            # 「각 N × 기간 범위」 로 맞춘 합은 그 범위가 근거에도 있을 때만 면제 — 본문이 지은 기간으로 합을 맞출 수 있다(12-28 보안 검토 9)
-            if ev_tight is None:
-                ev_tight = _ev_get(idx, "tightjoin", lambda: _tight("\n".join(str(e or "") for e in evidence_texts)))
-            if not all(_tight(r_) in ev_tight for r_ in ranges_):
+            # 「각 N × 기간 범위」 로 맞춘 합은 그 범위와 N 이 근거의 같은 마디(줄·표 행)에 함께 있을 때만 면제 — 본문이 지은 기간으로
+            # 합을 맞출 수 있다(12-28 보안 검토 9·10). 아니면 판단 안 함(근거 대조로)
+            segs = _ev_get(idx, "sumsegs", lambda: [x for e in evidence_texts for x in re.split(r"\n|‖", str(e or "")) if x.strip()])
+            if not all(_range_in_evidence(r_, segs) for r_ in ranges_):
                 continue
         if all(_term_ok(t_) for t_ in terms_):
             spans.append((a_, b_))
