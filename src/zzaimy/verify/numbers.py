@@ -356,12 +356,16 @@ _HEAD_NAME = re.compile(r"(?:구\s*분|항\s*목|비\s*목|세부\s*프로그램
 
 def _total_row(r: list) -> bool:
     """행 첫 글 칸이 합계·소계 말인가 — 괄호 속(「(A)」)·기호·번호(「1.」「①」)를 걷고 본다."""
-    c0 = next((c for _o, c in r if c), "")[:_CELL_MAX]
-    # 괄호 속을 걷은 꼴(「합계(A)」)과 괄호 글자만 걷은 꼴(「[합계]」「(소계)」) 둘 다 본다 — 어느 쪽이든 합계 말이면 합계 행(검토 17)
-    for c in (re.sub(r"[(（\[【<〈][^)）\]】>〉]{0,12}[)）\]】>〉]", " ", c0), c0):
-        c = re.sub(r"[^가-힣]+", " ", c).strip()
-        if c and _TOTAL_WORD.search(c):
-            return True
+    # 첫 단위 이름표 칸 앞의 모든 글 칸을 본다 — 첫 칸이 「-」「1」 같은 기호·번호여도 합계 말을 놓치지 않게(검토 18).
+    # 괄호 속을 걷은 꼴(「합계(A)」)과 괄호 글자만 걷은 꼴(「[합계]」「(소계)」) 둘 다 본다(검토 17)
+    for _o, c0 in r:
+        c0 = c0[:_CELL_MAX]
+        if _unit_label(c0):
+            break
+        for c in (re.sub(r"[(（\[【<〈][^)）\]】>〉]{0,12}[)）\]】>〉]", " ", c0), c0):
+            c = re.sub(r"[^가-힣]+", " ", c).strip()
+            if c and _TOTAL_WORD.search(c):
+                return True
     return False
 
 
@@ -499,14 +503,13 @@ def _bare_cells(ev: str) -> tuple:
             if any(_CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX]) for r in pend_head for _o, c in r):
                 labels = [k_ for r in pend_head for k_, (_o, c) in enumerate(r) if _unit_label(c)]
                 clear = bool(labels) and not any(_total_row(r) for r in pend_head)
-                if clear and not any(_HEAD_NAME.fullmatch(c) for r in pend_head for _o, c in r):
-                    # 분명한 머리 칸(「구분」「세부프로그램명」)이 없는데 옛 머리(지금 머리와 쌓인 애매 문맥 모두)의 어느 열이든
-                    # 사람 수·비율 머리면 애매(12-28 보안 검토 16·17 — 단위 칸 열만 보면 다른 열의 판정 차이가 빠진다)
-                    prev = [head_rows] + [d[0] for d in (doubt or [])]
-                    clear = not any(_NOT_MONEY_HEAD.search(c) for hr in prev for r in hr for _o, c in r)
-                # 애매한 머리는 앞 문맥들을 모두 쌓는다 — 연달아 오면 앞의 분명한 머리를 덮어쓰지 않게, 모든 판정이 같을 때만 금액(검토 16).
-                # 넷을 넘으면 그 표의 금액 판정을 모두 닫는다(칸마다 셈이 늘지 않게)
-                doubt = None if clear else (doubt or []) + [(head_rows, hdr_units, cap_units)]
+                if not any(_HEAD_NAME.fullmatch(c[:_CELL_MAX]) for r in pend_head for _o, c in r):
+                    # 분명한 머리 칸(「구분」「세부프로그램명」)이 없으면 늘 애매 — 옛 문맥을 쌓아 모든 판정이 같을 때만 금액(12-28 보안 검토 18:
+                    # 열마다 사람 수·단위 차이를 하나씩 찾던 조건은 매번 틈이 남고 쌓인 문맥을 훑는 셈도 늘었다)
+                    clear = False
+                # 애매한 머리는 앞 문맥들을 쌓는다 — 연달아 오면 앞의 분명한 머리를 덮어쓰지 않게, 모든 판정이 같을 때만 금액(검토 16).
+                # 다섯째부터는 더 쌓지 않는다 — 넷을 넘었다는 표시만 남아 그 표의 금액 판정이 모두 닫힌다(셈이 늘지 않게)
+                doubt = None if clear else ((doubt or []) + [(head_rows, hdr_units, cap_units)])[:5]
                 # 새 표는 옛 표 위 캡션의 단위 선언을 물려받지 않는다 — 제 머리 단위만(애매하면 금액 아님 쪽으로)
                 head_rows, text_cols, count_cols, hdr_units, cap_units = list(pend_head), set(), set(), set(), set()
                 for r in pend_head:

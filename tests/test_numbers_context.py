@@ -1334,3 +1334,16 @@ def test_security_review_17_total_brackets_and_all_columns():
     assert mask_unsupported("특강 120천원", [other_col], context=True)[1] == ["120천"]
     # 분명한 머리는 그대로 통과
     assert mask_unsupported("특강 120천원", [plain + "구분 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []
+
+
+def test_security_review_18_no_head_name_always_doubt():
+    """12-28 보안 검토 18. 분명한 머리 칸이 없으면 늘 애매(옛 머리 금액 단위가 달라도 새 단위로만 받던 틈),
+    합계 말은 첫 칸이 기호·번호여도 단위 이름표 칸 앞 모든 칸에서 찾는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    won = "구분 | 금액(원) | 비고\n특강 | 120 | -\n"
+    assert mask_unsupported("특강 120천원", [won + "내용 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == ["120천"]
+    plain = "구분 | 참여 | 비고\n특강 | 12 | -\n"
+    assert mask_unsupported("특강 120천원", [plain + "- | 합계 | 예산(천원)\n특강 | 교원 | 120\n"], context=True)[1] == ["120천"]
+    many = plain + "".join(f"내용{i} | 예산(천원) | 비고\n특강 | {i} | -\n" for i in range(40))
+    assert mask_unsupported("특강 39천원", [many], context=True)[1] == ["39천"]
+    assert mask_unsupported("특강 120천원", [plain + "구분 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []
