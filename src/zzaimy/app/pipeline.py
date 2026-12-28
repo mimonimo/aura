@@ -317,18 +317,60 @@ def _displaced_runs(text: str) -> int:
     return n + len(re.findall(r"(?m)^제 [조장] ", text or ""))
 
 
-def _text_by_position(tp) -> str:
-    """쪽 글을 글자 좌표로 다시 세운다 — 줄은 세로 가운데로 묶고(글자 높이 절반 안), 줄 안은 가로 순서. 띄어쓰기는 그 줄의 보통 글자
-    간격보다 글자 높이의 0.18 넘게 벌어진 곳(양쪽 맞춤의 넓힌 글자 간격을 띄어쓰기로 읽지 않게)."""
+_DIGITS = frozenset("0123456789")
+_NUM_CHARS = _DIGITS | frozenset(".,")
+
+
+def _char_boxes(tp) -> list:
+    """쪽의 글자마다 (글자, 왼, 아래, 오른, 위, 붙일 줄 고를 y, 숫자 왼, 숫자 오른). 왼·아래·오른·위는 잉크가 묻은 곳(잉크 상자),
+    숫자 왼·오른은 숫자만 글자가 차지하는 자리(글꼴의 넉넉한 상자, 곧 진행 폭)이고 나머지 글자는 잉크 상자와 같다.
+
+    까닭. 폭이 좁은 「1」 은 진행 폭 가운데에만 잉크가 가늘게 있어, 잉크 상자로 재면 양옆이 비어 보이고 그 빈 곳이 띄어쓰기로 읽혀
+    「2011.09.29」 가 「201 1 .09.29」, 「11.0」 이 「1 1.0」 이 된다. 숫자를 진행 폭으로 재면 붙여 쓴 숫자 사이 틈은 0 이고, 다른 칸의
+    수처럼 정말 떨어진 수는 그대로 떨어져 있다. 한글·영문과 마침표·쉼표의 가로는 잉크 상자 그대로 둔다 — 자간을 줄인 글, 글꼴 상자가
+    실제 진행 폭과 다른 글꼴, 한글 글꼴의 넓은 쉼표 자리에서는 넉넉한 상자가 진짜 띄어쓰기를 덮는다(「3, 5」 → 「3,5」, 실물 표본 측정).
+    줄은 잉크 상자의 세로로 묶는다. 다만 마침표·쉼표는 잉크가 글줄 아래에만 있어 잉크 가운데가 내려가 옆 칸의 조금 낮은 줄에 붙으므로
+    (「1.5 2.5」 → 「15 25」), 붙일 줄을 고를 때 숫자·마침표·쉼표는 넉넉한 상자의 세로 가운데를 쓴다.
+    넉넉한 상자를 못 얻거나 이상하면(잉크와 겹치지 않음·글자 높이의 세 배 넘음) 그 글자는 잉크 상자만 쓴다."""
     import statistics as _st
-    chars = []
+    raw = []
     for i in range(tp.count_chars()):
         ch = tp.get_text_range(i, 1)
         if not ch or ch.isspace():
             continue
         l_, b_, r_, t_ = tp.get_charbox(i)
-        if r_ > l_ and t_ > b_:
-            chars.append((ch, l_, b_, r_, t_))
+        if not (r_ > l_ and t_ > b_):
+            continue
+        loose = None
+        if ch in _NUM_CHARS:
+            try:
+                loose = tp.get_charbox(i, loose=True)
+            except TypeError:                            # 넉넉한 상자를 모르는 판독기
+                loose = None
+        raw.append((ch, (l_, b_, r_, t_), loose))
+    if not raw:
+        return []
+    ink_h = _st.median([b[3] - b[1] for _, b, _ in raw])
+    out = []
+    for ch, (l_, b_, r_, t_), loose in raw:
+        ay, nl, nr = (b_ + t_) / 2, l_, r_
+        if loose:
+            ll, lb, lr, lt = loose
+            if (lr > ll and lt > lb and lt - lb <= 3 * max(ink_h, t_ - b_)
+                    and ll <= (l_ + r_) / 2 <= lr and lb <= ay <= lt):
+                ay = (lb + lt) / 2
+                if ch in _DIGITS:
+                    nl, nr = min(l_, ll), max(r_, lr)
+        out.append((ch, l_, b_, r_, t_, ay, nl, nr))
+    return out
+
+
+def _text_by_position(tp) -> str:
+    """쪽 글을 글자 좌표로 다시 세운다 — 줄은 세로 가운데로 묶고(글자 높이 절반 안), 줄 안은 가로 순서. 띄어쓰기는 그 줄의 보통 글자
+    간격보다 글자 높이의 0.18 넘게 벌어진 곳(양쪽 맞춤의 넓힌 글자 간격을 띄어쓰기로 읽지 않게). 숫자·마침표·쉼표끼리의 간격은 숫자를
+    진행 폭으로 재고 숫자끼리의 보통 간격과 견준다 — 잉크 폭으로 재면 좁은 「1」 옆이 벌어져 보여 수 가운데 빈칸이 낀다(_char_boxes)."""
+    import statistics as _st
+    chars = _char_boxes(tp)
     if not chars:
         return ""
     hs = _st.median([c[4] - c[2] for c in chars])
@@ -344,8 +386,9 @@ def _text_by_position(tp) -> str:
     for c in chars:
         if c[4] - c[2] >= hs * 0.6:
             continue
-        # 쉼표·마침표 같은 작은 글자는 가운데가 아래로 처져 따로 한 줄이 된다 — 세로로 겹치는(조금 아래까지) 가장 가까운 줄에 붙인다
-        yc = (c[2] + c[4]) / 2
+        # 쉼표·마침표 같은 작은 글자는 가운데가 아래로 처져 따로 한 줄이 된다 — 세로로 겹치는(조금 아래까지) 가장 가까운 줄에 붙인다.
+        # 마침표·쉼표는 자리 가운데(c[5])로 본다 — 잉크 가운데로 보면 옆 칸의 조금 낮은 줄에 붙어 「1.5」 가 「15」 가 된다
+        yc = c[5]
         near = [ln for ln in lines if ln[2] - hs * 0.4 <= yc <= ln[3]]
         if near:
             min(near, key=lambda ln: abs(ln[0] - yc))[1].append(c)
@@ -355,12 +398,22 @@ def _text_by_position(tp) -> str:
     out = []
     for _, cs, _b, _t in lines:
         cs.sort(key=lambda c: c[1])
-        gaps = [b[1] - a[3] for a, b in zip(cs, cs[1:])]
+        pairs = list(zip(cs, cs[1:]))
+        gaps = [b[1] - a[3] for a, b in pairs]
         base = max(_st.median(gaps), 0) if gaps else 0
         hl = _st.median([c[4] - c[2] for c in cs])
+        # 숫자끼리(마침표·쉼표 포함) 짝은 진행 폭으로 잰 틈. 그 보통 간격은 따로 잰다 — 진행 폭 틈에는 글자 양옆 여백이 빠져 있어 잉크로
+        # 잰 줄 값과 견주면 진짜 띄어쓰기(「2025. 5. 9.」)를 놓친다. 표 줄은 숫자 짝 대부분이 칸 사이라 그 가운데 값을 쓰면 칸이 붙으므로
+        # (「2 90」 → 「290」) 글자 높이 절반 안쪽의 틈(한 수 안의 글자 사이로 볼 수 있는 것)만 보고, 줄 값을 넘지 않게 한다
+        num = [a[0] in _NUM_CHARS and b[0] in _NUM_CHARS for a, b in pairs]
+        num_gaps = [b[6] - a[7] for (a, b), n in zip(pairs, num) if n]
+        inner = [g for g in num_gaps if g < hl * 0.5]
+        base_num = min(max(_st.median(inner), 0), base) if inner else 0
         s = cs[0][0]
-        for a, b in zip(cs, cs[1:]):
-            s += (" " if b[1] - a[3] > base + hl * 0.18 else "") + b[0]
+        for (a, b), g, n in zip(pairs, gaps, num):
+            # 숫자와 낱말 사이(「3.0 :」「8 기존」)는 예전대로 잉크로 — 숫자 쪽만 진행 폭으로 재면 진짜 띄어쓰기를 더 많이 잃는다(표본 측정)
+            space = (b[6] - a[7] > base_num + hl * 0.18) if n else (g > base + hl * 0.18)
+            s += (" " if space else "") + b[0]
         out.append(s)
     return "\n".join(out)
 
