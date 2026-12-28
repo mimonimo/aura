@@ -152,9 +152,11 @@ def test_main_write_returns_repeat_once_then_accepts(tmp_path, monkeypatch):
     except _Stop:
         pass
     assert got == ["passed"]                                  # 두 번째는 관문을 지나 쓰기로 간다
-    # 서브 쓰기는 돌려주지 않는다(자기 점검·보고에서 알린다)
+    # 서브 쓰기도 한 번 돌려준다 — 알림만 주던 때 과제마다 같은 배경 문단이 붙었다(12-28 v4 1229 요청 21). 다시 쓰면 넣는다
     hw.repeat_notes = set()
     got.clear()
+    r = hw.write({"field": "절:나. 프로그램 부문", "text": OVERVIEW}, by="서브")
+    assert r.startswith("쓰지 않았다") and "거의 같은 줄 2개" in r and not got
     try:
         hw.write({"field": "절:나. 프로그램 부문", "text": OVERVIEW}, by="서브")
     except _Stop:

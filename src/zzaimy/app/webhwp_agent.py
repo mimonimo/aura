@@ -4159,8 +4159,10 @@ class HwpTools:
                     self.__dict__["_num_masked"] = masked
         if why:
             return "쓰지 않았다 — " + why
-        if by == "메인" and field.startswith("절:") and field not in self.repeat_notes:
-            # 다른 절과 같은 문장을 여럿 되풀이했으면 한 번 돌려준다(막지는 않는다 — 같은 field 로 다시 쓰면 그대로 넣는다). 서브는 자기 점검·보고에서
+        if by in ("메인", "서브") and field.startswith("절:") and field not in self.repeat_notes:
+            # 다른 절과 같은 문장을 여럿 되풀이했으면 한 번 돌려준다(막지는 않는다 — 같은 field 로 다시 쓰면 그대로 넣는다).
+            # 서브 글도 — 알림만 주던 때 과제마다 같은 대외 배경 문단이 붙어 문서에 5번 되풀이됐다(12-28 v4 1229 요청 21).
+            # 서브는 이 까닭을 받아 delegate._repair 로 한 번 고쳐 쓰고, 두 번째 쓰기는 그대로 넣는다
             try:
                 with _stage("쓰기 · 되풀이 점검"):
                     reps = self.repeat_lines(field, text, Path(f["path"]).read_bytes())
