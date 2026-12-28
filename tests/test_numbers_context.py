@@ -1622,3 +1622,16 @@ def test_security_review_29_hundred_constant_only_in_percent_ratio():
     assert "100" in mask_unsupported("917÷2,161×100×100=4243%", ev, context=True)[1]
     assert mask_unsupported("917÷2,161×100=42.4%", ev, context=True)[1] == []
     assert mask_unsupported("60/80×100=75%", ev, context=True)[1] == []
+
+
+def test_big_unit_amount_needs_unit_bearing_evidence():
+    """12-29 v4 1230 요청 16 — 억·조 금액은 근거에 금액 단위가 붙은 같은 값(환산 포함)이 있어야 한다. 단위 없는 작업본 표 칸의 맨 수(8·11)로는
+    받지 않고, 근거가 같은 값을 백만원으로 적었으면 더더욱 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["작업본 표33\n| 구분 | 1차 | 2차 | 3차 | 4차 | 5차 | 합계 |\n|---|---|---|---|---|---|---|\n"
+          "| ② 비특성화 학과 지원 | 8 | 11 | 11 | 11 | 11 | 52 |", "자료: 비특성화 학과 지원: 52백만원"]
+    d = "이 프로그램(②)의 5개년 사업비는 1차('26년) 8억원, 2~5차년도 각 11억원, 합계 52억원(5.2%)임."
+    assert set(mask_unsupported(d, ev, context=True)[1]) == {"8억", "11억", "52억", "5.2"}
+    assert mask_unsupported("1차 8억", ev[:1], context=True)[1] == ["8억"]
+    for ok in (["사업비 8억원"], ["사업비 800백만원"], ["총 800,000,000원"]):
+        assert mask_unsupported("1차 8억원", ok, context=True)[1] == [], ok

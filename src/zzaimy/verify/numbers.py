@@ -838,6 +838,10 @@ def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derive
     return bool(seen) and "none" not in seen and d not in seen
 
 
+# 큰 단위 뒤에 이어 적은 작은 단위 금액(「1억 2천만원」 의 「 2천만원」)
+_BIG_CONT = re.compile(r"(?:[ \t]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[ \t]?(?:천만|백만|십만|만|천))+[ \t]?원")
+
+
 def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str], bare_ok=frozenset()) -> bool:
     """근거에 있는 값인가 — 표면형·단위 환산(조·억·만…) 비교는 전처럼, 금액 단위 바꿈(500(백만원)=5억 원)은
     초안 쪽도 금액으로 읽힐 때만, 근거의 금액 값과만 견준다(사람 수·건수 같은 값과 단위 바꿈으로 맞추지 않게)."""
@@ -849,6 +853,18 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
     if (not unit and v and v not in money_ok and _fmt(Decimal(s)) in money_ok and Decimal(v) > Decimal(s)
             and _piped_before(src, m.start())):
         return False
+    if unit and (unit == "억" or unit == "조" and v):     # 「제3조」「2조 편성」 의 조는 금액이 아니다 — 조는 원이 붙어 금액으로 읽힐 때만
+        # 억·조 값은 근거에 큰 단위·금액 단위가 붙은 같은 값(환산 포함)이 있어야 한다 — 단위 없는 칸의 맨 수(작업본 표 「8 | 11 | … | 52」)로
+        # 「8억원」「11억원」 을 받지 않는다(12-29 v4 1230 요청 16: 실제는 8·11 백만원). 원 없이 쓴 「8억」 도 같다. 근거 표 칸은 근거에 적힌
+        # 금액 단위로 읽은 값만(_bare_money)
+        big_ = _fmt(Decimal(s) * _UNIT_VALUE[unit])
+        cont_ = _BIG_CONT.match(src, m.end())
+        if cont_ and not v:
+            tot_ = _amount_value(src[m.start(1):cont_.end()])   # 이어 적은 금액 「1억 2천만원」 — 전체 값으로 견준다
+            if tot_ is not None and tot_.denominator == 1:
+                v = _fmt(Decimal(tot_.numerator))
+        return (big_ in canon_ok or bool(v) and v in money_ok
+                or bool(bare_ok) and _fmt(Decimal(v or big_)) in bare_ok)
     if s in surface_ok or s in canon_ok or _fmt(Decimal(s) * _UNIT_VALUE.get(unit or "", 1)) in canon_ok:
         return True
     if v and v in money_ok:
