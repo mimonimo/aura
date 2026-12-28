@@ -1024,6 +1024,21 @@ class _Table:
                 self.merge(H + i, c, H + i, c + cs - 1)
             except EditError:
                 pass                                        # 세로 묶음과 겹치면 세로 묶음을 둔다
+        # 소계·합계 행 — 첫 칸에 「… 소계」「합계」 를 쓰고 바로 뒤 칸들을 비웠으면 첫 값 칸 앞까지 가로로 합친다. 모델이 다시 짠 뒤
+        # 행 번호를 한 줄씩 어긋나게 짚어 merge 가 세로 묶음에 걸려 실패하고 소계 행이 칸마다 흩어진 채 남았다(12-28 v4 1229 요청 40·41)
+        hs_rows = {i for i, _c, _cs in hsp}
+        for i, r in enumerate(rows):
+            if i in hs_rows or not re.search(r"(?:소\s*계|합\s*계|총\s*계)\s*$|^\s*계\s*$", r[0] or ""):
+                continue
+            k = 1
+            while k < nc and not r[k].strip():
+                k += 1
+            if k < 2 or k >= nc or any((i, c) in in_span for c in range(k)):
+                continue
+            try:
+                self.merge(H + i, 0, H + i, k - 1)
+            except EditError:
+                pass
         return len(spans)
 
     def _fit_layout(self, H: int, rows: list[list[str]]) -> tuple[list[list[str]], list[tuple[int, int, int]]]:

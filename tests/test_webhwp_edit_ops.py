@@ -1848,3 +1848,23 @@ def test_replace_refuses_appending_gloss_in_many_places():
         eo.replace_text(d, {"find": "재정사업", "replace": "재정사업(23개 확보)"})
     d2, msg = eo.replace_text(d, {"find": "재정사업 현황", "replace": "재정사업(23개 확보) 현황"})
     assert "1곳" in msg
+
+
+def test_rebuild_merges_total_rows_across_blank_cells(tmp_path, monkeypatch):
+    """rebuild 에서 첫 칸 「… 소계」「합계」 + 뒤 빈 칸은 첫 값 칸 앞까지 가로로 합친다 — 모델이 다시 짠 뒤 행 번호를 어긋나게 짚어
+    소계 행이 칸마다 흩어진 채 남았다(12-28 v4 1229 요청 40·41). 세로 묶음 안의 행은 건드리지 않는다."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 59, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "소계 합치기 시험"})
+    out = et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "head": True,
+                                      "values": [["영역", "과제", "예산"], ["", "", ""]]})
+    no = re.search(r"표(\d+)", out).group(1)
+    vals = [["① 구조개편", "1. 체계", "14"], ["① 구조개편", "2. 지원", "8"], ["① 영역 소계", "", "22"], ["합계", "", "22"]]
+    et.run("hwp_table_edit", {"table": no, "op": "rebuild", "head_rows": 1, "values": vals, "merge_cols": [1]})
+    view = et.run("hwp_table_view", {"table": no})
+    assert "① 구조개편[합침 2×1]" in view, view
+    assert "① 영역 소계[합침 1×2]" in view and "합계[합침 1×2]" in view, view
