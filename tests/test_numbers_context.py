@@ -1304,3 +1304,19 @@ def test_security_review_15_head_promotion_fail_closed():
                             context=True)[1] == ["300천"]
     for row in ("구분 | (천원) | 비고", "합계 | 예산(천원) | 비고", "구분 | 예산 2(천원) | 비고"):
         assert mask_unsupported("특강 120천원", [old + row + "\n특강 | 120 | -\n"], context=True)[1] == ["120천"], row
+
+
+def test_security_review_16_doubt_stack_shift_total():
+    """12-28 보안 검토 16. (1) 애매한 머리가 연달아 와도 앞 문맥(사람 수 머리)을 잃지 않는다 — 모든 판정이 같을 때만 금액.
+    (2) 애매한 머리 아래에서는 짧은 행 밀어 읽기를 하지 않는다. (3) 「[합계]」「합계(A)」「1. 소계」 행은 머리가 아니고,
+    분명한 머리 칸(「구분」) 없이 사람 수 머리 열에 단위 칸이 오면 애매."""
+    from zzaimy.verify.numbers import mask_unsupported
+    old = "구분 | 참여 인원(명) | 비고\n특강 | 12 | -\n"
+    twice = old + "구분 | (천원) | 비고\n특강 | 5 | -\n구분 | (천원) | 비고\n특강 | 120 | -\n"
+    assert mask_unsupported("특강 120천원", [twice], context=True)[1] == ["120천"]
+    shift = ("구분 | 대상 | 참여 인원(명) | 비고\n특강 | 교원 | 12 | -\n구분 | 대상 | 내용 | (천원)\n교육 | 학생 | 안내 | 7\n"
+             "연수 | 교원 | 300\n")
+    assert mask_unsupported("연수 300천원", [shift], context=True)[1] == ["300천"]
+    for row in ("[합계] | 예산(천원) | 비고", "합계(A) | 예산(천원) | 비고", "1. 소계 | 예산(천원) | 비고", "내용 | 예산(천원) | 비고"):
+        assert mask_unsupported("특강 120천원", [old + row + "\n특강 | 120 | -\n"], context=True)[1] == ["120천"], row
+    assert mask_unsupported("특강 120천원", [old + "구분 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []

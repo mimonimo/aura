@@ -346,8 +346,20 @@ def _ambiguous(unit) -> bool:
 
 # 자리표시 글 — 칸이 비었다는 뜻이라 그 열이 글 열인 근거가 못 된다(12-28 보안 검토 15)
 _PLACEHOLDER = re.compile(r"[-–—·○xX/\s]*|미정|별도|해당\s*없음|없음|추후(?:\s*결정)?|협의|예정|비예산|미해당|N/?A|n/?a|무|기타")
-# 합계 행 첫 칸 — 머리로 올리지 않는다
-_TOTAL_ROW = re.compile(r"(?:총\s*)?(?:합\s*계|소\s*계|누\s*계|총\s*계|계|합)")
+# 합계 행 첫 칸 — 머리로 올리지 않는다. 괄호 속·기호·번호를 걷은 이름이 합계 말로 시작하거나 끝나면(「[합계]」「합계(A)」「1. 소계」
+# 「사업비 합계」). 「계」 「합」 「총」 한 글자는 그 글자만 남을 때만(「설계」「체계」 는 아니다). 같은 이름의 다른 정규식(_TOTAL_ROW, 열 합계용)과
+# 겹치지 않게 이름을 따로 둔다(12-28 보안 검토 16: 이름이 겹쳐 뒤 정의가 이 판정을 덮고 있었다)
+_TOTAL_WORD = re.compile(r"^(?:총\s*)?(?:합\s*계|소\s*계|누\s*계|총\s*계|총\s*합)|(?:합\s*계|소\s*계|누\s*계|총\s*계)$|^(?:계|합|총)$")
+# 분명한 머리 칸 — 표 머리에만 오는 이름(행 이름 열의 머리)
+_HEAD_NAME = re.compile(r"(?:구\s*분|항\s*목|비\s*목|세부\s*프로그램\s*명?|프로그램\s*명|사업\s*명|과제\s*명|단위\s*과제|영\s*역)")
+
+
+def _total_row(r: list) -> bool:
+    """행 첫 글 칸이 합계·소계 말인가 — 괄호 속(「(A)」)·기호·번호(「1.」「①」)를 걷고 본다."""
+    c = next((c for _o, c in r if c), "")
+    c = re.sub(r"[(（\[【<〈][^)）\]】>〉]{0,12}[)）\]】>〉]", " ", c[:_CELL_MAX])
+    c = re.sub(r"[^가-힣]+", " ", c).strip()
+    return bool(c) and bool(_TOTAL_WORD.search(c))
 
 
 def _note_cols(cells: list, width: int, text_cols: set, count_cols: set, text_ok: bool = True) -> None:
@@ -482,9 +494,14 @@ def _bare_cells(ev: str) -> tuple:
             # 옛 머리로도 읽어 둘이 다르면 금액으로 읽지 않는다(12-28 보안 검토 15: 애매하면 금액 아님)
             w_ = max((len(r) for r in head_rows), default=0)
             if any(_CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX]) for r in pend_head for _o, c in r):
-                clear = (any(_unit_label(c) for r in pend_head for _o, c in r)
-                         and not any(_TOTAL_ROW.fullmatch(next((c for _o, c in r if c), "")) for r in pend_head))
-                doubt = None if clear else (head_rows, hdr_units, cap_units)
+                labels = [k_ for r in pend_head for k_, (_o, c) in enumerate(r) if _unit_label(c)]
+                clear = bool(labels) and not any(_total_row(r) for r in pend_head)
+                if clear and not any(_HEAD_NAME.fullmatch(c) for r in pend_head for _o, c in r):
+                    # 분명한 머리 칸(「구분」「세부프로그램명」)이 없는데 단위 칸 열의 옛 머리가 사람 수·비율 머리면 애매(12-28 보안 검토 16)
+                    clear = not any(_NOT_MONEY_HEAD.search(" ".join(r[k_][1] for r in head_rows if k_ < len(r))) for k_ in labels)
+                # 애매한 머리는 앞 문맥들을 모두 쌓는다 — 연달아 오면 앞의 분명한 머리를 덮어쓰지 않게, 모든 판정이 같을 때만 금액(검토 16).
+                # 넷을 넘으면 그 표의 금액 판정을 모두 닫는다(칸마다 셈이 늘지 않게)
+                doubt = None if clear else (doubt or []) + [(head_rows, hdr_units, cap_units)]
                 # 새 표는 옛 표 위 캡션의 단위 선언을 물려받지 않는다 — 제 머리 단위만(애매하면 금액 아님 쪽으로)
                 head_rows, text_cols, count_cols, hdr_units, cap_units = list(pend_head), set(), set(), set(), set()
                 for r in pend_head:
@@ -533,10 +550,13 @@ def _bare_cells(ev: str) -> tuple:
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
             judged = _judge_cell(src, ls + cells[k][0], head, row_name, hdr_units, cap_units, memo)
             if doubt is not None:
-                old_ = _judge_cell(src, ls + cells[k][0], " ".join(r[k][1] for r in doubt[0] if k < len(r)), row_name, doubt[1], doubt[2], memo)
-                if old_ != judged:
-                    out.append((v, *reversed(_merge_judged(judged, old_)), ls + cells[k][0]))
-                    continue                           # 두 머리 판정이 다르다 — 금액 아님(밀어 읽기도 하지 않는다)
+                merged = judged if len(doubt) <= 4 else _merge_judged(judged, (False, None))
+                for d_head, d_units, d_caps in doubt[-4:]:
+                    merged = _merge_judged(merged, _judge_cell(src, ls + cells[k][0], " ".join(r[k][1] for r in d_head if k < len(r)),
+                                                               row_name, d_units, d_caps, memo))
+                # 애매한 머리 아래에서는 밀어 읽기를 하지 않는다 — 판정이 모두 같을 때만 그 판정, 아니면 금액 아님(검토 16)
+                out.append((v, merged[1], merged[0], ls + cells[k][0]))
+                continue
             if (k in tail and not (_CELL_UNIT.search(head) or _MONEY_HEAD.search(head) or _NOT_MONEY_HEAD.search(head))
                     and not _countable_head(src, head, memo)):
                 # 제 자리 열 머리가 단위·금액·셈 말이 없고 셀 수 있는 이름도 아닌 열이면 민 열 머리로도 읽어 두되, 표를 다 읽고
