@@ -1842,18 +1842,36 @@ def _share_spans(src: str, term_ok) -> list[tuple[int, int]]:
     return out
 
 
-def _rounded_money_spans(src: str, money_sorted: list) -> list[tuple[int, int]]:
+# 근거에 원 단위로 다 적은 금액(「17,520,942,513원」) — 정수 억 반올림의 근거가 될 수 있는 값
+_WON_FULL = re.compile(r"(?<![\d,.])(\d{1,3}(?:,\d{3}){2,}|\d{9,})[ \t]?원")
+
+
+def _won_full_values(evidence_texts) -> frozenset:
+    """근거에 원 단위로 다 적은 금액 가운데 억으로 나누어떨어지지 않는 실제 값(12-29 sec31)."""
+    out = set()
+    for t in evidence_texts or []:
+        for m in _WON_FULL.finditer(str(t or "")):
+            d = Decimal(m.group(1).replace(",", ""))
+            if d % (10 ** 8):
+                out.add(d)
+    return frozenset(out)
+
+
+def _rounded_money_spans(src: str, money_sorted: list, won_full=frozenset()) -> list[tuple[int, int]]:
     """본문의 큰 단위 금액(「175.2억」「72.5억」)이 근거 원 단위 금액을 보인 자릿수로 반올림한 값이면 그 자리 — 17,520,942,513원 → 175.2억.
     값 v 와 보인 마지막 자리 반 단위 h 로 [v − h, v + h) 안에 근거 금액이 있을 때만(12-29 v4 1230 요청 9). 금액 환산과 같은 길(_money_value).
-    소수 자리를 보인 값만 — 정수 「20억」 은 반 단위가 5천만이라 작업본 연도꼴 수(2,026백만)에 걸려 풀렸다."""
+    소수 자리를 보인 값이 기본 — 정수 「20억」 은 반 단위가 5천만이라 작업본 연도꼴 수(2,026백만)에 걸려 풀렸다. 정수 억은 반 단위(±0.5억) 안의
+    근거 금액이 하나뿐이고 그것이 원 단위로 다 적은 실제 값(억으로 나누어떨어지지 않는 「4,126,000,000원」 꼴, _won_full_values)일 때만
+    (175억 ← 17,520,942,513원). 백만원·천원 단위 근거·연도꼴 수는 이 길을 타지 않는다."""
     import bisect
     out = []
     if not money_sorted:
         return out
     for m in _NUM_UNIT.finditer(src):
         big = m.group(2)
-        if not big or _UNIT_VALUE.get(big, 1) < 10**4 or "." not in m.group(1):
-            continue                                       # 소수로 보인 값만 — 「20억」 처럼 정수면 반 단위(5천만)가 넓어 다른 금액이 걸린다(정확히 맞아야)
+        whole = "." not in m.group(1)
+        if not big or _UNIT_VALUE.get(big, 1) < 10**4 or whole and (big != "억" or not won_full):
+            continue                                       # 정수는 억만, 원 단위로 다 적은 근거가 있을 때만
         v = _money_value(src, m, draft=True)
         if not v:
             if _COUNTER_AFTER.match(src, m.end()) or _COUNTER_RUN.match(src, m.end()) and not src.startswith("원", m.end()):
@@ -1863,6 +1881,11 @@ def _rounded_money_spans(src: str, money_sorted: list) -> list[tuple[int, int]]:
         h = Decimal(_UNIT_VALUE[big]) / 2 / (Decimal(10) ** dec)
         lo, hi = Decimal(v) - h, Decimal(v) + h
         k = bisect.bisect_left(money_sorted, lo)
+        if whole:
+            j = bisect.bisect_left(money_sorted, hi)
+            if j - k == 1 and money_sorted[k] in won_full:
+                out.append((m.start(1), m.end()))        # 반 단위 안 근거 금액이 그 하나뿐(둘 이상이면 어느 쪽인지 모른다)
+            continue
         if k < len(money_sorted) and money_sorted[k] < hi:
             out.append((m.start(1), m.end()))
     return out
@@ -2997,7 +3020,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     spans = spans + _share_spans(src, _term_ok)
     # 큰 단위 금액의 반올림(「175.2억」 ← 근거 17,520,942,513원) — 보인 자릿수 반 단위 안에 근거 금액이 있을 때만
     money_sorted_ = _ev_get(idx, "money_sorted", lambda: sorted(Decimal(x) for x in (allowed_money | bare_) if re.fullmatch(r"\d+(?:\.\d+)?", str(x))))
-    spans = spans + _rounded_money_spans(src, money_sorted_)
+    spans = spans + _rounded_money_spans(src, money_sorted_, _ev_get(idx, "won_full", lambda: _won_full_values(evidence_texts)))
     if derived:
         # 셈한 값을 다음 식에 다시 쓴 이어진 금액(「2억 2,500만 원 + …」)은 합친 값으로 본다 — 「2억」「2,500만」 을 따로 보면 근거 없음이 된다
         for am in re.finditer(r"(?:" + _BIG + r"\s?)+(?:\d{1,3}(?:,\d{3})+|\d+)?", src):

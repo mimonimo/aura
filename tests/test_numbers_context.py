@@ -1595,7 +1595,7 @@ def test_big_unit_money_rounding():
           "앵커 사업 | 4,126,000,000원 | 5,306,000,000원 | 나\n합계 | 17,520,942,513원 | 13,553,986,600원 | 다\n"]
     assert mask_unsupported("합계 175.2억→135.5억, 혁신지원사업 133.9억→72.5억", ev, context=True)[1] == []
     assert mask_unsupported("합계 175.3억 원", ev, context=True)[1] == ["175.3억"]
-    assert mask_unsupported("합계 175억 원", ev, context=True)[1] == ["175억"]   # 정수는 정확히 맞아야
+    assert mask_unsupported("합계 176억 원", ev, context=True)[1] == ["176억"]   # 정수 억은 원 단위로 다 적은 근거의 반올림만(sec31)
     assert mask_unsupported("참여 175.2만명", ev, context=True)[1] == ["175.2만"]
     assert mask_unsupported("합계는 22.8% 감소", ev, context=True)[1] == ["22.8"]
 
@@ -1635,3 +1635,15 @@ def test_big_unit_amount_needs_unit_bearing_evidence():
     assert mask_unsupported("1차 8억", ev[:1], context=True)[1] == ["8억"]
     for ok in (["사업비 8억원"], ["사업비 800백만원"], ["총 800,000,000원"]):
         assert mask_unsupported("1차 8억원", ok, context=True)[1] == [], ok
+
+
+def test_whole_eok_rounding_of_full_won_amount():
+    """12-29 sec31 — 정수 억은 반 단위(±0.5억) 안 근거 금액이 하나뿐이고 그것이 원 단위로 다 적은 실제 값일 때만 반올림으로 받는다.
+    백만원 단위 근거·연도꼴 수(2,026백만)·반 단위 안 근거 둘·반올림이 다른 값은 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["구분 | 2025년 | 2026년 | 비고\n전문대학 혁신지원사업 | 13,394,942,513원 | 7,247,986,600원 | 가\n"
+          "앵커 사업 | 4,126,000,000원 | 5,306,000,000원 | 나\n합계 | 17,520,942,513원 | 13,553,986,600원 | 다\n"]
+    assert mask_unsupported("2025년 175억(앵커 41억), 2026년 혁신지원 72억+앵커 53억", ev, context=True)[1] == []
+    assert mask_unsupported("합계 176억", ev, context=True)[1] == ["176억"]
+    assert mask_unsupported("예산 20억", ["예산 2,026백만원"], context=True)[1] == ["20억"]
+    assert mask_unsupported("앵커 41억", ["가 4,126,000,000원, 나 4,090,000,000원"], context=True)[1] == ["41억"]
