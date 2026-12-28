@@ -1347,3 +1347,13 @@ def test_security_review_18_no_head_name_always_doubt():
     many = plain + "".join(f"내용{i} | 예산(천원) | 비고\n특강 | {i} | -\n" for i in range(40))
     assert mask_unsupported("특강 39천원", [many], context=True)[1] == ["39천"]
     assert mask_unsupported("특강 120천원", [plain + "구분 | 예산(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []
+
+
+def test_security_review_19_total_in_first_unit_cell():
+    """12-28 보안 검토 19. 첫 칸이 단위 이름표인 합계(「합계(천원)」「합계 단위: 천원」)도 합계 행 — 머리로 올리지 않는다.
+    앞에 글 칸이 있는 「구분 | 합계(천원)」 은 합계 열 머리라 그대로 분명한 머리."""
+    from zzaimy.verify.numbers import mask_unsupported
+    old = "구분 | 참여 인원(명) | 비고\n특강 | 12 | -\n"
+    for row in ("합계(천원) | 구분 | 비고", "합계 단위: 천원 | 항목 | 비고"):
+        assert mask_unsupported("특강 120천원", [old + row + "\n120 | 특강 | -\n"], context=True)[1] == ["120천"], row
+    assert mask_unsupported("특강 120천원", [old + "구분 | 합계(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []

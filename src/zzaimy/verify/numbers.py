@@ -358,14 +358,20 @@ def _total_row(r: list) -> bool:
     """행 첫 글 칸이 합계·소계 말인가 — 괄호 속(「(A)」)·기호·번호(「1.」「①」)를 걷고 본다."""
     # 첫 단위 이름표 칸 앞의 모든 글 칸을 본다 — 첫 칸이 「-」「1」 같은 기호·번호여도 합계 말을 놓치지 않게(검토 18).
     # 괄호 속을 걷은 꼴(「합계(A)」)과 괄호 글자만 걷은 꼴(「[합계]」「(소계)」) 둘 다 본다(검토 17)
+    # 단위 이름표 칸도 앞에 글 칸이 없으면 본다 — 첫 칸 「합계(천원)」 은 합계 행, 「구분 | 합계(천원)」 의 합계 열 머리는 아님(검토 19)
+    text_before = False
     for _o, c0 in r:
         c0 = c0[:_CELL_MAX]
-        if _unit_label(c0):
+        label = _unit_label(c0)
+        if label and text_before:
             break
         for c in (re.sub(r"[(（\[【<〈][^)）\]】>〉]{0,12}[)）\]】>〉]", " ", c0), c0):
             c = re.sub(r"[^가-힣]+", " ", c).strip()
             if c and _TOTAL_WORD.search(c):
                 return True
+        if label:
+            break
+        text_before = text_before or bool(re.search(r"[가-힣A-Za-z]", c0))
     return False
 
 
