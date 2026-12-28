@@ -1267,3 +1267,22 @@ def test_spaced_label_number_list_particle():
     for t in ("⑥ 프로그램 1·3과의 연계", "과제 2, 4와는 별도로 운영", "표 3~5와의 비교"):
         assert mask_unsupported(t, ev, context=True)[1] == [], t
     assert mask_unsupported("학생 3과를 신설", ev, context=True)[1] == ["3과"]
+
+
+def test_security_review_14_pending_rows_and_sign():
+    """12-28 보안 검토 14. (1) 자료 행 뒤 수 없는 행을 머리 후보로 모으는 동안에도 열 근거를 잃지 않는다 — 「약 30명」 칸이 든 행이
+    셈 열 근거가 되어 짧은 행의 300 을 그 열로 밀어 금액으로 읽지 않는다. (2) 새 머리로 올리는 것은 값 없는 행이고 단위 칸이 숫자 없는
+    이름표일 때만(「합계 | 12(천원)」 은 자료 행). (3) 줄 첫머리 「-10,000」 은 음수(부호 뒤 빈칸이 있어야 글머리표)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    tb = ["구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 실습 | 학생 | 약 30명 | 별도\n현장 견학 | 학생 | 안내 | 4,000\n"]
+    assert mask_unsupported("교원 연수 300천원", tb, context=True)[1] == ["300천"]
+    tb_end = ["구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 견학 | 학생 | 안내 | 4,000\n현장 실습 | 학생 | 약 30명 | 별도\n"]
+    assert mask_unsupported("교원 연수 300천원", tb_end, context=True)[1] == ["300천"]
+    people = ["구분 | 참여 인원(명) | 비고\n특강 | 12 | -\n합계 | 12(천원) | 별도\n특강 | 120 | -\n"]
+    assert mask_unsupported("특강 120천원", people, context=True)[1] == ["120천"]
+    three = ["구분 | 참여 인원(명) | 비고\n특강 | 12 | -\n합계 | 3개 | (천원)\n특강 | 120 | -\n"]   # 셈 칸이 든 행도 자료 행
+    assert mask_unsupported("특강 120천원", three, context=True)[1] == ["120천"]
+    ev = ["가 10,000천원, 나 65,000천원"]
+    assert "75,000천" in mask_unsupported("-10,000천원 + 65,000천원 = 75,000천원", ev, context=True)[1]
+    assert "75,000천" in mask_unsupported("가\n-10,000천원 + 65,000천원 = 75,000천원", ev, context=True)[1]
+    assert mask_unsupported("- 10,000천원 + 65,000천원 = 75,000천원", ev, context=True)[1] == []

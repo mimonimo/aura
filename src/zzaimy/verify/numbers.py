@@ -344,6 +344,37 @@ def _ambiguous(unit) -> bool:
     return isinstance(unit, frozenset)
 
 
+def _note_cols(cells: list, width: int, text_cols: set, count_cols: set) -> None:
+    """폭이 꽉 찬 행의 열 근거 — 맨 수 칸·수량 칸(「30명」「약 30명」「10~20명」「(30명)」「20%」)은 셈 열, 그런 수량이 없는 칸은 글 열.
+    같은 표의 짧은 행 밀어 읽기가 이 근거로 정해진다(12-28 보안 검토 12·13). 집합은 그 자리에서 고친다(미룬 판정이 같은 집합을 본다)."""
+    if not width or width != len(cells):
+        return
+    for k_, (_o, c_) in enumerate(cells):
+        if not c_:
+            continue
+        if _NUMERIC_CELL.fullmatch(c_) or any(_num_kind(c_, x_) in ("count", "pct") for x_ in _NUM_UNIT.finditer(c_)):
+            count_cols.add(k_)
+        else:
+            text_cols.add(k_)
+
+
+def _value_row(cells: list) -> bool:
+    """수 없는 행이 값을 담았는가 — 어느 칸이든 금액·셈·% 로 읽히는 수+단위(「약 30명」「5천원」「20%」)가 있으면 자료 행이다.
+    짜임 번호(「1단계」「3개」)도 값으로 본다 — 「3개」 같은 셈을 빼 주면 자료 행이 머리로 올라갈 길이 된다. 그런 행이 머리 후보 앞에 있으면
+    그 뒤 행들만 후보로 남아(「1단계 세부 추진계획」 밑 「… | 소요예산 / (천원)」) 머리는 그대로 올라간다."""
+    for _o, c in cells:
+        for x_ in _NUM_UNIT.finditer(c[:_CELL_MAX]):
+            if _num_kind(c, x_) in ("money", "pct", "count"):
+                return True
+    return False
+
+
+def _unit_label_cell(c: str) -> bool:
+    """단위 이름표 칸인가 — 「소요예산 / (천원)」「단위: 천원」 처럼 단위 앞에 숫자가 없는 칸만(「30(명)」「5,000 (천원)」 은 값 칸)."""
+    um = _CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX])
+    return bool(um) and not re.search(r"\d", c[:um.start()])
+
+
 @lru_cache(maxsize=64)
 def _bare_cells(ev: str) -> tuple:
     """근거 글 하나의 표 수 칸 — ((값, 칸 단위, 금액 칸인가, 글 안 자리), …). 칸 단위는 배수(int), 후보가 여럿이면 frozenset(애매), 없으면 None. 금액 칸으로 보는 것은 열 머리(표 위쪽 머리줄들의 같은 열 칸)나
@@ -369,6 +400,11 @@ def _bare_cells(ev: str) -> tuple:
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         if not (line.lstrip().startswith("|") or line.count(" | ") >= 2):
+            if pend_head:                              # 표가 끝났다 — 모아 둔 행은 이 표의 자료 행(열 근거에 넣는다)
+                w_ = max((len(r) for r in head_rows), default=0)
+                for r in pend_head:
+                    _note_cols(r, w_, text_cols, count_cols)
+                pend_head = []
             in_table, head_rows, data_seen = False, [], False
             above = (above + [line[:400]])[-2:] if line.strip() else []
             continue
@@ -390,18 +426,32 @@ def _bare_cells(ev: str) -> tuple:
             # 앞 표 머리로 읽어 450,000 이 「학과구조 개편연계」 열이 되어 천원이 붙지 않았다(12-28 v4 1229 요청 26). 수 없는 행을 모아 두고,
             # 그 묶음에 단위가 적힌 칸(「(천원)」「단위: 천원」)이 있을 때만 다음 수 행부터 새 머리로 쓴다 — 단위 없는 둘째 머리줄
             # (「예산액 | 비율」, 위 머리줄의 단위를 이어 씀)이나 글만 든 자료 행은 머리를 바꾸지 않는다
+            # 12-28 보안 검토 14: 모으는 동안에도 열 근거를 잃지 않게 — 머리 후보 묶음에서 밀려난 행과, 값을 담은 행(그 앞 행들까지)은
+            # 이 표의 자료 행으로 바로 열 근거에 넣는다. 머리 후보는 값 없는 행만 이어진 꼬리
+            w_ = max((len(r) for r in head_rows), default=0)
+            if _value_row(cells):
+                for r in pend_head + [cells]:
+                    _note_cols(r, w_, text_cols, count_cols)
+                pend_head = []
+                continue
             pend_head.append(cells)
             if len(pend_head) > 4:
-                pend_head.pop(0)
+                _note_cols(pend_head.pop(0), w_, text_cols, count_cols)
             continue
         if pend_head:
-            if any(_CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX]) for r in pend_head for _o, c in r):
+            # 새 머리로 올리는 것은 머리처럼 보일 때만 — 값 없는 행들이고(위에서 거름), 단위 칸이 단위 앞에 숫자 없는 이름표
+            # (「소요예산 / (천원)」)일 때. 애매하면 옛 머리를 두고 모은 행은 이 표의 자료 행으로 열 근거에 넣는다
+            if any(_unit_label_cell(c) for r in pend_head for _o, c in r):
                 head_rows, text_cols, count_cols, hdr_units = list(pend_head), set(), set(), set()
                 for r in pend_head:
                     for _o, c in r:
                         dm = _DECLARED.search(c[:_CELL_MAX])
                         if dm and not re.search(r"[(（]", c[:dm.start()][-3:]):
                             hdr_units.add(_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))])
+            else:
+                w_ = max((len(r) for r in head_rows), default=0)
+                for r in pend_head:
+                    _note_cols(r, w_, text_cols, count_cols)
             pend_head = []
         if not nums and not data_seen:
             for _o, c in cells:                        # 머리줄 칸의 「단위: 천원」(괄호 없는 선언) — 표 전체의 단위 후보(캡션보다 먼저)
@@ -428,16 +478,7 @@ def _bare_cells(ev: str) -> tuple:
         # 사람 수·비율이면 금액으로 읽지 않는다
         width = max((len(r) for r in head_rows), default=0)
         short = width - len(cells)
-        if width and short == 0:
-            for k_, (_o, c_) in enumerate(cells):
-                if not c_:
-                    continue
-                if _NUMERIC_CELL.fullmatch(c_) or any(_num_kind(c_, x_) in ("count", "pct") for x_ in _NUM_UNIT.finditer(c_)):
-                    # 맨 수 칸·수량 칸(「30명」「약 30명」「총 5건」「10~20명」「(30명)」「20%」) — 셈 열 근거, 이 열은 밀어 읽지 않는다
-                    # (12-28 보안 검토 12·13: 칸을 훑어 수+셈·% 가 하나라도 있으면). 그런 수량이 없는 칸만 글 열
-                    count_cols.add(k_)
-                else:
-                    text_cols.add(k_)
+        _note_cols(cells, width, text_cols, count_cols)
         tail = set()
         if short > 0:
             for k_ in range(len(cells) - 1, -1, -1):
@@ -457,6 +498,10 @@ def _bare_cells(ev: str) -> tuple:
                 if shifted != judged:
                     pending.append((len(out), k, text_cols, count_cols, shifted))
             out.append((v, judged[1], judged[0], ls + cells[k][0]))
+    if pend_head:                                      # 글 끝 — 모아 둔 행은 마지막 표의 자료 행
+        w_ = max((len(r) for r in head_rows), default=0)
+        for r in pend_head:
+            _note_cols(r, w_, text_cols, count_cols)
     for at, k, cols, ccols, (money_, unit_) in pending:
         if k in cols and k not in ccols:
             v, _u, _m, pos_ = out[at]
@@ -1526,7 +1571,8 @@ def _calc_cut_before(src: str, start: int) -> bool:
     cm = _CALC_CUT_BEFORE.search(seg)
     if not cm:
         return False
-    if seg[cm.start():cm.start() + 1] in "-–—" and src[max(0, start - 8) + cm.start() + 1:start][:1] in " \t":
+    nxt = src[max(0, start - 8) + cm.start() + 1:start][:1]
+    if seg[cm.start():cm.start() + 1] in "-–—" and nxt and nxt in " \t":   # 부호 뒤에 실제 빈칸이 있어야 글머리표(「-10,000 + …」 는 음수)
         ls = src.rfind("\n", 0, start) + 1
         if not src[ls:max(0, start - 8) + cm.start()].strip():
             return False                               # 줄머리 「- 」 글머리표
