@@ -1491,3 +1491,42 @@ def test_security_review_25_pct_head_small_cells_and_carry():
                             context=True)[1] == ["228백만"]
     d3 = "<표 2> 비목별 예산 (단위: %)\n| 비목 | 예산(천원) |\n|---|---|\n| 인건비 | 5,000 |"
     assert mask_unsupported(d3, ["인건비 5,000천원"], context=True)[1] == []
+
+
+def test_security_review_27_memo_entry_checks_same_text():
+    """12-29 보안 검토 27 — 글 자리 기억은 항목에 글을 함께 두고 같은 글 객체일 때만 쓴다. 풀린 글의 id 가 다른 글에 다시 쓰인 꼴을
+    dict 에 가짜 항목을 넣어 재현 — 다른 글의 칸·행 조각·줄바꿈 자리를 돌려주지 않는다."""
+    from zzaimy.verify import numbers as N
+    text = "| 구분 | 인원 |\n|---|---|\n| 교원 | 12 |"
+    other = "| 가짜 | 칸 |\n|---|---|\n| 학생 | 99 |"
+    pos = text.index("12")
+    ls = text.rfind("\n", 0, pos) + 1
+    want = N._label_at(text, pos, pos + 2, memo={})
+    fake = {("cells", id(text), len(text), ls): (other, ([(0, " 학생 "), (6, " 12 ")], [0, 6])),
+            ("rowparts", id(text), len(text), ls): (other, [(0, "학생")]),
+            (id(text), len(text), ls): (other, None)}
+    assert N._label_at(text, pos, pos + 2, memo=fake) == want
+    assert "교원" in want and "학생" not in want
+    fake_memo = {"nl": [0, 1, 2]}
+    N._TEXT_MEMO_SAME[id(text)] = (other, fake_memo)
+    try:
+        assert N._text_memo(text) is not fake_memo
+        assert N._line_bounds(text, pos) == (ls, len(text))
+    finally:
+        N._TEXT_MEMO_SAME.pop(id(text), None)
+
+
+def test_security_review_27_pct_tail_and_bare_heads():
+    """12-29 보안 검토 27 — % 꼬리는 「%」「％」「 %」「퍼센트」 를 한 도우미로, 괄호 없는 비율·지수 머리(「비율」「만족도 지수」「한도(단위: %)」)도
+    %·지수 칸, 단위를 읽을 수 없는 표 칸(수 하나만 든 칸)의 작은 수는 근거에 같은 수가 있어야. 날짜가 든 칸은 예전대로."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["인건비는 총 사업비의 25% 이내로 편성한다."]
+    for d in ("간접비 7％ 이내", "간접비 7 % 이내", "간접비 7퍼센트 이내"):
+        assert mask_unsupported(d, ev, context=True)[1] == ["7"], d
+    t = "| 비목 | {h} | 비고 |\n|---|---|---|\n| 인건비 | 25 | 상한 |\n| 간접비 | 7 | 가능 |"
+    for h in ("비율", "만족도 지수", "한도(단위: %)"):
+        assert mask_unsupported(t.format(h=h), ev + ["만족도 지수 25"], context=True)[1] == ["7"], h
+    assert mask_unsupported(t.format(h="값"), ev, context=True)[1] == ["7"]
+    assert mask_unsupported(t.format(h="값"), ev + ["간접비 7"], context=True)[1] == []
+    dated = "| 구분 | 일시 |\n|---|---|\n| 1회 | 2026. 8. 5.(수) |"
+    assert mask_unsupported(dated, ["일시: 2026. 8. 4.(화) ~ 8. 6.(목), 1회"], context=True)[1] == []

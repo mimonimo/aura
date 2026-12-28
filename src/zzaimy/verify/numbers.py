@@ -737,13 +737,21 @@ def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, der
 _OTHER_UNIT_AFTER = re.compile(r"[ \t]?(?:[A-Za-z㎡㎏㎞㎝㎜°℃]+(?![가-힣])|[(（][ \t]*[가-힣A-Za-z%]{1,3}[ \t]*[)）])")
 
 
+_PCT_AFTER = re.compile(r"[ \t]{0,2}(?:[%％]|퍼센트)")
+
+
+def _pct_after(text: str, end: int) -> bool:
+    """수 뒤가 % 꼬리인가 — 「%」「％」「 %」「퍼센트」 를 한 곳에서(보안 검토 27: 곳마다 「%」 한 글자만 봐 「7％」「7 %」 가 작은 수 길로 빠졌다)."""
+    return _PCT_AFTER.match(text, end) is not None
+
+
 def _num_kind(t: str, mm: re.Match, memo: dict | None = None, draft: bool = False) -> str:
     """수 하나의 갈래 — money(원·금액 단위, 금액 열 머리 표 칸), pct(%), count(셈 단위·라틴·기호·괄호 단위), none(단위를 못 읽음).
     금액은 정확한 통화 단위(원·_MONEY_UNIT 열쇠)만 — 「…원」 으로 끝나는 다른 낱말(「연구원」「지원」)은 금액이 아니다."""
     end = mm.end()
     if not mm.group(2) and "\n" in t[mm.end(1):end]:
         end = mm.end(1)                                # 줄 끝 칸(「… | 27.83\n교육…」) — 다음 줄 첫 낱말을 단위로 읽지 않는다
-    if t[end:end + 1] == "%" or t.startswith("퍼센트", end):
+    if _pct_after(t, end):
         return "pct"
     # 셈 단위를 먼저 — 「(단위: 천원)」 표의 「인원(명)」 열 칸 12 는 단위 선언으로 금액처럼 읽혀도 사람 수다
     c = _counter_at(t, end, memo) if memo is not None else _counter_at(t, end)
@@ -1086,11 +1094,32 @@ def _head_kind(text: str, end: int, memo: dict | None = None) -> str:
         if not u.group(1).endswith("원"):
             return _SAME_COUNTER.get(u.group(1), u.group(1))
         return ""                                         # 「예산(천원)」 — 열 머리가 제 단위를 밝혔으니 캡션으로 넘어가지 않는다
-    if _DECLARED.search(head) or any(w in head for w in _INDEX_WORDS):
-        return ""                                         # 머리 칸 「단위: 천원」·지수 말 — 캡션 「(단위: %)」 는 열 머리가 단위를 밝히지 않을 때만
+    if _HEAD_PCT_DECL.search(head):
+        return "%"                                        # 머리 칸 「한도(단위: %)」
+    if _DECLARED.search(head):
+        return ""                                         # 머리 칸 「단위: 천원」 — 캡션 「(단위: %)」 는 열 머리가 단위를 밝히지 않을 때만
+    if any(w in head for w in _INDEX_WORDS):
+        return _INDEX_KIND                                # 괄호 없는 「만족도 지수」 도 지수 칸(보안 검토 27)
+    word_ = re.sub(r"\s+", "", head[-_CELL_MAX:])
+    if any(word_.endswith(w) for w in _RATIO_WORDS):
+        return "%"                                        # 괄호 없는 「비율」「취업률」「비중」 머리(보안 검토 27)
     if _table_caption_pct(text, end):
         return "%"                                        # 표 캡션 「(단위: %)」 — 그 표 칸 수는 %
     return ""
+
+
+def _alone_in_cell(text: str, a: int, b: int) -> bool:
+    """text[a:b] 수가 표 줄(앞 「|」 줄이거나 「 | 」 가 둘 이상)의 한 칸에 홀로 든 수인가 — 줄 모양 기억의 「|」 자리로, 칸 앞뒤는 8 자까지만 본다."""
+    import bisect
+    ls, le, _first, lead, many, bars = _line_shape(text, a)
+    if not (lead or many):
+        return False
+    k = bisect.bisect_left(bars, a)
+    left = bars[k - 1] + 1 if k else ls
+    right = bars[k] if k < len(bars) else le
+    if a - left > 8 or right - b > 8:
+        return False
+    return not text[left:a].strip() and not text[b:right].strip()
 
 
 def _small_num(src: str, mm: re.Match, memo: dict | None = None) -> bool:
@@ -1101,7 +1130,7 @@ def _small_num(src: str, mm: re.Match, memo: dict | None = None) -> bool:
             return False
     except Exception:
         return False
-    if mm.group(2) or src[mm.end():mm.end() + 1] == "%":
+    if mm.group(2) or _pct_after(src, mm.end()):
         return False
     return _head_kind(src, mm.end(), memo) not in ("%", _INDEX_KIND)
 
@@ -1109,6 +1138,7 @@ def _small_num(src: str, mm: re.Match, memo: dict | None = None) -> bool:
 # 열 머리 괄호의 비율 말 — 셈 단위가 아니라 % 갈래 신호. 지수는 단위 없음(점수일 수도 %일 수도)
 _RATIO_WORDS = frozenset({"%", "％", "비율", "비중", "율", "률", "퍼센트"})
 _INDEX_WORDS = frozenset({"지수"})
+_HEAD_PCT_DECL = re.compile(r"단위\s*[:：]?\s*(?:%|％|퍼센트)")
 _CAPTION_PCT = re.compile(r"단위\s*[:：]?\s*(?:%|％|퍼센트)\s*[)）\]]?\s*$")
 
 
@@ -1404,7 +1434,11 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
                 if o.given or (words_ & o.words):
                     return None
             return m.group(1) + q_
-    if not unit or unit == "%" or unit.startswith("원") or src[m.end():m.end() + 1] == "%" or _money_value(src, m, draft=True):
+    if small and not unit and _alone_in_cell(src, m.start(1), m.end(1)):
+        # 단위를 읽을 수 없는 표 칸(수 하나만 든 칸)의 작은 수 — 예전에는 그냥 통과했다(보안 검토 27). 근거에 같은 수가 있어야.
+        # 날짜·이름이 함께 든 칸(「2026. 8. 5.(수)」)은 예전대로
+        return None if occ.get(surface) else m.group(1)
+    if not unit or unit == "%" or unit.startswith("원") or _pct_after(src, m.end()) or _money_value(src, m, draft=True):
         return None
     label = m.group(1) + unit
     found = occ.get(surface, [])
@@ -2423,7 +2457,7 @@ def _eq_sum_ok(src: str, ls: int, eq: int, kind: str, val: Decimal, term_ok) -> 
     for mm in _NUM_UNIT.finditer(src, b, eq):
         prev = src[mm.start() - 1] if mm.start() > b else ""
         if (not terms and prev and re.match(r"[가-힣A-Za-z]", prev) and not mm.group(2) and not _money_value(src, mm, draft=True)
-                and src[mm.end():mm.end() + 1] != "%" and not _counter_at(src, mm.end())):
+                and not _pct_after(src, mm.end()) and not _counter_at(src, mm.end())):
             labels.append(mm)                          # 첫 항 앞 이름에 붙은 번호(「P1」「과제2」) — 항이 아니다. 항 사이의 번호는 이름으로 치지 않는다
             continue                                   # (「+ 나머지5 +」 를 걷으면 합이 줄어 틀린 합계가 맞아 보인다, 12-28 보안 검토 13)
         terms.append(mm)
@@ -2487,14 +2521,14 @@ def _sum_term(src: str, lo: int, hi: int):
         if _SUM_LABEL_AFTER.match(src, mm.end()):
             # 차년도·단계·범위 앞 번호(「1차년도」「2~5차년도」 의 2)는 항 값이 아니다. 크기 단위(만·억…)·금액·% 가 붙은 수는 이름표가 아니라
             # 못 읽는 항이다(12-28 보안 검토 10)
-            if mm.group(2) or _money_value(src, mm, draft=True) or src[mm.end():mm.end() + 1] == "%":
+            if mm.group(2) or _money_value(src, mm, draft=True) or _pct_after(src, mm.end()):
                 return False
             continue
         if (prev and prev in "'’‘~∼〜") or (prev and re.match(r"[가-힣A-Za-z]", prev)):
             # 연도·이름에 붙은 번호(「'26년」「과제1」)만 건너뛴다 — 금액·%·셈 단위가 붙은 수(「3~5백만원」 의 5백만원, 「A반 30명」)를
             # 건너뛰면 그 항이 0 으로 셈해지므로 식 전체를 판단하지 않는다(12-28 보안 검토 9)
             c = _counter_at(src, mm.end())
-            if (_money_value(src, mm, draft=True) or src[mm.end():mm.end() + 1] == "%"
+            if (_money_value(src, mm, draft=True) or _pct_after(src, mm.end())
                     or (c and c not in _STRUCTURAL and not re.match(r"년", c))):
                 return False
             continue
@@ -2523,7 +2557,7 @@ def _sum_term(src: str, lo: int, hi: int):
     if v:
         val = Decimal(v)
         kind = "원"
-    elif src[mm.end():mm.end() + 1] == "%" and not mm.group(2):
+    elif _pct_after(src, mm.end()) and not mm.group(2):
         val, kind = raw, "%"
     else:
         c = _counter_at(src, mm.end())
@@ -2775,7 +2809,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             continue
         if _YEAR_LIKE.match(surface):
             continue
-        if "." in surface and surface in sec_nos and not unit and src[m.end():m.end() + 1] != "%" \
+        if "." in surface and surface in sec_nos and not unit and not _pct_after(src, m.end()) \
                 and _counter_at(src, m.end()) not in ("명", "원", "건", "회", "개", "곳", "점", "배", "시간"):
             continue                                          # 절 번호를 가리키는 말(「2.2표」「2.1 및」)
         if _month_day(src, m) or (not unit and _MD.fullmatch(surface) and _norm_md(surface) in ev_dates
@@ -2882,26 +2916,37 @@ def _row_text_cells(text: str, ls: int, cells: list) -> list:
     return parts
 
 
+def _tm_get(memo: dict, key, text: str, default):
+    """글 자리 기억 꺼내기 — 항목에 글을 함께 두고 같은 글 객체일 때만(보안 검토 27: id(글) 만 열쇠면 풀린 글의 id 가 다른 글에 다시 쓰여
+    그 글의 칸·행 조각을 돌려줄 수 있다). 글을 쥐고 있으니 항목이 있는 동안 id 가 다시 쓰이지도 않는다."""
+    v = memo.get(key)
+    return v[1] if v is not None and v[0] is text else default
+
+
+def _tm_put(memo: dict, key, text: str, val) -> None:
+    memo[key] = (text, val)
+
+
 def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict | None = None) -> str:
     """표 수 칸의 라벨 — 같은 행의 왼쪽 글 칸(「〃」 는 윗줄 같은 열 칸으로)과 표 첫 줄의 같은 열 칸."""
     # 행의 글 칸은 행마다 한 번만 모은다 — 칸이 수천인 한 행에서 수마다 왼쪽 칸을 다 훑으면 칸 수의 제곱이 됐다(12-29 긴 글 시간 점검)
     rkey = ("rowparts", id(text), len(text), ls)
-    row_parts = memo.get(rkey) if memo is not None else None
+    row_parts = _tm_get(memo, rkey, text, None) if memo is not None else None
     if row_parts is None:
         row_parts = _row_text_cells(text, ls, cells)
         if memo is not None:
-            memo[rkey] = row_parts
+            _tm_put(memo, rkey, text, row_parts)
     parts = [c for j, c in row_parts if j < k]
     # 표 첫 줄 — 윗줄로 거슬러 찾되, 이미 찾은 줄의 표 첫 줄은 다시 쓴다(같은 표의 수마다 맨 위까지 거스르면 행 수의 제곱이 된다)
     if memo is None:
         memo = {}
     key0 = (id(text), len(text), ls)
-    head = memo.get(key0, False)
+    head = _tm_get(memo, key0, text, False)
     if head is False:
         head, end, seen = None, ls - 1, []
         while end > 0:
             st = text.rfind("\n", 0, end) + 1
-            hit = memo.get((id(text), len(text), st), False)
+            hit = _tm_get(memo, (id(text), len(text), st), text, False)
             if hit is not False:
                 head = hit if hit is not None else st
                 break
@@ -2912,9 +2957,10 @@ def _table_labels(text: str, ls: int, line: str, k: int, cells: list, memo: dict
             seen.append(st)
             if ls - st > 20000:
                 break
-        memo[key0] = head
+        _tm_put(memo, key0, text, head)
         for st in seen:
-            memo.setdefault((id(text), len(text), st), head)
+            if _tm_get(memo, (id(text), len(text), st), text, False) is False:
+                _tm_put(memo, (id(text), len(text), st), text, head)
     # 머리줄 — 표 첫 줄부터 수 칸이 나오기 전 줄까지(넷까지, 「교원 수」 아래 「전임교원 | 비전임교원」 같은 둘째 머리줄도)
     hp = head
     for _ in range(4):
@@ -2937,7 +2983,7 @@ def _label_at(text: str, pos: int, end: int, draft: bool = False, memo: dict | N
     ls = text.rfind("\n", 0, pos) + 1
     # 표 줄의 칸 나누기는 줄마다 한 번(memo 에) — 칸이 수천인 한 행에서 수마다 줄을 자르고 다시 나누면 칸 수의 제곱이 됐다(12-29 긴 글 시간 점검)
     ckey = ("cells", id(text), len(text), ls)
-    ent = memo.get(ckey) if memo is not None else None
+    ent = _tm_get(memo, ckey, text, None) if memo is not None else None
     if ent is None:
         le = text.find("\n", pos)
         line = text[ls:len(text) if le < 0 else le]
@@ -2946,7 +2992,7 @@ def _label_at(text: str, pos: int, end: int, draft: bool = False, memo: dict | N
             cells_ = _cells(line)
             ent = (cells_, [o for o, _c in cells_])
         if memo is not None:
-            memo[ckey] = ent
+            _tm_put(memo, ckey, text, ent)
     if ent:
         cells, starts = ent
         rel = pos - ls
@@ -3003,7 +3049,7 @@ def _num_occurrences(evidence_texts: list) -> dict:
                 key = _fmt(Decimal(nm_.group(0).replace(",", "")))
             except Exception:
                 continue
-            pct = bool(re.match(r"\s?%", str(e)[nm_.end():nm_.end() + 2]))     # % 값과 셈 값(99% ↔ 99명)은 다른 값
+            pct = _pct_after(str(e), nm_.end())     # % 값과 셈 값(99% ↔ 99명)은 다른 값
             out.setdefault((key, pct), []).append((ti, nm_.start(), nm_.end()))
     return out
 
@@ -3026,7 +3072,7 @@ def _occ_unit(text: str, end: int, label: str) -> str | None:
     c = _counter_at(text, end)
     if c:
         return c
-    if text[end:end + 1] == "%":
+    if _pct_after(text, end):
         return "%"
     us = {x.group(1) for x in _PAREN_UNIT_IN.finditer(label)}
     return next(iter(us)) if len(us) == 1 else None
@@ -3045,7 +3091,7 @@ def _mismatched_label(src: str, m: re.Match, evidence_texts: list, idx: dict) ->
     if len(word) < 2 or word in _QUALIFIERS:
         return None                                    # 「누적·평균·목표」 같은 꾸밈말은 무엇을 세는 이름이 아니다
     unit = _counter_at(src, m.end())
-    if not unit or m.group(2) or src[m.end():m.end() + 1] == "%" or unit in _STRUCTURAL or unit.startswith("원"):
+    if not unit or m.group(2) or _pct_after(src, m.end()) or unit in _STRUCTURAL or unit.startswith("원"):
         return None                                    # 셈 단위(명·개·건…)로 센 수만 — 비율·금액·구조 숫자는 라벨이 지표 이름이라 맞대기 어렵다
     ev_join = _ev_get(idx, "join", lambda: re.sub(r"\s+", " ", "\n".join(str(e or "") for e in evidence_texts)))
     wcache = _ev_get(idx, "labelword", dict)
@@ -3093,7 +3139,7 @@ def _flipped_label(src: str, m: re.Match, evidence_texts: list, idx: dict) -> st
     d_label = _label_at(src, m.start(1), m.end(), draft=True, memo=_text_memo(src))
     if not d_label:
         return None
-    pct = bool(re.match(r"\s?%", src[m.end():m.end() + 2])) and not m.group(2)
+    pct = _pct_after(src, m.end()) and not m.group(2)
     occs = _ev_get(idx, "numocc", lambda: _num_occurrences(evidence_texts)).get((_fmt(Decimal(m.group(1).replace(",", ""))), pct))
     if not occs or len(occs) > _POLAR_MAX_OCC:
         return None
