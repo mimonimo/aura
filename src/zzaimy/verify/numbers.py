@@ -344,9 +344,16 @@ def _ambiguous(unit) -> bool:
     return isinstance(unit, frozenset)
 
 
-def _note_cols(cells: list, width: int, text_cols: set, count_cols: set) -> None:
-    """폭이 꽉 찬 행의 열 근거 — 맨 수 칸·수량 칸(「30명」「약 30명」「10~20명」「(30명)」「20%」)은 셈 열, 그런 수량이 없는 칸은 글 열.
-    같은 표의 짧은 행 밀어 읽기가 이 근거로 정해진다(12-28 보안 검토 12·13). 집합은 그 자리에서 고친다(미룬 판정이 같은 집합을 본다)."""
+# 자리표시 글 — 칸이 비었다는 뜻이라 그 열이 글 열인 근거가 못 된다(12-28 보안 검토 15)
+_PLACEHOLDER = re.compile(r"[-–—·○xX/\s]*|미정|별도|해당\s*없음|없음|추후(?:\s*결정)?|협의|예정|비예산|미해당|N/?A|n/?a|무|기타")
+# 합계 행 첫 칸 — 머리로 올리지 않는다
+_TOTAL_ROW = re.compile(r"(?:총\s*)?(?:합\s*계|소\s*계|누\s*계|총\s*계|계|합)")
+
+
+def _note_cols(cells: list, width: int, text_cols: set, count_cols: set, text_ok: bool = True) -> None:
+    """폭이 꽉 찬 행의 열 근거 — 맨 수 칸·수량 칸(「30명」「약 30명」「10~20명」「(30명)」「20%」)은 셈 열(밀어 읽기를 막는 근거),
+    그 밖의 칸은 글 열(밀어 읽기를 여는 근거). 글 열은 실제 수 값이 든 자료 행(text_ok)에서만, 자리표시 글(「미정」「별도」「-」)은 빼고 —
+    머리 후보로 모았다 버린 행은 막는 근거로만 쓴다(12-28 보안 검토 15). 집합은 그 자리에서 고친다(미룬 판정이 같은 집합을 본다)."""
     if not width or width != len(cells):
         return
     for k_, (_o, c_) in enumerate(cells):
@@ -354,25 +361,58 @@ def _note_cols(cells: list, width: int, text_cols: set, count_cols: set) -> None
             continue
         if _NUMERIC_CELL.fullmatch(c_) or any(_num_kind(c_, x_) in ("count", "pct") for x_ in _NUM_UNIT.finditer(c_)):
             count_cols.add(k_)
-        else:
+        elif text_ok and not _PLACEHOLDER.fullmatch(c_):
             text_cols.add(k_)
 
 
-def _value_row(cells: list) -> bool:
-    """수 없는 행이 값을 담았는가 — 어느 칸이든 금액·셈·% 로 읽히는 수+단위(「약 30명」「5천원」「20%」)가 있으면 자료 행이다.
-    짜임 번호(「1단계」「3개」)도 값으로 본다 — 「3개」 같은 셈을 빼 주면 자료 행이 머리로 올라갈 길이 된다. 그런 행이 머리 후보 앞에 있으면
-    그 뒤 행들만 후보로 남아(「1단계 세부 추진계획」 밑 「… | 소요예산 / (천원)」) 머리는 그대로 올라간다."""
-    for _o, c in cells:
-        for x_ in _NUM_UNIT.finditer(c[:_CELL_MAX]):
-            if _num_kind(c, x_) in ("money", "pct", "count"):
-                return True
+def _hangul_left(c: str, cut: list) -> int:
+    """칸 글에서 cut (시작, 끝) 자리들을 뺀 나머지 한글 글자 수 — 이름 글이 함께 있는가."""
+    keep, at = [], 0
+    for a_, b_ in sorted(cut):
+        keep.append(c[at:a_])
+        at = max(at, b_)
+    keep.append(c[at:])
+    return len(re.findall(r"[가-힣]", "".join(keep)))
+
+
+def _value_cell(c: str) -> bool:
+    """칸이 값을 담았는가 — 금액·셈·% 로 읽히는 수+단위(「약 30명」「총 5건」「3개」「5천원」「20%」「12(천원)」). 머리 이름 안의 연도·차년도·
+    단계·인당 번호(「2026년 예산(천원)」「1차년도 금액(천원)」「1단계 세부 추진계획」「1인당 금액」)는 이름 글이 두 글자 넘게 함께 있을 때만
+    값이 아니다(12-28 보안 검토 15)."""
+    c = c[:_CELL_MAX]
+    for x_ in _NUM_UNIT.finditer(c):
+        if _num_kind(c, x_) not in ("money", "pct", "count"):
+            continue
+        cnt = _counter_at(c, x_.end())
+        after = c[x_.end():x_.end() + 3]
+        named = (not x_.group(2) and (cnt in _STRUCTURAL or re.match(r"[ \t]?(?:인|명)?당", after)
+                                       or (cnt.startswith("년") and _YEAR_LIKE.match(x_.group(1)))))
+        if named and _hangul_left(c, [(x_.start(), x_.end() + len(cnt) + (2 if after.lstrip().startswith("인당") else 0))]) >= 2:
+            continue
+        return True
     return False
 
 
-def _unit_label_cell(c: str) -> bool:
-    """단위 이름표 칸인가 — 「소요예산 / (천원)」「단위: 천원」 처럼 단위 앞에 숫자가 없는 칸만(「30(명)」「5,000 (천원)」 은 값 칸)."""
+def _unit_label(c: str) -> bool:
+    """단위 이름표 칸인가 — 이름 글과 단위가 함께 있고(「소요예산 / (천원)」「예산(단위: 천원)」) 단위 바로 앞이 숫자가 아닌 칸.
+    단위만 있는 칸(「(천원)」)·「12(천원)」 은 아니다."""
     um = _CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX])
-    return bool(um) and not re.search(r"\d", c[:um.start()])
+    if not um or re.search(r"\d[ \t]*$", c[:um.start()]):
+        return False
+    return _hangul_left(c.replace("단위", "  "), [(um.start(), um.end())]) >= 2
+
+
+def _merge_judged(a: tuple, b: tuple) -> tuple:
+    """두 머리로 읽은 칸 판정 (금액인가, 단위) 이 다르면 애매 — 금액으로 읽지 않고 단위는 후보 집합(fail-closed)."""
+    if a == b:
+        return a
+    us: set = set()
+    for u in (a[1], b[1]):
+        if isinstance(u, frozenset):
+            us |= u
+        elif u is not None:
+            us.add(u)
+    return (False, frozenset(us) if us else None)
 
 
 @lru_cache(maxsize=64)
@@ -396,16 +436,17 @@ def _bare_cells(ev: str) -> tuple:
     text_cols: set = set()                             # 이 표에서 폭이 꽉 찬 자료 행이 수 아닌 글을 담은 열(글 열인 근거)
     count_cols: set = set()                            # 폭이 꽉 찬 자료 행이 맨 수·수+단위를 담은 열(셈 열 근거 — 밀어 읽기 막음)
     pend_head: list = []                               # 자료 행 뒤에 온 수 없는 행들(다음 표 머리줄 후보)
+    doubt = None                                       # 애매하게 올린 새 머리일 때 옛 (머리줄, 머리 단위) — 두 머리 판정이 다르면 금액 아님
     pending: list = []                                 # 짧은 행 끝 수 칸 — (out 자리, 열, 그 표의 text_cols, 민 판정) 표를 다 읽은 뒤 정한다
     for line in src.split("\n"):
         ls, pos = pos, pos + len(line) + 1
         if not (line.lstrip().startswith("|") or line.count(" | ") >= 2):
-            if pend_head:                              # 표가 끝났다 — 모아 둔 행은 이 표의 자료 행(열 근거에 넣는다)
+            if pend_head:                              # 표가 끝났다 — 모아 둔 행은 이 표의 막는 근거로만
                 w_ = max((len(r) for r in head_rows), default=0)
                 for r in pend_head:
-                    _note_cols(r, w_, text_cols, count_cols)
+                    _note_cols(r, w_, text_cols, count_cols, text_ok=False)
                 pend_head = []
-            in_table, head_rows, data_seen = False, [], False
+            in_table, head_rows, data_seen, doubt = False, [], False, None
             above = (above + [line[:400]])[-2:] if line.strip() else []
             continue
         if _SEP_ROW.fullmatch(line.strip()):
@@ -417,41 +458,43 @@ def _bare_cells(ev: str) -> tuple:
             text_cols = set()
             count_cols = set()
             pend_head = []
+            doubt = None
             # 표에 바로 붙은 캡션(「<표 3> 산출 내역 (단위: 천원)」)의 단위 선언 — 그 표 전체의 단위 후보
             cap_units = {_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))] for cap in above for dm in _DECLARED.finditer(cap)}
             hdr_units = set()
             above = []
         if not nums and data_seen:
-            # 빈 줄 없이 이어 붙은 다음 표의 머리줄 — 엑셀 한 시트에 표 여럿(「추진일정」 표 바로 밑 「1단계 세부 추진계획 … 소요예산 / (천원)」).
-            # 앞 표 머리로 읽어 450,000 이 「학과구조 개편연계」 열이 되어 천원이 붙지 않았다(12-28 v4 1229 요청 26). 수 없는 행을 모아 두고,
-            # 그 묶음에 단위가 적힌 칸(「(천원)」「단위: 천원」)이 있을 때만 다음 수 행부터 새 머리로 쓴다 — 단위 없는 둘째 머리줄
-            # (「예산액 | 비율」, 위 머리줄의 단위를 이어 씀)이나 글만 든 자료 행은 머리를 바꾸지 않는다
-            # 12-28 보안 검토 14: 모으는 동안에도 열 근거를 잃지 않게 — 머리 후보 묶음에서 밀려난 행과, 값을 담은 행(그 앞 행들까지)은
-            # 이 표의 자료 행으로 바로 열 근거에 넣는다. 머리 후보는 값 없는 행만 이어진 꼬리
+            # 빈 줄 없이 이어 붙은 다음 표의 머리줄 — 엑셀 한 시트에 표 여럿(「추진일정」 표 바로 밑 「1단계 세부 추진계획 … 소요예산 / (천원)」,
+            # 12-28 v4 1229 요청 26). 수 없는 행을 모으고, 값 칸(_value_cell)이 든 행이 오면 모은 것과 함께 이 표의 자료 행(막는 근거로만)
             w_ = max((len(r) for r in head_rows), default=0)
-            if _value_row(cells):
+            if any(_value_cell(c) for _o, c in cells):
                 for r in pend_head + [cells]:
-                    _note_cols(r, w_, text_cols, count_cols)
+                    _note_cols(r, w_, text_cols, count_cols, text_ok=False)
                 pend_head = []
                 continue
             pend_head.append(cells)
             if len(pend_head) > 4:
-                _note_cols(pend_head.pop(0), w_, text_cols, count_cols)
+                _note_cols(pend_head.pop(0), w_, text_cols, count_cols, text_ok=False)
             continue
         if pend_head:
-            # 새 머리로 올리는 것은 머리처럼 보일 때만 — 값 없는 행들이고(위에서 거름), 단위 칸이 단위 앞에 숫자 없는 이름표
-            # (「소요예산 / (천원)」)일 때. 애매하면 옛 머리를 두고 모은 행은 이 표의 자료 행으로 열 근거에 넣는다
-            if any(_unit_label_cell(c) for r in pend_head for _o, c in r):
-                head_rows, text_cols, count_cols, hdr_units = list(pend_head), set(), set(), set()
+            # 수 행이 왔다 — 모은 행(값 칸 없음)이 새 머리인가. 단위 칸이 하나도 없으면 옛 머리 그대로(모은 행은 막는 근거로만).
+            # 분명한 머리(이름 글+단위 이름표 칸이 있고 합계 행이 아님)면 새 머리로. 그 밖에 단위 칸이 있으면 애매 — 새 머리로 읽되
+            # 옛 머리로도 읽어 둘이 다르면 금액으로 읽지 않는다(12-28 보안 검토 15: 애매하면 금액 아님)
+            w_ = max((len(r) for r in head_rows), default=0)
+            if any(_CELL_UNIT.search(c) or _DECLARED.search(c[:_CELL_MAX]) for r in pend_head for _o, c in r):
+                clear = (any(_unit_label(c) for r in pend_head for _o, c in r)
+                         and not any(_TOTAL_ROW.fullmatch(next((c for _o, c in r if c), "")) for r in pend_head))
+                doubt = None if clear else (head_rows, hdr_units, cap_units)
+                # 새 표는 옛 표 위 캡션의 단위 선언을 물려받지 않는다 — 제 머리 단위만(애매하면 금액 아님 쪽으로)
+                head_rows, text_cols, count_cols, hdr_units, cap_units = list(pend_head), set(), set(), set(), set()
                 for r in pend_head:
                     for _o, c in r:
                         dm = _DECLARED.search(c[:_CELL_MAX])
                         if dm and not re.search(r"[(（]", c[:dm.start()][-3:]):
                             hdr_units.add(_MONEY_UNIT[re.sub(r"\s", "", dm.group(1))])
             else:
-                w_ = max((len(r) for r in head_rows), default=0)
                 for r in pend_head:
-                    _note_cols(r, w_, text_cols, count_cols)
+                    _note_cols(r, w_, text_cols, count_cols, text_ok=False)
             pend_head = []
         if not nums and not data_seen:
             for _o, c in cells:                        # 머리줄 칸의 「단위: 천원」(괄호 없는 선언) — 표 전체의 단위 후보(캡션보다 먼저)
@@ -478,7 +521,7 @@ def _bare_cells(ev: str) -> tuple:
         # 사람 수·비율이면 금액으로 읽지 않는다
         width = max((len(r) for r in head_rows), default=0)
         short = width - len(cells)
-        _note_cols(cells, width, text_cols, count_cols)
+        _note_cols(cells, width, text_cols, count_cols, text_ok=bool(nums))
         tail = set()
         if short > 0:
             for k_ in range(len(cells) - 1, -1, -1):
@@ -489,6 +532,11 @@ def _bare_cells(ev: str) -> tuple:
             v = _fmt(Decimal(cm.group(1).replace(",", "")))
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
             judged = _judge_cell(src, ls + cells[k][0], head, row_name, hdr_units, cap_units, memo)
+            if doubt is not None:
+                old_ = _judge_cell(src, ls + cells[k][0], " ".join(r[k][1] for r in doubt[0] if k < len(r)), row_name, doubt[1], doubt[2], memo)
+                if old_ != judged:
+                    out.append((v, *reversed(_merge_judged(judged, old_)), ls + cells[k][0]))
+                    continue                           # 두 머리 판정이 다르다 — 금액 아님(밀어 읽기도 하지 않는다)
             if (k in tail and not (_CELL_UNIT.search(head) or _MONEY_HEAD.search(head) or _NOT_MONEY_HEAD.search(head))
                     and not _countable_head(src, head, memo)):
                 # 제 자리 열 머리가 단위·금액·셈 말이 없고 셀 수 있는 이름도 아닌 열이면 민 열 머리로도 읽어 두되, 표를 다 읽고
@@ -498,10 +546,10 @@ def _bare_cells(ev: str) -> tuple:
                 if shifted != judged:
                     pending.append((len(out), k, text_cols, count_cols, shifted))
             out.append((v, judged[1], judged[0], ls + cells[k][0]))
-    if pend_head:                                      # 글 끝 — 모아 둔 행은 마지막 표의 자료 행
+    if pend_head:                                      # 글 끝 — 모아 둔 행은 마지막 표의 막는 근거로만
         w_ = max((len(r) for r in head_rows), default=0)
         for r in pend_head:
-            _note_cols(r, w_, text_cols, count_cols)
+            _note_cols(r, w_, text_cols, count_cols, text_ok=False)
     for at, k, cols, ccols, (money_, unit_) in pending:
         if k in cols and k not in ccols:
             v, _u, _m, pos_ = out[at]

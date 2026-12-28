@@ -1286,3 +1286,21 @@ def test_security_review_14_pending_rows_and_sign():
     assert "75,000천" in mask_unsupported("-10,000천원 + 65,000천원 = 75,000천원", ev, context=True)[1]
     assert "75,000천" in mask_unsupported("가\n-10,000천원 + 65,000천원 = 75,000천원", ev, context=True)[1]
     assert mask_unsupported("- 10,000천원 + 65,000천원 = 75,000천원", ev, context=True)[1] == []
+
+
+def test_security_review_15_head_promotion_fail_closed():
+    """12-28 보안 검토 15 — 한 시트에 붙은 다음 표 머리 판단을 애매하면 금액 아님으로 닫는다.
+    (1) 머리 이름 안의 연도·차년도(「2026년 예산(천원)」「1차년도 금액(천원)」)는 값이 아니라 그 행은 새 머리로 올라간다.
+    (2) 모았다 버린 행·자리표시 글(「미정」)은 글 열 근거가 아니다(밀어 읽기를 열지 않는다).
+    (3) 단위만 있는 칸·합계 행·단위 바로 앞 숫자는 분명한 머리가 아니어서 옛 머리(사람 수)와 판정이 다르면 금액으로 읽지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    old = "구분 | 참여 인원(명) | 비고\n특강 | 12 | -\n"
+    assert mask_unsupported("특강 450천원", [old + "구분 | 2026년 예산(천원) | 비고\n특강 | 450 | -\n"], context=True)[1] == []
+    assert mask_unsupported("특강 450천원", [old + "구분 | 1차년도 금액(천원) | 비고\n특강 | 450 | -\n"], context=True)[1] == []
+    assert mask_unsupported("특강 450백만원", [old + "구분 | 2026년 예산(천원) | 비고\n특강 | 450 | -\n"], context=True)[1] == ["450백만"]
+    assert mask_unsupported("교원 연수 300천원", ["구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n비고 | 내용 | 안내 | 별도\n"],
+                            context=True)[1] == ["300천"]
+    assert mask_unsupported("교원 연수 300천원", ["구분 | 대상 | 참여 | 예산(천원)\n교원 연수 | 교원 | 300\n현장 견학 | 학생 | 미정 | 4,000\n"],
+                            context=True)[1] == ["300천"]
+    for row in ("구분 | (천원) | 비고", "합계 | 예산(천원) | 비고", "구분 | 예산 2(천원) | 비고"):
+        assert mask_unsupported("특강 120천원", [old + row + "\n특강 | 120 | -\n"], context=True)[1] == ["120천"], row
