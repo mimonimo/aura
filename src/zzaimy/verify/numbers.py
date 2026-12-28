@@ -53,11 +53,24 @@ def _fmt(value: Decimal) -> str:
 _HUGE_NUM = re.compile(r"\d[\d,.]{30,}")
 
 
+# 찾은 근거 글의 문서·조각 번호(「(문서 55299)」「조각 1~5 / 전체 5」「조각 3 의 2째 줄」) — 값이 아니다. 같은 길이의 「#」 로 바꿔 수 후보에서
+# 뺀다(자리는 그대로). 단위 선언이 든 검색 결과 덩이에서 문서 번호가 55,299백만원 근거 금액이 됐다(12-29 v4 1230 요청 4 점검)
+_DOC_REF = re.compile(r"\(문서[ \t]*\d+\)|조각[ \t]*\d+[ \t]*~[ \t]*\d+[ \t]*/[ \t]*전체[ \t]*\d+|조각[ \t]*\d+[ \t]*의[ \t]*\d+째")
+
+
+def _blank_digits(m: re.Match) -> str:
+    return re.sub(r"\d", "#", m.group(0))
+
+
 def _defuse(text):
-    """근거 글 하나에서 아주 긴 숫자 덩이를 지운다(담당자 글 Given 표시는 그대로). 없으면 같은 객체 그대로."""
-    if not text or not _HUGE_NUM.search(text):
+    """근거 글 하나에서 아주 긴 숫자 덩이를 지우고 문서·조각 번호를 수 후보에서 뺀다(담당자 글 Given 표시는 그대로). 없으면 같은 객체 그대로."""
+    if not text:
         return text
-    out = _HUGE_NUM.sub(" ", text)
+    huge, ref = _HUGE_NUM.search(text), _DOC_REF.search(text)
+    if not huge and not ref:
+        return text
+    out = _HUGE_NUM.sub(" ", text) if huge else text
+    out = _DOC_REF.sub(_blank_digits, out) if ref else out
     return Given(out) if isinstance(text, Given) else out
 
 
@@ -159,6 +172,9 @@ def _piped_before(text: str, pos: int, memo: dict | None = None) -> bool:
     return lead and first < pos
 
 
+_DOC_HEAD_LINE = re.compile(r"(?m)^《[^\n》]{0,200}》[ \t]*\(문서[ \t]*[\d#]+\)")     # 찾은 근거 글의 문서 머리 줄(줄 시작)
+
+
 def _decl_at(text: str, pos: int, memo: dict | None = None, keep_won: bool = False) -> int | None:
     """그 숫자에 걸리는 단위 선언 — 같은 덩이(빈 줄로 나뉜 문단·표) 안에서 그 숫자와 가장 가까운 선언 하나(표 위·아래 어느 쪽이든).
     보안: 글 어딘가의 선언을 모두 곱해 보면, 선언을 여러 개 넣는 것만으로 아무 숫자나 근거 값과 맞출 수 있다."""
@@ -167,14 +183,24 @@ def _decl_at(text: str, pos: int, memo: dict | None = None, keep_won: bool = Fal
         memo = _text_memo(text)
     bl = memo.get("bl")
     if bl is None:
-        bl = memo["bl"] = [m_.start() for m_ in re.finditer(r"(?=\n\n)", text)]
+        # 덩이 경계 — 빈 줄, 그리고 찾은 근거 글의 문서 머리 줄(「《제목》 (문서 N)」, 검색 결과 항목마다). 한 검색 결과에 이어 붙은 다른 문서의
+        # 단위 선언(메모 「단위 백만원」)이 옆 문서 표의 수에 걸리지 않게(12-29 v4 1230 요청 4 점검)
+        # 머리 줄 자체도 한 덩이 — 제목 속 번호(「Ⅳ 3.」)가 아래 메모의 선언으로 금액이 되지 않게
+        heads = set()
+        for m_ in _DOC_HEAD_LINE.finditer(text):
+            if m_.start() > 0:
+                heads.add(m_.start() - 1)                   # 머리 줄 앞 줄바꿈
+            e_ = text.find("\n", m_.end())
+            if e_ >= 0:
+                heads.add(e_)
+        bl = memo["bl"] = sorted({m_.start() for m_ in re.finditer(r"(?=\n\n)", text)} | heads)
     k = bisect.bisect_left(bl, pos - 1)               # rfind(…, 0, pos) — 끝이 pos 안에 드는 마지막 자리
     a = bl[k - 1] if k else -1
     start = 0 if a < 0 else a
     decls = memo.get(("d", start))
     if decls is None:
-        b = text.find("\n\n", pos)
-        end = len(text) if b < 0 else b
+        kb = bisect.bisect_left(bl, pos)
+        end = bl[kb] if kb < len(bl) else len(text)
         decls = memo[("d", start)] = [(d.start(), d.group(1)) for d in _DECLARED.finditer(text, start, end)]
         # 같은 덩이의 숫자마다 덩이 전체를 다시 훑던 것(12-10 관문 칸마다 수 초)
     best, gap = None, None
@@ -705,7 +731,12 @@ def _bare_units_map(evidence_texts: list[str]) -> dict:
             e[0] = True
             u = unit if unit is not None else only
             if u is None:
-                e[2] = True
+                if every:
+                    # 칸 단위를 모르지만 근거에 단위 선언이 여럿 있으면 그 단위들로 읽은 값만 후보 — 「단위를 모르는 금액 칸」 하나로 어떤 배수든
+                    # 풀리면 과제 예산 칸 「20」 으로 「20억」 이 통과했다(12-29 덩이 경계 점검). 선언이 하나도 없으면 예전대로(엑셀 표만 읽은 자료)
+                    e[1] |= {_fmt(Decimal(v) * x) for x in every}
+                else:
+                    e[2] = True
                 continue
             us = u if _ambiguous(u) else (u,)
             e[1] |= {_fmt(Decimal(v) * x) for x in us}

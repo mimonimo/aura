@@ -1560,3 +1560,14 @@ def test_security_review_28_short_name_ambiguous_with_counted_names():
     assert mask_unsupported("- 추진위원장(9명): 점검", ev, context=True)[1] == ["9명"]
     assert mask_unsupported("- 추진위간사(9명): 점검", ev, context=True)[1] == ["9명"]
     assert mask_unsupported("- 연구원장 5명: 점검", ["참여 기관: 연구원 5(부설) / 혁신위 14(총장)"], context=True)[1] == ["5명"]
+def test_doc_header_cuts_unit_scope_and_doc_numbers_are_not_values():
+    """12-29 — 찾은 근거 글의 「《제목》 (문서 N)」 머리 줄마다 단위 선언의 덩이를 끊고(머리 줄도 한 덩이), 문서·조각 번호는 수 후보에서 뺀다.
+    칸 단위를 모르는 금액 칸은 근거에 선언이 여럿이면 그 단위들로 읽은 값만 후보(「과제 예산 20」 으로 「20억」 이 풀리지 않게)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    res = "《메모 Ⅳ 3. 비목별》 (문서 55299)\n예산 엑셀 그대로, 단위 백만원·%\n《자료 Ⅰ 2. 계획》 (문서 55336) — 조각 1~5 / 전체 5\n추진 과제 3개\n"
+    assert "55,299백만" in mask_unsupported("문서 55,299백만원", [res], context=True)[1]
+    assert mask_unsupported("예산 300만원", [res], context=True)[1] == ["300만"]
+    assert mask_unsupported("예산 3억원", ["《메모》 (문서 1)\n단위 백만원\n합계 300\n"], context=True)[1] == []
+    ev = ["회의 메모: 단위 백만원", "다른 표 (단위: 천원)\n구분 | 금액\n가 | 10", "《자료》 (문서 3)\n표1\n영역 | 과제 | 과제 예산\n① | 정원 감축 | 20\n"]
+    assert mask_unsupported("연도별 20억 원", ev, context=True)[1] == ["20억"]
+    assert mask_unsupported("과제 예산 20백만원", ev, context=True)[1] == []
