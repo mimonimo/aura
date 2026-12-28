@@ -1357,3 +1357,19 @@ def test_security_review_19_total_in_first_unit_cell():
     for row in ("합계(천원) | 구분 | 비고", "합계 단위: 천원 | 항목 | 비고"):
         assert mask_unsupported("특강 120천원", [old + row + "\n120 | 특강 | -\n"], context=True)[1] == ["120천"], row
     assert mask_unsupported("특강 120천원", [old + "구분 | 합계(천원) | 비고\n특강 | 120 | -\n"], context=True)[1] == []
+
+
+def test_memo_name_number_supports_count():
+    """메모·요약의 「이름+수」(「교내3·교외5」) — 본문이 같은 이름 바로 뒤에 수+셈 단위(「교내 3명」)로 쓰면 근거(12-28 v4 1229 요청 31).
+    이름이 다르거나, 값이 다르거나, 근거 쪽 수가 번호(「과제1 … 과제2 … 과제3」「과제3 인재육성」「추진전략 3)」)면 받지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["위원 수: 혁신위 14(총장) / 예산중복방지위 7(단장) / 추진위 9(총장, 교내6·교외2) / 특성화자체평가위 9(교학부총장, 교내3·교외5)"]
+    assert mask_unsupported("위원 구성: 교내 3명, 교외 5명", ev, context=True)[1] == []
+    assert mask_unsupported("추진위 9명", ev, context=True)[1] == []
+    assert mask_unsupported("교내 4명", ev, context=True)[1] == ["4명"]
+    assert mask_unsupported("교외 3명", ev, context=True)[1] == ["3명"]
+    assert mask_unsupported("혁신위 7명", ev, context=True)[1] == ["7명"]
+    assert mask_unsupported("과제 3명", ["과제1 … 과제2 … 과제3·"], context=True)[1] == ["3명"]
+    assert mask_unsupported("과제 3명", ["과제3 인재육성"], context=True)[1] == ["3명"]
+    assert mask_unsupported("추진전략 3명", ["추진전략 3) 인재 양성"], context=True)[1] == ["3명"]
+    assert mask_unsupported("과제 3명", ["과제1 운영", "과제2 운영", "과제3·과제4"], context=True)[1] == ["3명"]   # 번호 이름은 근거 전체에서 본다

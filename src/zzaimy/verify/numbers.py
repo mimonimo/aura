@@ -1187,6 +1187,21 @@ class _Occ:
     cell: bool
     date: str = ""            # 숫자 앞 가까운 월·일(「10월 11일(토) 말벗 활동, 참여 9명」 의 10.11)
     count_line: bool = False  # 코드가 센 목록 항목 수 줄(「[셈] … 항목 수: 4개 4회」)
+    name: str = ""            # 단위 없이 이름 바로 뒤에 적은 수의 이름(메모 「교내3·교외5」 의 교내) — _name_before·_occ_one
+    label: str = ""           # 끝 꼴과 상관없이 수 바로 앞 이름(번호 이름 찾기 — 「과제1 …」 「프로그램 2 세부」)
+
+
+# 수 바로 앞 이름 낱말(붙거나 한 칸) — 「교내3」「혁신위 14(총장)」 의 교내·혁신위, 본문 「교내 3명」 의 교내
+_NAME_BEFORE = re.compile(r"([가-힣]{2,12})[ \t]?$")
+# 이름 뒤 수의 끝 — 다음 글자가 구분 기호·괄호·줄 끝일 때만(「교내3·」「14(총장)」「교외5)」). 「과제3 인재육성」「1. 」 처럼
+# 낱말·마침표가 이어지면 번호일 수 있어 이름 수로 보지 않는다
+_NAME_NUM_END = re.compile(r"[·/,，)\]）(（|;]|[ \t]*$|[ \t]*\n")
+
+
+def _name_before(text: str, start: int) -> str:
+    """start 앞 이름 낱말 — 수 바로 앞(붙거나 빈칸 하나)에 두 글자 넘는 한글 낱말이 있으면 그 낱말, 아니면 빈 글."""
+    nm_ = _NAME_BEFORE.search(text[max(0, start - 14):start])
+    return nm_.group(1) if nm_ else ""
 
 
 # 월·일 날짜 — 「10월 11일」「10. 11.」「2026.10.11」
@@ -1247,10 +1262,20 @@ def _occ_one(text: str, is_given: bool) -> tuple:
             # 숫자와 띄어 쓴 다음 낱말(「+31,600 대경권」「181 실적:」)은 셈 단위가 아니다 — 단위로 읽어 본문의 「31,600명」 을
             # 단위가 다르다며 막고 「확인 필요」 로 바꿨다(12-12 v4 회차 12: 자료에 있는 값이 비었다)
             unit = ""
+        name = ""
+        label = _name_before(src, m.start(1)) if m.group(1) in ("1", "2") and not unit else ""   # 번호 이름 찾기용(근거 전체에서 본다)
+        if (not unit and "." not in m.group(1) and "," not in m.group(1) and not _YEAR_LIKE.match(m.group(1))
+                and _NAME_NUM_END.match(src, m.end(1))):
+            name = _name_before(src, m.start(1))
+            if name and src[m.end(1):m.end(1) + 1] in ")）]":
+                # 닫는 괄호로 끝나면 앞에 열린 괄호가 있어야 한다(「(교학부총장, 교내3·교외5)」) — 「추진전략 3) …」 같은 목록 번호는 아니다
+                w_ = src[max(ls, m.start() - 200):m.start()]
+                if max(w_.rfind("("), w_.rfind("（"), w_.rfind("[")) <= max(w_.rfind(")"), w_.rfind("）"), w_.rfind("]")):
+                    name = ""
         occ = _Occ(m.group(1).replace(",", ""), unit, frozenset(_near_words(src, m.start(), m.end(), unit, memo=memo)),
                    is_given or lead[ls].startswith("◇ 집계"),
                    head0.startswith("|"), _date_before(src, m.start(), 40, memo),
-                   head0.startswith("[셈]") and "항목 수" in src[ls:m.start()])
+                   head0.startswith("[셈]") and "항목 수" in src[ls:m.start()], name, label)
         idx.setdefault(occ.value, []).append(occ)
     return tuple((v, tuple(o)) for v, o in idx.items())
 
@@ -1298,6 +1323,7 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
     found = occ.get(surface, [])
     if small:
         words = _near_words(src, m.start(), m.end(), unit)
+        draft_name = _name_before(src, m.start(1))
         date = _date_before(src, m.start(), 40)
         wide = None
         for o in found:
@@ -1312,6 +1338,13 @@ def _context_fail(src: str, m: re.Match, occ: dict[str, list[_Occ]], small: bool
                 if wide & o.words:
                     return None
             if not o.unit and (o.cell or o.given) and (words & o.words):   # 단위 없는 표 칸·집계 줄은 행·열·항목 이름이 겹칠 때만
+                return None
+            if (not o.unit and o.name and o.name == draft_name
+                    and not (any(x.label == draft_name for x in occ.get("1", ())) and any(x.label == draft_name for x in occ.get("2", ())))):
+                # 메모·요약의 「이름+수」(「교내3·교외5」) — 본문이 같은 이름 바로 뒤에 수+셈 단위로 썼으면(「교내 3명」) 그 수의 근거.
+                # 이름이 같아야 하고, 근거 쪽은 이름 뒤 수가 구분 기호·괄호·줄 끝으로 끝나며 번호 이름(1·2 가 다 있음)이 아니어야 한다
+                # (12-28 v4 1229 요청 31: 「교내 [확인 필요]」). 금액·%·연도는 여기까지 오지 않는다. 번호 이름은 근거 전체에서 그 이름 바로
+                # 뒤에 1 과 2 가 모두 있으면(「과제1 … 과제2」「프로그램 1·2」)
                 return None
         # 근거에서 이 단위가 늘 이 수와만 쓰였으면(「4트랙」 뿐) 다른 맥락의 값과 헷갈릴 일이 없다 — 12-24 v4 회차 요청 4: 키워드만 늘어놓은
         # 메모 「…코어기업 JD, 4트랙 12MD…」 에 둘레 낱말이 겹치지 않아 「4트랙」 을 두 번 막았다. 「명」 처럼 여러 수와 쓰인 단위는 그대로 견준다
