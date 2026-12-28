@@ -1792,7 +1792,7 @@ def _paren_calcs(src: str) -> list:
     return out
 
 
-def _paren_calc_ok(src: str, cands: list, term_ok, money_ok, occ_fn) -> list:
+def _paren_calc_ok(src: str, cands: list, term_ok, money_ok, occ_fn, kinds_fn=None) -> list:
     """_paren_calcs 후보 가운데 면제할 값 자리 — 항마다 본 관문(term_ok), % 값의 「×100」 의 100 만 예외. 금액 값: 곱셈·나눗셈 없는 식이고
     항×값 단위가 근거 금액(money_ok). 셈 단위 값: 더하고 빼는 항이 근거에서 같은 셈 단위로 나옴(occ_fn 이 없으면 면제 없음).
     단위 없는 값은 항 판정만."""
@@ -1811,8 +1811,20 @@ def _paren_calc_ok(src: str, cands: list, term_ok, money_ok, occ_fn) -> list:
                 break
         if not ok:
             continue
-        if not pct:
+        expr_ = pm.group(4)
+        if pct:
+            # 비율 꼴(나눗셈, ×100 은 있어도 됨)만. 더하기·빼기뿐인 % 식은 모든 항이 근거에 % 로 나올 때만, 그 밖(곱셈만 등)은 거절
+            # (12-28 보안 검토 23)
+            if not re.search(r"[÷/]", expr_):
+                if re.search(r"[×xX*]", expr_) or kinds_fn is None:
+                    continue
+                k_ = kinds_fn()
+                if not all("pct" in (k_.get(n_) or ()) for n_, *_x in nums):
+                    continue
+        else:
             kind = _num_kind(src, vm, draft=True)
+            if vm.group(2) and kind != "money":
+                continue                               # 금액 아닌 값에 크기 단위(만·천) — 항과 크기를 맞출 수 없어 면제 안 함(검토 23)
             if kind == "money":
                 won = _money_value(src, vm, draft=True)
                 mult_ = Decimal(won) / Decimal(vm.group(1).replace(",", "")) if won and Decimal(vm.group(1).replace(",", "")) else None
@@ -1824,7 +1836,10 @@ def _paren_calc_ok(src: str, cands: list, term_ok, money_ok, occ_fn) -> list:
                 if occ_fn is None or not c_:
                     continue
                 o_ = occ_fn()
-                if not all(any(o.unit and _same_counter(o.unit, c_) for o in o_.get(n_, ())) for n_, _s, _e, m_ in nums if not m_):
+                same_ = [any(o.unit and _same_counter(o.unit, c_) for o in o_.get(n_, ())) for n_, *_x in nums]
+                # 더하고 빼는 항은 모두 같은 셈 단위, 그리고 같은 셈 단위로 근거에 나온 항이 적어도 하나(「6점(18÷3)」 처럼 곱·나눗셈 항만이면
+                # 그중 하나는 같은 단위여야 — 빈 목록으로 참이 되지 않게, 검토 23)
+                if not any(same_) or not all(sm_ for sm_, (*_x, m_) in zip(same_, nums) if not m_):
                     continue
         out.append((pm.start(2), pm.end(2)))
         if pct:
@@ -2739,7 +2754,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     # 값 바로 뒤 괄호 계산식(「약 6.7점((80−60)÷3)」「75.0%(60/80×100)」) — 셈이 맞고 항이 모두 본 관문을 지나면 그 값 자리만 면제
     # (값을 근거 수 목록에 넣지 않는다 — 글 다른 곳의 같은 수까지 근거가 되지 않게). 금액 값은 더하고 빼는 항만으로 된 식이고 각 항을
     # 값의 단위로 읽은 금액이 근거 금액일 때만, 셈 단위 값은 더하고 빼는 항이 근거에서 같은 셈 단위로 나올 때만(12-28 보안 검토 22)
-    spans = spans + _paren_calc_ok(src, _paren_calcs(src), _term_ok, allowed_money | bare_, occ if context else None)
+    spans = spans + _paren_calc_ok(src, _paren_calcs(src), _term_ok, allowed_money | bare_, occ if context else None,
+                                   lambda: _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)))
     sum_good, wrong_sums = _sum_checks(src)
     for a_, b_, terms_, ranges_ in sum_good:
         if ranges_:

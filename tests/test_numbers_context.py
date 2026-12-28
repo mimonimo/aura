@@ -1402,3 +1402,17 @@ def test_security_review_22_paren_formula():
     assert "75,000천" in mask_unsupported("합계 75,000천원(10,000+65,000)", ["가 10,000원, 나 65,000원"], context=True)[1]
     assert mask_unsupported("합계 75,000천원(10,000+65,000)", ["가 10,000천원, 나 65,000천원"], context=True)[1] == []
     assert "6.7점" in mask_unsupported("증가폭 약 6.7점((80−60)÷3)", ["참여 80명, 60명, 3년"], context=True)[1]
+
+
+def test_security_review_23_paren_formula_kinds():
+    """12-28 보안 검토 23 — 「값(식)」 은 애매하면 면제 안 함. (1) 곱·나눗셈 항뿐인 셈 값(「6점(18÷3)」)도 같은 셈 단위로 근거에 나온 항이
+    하나는 있어야, (2) 금액 아닌 값에 크기 단위(「2만명(1+1)」)면 면제 안 함, (3) % 값은 나눗셈 비율 꼴, 또는 모든 항이 근거에 % 인 더하기·빼기만."""
+    from zzaimy.verify.numbers import mask_unsupported
+    assert mask_unsupported("평균 6점(18÷3)", ["참여 18명, 3년"], context=True)[1] == ["6점"]
+    assert mask_unsupported("평균 6점(18÷3)", ["총점 18점, 3년"], context=True)[1] == []
+    assert "20만" in mask_unsupported("참여 20만명(15+5)", ["가 15명, 나 5명"], context=True)[1]
+    assert mask_unsupported("합 20명(15+5)", ["가 15명, 나 5명"], context=True)[1] == []
+    assert "45" in mask_unsupported("달성률 45%(30+15)", ["참여 30명, 15명"], context=True)[1]
+    assert mask_unsupported("달성률 45%(30+15)", ["가 30%, 나 15%"], context=True)[1] == []
+    assert "60" in mask_unsupported("달성률 60%(30×2)", ["가 30%, 나 2%"], context=True)[1]
+    assert mask_unsupported("달성률 75.0%(60/80×100)", ["2차 60점, 5차 80점"], context=True)[1] == []
