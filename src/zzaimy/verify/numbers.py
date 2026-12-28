@@ -2022,6 +2022,17 @@ def _calc_cut_before(src: str, start: int) -> bool:
     return True
 
 
+# 비율 식의 백분율 상수 — 「917÷2,161×100=42.4%」「60/80×100」 의 ×100·÷100(곱하기·나누기 기호 바로 뒤 100 하나). 항은 근거 수여야 한다는
+# 조건에서 이 상수만 빼고, 식이 맞을 때 그 식 안 상수 자리만 면제한다
+_CALC_PCT_CONST = re.compile(r"[×xX*÷/][ \t]*(100)(?![\d.,])")
+
+
+def _calc_consts(m) -> list[tuple[int, int]]:
+    """맞게 셈한 식(derived_spans 가 결과를 받은 식) 안의 ×100·÷100 상수 자리 — 그 식 안에서만 면제(12-29). 틀린 식은 여기 오지 않는다."""
+    b = m.start(1)
+    return [(b + c.start(1), b + c.end(1)) for c in _CALC_PCT_CONST.finditer(m.group(1))]
+
+
 def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tuple[list[tuple[int, int]], set[str]]:
     """맞게 셈한 결과의 자리와 값 — (결과 글의 (시작, 끝) 목록, 결과 정준값). 반올림(「약」)은 0.5% 까지 같은 값으로 본다.
     ev_years(근거에 있는 연도)를 주면 연도 범위 햇수는 범위 양 끝이 근거에 있을 때만 — 연도는 수치 대조에서 빠져 지어낸 범위로 통과하지 않게."""
@@ -2037,6 +2048,7 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
             continue                                   # 식이 앞에서 잘렸다 — 「(△) 10 + 65 = 75」「100 − 10 + 65」 의 앞부분이 빠진 채 셈(12-28 보안 검토 13)
         if abs(want - got) <= max(abs(got) / 200, 0.5):
             spans.append((m.start(2), m.end(2)))
+            spans += _calc_consts(m)
             vals.add(_fmt(Decimal(want.numerator) / Decimal(want.denominator)))   # 결과 전체 값만(「1억 800만」 의 800 따로는 아니다)
             continue
         # 항은 맨숫자, 결과만 단위(「104+6,436=6,540백만원」「1.04+64.36=65.40%」 — 표 단위가 머리에 있는 값끼리의 셈). 12-25 v4 1224b 요청 38:
@@ -2047,7 +2059,7 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
         # 허용 오차는 보인 자릿수의 반올림만(「약」 이 붙을 때만 0.5%)
         terms_ = _unlabel(m.group(1))
         if (len(nums_) == 1 and unit_ and ev_nums is not None and re.fullmatch(r"[\d,.\s×xX*÷/+\-−]+", terms_.strip())
-                and all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(terms_))
+                and all(n.replace(",", "") in ev_nums for n in _NUMBER.findall(_CALC_PCT_CONST.sub(lambda c: c.group(0)[:-3], terms_)))
                 and (unit_ in ("%", "퍼센트") or (ev_units is not None and unit_ in ev_units))):
             want_ = Fraction(nums_[0].replace(",", ""))
             dec = len(nums_[0].split(".")[1]) if "." in nums_[0] else 0
@@ -2056,6 +2068,7 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
                 tol = max(tol, abs(got) / 200)
             if abs(want_ - got) <= tol:
                 spans.append((m.start(2), m.end(2)))
+                spans += _calc_consts(m)
     sp_, va_ = _row_ratios(src)
     spans += sp_
     vals |= va_

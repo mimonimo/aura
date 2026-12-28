@@ -1598,3 +1598,14 @@ def test_big_unit_money_rounding():
     assert mask_unsupported("합계 175억 원", ev, context=True)[1] == ["175억"]   # 정수는 정확히 맞아야
     assert mask_unsupported("참여 175.2만명", ev, context=True)[1] == ["175.2만"]
     assert mask_unsupported("합계는 22.8% 감소", ev, context=True)[1] == ["22.8"]
+
+
+
+def test_ratio_formula_hundred_constant_only_in_matched_formula():
+    """12-29 — 맞게 셈한 비율 식 안의 ×100·÷100 상수는 그 식 안에서만 면제. 값이 틀린 식 안의 100 은 그대로 가린다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["입학정원 2,161 / 공학·ICT 10개 917, 정원 80 중 60"]
+    assert mask_unsupported("전체 정원의 42.4%(917÷2,161×100=42.4%)", ev, context=True)[1] == []
+    assert mask_unsupported("충원율 75%(60/80×100=75%)", ev, context=True)[1] == []
+    assert "100" in mask_unsupported("전체 정원의 42.9%(917÷2,161×100=42.9%)", ev, context=True)[1]
+    assert mask_unsupported("정원 100명 가운데 42.4%(917÷2,161×100=42.4%)", ev, context=True)[1] == ["100"]
