@@ -533,8 +533,14 @@ def _bare_cells(ev: str) -> tuple:
         if _SEP_ROW.fullmatch(line.strip()):
             continue                                   # 마크다운 구분 줄
         cells = [(o_ + len(c_) - len(c_.lstrip()), c_.strip()) for o_, c_ in _cells(line)]
-        # 칸 안 여러 문단은 「 / 」 로 이어 읽힌다 — 첫 문단이 수 하나면 그 수가 칸 값(「9,000 / 상담창구· / 설명회 운영」, 소요예산(천원) 칸)
-        nums = [(k, cm) for k, (_o, c) in enumerate(cells) if len(c) <= _CELL_MAX for cm in [_PLAIN_CELL.fullmatch(c.split(" / ", 1)[0])] if cm]
+        nums = [(k, cm) for k, (_o, c) in enumerate(cells) if len(c) <= _CELL_MAX for cm in [_PLAIN_CELL.fullmatch(c)] if cm]
+        # 칸 안 여러 문단은 「 / 」 로 이어 읽힌다(「9,000 / 상담창구· / 설명회 운영」). 첫 문단이 수 하나이고 연도꼴이 아니며 그 열 머리가
+        # 금액·단위 머리(「소요예산 / (천원)」)인 칸만 값 칸으로 — 온 칸이 수인 칸과 따로, 그 열 머리가 있는 표 안에서만(보안 검토 32)
+        # 머리는 지금 표 머리, 자료 행 뒤에 수 없는 행이 모였으면 그 행들(이어 붙은 다음 표 머리 후보 — 아래 pend_head 판정이 새 머리로 올린다)
+        fp_ = [] if not in_table else _first_para_cells(cells, pend_head if data_seen and pend_head else head_rows)
+        if fp_ and not nums:
+            nums = fp_
+            fp_ = []
         if not in_table:
             in_table = True
             text_cols = set()
@@ -622,7 +628,7 @@ def _bare_cells(ev: str) -> tuple:
                 if not _NUMERIC_CELL.fullmatch(cells[k_][1] or "-"):
                     break
                 tail.add(k_)
-        for k, cm in nums:
+        for k, cm in nums + fp_:
             v = _fmt(Decimal(cm.group(1).replace(",", "")))
             head = " ".join(r[k][1] for r in head_rows if k < len(r))
             judged = _judge_cell(src, ls + cells[k][0], head, row_name, hdr_units, cap_units, memo)
@@ -652,6 +658,21 @@ def _bare_cells(ev: str) -> tuple:
             v, _u, _m, pos_ = out[at]
             out[at] = (v, unit_, money_, pos_)
     return tuple(out)
+
+
+def _first_para_cells(cells: list, head_rows: list) -> list:
+    """「첫 문단 / 나머지」 꼴 칸 가운데 첫 문단이 수 하나(연도꼴 아님)이고 같은 열 머리가 금액 말·금액 단위를 품은 칸 — [(열, 첫 문단 일치)]."""
+    out = []
+    for k, (_o, c) in enumerate(cells):
+        if " / " not in c or len(c) > _CELL_MAX or _PLAIN_CELL.fullmatch(c):
+            continue
+        cm = _PLAIN_CELL.fullmatch(c.split(" / ", 1)[0])
+        if not cm or ("," not in cm.group(1) and _YEAR_LIKE.match(cm.group(1))):
+            continue
+        head = " ".join(r[k][1] for r in head_rows if k < len(r))
+        if _MONEY_HEAD.search(head) or _CELL_UNIT.search(head):
+            out.append((k, cm))
+    return out
 
 
 def _countable_head(src: str, head: str, memo: dict) -> bool:
@@ -712,6 +733,23 @@ def _bare_money(evidence_texts: list[str]) -> frozenset:
             if u:
                 if Decimal(v):
                     out.add(_fmt(Decimal(v) * u))
+    return frozenset(out)
+
+
+def _bare_read(evidence_texts: list[str]) -> frozenset:
+    """근거 금액 표 칸의 (칸 수, 원 값) — 칸 단위가 하나로 정해진 칸만(_bare_money 규칙: 칸 단위, 없으면 근거 전체 선언이 하나일 때 그 단위).
+    근거 전체 선언 여럿에서 온 후보 단위·애매한 칸은 큰 단위 금액의 근거로 쓰지 않는다(보안 검토 32)."""
+    texts = [str(ev or "") for ev in evidence_texts]
+    every = frozenset().union(*(_declared_one(t) for t in texts)) if texts else frozenset()
+    only = next(iter(every)) if len(every) == 1 else None
+    out = set()
+    for t in texts:
+        for v, unit, money, _at in _bare_cells(t):
+            if not money or _ambiguous(unit):
+                continue
+            u = unit if unit is not None else only
+            if u and Decimal(v):
+                out.add((v, _fmt(Decimal(v) * u)))
     return frozenset(out)
 
 
@@ -839,40 +877,96 @@ def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derive
     return bool(seen) and "none" not in seen and d not in seen
 
 
-# 이어 적은 금액 — 「1억 2천만원」「8조 5,000억원」「3억 5백만 원」. 큰 단위 토큰 둘 이상이 단위 크기가 줄어드는 차례로 이어진 것
-_COMP_TOK = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[ \t]?(?:조|억|천만|백만|십만|만|천)"
-_COMPOUND = re.compile(_COMP_TOK + r"(?:[ \t]?" + _COMP_TOK + r")+(?:[ \t]?원)?")
-_COMP_PART = re.compile(r"((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)[ \t]?(조|억|천만|백만|십만|만|천)")
+# 이어 적은 금액·쌓인 단위 — 「1억 2천만원」「8조 5,000억원」「3천억원」「2천5백만원」「1만 2천원」. 수 뒤 작은 단위(천·백·십)와 큰 단위(조·억·만)가
+# 이어진 덩이를 한 값으로 읽는다. 작은 단위는 덩이 안에서 줄어드는 차례, 큰 단위도 줄어드는 차례여야 읽힌다(보안 검토 31·32)
+_K_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_K_AMOUNT = re.compile(r"(?<![\d.,])" + _K_NUM + r"[ \t]?[천백십조억만](?:[ \t]?(?:" + _K_NUM + r")?[ \t]?[천백십조억만])*(?:[ \t]?원)?")
+_K_TOK = re.compile(r"(" + _K_NUM + r")|([천백십])|([조억만])|(원)")
+_K_SMALL = {"천": 1000, "백": 100, "십": 10}
+_K_BIG = {"조": 10**12, "억": 10**8, "만": 10**4}
 _COMP_WIN = 80
+_CLOSED = "closed"
+
+
+def _read_k_amount(t: str):
+    """덩이 글 → (값 Decimal, 토큰 수) — 차례가 어긋나거나 단위 없는 수가 둘 이어지면 None(못 읽음)."""
+    total, group, pend, last_s, last_b, n = Decimal(0), Decimal(0), None, 10**5, 10**13, 0
+    for x in _K_TOK.finditer(t):
+        num, sm, bg = x.group(1), x.group(2), x.group(3)
+        if num:
+            if pend is not None:
+                return None
+            pend, n = Decimal(num.replace(",", "")), n + 1
+        elif sm:
+            u = _K_SMALL[sm]
+            if pend is None or u >= last_s:
+                return None
+            group, pend, last_s = group + pend * u, None, u
+        elif bg:
+            u = _K_BIG[bg]
+            if u >= last_b:
+                return None
+            if pend is not None:
+                group, pend = group + pend, None
+            if not group:
+                return None
+            total, group, last_s, last_b = total + group * u, Decimal(0), 10**5, u
+    if pend is not None:
+        group += pend
+    return total + group, n
 
 
 def _compound_at(src: str, pos: int):
-    """pos 의 수가 이어 적은 금액의 한 토큰이면 그 전체 값(원, 정준 글) — 단위가 줄어드는 차례이고 원이 붙거나 첫 단위가 억·조일 때만.
-    아니면 None. 앞뒤 _COMP_WIN 글자 창만 본다(길이에 선형)."""
+    """pos 의 수가 이어 적은 금액·쌓인 단위 덩이의 한 토큰이면 (값 정준 글, 금액인가) — 수 토큰 하나에 단위 하나뿐인 덩이(「8억」「5천만원」)는
+    None(한 토큰 길). 덩이를 못 읽으면 _CLOSED(겉모양 맞춤으로 빠지지 않게 닫는다). 앞뒤 _COMP_WIN 글자 창만 본다(길이에 선형)."""
     lo = max(0, pos - _COMP_WIN)
-    for c in _COMPOUND.finditer(src[lo:pos + _COMP_WIN]):
+    for c in _K_AMOUNT.finditer(src[lo:pos + _COMP_WIN]):
         a, b = lo + c.start(), lo + c.end()
         if not a <= pos < b:
             continue
-        parts = _COMP_PART.findall(c.group(0))
-        sizes = [_UNIT_VALUE[u] for _n, u in parts]
-        if len(parts) < 2 or any(x <= y for x, y in zip(sizes, sizes[1:])):
+        t = c.group(0)
+        units = re.findall(r"[천백십조억만]", t)
+        simple = len(re.findall(_K_NUM, t)) == 1 and (len(units) == 1 or "".join(units) in ("천만", "백만", "십만"))
+        if simple:
             return None
-        if not (c.group(0).rstrip().endswith("원") or sizes[0] >= 10**8):
-            return None
-        return _fmt(sum(Decimal(n.replace(",", "")) * z for (n, _u), z in zip(parts, sizes)))
+        r = _read_k_amount(t)
+        if r is None:
+            return _CLOSED
+        money = t.rstrip().endswith("원") or "억" in units or "조" in units
+        return _fmt(r[0]), money
     return None
 
 
-def _jo_not_money(src: str, m) -> bool:
-    """「조」 가 금액이 아닌 자리 — 조문 번호(「제3조」)와 조 편성(「2조 편성」「2조씩」)만."""
+_JO_PEOPLE = re.compile(r"학생|팀|명|조원")
+_JO_MONEY = re.compile(r"예산|투자|사업비|지원|원")
+
+
+def _jo_not_money(src: str, m, jo_ok=frozenset()) -> bool:
+    """「조」 가 금액이 아닌 자리 — 조문 번호(「제3조」), 조 편성(「2조 편성」「2조씩」)은 근거에 같은 수가 금액 아닌 「조」 로 있거나
+    가까이(같은 줄 앞뒤 30자) 사람·팀 말이 있고 금액 말이 없을 때만(보안 검토 32)."""
     if src[max(0, m.start(1) - 1):m.start(1)] == "제":
         return True
-    return bool(re.match(r"[ \t]?(?:편성|씩)", src[m.end():m.end() + 4]))
+    if not re.match(r"[ \t]?(?:편성|씩)", src[m.end():m.end() + 4]):
+        return False
+    if _fmt(Decimal(m.group(1).replace(",", ""))) in jo_ok:
+        return True
+    ls = src.rfind("\n", 0, m.start()) + 1
+    le = src.find("\n", m.end())
+    w = src[max(ls, m.start() - 30):min(le if le >= 0 else len(src), m.end() + 30)]
+    w_ = w.replace(m.group(0), " ", 1)
+    return bool(_JO_PEOPLE.search(w_)) and not _JO_MONEY.search(w_)
+
+
+_JO_EV = re.compile(r"(?<![\d,.제])(\d+)[ \t]?조(?![ \t]?(?:\d|원|억|만|천))")
+
+
+def _jo_values(evidence_texts) -> frozenset:
+    """근거에서 금액 아닌 「조」(「2조 편성」「3개 조」 꼴, 뒤에 금액 단위·원 없음)로 쓴 수."""
+    return frozenset(_fmt(Decimal(x.group(1))) for t in evidence_texts or [] for x in _JO_EV.finditer(str(t or "")))
 
 
 def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], money_ok: set[str], bare_ok=frozenset(),
-               bare_read=frozenset()) -> bool:
+               bare_read=frozenset(), jo_ok=frozenset()) -> bool:
     """근거에 있는 값인가 — 표면형·단위 환산(조·억·만…) 비교는 전처럼, 금액 단위 바꿈(500(백만원)=5억 원)은
     초안 쪽도 금액으로 읽힐 때만, 근거의 금액 값과만 견준다(사람 수·건수 같은 값과 단위 바꿈으로 맞추지 않게)."""
     s = m.group(1).replace(",", "")
@@ -887,10 +981,13 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
     # 「8 | 11 | … | 52」)로 「8억원」「11억원」 을 받지 않는다(12-29 v4 1230 요청 16: 실제는 8·11 백만원). 이어 적은 금액(「1억 2천만원」
     # 「8조 5,000억원」)은 전체 값으로만, 이어진 토큰도 같은 판정(보안 검토 30·31)
     comp_ = _compound_at(src, m.start(1)) if unit else None
+    if comp_ == _CLOSED:
+        return False
     if comp_ is not None:
-        return comp_ in canon_ok or comp_ in money_ok or comp_ in bare_ok
+        # 금액이면 근거 금액 값(원 값·금액 표 칸)과만 — 「참여 12,000명」 의 12,000 으로 「1만 2천원」 을 받지 않는다(보안 검토 32)
+        return comp_[0] in money_ok or comp_[0] in bare_ok if comp_[1] else comp_[0] in canon_ok
     # 억은 늘, 조는 조문·조 편성이 아니면, 만·천만·백만·십만·천은 금액으로 읽힐 때(원이 붙거나 금액 문맥, _money_value)
-    if unit and _UNIT_VALUE.get(unit, 1) >= 10**3 and (unit == "억" or unit == "조" and not _jo_not_money(src, m) or v):
+    if unit and _UNIT_VALUE.get(unit, 1) >= 10**3 and (unit == "억" or unit == "조" and not _jo_not_money(src, m, jo_ok) or v):
         big_ = _fmt(Decimal(s) * _UNIT_VALUE[unit])
         w_ = _fmt(Decimal(v or big_))
         # 근거 금액 표 칸은 칸 단위(애매하면 후보 단위 모두)로 읽은 값만 — 단위를 모르는 칸의 맨 수 겉모양으로는 받지 않는다(보안 검토 31)
@@ -3002,8 +3099,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
     allowed_canonical = allowed_canonical | derived
     bare_ = _ev_get(idx, "bare", lambda: _bare_money(evidence_texts))
     # 근거 금액 표 칸의 (칸 수, 칸 단위로 읽은 원 값) — 겉모양 수와 읽은 값이 함께 맞아야(_supported 의 큰 단위 금액)
-    bare_read_ = _ev_get(idx, "bare_read", lambda: frozenset((k_, x) for k_, e_ in _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts)).items()
-                                                          for x in e_[1]))
+    bare_read_ = _ev_get(idx, "bare_read", lambda: _bare_read(evidence_texts))
+    jo_ok_ = _ev_get(idx, "jo_ok", lambda: _jo_values(evidence_texts))
     # 셈 말 없이 「합계」「총」 으로 적은 합 — 「… 12,000천원, … 12,000천원으로 합계 24,000천원」(12-28 v4 1228 요청 23 「합계 [확인 필요]」).
     # 같은 줄 앞쪽의 이어진 같은 단위 수(둘 이상, 모두 근거 있는 값)의 합과 꼭 같을 때만 그 자리 하나
     bmap_ = None
@@ -3014,7 +3111,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         # 크기와 상관없이 먼저 근거 대조·단위 대조, context 면 맥락 대조까지(보안 검토 12-28 3차: 작은 수·구조 숫자를 바로 통과시켜
         # 근거 없는 항으로도 합계가 면제됐다). 작은 항은 맥락 대조 없이는 확인할 수 없으니 context 가 꺼져 있으면 그 합계는 면제하지 않는다
         small_ = _small_num(src, mm)
-        if not _supported(src, mm, allowed_surface, allowed_canonical, allowed_money, bare_, bare_read_):
+        if not _supported(src, mm, allowed_surface, allowed_canonical, allowed_money, bare_, bare_read_, jo_ok_):
             return False
         if bmap_ is None:
             bmap_ = _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts))
@@ -3162,7 +3259,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                 ctx_label = _flipped_label(src, m, evidence_texts, idx) or _mismatched_label(src, m, evidence_texts, idx)   # 반대 뜻·다른 것을 가리키는 라벨에 딸린 값
                 if ctx_label is None:
                     continue
-        elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money, bare_, bare_read_) \
+        elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money, bare_, bare_read_, jo_ok_) \
                 and not _unit_mismatch(src, m, _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts)),
                                        allowed_money, bare_, derived) \
                 and not _kind_mismatch(src, m, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)), allowed_money, bare_, derived):

@@ -593,7 +593,7 @@ def test_amount_with_wrong_money_unit_is_caught_when_evidence_unit_is_known():
     for ok in ("소요예산은 12백만원임", "소요예산은 12,000천원임", "| 세부 | 소요예산(백만원) |\n|---|---|\n| 진단 | 12 |"):
         assert mask_unsupported(ok, ev, context=True)[1] == [], ok
     # 근거 단위 선언이 둘(백만원·천원)이라 사업비 표 칸 12 의 단위가 애매하면 예전처럼 둔다
-    assert mask_unsupported("소요예산은 12천원임", ev[1:2] + ["단위 백만원", "단위: 천원"], context=True)[1] == []
+    assert mask_unsupported("소요예산은 12천원임", ev[1:2] + ["단위 백만원", "단위: 천원"], context=True)[1] == ["12천"]   # 근거 전체 선언 여럿에서 온 후보 단위로는 받지 않는다(보안 검토 32)
 
 
 def test_total_without_arith_word_is_kept_only_when_exact():
@@ -768,7 +768,7 @@ def test_security_review_1228d_ambiguous_cells_keep_candidate_readings():
     ev = [amb, "단위 백만원"]
     assert nm._bare_units_map(ev)["8"][1] == {"8000", "8000000"}
     assert mask_unsupported("특강 8억원", ev, context=True)[1] == ["8억"]
-    assert mask_unsupported("특강 8백만원", ev, context=True)[1] == []          # 표면 8 이 근거, 후보 단위 중 하나
+    assert mask_unsupported("특강 8백만원", ev, context=True)[1] == ["8백만"]   # 칸 단위가 애매하면 큰 단위 금액의 근거가 아니다(보안 검토 32)
     # 다른 표의 확정된 읽기(백만원)는 애매한 칸 때문에 지워지지 않는다
     ev2 = [amb, "<표 2> 내역 (단위: 백만원)\n| 구분 | 예산 | 비고 |\n| 캠프 | 8 | - |\n"]
     assert "8000000" in nm._bare_units_map(ev2)["8"][1]
@@ -1570,7 +1570,7 @@ def test_doc_header_cuts_unit_scope_and_doc_numbers_are_not_values():
     assert mask_unsupported("예산 3억원", ["《메모》 (문서 1)\n단위 백만원\n합계 300\n"], context=True)[1] == []
     ev = ["회의 메모: 단위 백만원", "다른 표 (단위: 천원)\n구분 | 금액\n가 | 10", "《자료》 (문서 3)\n표1\n영역 | 과제 | 과제 예산\n① | 정원 감축 | 20\n"]
     assert mask_unsupported("연도별 20억 원", ev, context=True)[1] == ["20억"]
-    assert mask_unsupported("과제 예산 20백만원", ev, context=True)[1] == []
+    assert mask_unsupported("과제 예산 20백만원", ev, context=True)[1] == ["20백만"]   # 근거 전체 선언 여럿에서 온 후보 단위(보안 검토 32)
 
 
 def test_table_share_of_total_column():
@@ -1670,3 +1670,31 @@ def test_money_cell_first_paragraph_number():
     ev = ["세부 프로그램명 | 추진 내용 | 소요예산 / (천원)\n재학생 지원 | 상담 | 9,000 / 상담창구· / 설명회 운영\n교원 지원 | 연수 | 10,000"]
     assert mask_unsupported("재학생 지원 9,000천원", ev, context=True)[1] == []
     assert mask_unsupported("재학생 지원 9,000백만원", ev, context=True)[1] == ["9,000백만"]
+
+
+
+def test_security_review_32_compound_stacked_jo_and_cells():
+    """12-29 보안 검토 32 — 이어 적은 금액은 근거 금액 값과만, 쌓인 단위(천억·2천5백만)는 한 금액으로 읽어 온 값만, 못 읽으면 닫는다.
+    조 편성 면제는 근거에 같은 수의 금액 아닌 조가 있거나 사람·팀 말만 가까이 있을 때. 칸 첫 문단 값은 금액 머리 열·연도꼴 아님만."""
+    from zzaimy.verify.numbers import mask_unsupported
+    assert mask_unsupported("1만 2천원", ["참여 12,000명"], context=True)[1] == ["1만", "2천"]
+    assert mask_unsupported("1만 2천원", ["예산 12,000원"], context=True)[1] == []
+    bare = ["구분 | 1차 | 2차 | 3차\n지원 | 3 | 25 | 2"]
+    for d in ("3천억원", "25백억원", "2천5백만원", "2천조원", "3천억"):
+        assert mask_unsupported(d, bare, context=True)[1], d
+    assert mask_unsupported("3천억원", ["예산 300,000,000,000원"], context=True)[1] == []
+    assert mask_unsupported("2천5백만원", ["예산 25,000,000원"], context=True)[1] == []
+    assert mask_unsupported("2천5백만원", ["예산 2,500원"], context=True)[1] != []
+    assert mask_unsupported("5백2천만원", ["예산 25,000,000원"], context=True)[1] != []   # 차례가 어긋나 못 읽음 — 닫는다
+    ev = ["구분 | 1차\n지원 | 2 | 8"]
+    assert mask_unsupported("학생 2조 편성", ev, context=True)[1] == []
+    assert mask_unsupported("예산 2조 편성", ev, context=True)[1] == ["2조"]
+    assert mask_unsupported("사업비 8조씩 투자", ev, context=True)[1] == ["8조"]
+    assert mask_unsupported("2조 편성", ["실습은 2조 편성으로 운영"], context=True)[1] == []
+    head = "세부 프로그램명 | 추진 내용 | 비고 | 소요예산 / (천원)\n"
+    assert mask_unsupported("재학생 지원 9,000천원", [head + "재학생 지원 | 상담 | 가 | 9,000 / 상담창구· / 설명회 운영\n교원 지원 | 연수 | 나 | 10,000"],
+                            context=True)[1] == []
+    assert mask_unsupported("재학생 지원 9,000천원", [head + "재학생 지원 | 상담 | 9,000 / 상담창구 | 가\n교원 지원 | 연수 | 나 | 10,000"],
+                            context=True)[1] == ["9,000천"]        # 금액 머리 열이 아닌 칸의 첫 문단
+    from zzaimy.verify.numbers import _bare_cells
+    assert [c[0] for c in _bare_cells(head + "재학생 지원 | 상담 | 가 | 2026 / 운영\n교원 지원 | 연수 | 나 | 10,000")] == ["10000"]   # 첫 문단이 연도꼴
