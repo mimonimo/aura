@@ -3355,6 +3355,8 @@ def sums_report(tb: "_Table", no) -> str:
             continue
         if re.search(r"학제|연번|순번|번호|학년|연도|년도|차년|기간|순위|등급|수업\s*연한", re.sub(r"\s", "", head(c))):
             continue                                         # 더하는 값이 아닌 열 — 「학제」 2·3 을 더해 소계 틀림으로 알렸다(12-25 v4 1225 요청 16)
+        if re.search(r"(?<!비)(?<!구성)(?:률|율)|평균|단가|지수|1인당", re.sub(r"\s", "", head(c))):
+            continue                                         # 비율 값(취업률·달성률·1인당)은 더하지 않는다 — 합계 행 「평균 61.62%」 를 본문 합 369.71 과 대 틀림으로 알렸다(12-30 v4 1232 요청 6)
         run, subs, leaves, notes, ok = [], [], [], [], 0
         gap_sub = False
         for i_, (r, v) in enumerate(nums):
@@ -3377,6 +3379,11 @@ def sums_report(tb: "_Table", no) -> str:
                 # 마지막 소계 뒤 소계 없는 묶음(「④ 사업관리」 3행)도 합계에 든다 — 소계 합만 견줘 2,000 ≠ 1,340 「틀림」 으로 알려
                 # 모델이 맞는 표를 두고 끝맺음 글을 세 번 고쳤다(12-27 v4 1226 요청 41 표185)
                 want = sum(subs) + tot_run if subs and not gap_sub else sum(x for _, x in leaves)
+                mean_ = (sum(x for _, x in leaves) / len(leaves)) if len(leaves) >= 2 else None
+                if mean_ is not None and abs(v - want) > 1e-6 and abs(v - round(mean_, 2)) < 0.0051:
+                    ok += 1                                  # 합계 칸이 본문 행 평균이다(공시 표 「평균」) — 더한 값과 대지 않는다
+                    run, subs = [], []
+                    continue
                 if abs(v - want) > 0.011 * max(1, abs(want)) / 100 + 1e-6:
                     notes.append(f"{r + 1}행 합계 {v:,.6g} ≠ " + (("소계 합" + (f" + 소계 없는 {len(run)}행" if run else "")) if subs and not gap_sub
                                                                  else "본문 행 합") + f" {want:,.6g}")
@@ -7892,8 +7899,12 @@ class EditTools:
         cells = a["cells"]
         if not all(isinstance(x, list) and len(x) == 3 for x in cells):
             return "바꾸지 않았다 — cells 는 [[행, 열, 값], …] 꼴이다(행·열은 1부터)."
+        over = []
         if len(cells) > SCATTER_MAX:
-            return f"바꾸지 않았다 — cells 는 한 번에 {SCATTER_MAX}칸까지다. 나눠서 부른다."
+            # 넘친 몫만 돌려보낸다 — 통째로 물리면 모델이 이미 만든 수백 칸을 처음부터 다시 써야 했다(12-30 v4 1232 요청 6: 교과목 표 두 번 물림)
+            cells, over = cells[:SCATTER_MAX], cells[SCATTER_MAX:]
+        over_note = (f"\n한 번에 {SCATTER_MAX}칸까지라 앞 {SCATTER_MAX}칸만 넣었다 — 뒤 {len(over)}칸({over[0][0]}행 {over[0][1]}열부터)은 "
+                     "넣지 않았다. 그 칸들만 cells 로 다시 부른다(앞 칸은 다시 보내지 않는다).") if over else ""
         fid = self._fid()
         keep, held = [], []
         hold = getattr(self.hw, "evidence_hold", None)
@@ -7907,7 +7918,7 @@ class EditTools:
                 else:
                     keep.append([r, c, v])
         if not keep:
-            return "넣지 않았다 — 모든 칸이 수치 관문에 걸렸다:\n" + "\n".join(held[:12])
+            return "넣지 않았다 — 모든 칸이 수치 관문에 걸렸다:\n" + "\n".join(held[:12]) + over_note
         rest = {k: x for k, x in a.items() if k != "cells"}
         rest["cells"] = keep
         self._cells_gated = True
@@ -7915,7 +7926,7 @@ class EditTools:
             out = self.run("hwp_table_edit", rest)
         finally:
             self._cells_gated = False
-        return out + (("\n수치 관문에 걸려 뺀 칸:\n" + "\n".join(held)) if held else "")
+        return out + (("\n수치 관문에 걸려 뺀 칸:\n" + "\n".join(held)) if held else "") + over_note
 
     def _one_cell_streak(self, a: dict) -> str:
         """같은 표에 칸 하나만 넣는 set_cells 가 잇달아 셋째가 되면 한 번에 여러 행·칸을 넣는 꼴을 한 번 알린다.

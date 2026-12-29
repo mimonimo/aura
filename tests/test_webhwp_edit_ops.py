@@ -1868,3 +1868,37 @@ def test_rebuild_merges_total_rows_across_blank_cells(tmp_path, monkeypatch):
     view = et.run("hwp_table_view", {"table": no})
     assert "① 구조개편[합침 2×1]" in view, view
     assert "① 영역 소계[합침 1×2]" in view and "합계[합침 1×2]" in view, view
+
+
+def test_sums_report_skips_rate_columns_and_accepts_mean_total():
+    """진학·취업률 열의 합계 칸은 「평균 61.62%」 — 본문 합 369.71 과 대 틀림으로 알리지 않는다(12-30 v4 1232 요청 6)."""
+    rows = [["참여학과명", "졸업자 수(A)", "진학·취업률(%)", "점수"], ["가", "229", "59.83", "10"], ["나", "91", "71.43", "20"],
+            ["다", "83", "40.96", "40"], ["합계", "403", "57.41", "23.33"]]
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    doc = eo._Doc(d)
+    t = [t for t in eo.list_tables(doc) if "진학" in eo._shown(eo._table_xml(doc, t))][0]
+    rep = eo.sums_report(eo._Table(eo._table_xml(doc, t)), t["no"])
+    assert "진학" not in rep and "틀린" not in rep, rep
+    rows[-1][1] = "500"
+    d, _ = eo.table_insert(_doc(), {"at": {"field": "1. 변경 사유"}, "values": rows})
+    doc = eo._Doc(d)
+    t = [t for t in eo.list_tables(doc) if "진학" in eo._shown(eo._table_xml(doc, t))][0]
+    assert "틀린 곳" in eo.sums_report(eo._Table(eo._table_xml(doc, t)), t["no"])
+
+
+def test_scattered_cells_over_limit_puts_first_part(tmp_path, monkeypatch):
+    """한도 넘는 cells 를 통째로 물리지 않는다 — 앞 몫은 넣고 남은 칸의 시작 자리를 알린다(12-30 v4 1232 요청 6)."""
+    app = _setup(tmp_path, monkeypatch)
+    db, base = app.state.db, Path(app.state.data_dir)
+    wt.ensure_all(db, base)
+    hw = wa.HwpTools(db, base, 55, "kim", "기획처", {"id": 1, "name": "시험 사업"}, lambda: [])
+    et = eo.EditTools(hw)
+    tid = next(line.split()[0] for line in hw.forms({"query": "예산 변경"}).splitlines() if "예산 변경" in line)
+    hw.start({"form": tid, "title": "한도 시험"})
+    no = re.search(r"표(\d+)", et.run("hwp_table_insert", {"at": {"field": "1. 변경 사유", "where": "end"}, "rows": 4, "cols": 2})).group(1)
+    monkeypatch.setattr(eo, "SCATTER_MAX", 3)
+    out = et.run("hwp_table_edit", {"table": no, "op": "set_cells",
+                                    "cells": [[1, 1, "가"], [1, 2, "나"], [2, 1, "다"], [3, 1, "라"], [4, 1, "마"]]})
+    assert "3개를 넣었다" in out and "뒤 2칸(3행 1열부터)" in out, out
+    view = et.run("hwp_table_view", {"table": no})
+    assert "다" in view and "라" not in view
