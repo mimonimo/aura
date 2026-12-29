@@ -164,3 +164,12 @@ def test_in_touched_scopes_extra_review_items():
     assert _in_touched("1.  대학 현황", t)
     assert not _in_touched("field:2. 특성화 계획 및 사업수행 의지", t)
     assert _in_touched("field:2. 특성화 계획 및 사업수행 의지", None)
+
+
+def test_lint_prose_calc():
+    import re
+    from zzaimy.app import webhwp_lint as wl
+    t = "반도체 분야가 전체 수요의 약 73%(127,000÷173,600×100=73.2%)를 차지하며"
+    assert wl._PROSE_CALC.search(t)
+    assert not wl._PROSE_CALC.search("다) 중도탈락률 A = 174/2,139×100 = 8.1%")
+    assert not wl._PROSE_CALC.search("집중도(23.7%)를 높인다")

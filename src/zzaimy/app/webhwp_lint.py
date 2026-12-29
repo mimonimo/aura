@@ -42,10 +42,13 @@ def _char_size(xml: str) -> int:
     return 1000                                              # 10pt 기준 — 글자 모양을 따라가지 않고 보수적으로
 
 
+_PROSE_CALC = re.compile(r"[(（][^()（）]{0,40}?\d[\d,.]*\s*[÷×*/]\s*\d[^()（）]{0,40}?=\s*[\d,.]+[^()（）]{0,6}[)）]")
+
+
 def issues(data: bytes) -> dict[str, list[str]]:
     """{갈래: [어디·무엇]} — 비었으면 깨끗하다."""
     out: dict[str, list[str]] = {k: [] for k in ("ditto", "empty_rows", "narrow", "placeholder", "picture_mark", "off_style", "toc_zero", "dup_table",
-                                                     "wide", "tall_row", "unsplit")}
+                                                     "wide", "tall_row", "unsplit", "prose_calc")}
     try:
         secs = _secs(data)
     except Exception:
@@ -108,6 +111,11 @@ def issues(data: bytes) -> dict[str, list[str]]:
                 out["placeholder"].append(t.strip())
             for m in _PIC.finditer(t):
                 out["picture_mark"].append(m.group(0))
+            # 문장 안 괄호에 셈 식이 그대로 — 「약 73%(127,000÷173,600×100=73.2%)를 차지」(12-30 v4 1232 요청 8). 정답 같은 사업계획서는
+            # 본문에 셈 과정을 적지 않는다. 지표 산출식 줄(괄호 밖 「A = …」)은 대상이 아니다
+            for m in _PROSE_CALC.finditer(t):
+                if re.search(r"[가-힣]", t[m.end():m.end() + 6]) and re.search(r"[가-힣]", t[max(0, m.start() - 12):m.start()]):
+                    out["prose_calc"].append(m.group(0)[:40])
         if off:                                              # 서식 규격 밖 글자(검정 아닌 색·기울임) — 견본 글 자리의 값·본문
             # 안쪽 런만 — 표·글상자를 품은 바깥 런(보이지 않는 붙들이, 빨강일 때가 있다)에서 표 안 첫 글까지 잡아 본문을 「규격 밖」 으로
             # 잘못 알렸다(12-22 v4 요청 7: 에이전트가 두 걸음 써 절 글꼴까지 바꿈)
@@ -236,6 +244,8 @@ LABEL = {"ditto": "「〃」 이 글자로 남은 표(위 칸과 합칠 자리)"
          "wide": "본문 폭보다 넓은 표(오른쪽으로 넘침 — hwp_table_edit widths 로 줄이거나 열을 나눈다)",
          "tall_row": "쪽 높이에 가까운 칸(쪽에서 못 나눠 아래가 잘림 — 긴 글은 행을 나눠 넣거나 글로 뺀다)",
          "unsplit": "쪽보다 큰데 쪽 나눔을 막은 표(통째로 넘어가거나 잘림 — 행 단위로 나뉘게 한다)",
+         "prose_calc": "문장 안 괄호에 셈 식이 그대로(결과 값만 남기고 바탕 두 수는 문장에 적는다 — 「전체 173,600명 가운데 127,000명(73.2%)」 꼴, "
+                       "그 문장만 hwp_replace. 지표 산출식 줄은 그대로)",
          "off_style": "서식 규격 밖 글자(파랑·빨강·기울임 — 견본 글 꼴을 물려받음, 그 칸·글을 같은 값으로 다시 넣으면(set_cells·hwp_write) "
                       "검정 바른 꼴이 된다. 글꼴·크기는 그대로이니 hwp_text_style 로 문서 전체 글꼴을 바꾸지 않는다)"}
 
