@@ -754,3 +754,20 @@ def test_tidy_drops_parenthesized_check_arithmetic():
     assert wa.tidy_lines("합계 96,000천원(84,000+12,000=96,000천원)임.") == "합계 96,000천원임."
     assert wa.tidy_lines("정원 627명(2028학년도 기준)임.") == "정원 627명(2028학년도 기준)임."
     assert wa.tidy_lines("중도탈락률 = 174/2,139×100 = 8.1%") == "중도탈락률 = 174/2,139×100 = 8.1%"
+
+
+def test_finish_notes_flag_new_english_words_in_cells():
+    """표 칸으로 넣은 글의 영어 낱말(「50개cumulative」)도 끝맺음 점검이 짚는다 — 절 관문을 지나지 않는 길(12-29 v4 1230 요청 33)."""
+    import io, zipfile
+    from zzaimy.app import webhwp_agent as wa
+    def doc(*ps):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("Contents/section0.xml", "<hs:sec>" + "".join(f"<hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p>" for t in ps) + "</hs:sec>")
+        return b.getvalue()
+    hw = wa.HwpTools.__new__(wa.HwpTools)
+    hw.start_bytes = (5, doc("서식 PDCA 체계"))
+    hw.fid = lambda: 5
+    hw._doc_bytes = lambda: doc("서식 PDCA 체계", "연차별 15→50개cumulative 확보로 채용 풀 확대")
+    got = " ".join(hw.finish_notes())
+    assert "「cumulative」" in got and "PDCA" not in got

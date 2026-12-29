@@ -2258,6 +2258,67 @@ def _num(s: str):
         return None
 
 
+_UNIT_PAREN = re.compile(r"[(（]([^()（）]{1,16})[)）]\s*$")
+_UNIT_TOKEN = re.compile(r"^(?:%p|[%％]|[가-힣]{1,4}|[A-Za-z]{1,4})$")
+_CELL_UNIT = re.compile(r"\d\s*(%p|[%％]|[가-힣]{1,3})\s*$")
+
+
+def _series_unit(name: str, cells: list[str]) -> str:
+    """계열 단위 — 이름 끝 괄호(「(개사)」「(%)」「(’27, 명)」 의 쉼표 뒤 마지막 토막)에서, 없으면 값 칸 꼬리(「70%」「15명」)에서.
+    연도·수만 든 괄호는 단위가 아니다. 모르면 빈 글."""
+    m = _UNIT_PAREN.search(str(name or "").strip())
+    if m:
+        tok = re.split(r"[,，/·]", m.group(1))[-1].strip().replace("％", "%")
+        if _UNIT_TOKEN.match(tok):
+            return tok
+    tails = {mm.group(1).replace("％", "%") for c in cells if (mm := _CELL_UNIT.search(str(c or "").strip()))}
+    return tails.pop() if len(tails) == 1 else ""
+
+
+def bar_unit_groups(series: list[str], cells: list[list[str]]) -> list[tuple[str, list[int]]]:
+    """막대 계열을 단위 묶음으로 — [(단위, [계열 번호…])…]. 아는 단위가 둘 넘게 갈릴 때만 나누고(모르는 단위 계열은 따로 한 묶음),
+    아니면 한 묶음 그대로. 개사 15~50 과 % 70~90 을 한 높이 축에 세워 막대 높이 비교가 뜻이 없었다(12-29 v4 1230 요청 27 그림 비교)."""
+    nser = max([len(series)] + [len(r) for r in cells])
+    units = [_series_unit(series[k] if k < len(series) else "", [r[k] for r in cells if k < len(r)]) for k in range(nser)]
+    known = list(dict.fromkeys(u for u in units if u))
+    if len(known) < 2:
+        return [("", list(range(nser)))]
+    groups = [(u, [k for k in range(nser) if units[k] == u]) for u in known]
+    rest = [k for k in range(nser) if not units[k]]
+    return groups + ([("", rest)] if rest else [])
+
+
+def _chart_panels(p: _Pen, sec, groups, series, items, x, y, w, h, dry, y0) -> int:
+    """단위 묶음마다 나란한 작은 막대 그래프 — 한 줄 셋까지, 넘으면 다음 줄. 칸 제목은 계열 이름(단위). 칸마다 색을 이어 돌린다."""
+    ncol = min(3, len(groups))                                         # 섹션 제목 띠는 _sec_chart 가 이미 그렸다
+    pg = GAP * 2
+    pw = (w - pg * (ncol - 1)) / ncol
+    fh = p.f(24, True)
+    panels = []
+    for gi, (unit, ks) in enumerate(groups):
+        names = [series[k] if k < len(series) else "" for k in ks]
+        label = " · ".join(n for n in names if n) or (f"({unit})" if unit else "")
+        if unit and label and not _UNIT_PAREN.search(label):
+            label += f" ({unit})"
+        sub_items = [{"parts": [r[0]] + [r[1 + k] if 1 + k < len(r) else "" for k in ks]} for r in items]
+        sub = dict(sec, title="", head=True, _c0=sum(len(g) for _, g in groups[:gi]),
+                   items=[{"parts": ["구분"] + names}] + sub_items)
+        lh_ = p.text_h(label, fh, pw - 20) + 10 if label else 0
+        panels.append((label, sub, lh_, _sec_chart(p, sub, 0, 0, pw, 0, True)))
+    for r0 in range(0, len(panels), ncol):
+        line = panels[r0:r0 + ncol]
+        lab_h = max(l_ for _, _, l_, _ in line)
+        ph = max(c_ for *_, c_ in line)
+        if not dry:
+            for j, (label, sub, _, _) in enumerate(line):
+                px = x + j * (pw + pg)
+                if label:
+                    p.text(px + 10, y, pw - 20, label, fh, p.t["main"])
+                _sec_chart(p, sub, px, y + lab_h, pw, ph, False)
+        y += lab_h + ph + (GAP if r0 + ncol < len(panels) else 0)
+    return max(h, y - y0) if not dry else y - y0
+
+
 def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
     """막대·선 차트 — 항목 줄 「- 라벨 | 값 | 값2 …」, 머리 줄 「- 구분 | 계열1 | 계열2」(값 없는 첫 줄)는 계열 이름.
     정원 추이·예산 비율 같은 차트 계획이 글 상자로만 그려지던 것(12-12 v4 회차 12)."""
@@ -2270,6 +2331,11 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
         series, items = items[0][1:], items[1:]
     rows = [(r[0], [_num(c) for c in r[1:]]) for r in items if len(r) > 1]
     rows = [(lab, vals) for lab, vals in rows if any(v is not None for v in vals)][:12]
+    if sec["kind"] == "bar" and rows:
+        # 단위가 다른 계열(개사와 %)은 한 축에 두지 않고 단위 묶음마다 나란한 그래프로(12-29 v4 1230 요청 27 그림 비교)
+        groups = bar_unit_groups(series, [r[1:] for r in items if len(r) > 1])
+        if len(groups) > 1:
+            return _chart_panels(p, sec, groups, series, [r for r in items if len(r) > 1], x, y, w, h, dry, y0)
     plot_h = int((380 if sec["kind"] == "bar" else 260) * p.s)
     fl, fv = p.f(22), p.f(20, True)
     leg_h = p.lh(fl) + 8 if len(series) > 1 else 0
@@ -2287,6 +2353,8 @@ def _sec_chart(p: _Pen, sec, x, y, w, h, dry) -> int:
     top, bottom = y + leg_h + 10, y + leg_h + 10 + plot_h
     left, right = x + 20, x + w - 20
     palette = [p.t["main"], p.t.get("accent", (230, 140, 60)), (90, 160, 110), (150, 110, 190), (200, 80, 90), (60, 150, 180)]
+    c0 = sec.get("_c0", 0) % 6                                         # 단위 묶음 칸은 앞 칸 다음 색부터
+    palette = palette[c0:] + palette[:c0]
     if leg_h:
         lx = left
         for k, name in enumerate(series[:6]):               # 계열 다섯째부터 범례에서 빠졌다(12-26 요청 27)

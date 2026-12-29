@@ -4954,6 +4954,21 @@ class HwpTools:
                     or f'hwp_replace {{"find": "{b_}", "replace": "{a_}", "scope": "all"}}'
                 notes.append(f"같은 이름이 띄어쓰기만 다르게 섞였다: 「{a_}」·「{b_}」 — 문서에 더 많이 쓰인 「{a_}」 하나로 맞춘다"
                              f"({calls_}). 서로 다른 조직이면 그대로 둔다.")
+            try:
+                # 표 칸·칸 문단으로 넣은 글은 절 관문(check_body)의 영어 낱말 검사를 지나지 않는다 — 「50개cumulative」 가 표 칸에 남았다
+                # (12-29 v4 1230 요청 33). 이번 요청에 새로 생긴 문단에서 본다(자료·앞 문서에 있던 낱말은 뺀다)
+                ev_l = "\n".join(before_p)
+                try:
+                    ev_l += "\n" + "\n".join(str(e) for e in (self.evidence() if callable(self.evidence) else []) or [])
+                except Exception:
+                    pass
+                lat_ = foreign_latin("\n".join(fresh), ev_l)
+                if lat_:
+                    calls_l = " / ".join(f'hwp_replace {{"find": "{w}", "replace": "<한글 낱말>", "scope": "all"}}' for w in lat_[:4])
+                    notes.append(f"이번에 쓴 글에 영어 낱말 {', '.join('「' + w + '」' for w in lat_[:6])} 이(가) 섞였다 — 한국어 문서다. "
+                                 f"한글 낱말로 바꾼다: {calls_l}. 자료에 그대로 있는 이름이면 그대로 둔다.")
+            except Exception:
+                pass
             for t_ in total_mismatches(fresh):
                 notes.append(f"총수와 괄호 안 내역의 합이 다르다: 「{t_}」 — 근거 자료로 총수나 내역을 맞추고, 근거가 없으면 내역을 빼거나 「확인 필요」 로 둔다.")
         except Exception:
