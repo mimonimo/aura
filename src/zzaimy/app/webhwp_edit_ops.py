@@ -5268,6 +5268,28 @@ def _same_tail(doc, a: dict, find: str, rep: str) -> str:
     return tails.pop() if len(tails) == 1 else ""
 
 
+def _seam_overlap(doc, a: dict, find: str, rep: str) -> int:
+    """찾은 글 끝을 이어 쓴 바꿀 글이 찾은 자리 바로 뒤 글과 겹치는 글자 수 — find 「…압도」·rep 「…압도적」·뒤 「적임」 이면 1
+    (그대로 바꾸면 「압도적적임」, 12-30 v4 1232 요청 8). rep 가 find 끝 두 글자를 그대로 둔 채 뒤 글 앞머리를 덧붙였을 때만, 찾은
+    자리마다 같은 수일 때만(다르면 0)."""
+    if len(find) < 2 or len(rep) < 3:
+        return 0
+    ks = set()
+    for n, s, e in _scope_spans(doc, a):
+        text = _text(doc.secs[n][s:e])
+        for i in re.finditer(re.escape(find), text):
+            after = text[i.end():i.end() + 4]
+            k = 0
+            for j in range(3, 0, -1):
+                piece = after[:j]
+                if (len(piece) == j and re.fullmatch(r"[가-힣A-Za-z0-9]+", piece) and rep.endswith(piece)
+                        and rep[:-j].endswith(find[-2:]) and not find.endswith(piece)):
+                    k = j
+                    break
+            ks.add(k)
+    return ks.pop() if len(ks) == 1 else 0
+
+
 @_guarded
 def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     """문서 전체(또는 범위)에서 낱말 바꾸기 — 글 조각(<hp:t>) 안의 글만 바꾼다. 필드 이름·안내 글(parameters)은 건드리지 않는다.
@@ -5324,6 +5346,10 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
             raise
         except Exception:
             pass
+    seam_ = _seam_overlap(doc, a, find, rep)
+    if seam_:
+        rep = rep[:-seam_]                                   # 뒤 글과 겹친 끝 글자는 빼고 바꾼다 — 겹친 채면 「압도적적임」
+        a = {**a, "_seam_note": f" (바꿀 글 끝 「{rep[-2:] if len(rep) >= 2 else rep}…」 뒤 {seam_}글자가 문서의 뒤 글과 겹쳐 빼고 바꿨다)"}
     tail_ = _same_tail(doc, a, find, rep)
     if tail_ and not a.get("_tail"):
         # 바꿀 글이 괄호로 끝나는데 찾은 자리 바로 뒤에 같은 꼴 괄호가 이미 있다 — 그 괄호까지 바꾼다. 12-08 대화 947: 「기간」 →
@@ -5445,7 +5471,7 @@ def replace_text(data: bytes, a: dict) -> tuple[bytes, str]:
     return doc.pack(), f"「{find[:30]}」 → 「{rep[:30]}」 {total}곳을 바꿨다." + (
         f" 절 이름도 함께 바꿨다: " + ", ".join(f"「{x}」" for x in renamed[:4]) if renamed else "") + (
         " 바꾼 글이 앞뒤 한글 낱말에 붙은 자리: " + " / ".join(f"「…{x}…」" for x in glued_[:3])
-        + " — 띄어쓰기가 맞는지 보고, 틀리면 앞 낱말을 붙여 찾아 다시 바꾼다(예: 「앞말바꾼말」 → 「앞말 바꾼말」)." if glued_ else "")
+        + " — 띄어쓰기가 맞는지 보고, 틀리면 앞 낱말을 붙여 찾아 다시 바꾼다(예: 「앞말바꾼말」 → 「앞말 바꾼말」)." if glued_ else "") + str(a.get("_seam_note") or "")
 
 
 _HANGUL = re.compile(r"[가-힣]")

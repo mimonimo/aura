@@ -1902,3 +1902,16 @@ def test_scattered_cells_over_limit_puts_first_part(tmp_path, monkeypatch):
     assert "3개를 넣었다" in out and "뒤 2칸(3행 1열부터)" in out, out
     view = et.run("hwp_table_view", {"table": no})
     assert "다" in view and "라" not in view
+
+
+def test_replace_trims_seam_overlap_with_following_text():
+    """find 「…압도」·replace 「…압도적」 인데 문서 뒤 글이 「적임」 이면 「압도적적임」 이 되지 않게 겹친 끝을 뺀다(12-30 v4 1232 요청 8)."""
+    d, _ = eo.replace_text(_doc(), {"find": "변경", "replace": "수요가 압도적임"})
+    d, msg = eo.replace_text(d, {"find": "수요가 압도", "replace": "수요(+46,600명)가 압도적"})
+    _ok(d)
+    assert "압도적임" in _sec(d) and "압도적적임" not in _sec(d) and "겹쳐 빼고" in msg, msg
+
+
+def test_tidy_drops_calc_paren_with_tbd_result():
+    from zzaimy.app import webhwp_agent as wa
+    assert wa.tidy_lines("약 73%(127,000÷173,600×100≈[확인 필요])를 차지") == "약 73%를 차지"
