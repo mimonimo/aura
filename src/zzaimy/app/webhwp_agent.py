@@ -100,6 +100,13 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
     while i < len(lines):
         ln = lines[i]
         if ln.strip().startswith("```"):
+            kf_ = None if inside else re.match(r"^\s*```\s*([가-힣A-Za-z]{1,6})\s*[:：]\s*(.*)$", ln)
+            if kf_ and _kind_word(kf_.group(1)):
+                # 울타리 정보 자리에 갈래 낱말을 씀(「```위계:」) — ```도식 으로 못 알아봐 「```위계:」 와 「- 총장」 줄이 본문에 남았다(12-29 v4 1230 Ⅲ 1.1)
+                out += ["```도식", f"{kf_.group(1)}: {kf_.group(2).strip()}".rstrip()]
+                inside = True
+                i += 1
+                continue
             if not inside and re.match(r"^\s*```\s*(?:도식|diagram)", ln):
                 # 울타리 바로 앞(빈 줄 건너) 「제목: …」「- 제목: …」「도식: …」 줄은 그 도식의 제목 — 울타리 밖에 두면 그림 위에
                 # 「- 제목: 성과 공유·확산 대상별 체계」 가 본문 글로 남았다(12-28 v4 1229 요청 37·30 등 8곳)

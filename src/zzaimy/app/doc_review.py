@@ -825,6 +825,71 @@ def label_value_mismatches(tables: list, texts: list[tuple[str, str]] | None, li
 
 
 
+def _src_tables(texts) -> dict[tuple, tuple[str, int, list[str]]]:
+    """자료 글의 표 묶음(「표N」 줄 뒤 「a | b | …」 줄들) → 머리줄 칸 묶음별 (문서 제목, 본문 행 수, 머리 칸).
+    같은 문서에서 머리줄이 같은 표(쪽이 넘어가 둘로 나뉜 표)는 행 수를 더한다."""
+    out: dict[tuple, tuple[str, int, list[str]]] = {}
+    for title, x in texts or []:
+        for blk in re.split(r"\n\s*\n|\n(?=표\d+\n)", str(x or "")):
+            lines = [ln for ln in blk.split("\n") if " | " in ln]
+            if len(lines) < 3:
+                continue
+            head = [_nk(re.sub(r"<br\s*/?>", "", c)) for c in lines[0].split(" | ")]
+            head = [h for h in head if h]
+            if len(set(head)) < 4 or any(re.search(r"\d", h) for h in head):
+                continue
+            body = [ln for ln in lines[1:] if not re.fullmatch(r"[\s|]*", ln)
+                    and [_nk(re.sub(r"<br\s*/?>", "", c)) for c in ln.split(" | ")][:len(head)] != head]
+            key = (str(title), tuple(head))
+            prev = out.get(key)
+            out[key] = (str(title), (prev[1] if prev else 0) + len(body), head)
+    return out
+
+
+_UNIT_SLOT = re.compile(r"^[개원명%점건회년월일시간학점과팀]{1,2}$")
+
+
+def unit_slot_tables(tables: list, least: int = 3) -> list[str]:
+    """값 없이 단위 글자(「명」「원」「개」)만 남은 칸이 여럿인 표 — 양식이 값 자리에 단위만 적어 둔 칸이라 비어 있는 것이다
+    (v4 1230 요청 5: 대학 현황 표 12칸이 「명」·「원」 뿐인데 「이미 채워짐」 으로 넘어갔다)."""
+    out: list[str] = []
+    for label, tno, rows in tables:
+        hits = [(i, j, c.strip()) for i, r in enumerate(rows) for j, c in enumerate(r) if _UNIT_SLOT.match((c or "").strip())]
+        if len(hits) >= least:
+            at = ", ".join(f"{i + 1}행 {j + 1}열 「{u}」" for i, j, u in hits[:4])
+            out.append(f"「{label}」 표{tno} 에 값 없이 단위만 든 칸이 {len(hits)}곳 남았다({at}{' 외' if len(hits) > 4 else ''}) — "
+                       f"빈칸이다: 자료 값을 단위와 함께 넣는다(hwp_table_edit {{table: {tno}, op: set_cells}}), 자료에 없으면 「확인 필요」.")
+    return out
+
+
+def short_source_tables(tables: list, texts, only_tnos: set | None = None) -> list[str]:
+    """자료 표와 머리줄이 같은 작업본 표인데 행이 자료보다 크게 모자란 곳 — v4 1230 요청 5: 교원 현황 자료는 37행인데
+    작업본 표는 양식 예시 3행만 채워져 「이미 채워져 있었음」 으로 넘어갔다. 판단·고침은 27B 가 한다."""
+    src = _src_tables(texts)
+    if not src:
+        return []
+    out: list[str] = []
+    for label, tno, rows in tables:
+        if only_tnos is not None and tno not in only_tnos:
+            continue
+        top = {_nk(c) for r in rows[:2] for c in r if c and c.strip()}
+        if len(top) < 4:
+            continue
+        best = None
+        for (_t, _h), (title, n, head) in src.items():
+            hit = sum(1 for h in set(head) if h in top)
+            if hit >= 4 and hit >= 0.7 * len(set(head)) and (best is None or hit > best[0]):
+                best = (hit, title, n)
+        if not best or best[2] < 5:
+            continue
+        hr = 2 if len(rows) > 1 and sum(1 for c in rows[1] if _nk(c) in top and c.strip()) >= 2 else 1
+        body = [r for r in rows[hr:] if any((c or "").strip() for c in r)]
+        if len(body) < 0.6 * best[2]:
+            out.append(f"「{label}」 표{tno} 은 자료 「{best[1][:30]}」 의 표와 머리줄이 같은데 자료는 {best[2]}행, 작업본 표는 {len(body)}행이다 — "
+                       f"행이 빠졌다: 자료 표를 끝까지 읽고(read_found 이어 읽기) hwp_table_edit {{table: {tno}, op: rebuild, values: […]}} 로 자료 행을 모두 넣는다.")
+    return out
+
+
 _HEAD_NAME = re.compile(r"^(?P<pre>.*?\S)\s*[:：]\s*(?P<name>[^:：]{3,40})$")
 _DEFINES = re.compile(r"(?:^|[)\]]\s*)([가-힣A-Za-z0-9·()\s]{3,30}?)(?:이)?란\s")
 
@@ -918,7 +983,7 @@ def doubled_endings(paras: list[str]) -> list[str]:
 
 def raw_spec_lines(paras: list[str]) -> list[str]:
     """그림이 되지 않고 본문에 남은 도식 꼴 줄(「틀: 단계」「매핑: …」)."""
-    return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S", p)]
+    return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S|\s*```", p)]      # 「```위계:」 같은 울타리 줄이 본문에 남음(12-29 v4 1230 Ⅲ 1.1)
 
 
 # 양식의 작성요령 글 — 「…등을 작성」「…구체적으로 기술」「…계산하여 기재」 처럼 「을·를·으로·하여·경우」 뒤에 쓰라는 말(작성·기재·기술…)로
@@ -1272,6 +1337,12 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                                          + " 에도 양식 작성요령 글이 남았다 — 위와 같이 지우거나 내용으로 바꾼다."]
     issues = form_issues + money_unit_mix(sec_paras, all_tables, only) + issues   # 작성요령 잔재·금액 단위 섞임은 확실한 결함 쪽 — 표 합 후보에 밀려 잘리지 않게
     issues = cut_titles(sec_paras, all_tables)[:2] + unbacked_glosses(sec_paras, all_tables, texts) + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
+    us_ = unit_slot_tables(all_tables)
+    if only:
+        us_ = [x for x in us_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
+    if len(us_) > 3:                                                 # 다른 후보를 밀어내지 않게 셋만 자세히
+        us_ = us_[:3] + ["그 밖에 " + ", ".join(x.split(" 에 값", 1)[0] for x in us_[3:9]) + " 에도 단위만 든 빈 값 칸이 남았다 — 위와 같이 채운다."]
+    issues = short_source_tables(all_tables, texts) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)

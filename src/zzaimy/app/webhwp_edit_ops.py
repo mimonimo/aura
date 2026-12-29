@@ -5069,13 +5069,14 @@ def form_map(data: bytes, a: dict | None = None) -> str:
         except Exception:
             continue
         cells = [_text(c) for c in re.findall(r"<hp:tc\b.*?</hp:tc>", re.sub(r"<hp:parameters\b.*?</hp:parameters>", "", xml, flags=re.S), flags=re.S)]
-        filled = sum(1 for c in cells if c.strip())
+        slot_ = sum(1 for c in cells if c.strip() and (_UNIT_ONLY.match(c.strip()) or _sample_text(c.strip())))
+        filled = sum(1 for c in cells if c.strip()) - slot_       # 「명」·「원」 처럼 단위만 든 칸은 빈칸 — 37/37 로 보여 「이미 채워짐」 으로 넘어갔다(v4 1230 요청 5: 대학 현황 값 칸이 전부 단위뿐)
         sec = ww.section_before(data, x["sec"], x["s"]) or "(장 밖·표지)"
         if sec not in rows:
             rows[sec] = []
             order.append(sec)
         head = " | ".join(c[:10] for c in cells[:5] if c.strip())[:70]
-        rows[sec].append((f"  표{x['no']} {tb.nr}행×{tb.nc}열{' (안에 표가 든 바깥 표)' if x.get('outer') else ''} 채움 {filled}/{len(cells)} — 「{head}」",
+        rows[sec].append((f"  표{x['no']} {tb.nr}행×{tb.nc}열{' (안에 표가 든 바깥 표)' if x.get('outer') else ''} 채움 {filled}/{len(cells)}{f'(단위·예시 글자만 든 빈칸 {slot_}개)' if slot_ else ''} — 「{head}」",
                           re.sub(r"\s+", "", "".join(cells))[:2000]))
     from zzaimy.app import webhwp_blocks as wb
     try:
