@@ -2640,13 +2640,19 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
     src = text or ""
     calcs = []
     for m in _calc_iter(src):
-        expr = m.group(1)
+        expr, start = m.group(1), m.start()
         if re.search(r"\s/\s", expr):
-            # 「50만 원 × 12개월 = 600만 원 / 600만 원 + 600만 원 = 1,200만 원」 — 띄운 「 / 」 는 셈 줄 사이 나눔이다. 마지막 마디만 셈한다
-            # (12-30 규정 QA 889-3: 맞게 셈한 1,200만·200만 에 「근거 확인 필요」 가 붙음). 마디가 셈이 아니면 버린다
-            expr = re.split(r"\s/\s", expr)[-1]
-            if not re.search(_OP, expr) or _CHAIN_TAIL.search(src[max(0, m.start(1) + m.group(1).rfind(expr) - 24):m.start(1) + m.group(1).rfind(expr)]
-                                                            .replace(" / ", " ")):
+            # 「= 600만 원 / 600만 원 + 600만 원 = 1,200만 원」 — 셈 마디 앞이 앞 셈의 「=」 로 끝날 때만 띄운 「 / 」 를 셈 줄 나눔으로 보고
+            # 마지막 마디만 셈한다(12-30 규정 QA 889-3). 그 밖에는 나눗셈일 수 있어 근거로 삼지 않는다(닫힌 쪽, 보안 검토 12-30)
+            if not re.search(r"[=＝]\s*(?:약\s*)?$", src[max(0, m.start(1) - 6):m.start(1)]):
+                continue
+            k_ = expr.rfind(" / ")
+            first_ = expr[:k_].strip()
+            if re.search(_OP, first_):
+                continue                                     # 나눔 앞 마디가 셈이면(결과가 아니면) 나눔이 아니다
+            expr = expr[k_ + 3:]
+            start = m.start(1) + k_ + 3
+            if not re.search(_OP, expr):
                 continue
         else:
             src_ = src
@@ -2662,28 +2668,38 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
         got, want = _eval_calc(expr), _amount_value(m.group(2))
         if got is None or want is None or abs(want - got) > max(abs(got) / 200, 0.5):
             continue                                         # 셈이 맞을 때만 그 결과를 근거 있는 값으로
-        nums = [n.replace(",", "") for n in _NUMBER.findall(_unlabel(expr))]
-        calcs.append((m.group(0), expr, nums, m.group(2)))
-    # 앞 셈의 맞은 결과도 다음 셈의 근거 — 「600만 + 600만 = 1,200만 / 1,200만 − 1,000만 = 200만」 (셈이 맞을 때만이라 닫힌 쪽 그대로)
+        calcs.append((src[start:m.end()], expr, m.group(2)))
+    # 앞 셈의 맞은 결과도 다음 셈의 근거 — 결과 값(수·단위)을 따로 모아 피연산자와 똑같을 때만(이어 붙인 글에서 찾지 않는다, 보안 검토 12-30)
+    derived: set[str] = set()
     for _ in range(4):
         grew = False
-        for whole, expr, nums, res in calcs:
-            if whole in out or not nums:
+        for whole, expr, res in calcs:
+            if whole in out:
                 continue
-            if all(n in joined or _CAL_CONST.search(expr + " ") and n in _CAL_NUMS and re.search(re.escape(n) + _CAL_UNIT_AFTER, expr)
-                   for n in nums):
+            ops = list(_CAL_OPERAND.finditer(_unlabel(expr)))
+            if not ops:
+                continue
+            ok = True
+            for o in ops:
+                n, unit = o.group(1).replace(",", ""), re.sub(r"\s", "", o.group(2) or "")
+                if _CAL_NUMS.get(n) and unit == _CAL_NUMS[n]:
+                    continue                                 # 그 자리의 단위가 그 수의 달력 단위일 때만(12개월·52주·365일·24시간)
+                if (n + unit).rstrip("원") in derived or n in joined:
+                    continue
+                ok = False
+                break
+            if ok:
                 out.append(whole)
-                joined += re.sub(r"[,\s]", "", res)
+                derived.add(re.sub(r"[,\s]", "", res).rstrip("원"))
                 grew = True
         if not grew:
             break
     return out
 
 
-# 달력 상수 — 「50만 원 × 12개월」 의 12 는 근거에서 옮긴 수가 아니라 한 해의 달 수다(셈 마디 안에서 그 단위가 붙을 때만)
+# 달력 상수 — 「50만 원 × 12개월」 의 12 는 근거에서 옮긴 수가 아니라 한 해의 달 수다(그 자리 단위가 바로 그 달력 단위일 때만)
 _CAL_NUMS = {"12": "개월", "52": "주", "365": "일", "24": "시간"}
-_CAL_UNIT_AFTER = r"\s?(?:개월|주|일|시간)"
-_CAL_CONST = re.compile(r"(?<![\d.,])(?:12\s?개월|52\s?주|365\s?일|24\s?시간)")
+_CAL_OPERAND = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?((?:만|억|조|천)?\s?(?:원|개월|주|일|시간|명|건|%)?)")
 
 
 def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[str]]:

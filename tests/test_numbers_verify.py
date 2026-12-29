@@ -76,3 +76,15 @@ def test_chained_calcs_with_slash_separator_are_supported():
     assert "13" in flag_unsupported("50만 원 × 13개월 = 650만 원", ev)[1]
     # 띄운 「 / 」 를 나눗셈으로 읽어 결과를 바꾸지 않는다
     assert fix_calculations("= 600만 원 / 600만 원 + 600만 원 = 1,100만 원")[1] == []
+
+
+def test_chained_calcs_security_cases():
+    """보안 검토 12-30: 나눔 앞 수·달력 단위 섞기·결과 이어 붙이기로 근거 없는 수가 통과하지 않는다."""
+    from zzaimy.verify.numbers import flag_unsupported
+    ev = ["합산액은 연간 1인당 최대 1,000만 원", "보직수당 월 50만 원, 성과급 600만 원"]
+    assert "999만" in flag_unsupported("총 999만 원 / 600만 원 + 600만 원 = 1,200만 원", ev)[1]
+    assert "12" in flag_unsupported("50만 원 × 12시간 × 12개월 = 7,200만 원", ev)[1] or \
+        "7,200만" in flag_unsupported("50만 원 × 12시간 × 12개월 = 7,200만 원", ev)[1]
+    # 앞 결과 「1,200만」 이 「200」 을 근거로 만들지 않는다
+    got = flag_unsupported("- 셈: 600만 원 + 600만 원 = 1,200만 원 / 200 × 3 = 600", ev)[1]
+    assert "200" in got
