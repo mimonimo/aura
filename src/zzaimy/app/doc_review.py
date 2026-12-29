@@ -542,7 +542,7 @@ _WHOLE_CELL = re.compile(r"^\s*(학과|계열|학부|전공|과정)\s*수\s*$")
 _NUM_TITLE = re.compile(r"\s*(\d{1,2}\.|[①-⑳])\s{0,3}(\S[^\n]{0,119})")
 
 
-def cut_titles(sec_paras: dict, all_tables: list) -> list[str]:
+def cut_titles(sec_paras: dict, all_tables: list, src: str = "") -> list[str]:
     """표 칸의 번호 이름이 문서의 같은 번호 이름보다 짧게 잘림 — 「2. 산업체」 가 「2. 산업체 공동운영형 … 개발·운영」 의 앞머리만
     남은 것(12-27 v4 1227 요청 41·42 세부 산출내역 표). 칸 글이 문서 다른 곳 이름의 낱말 경계 앞머리이고 그보다 6자 넘게 짧을 때만."""
     full: dict[str, set] = {}
@@ -565,7 +565,12 @@ def cut_titles(sec_paras: dict, all_tables: list) -> list[str]:
                 if not m or len(m.group(2)) > 20:
                     continue
                 short = m.group(2).strip()
-                longer = sorted((t for t in full.get(m.group(1), ()) if t.startswith(short + " ") and len(t) > len(short) + 6), key=len)
+                # 긴 쪽이 이름 뒤에 수치·화살표를 붙인 설명 글(「① 특성화분야 집중도 23.7% → 27.8% 달성」)이면 이름이 잘린 것이 아니다,
+                # 자료 표에 짧은 이름이 칸 그대로 있어도 아니다(12-30 v4 1231 요청 35: 「지표 자료에서도 같은 이름」)
+                longer = sorted((t for t in full.get(m.group(1), ()) if t.startswith(short + " ") and len(t) > len(short) + 6
+                                 and not re.search(r"\d|→|->", t[len(short):])), key=len)
+                if longer and src and re.search(r"\|\s*" + re.escape(m.group(1)) + r"\s*" + re.escape(short) + r"\s*\|", src):
+                    longer = []
                 if longer and (tno, short) not in seen:
                     seen.add((tno, short))
                     out.append(f"「{label}」 표{tno} {ri}행 {ci}열의 「{m.group(1)} {short}」 는 문서의 「{m.group(1)} {longer[-1][:60]}」 이름이 잘린 것으로 보인다 — "
@@ -1585,7 +1590,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         form_issues = form_issues[:2] + ["그 밖에 " + ", ".join(rest_[:6]) + (" 외" if len(rest_) > 6 else "")
                                          + " 에도 양식 작성요령 글이 남았다 — 위와 같이 지우거나 내용으로 바꾼다."]
     issues = form_issues + money_unit_mix(sec_paras, all_tables, only or scope_) + issues   # 작성요령 잔재·금액 단위 섞임은 확실한 결함 쪽 — 표 합 후보에 밀려 잘리지 않게
-    issues = cut_titles(sec_paras, all_tables)[:2] + unbacked_glosses(sec_paras, all_tables, texts) + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
+    issues = cut_titles(sec_paras, all_tables, src_join_)[:2] + unbacked_glosses(sec_paras, all_tables, texts) + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
     us_ = unit_slot_tables(all_tables)
     if only:
         us_ = [x for x in us_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]

@@ -93,3 +93,13 @@ def test_self_reported_unfinished():
     assert doc_agent.self_reported_unfinished("8행(목표 근거) 미완")
     assert not doc_agent.self_reported_unfinished("2.1 핵심성과지표를 작성했습니다. 미완료된 칸은 없습니다".replace("미완료된", "남은"))
     assert not doc_agent.self_reported_unfinished("미완성 과제를 보완하는 프로그램을 썼다")
+
+
+def test_cut_title_not_flagged_when_longer_is_description():
+    """긴 쪽이 이름 뒤 수치 설명 글이면 잘린 이름이 아니다(12-30 v4 1231 요청 35)."""
+    secs = {"요약": ["① 특성화분야 집중도 23.7% → 27.8% 달성(4.1%p 상승)"]}
+    tbls = [("머리", 5, [["구분", "지표"], ["핵심", "① 특성화분야 집중도"]])]
+    assert dr.cut_titles(secs, tbls) == []
+    secs2 = {"절": ["2. 산업체 공동운영형 지산학협력 체계 구축 및 직무역량 교육 프로그램 개발·운영"]}
+    tbls2 = [("표", 9, [["과제", "예산"], ["2. 산업체", "10"]])]
+    assert dr.cut_titles(secs2, tbls2)
