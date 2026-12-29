@@ -25,3 +25,10 @@ def test_changed_sections_same_doc_is_empty():
         pytest.skip("회차 작업본 없음")
     b = (R / "turn_27.hwpx").read_bytes()
     assert dr.changed_sections(b, b) == set()
+
+
+def test_period_header_row_is_not_values():
+    hdr = ["구분", "1차년도('26)", "2차년도('27)", "3차년도('28)", "4차년도('29)", "5차년도('30)"]
+    assert not any(dr._value_cell_head(c) for c in hdr)
+    assert not any(dr._value_cell_head(c) for c in ["2026 하반기", "2027 1Q", "1단계('27)", "기준값('26.4.)"])
+    assert sum(dr._value_cell_head(c) for c in ["2,161명", "2,140명", "70명"]) == 3

@@ -228,6 +228,15 @@ def full_text(data: bytes, only: set[int] | None = None, cap: int | None = FULL_
 _SEC_ASK = re.compile(r"(?:^|[\s「(])(\d{1,2})\.\s*[가-힣]|(\d{1,2})\s*절")
 
 
+_PERIOD_HEAD = re.compile(r"차년도|년도|\d\s*년|분기|\dQ|Q\d|단계|학년|학기|\d\s*월|[\'’‘]\s?\d{2}\b|^\d{4}(?:\.|\s|$)|기준값|목표")
+
+
+def _value_cell_head(c: str) -> bool:
+    """첫 줄 칸이 값인가 — 숫자가 들었어도 연도·차년도·분기·단계 같은 기간 이름(「1차년도('26)」「2027 1Q」)은 머리 이름이다
+    (12-30 v4 1231 요청 28·29: 「구분 | 1차년도('26) | 2차년도('27) …」 머리줄을 「머리줄 없음」 으로 짚었다)."""
+    return bool(re.search(r"\d", c)) and not _PERIOD_HEAD.search(c)
+
+
 def changed_sections(before: bytes, now: bytes) -> set[str]:
     """이번 요청에서 글이 바뀐 절 이름(라벨) — 요청 시작 때 작업본(before)과 지금(now)의 절별 글(태그 뗀 것)을 견준다.
     요청 글에 「3. …」 꼴 번호가 없어(「3.1 …」「과제6 …」) 문서 전체를 다시 읽을 때 다른 장의 옛 문제가 후보 앞을 차지하던 것(12-30 v4 1231 요청 28)."""
@@ -1308,7 +1317,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                 empty = sum(1 for r in data_rows for c in r[1:] if not c)
                 if empty and empty >= max(2, len(data_rows)):
                     issues.append(f"「{label}」 표{tno} 에 빈 칸이 {empty}개 있다.")
-            if len(rows) >= 2 and rows[0] and sum(1 for c in rows[0] if re.search(r"\d", c)) >= max(2, len(rows[0]) - 1):
+            if len(rows) >= 2 and rows[0] and sum(1 for c in rows[0] if _value_cell_head(c)) >= max(2, len(rows[0]) - 1):
                 issues.append(f"「{label}」 표{tno} 은 첫 줄이 값으로 시작한다(머리줄 없음): 「{' | '.join(rows[0])[:50]}」.")
             ncol = max(len(r) for r in rows)
             if ncol >= 3 and len(data_rows) >= 2:

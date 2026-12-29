@@ -2216,6 +2216,54 @@ def _column_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
     return spans, vals
 
 
+_PROSE_TOTAL = re.compile(r"(?:총|합계|합산|모두|전체|총액|총\s*예산)[^\d\n|]{0,12}?(\d{1,3}(?:,\d{3})+|\d+)(?![\d,.])")
+
+
+def _prose_table_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
+    """표 바로 앞뒤 글줄(셋 안)의 「총·합계 N」 이 그 표 한 열 자료 행(합계 행 빼고, 둘 이상)의 합과 꼭 같으면 셈한 값으로 본다 —
+    _column_totals 의 글 꼴. 12-30 v4 1231 요청 29: 「프로그램2의 2차년도 예산은 총 28백만원」 뒤 표의 5·3·20 행을 더한 값이
+    근거에 없는 수치로 가려졌다. 더하는 값들은 따로 대조되고, 그 자리 하나만 셈으로 본다(값을 전역으로 허용하지 않는다)."""
+    spans: list[tuple[int, int]] = []
+    vals: set[str] = set()
+    lines, pos = [], 0
+    for line in src.split("\n"):
+        lines.append((pos, line))
+        pos += len(line) + 1
+    is_tbl = [ln.lstrip().startswith("|") and ln.count("|") >= 3 for _p, ln in lines]
+    i = 0
+    while i < len(lines):
+        if not is_tbl[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and is_tbl[j]:
+            j += 1
+        rows = [[c for c in ln.strip().strip("|").split("|")] for _p, ln in lines[i:j] if not _SEP_ROW.fullmatch(ln.strip())]
+        data = [r for r in rows[1:] if r and not _TOTAL_ROW.match(r[0])]
+        sums = set()
+        for k in range(1, max((len(r) for r in data), default=0)):
+            try:
+                adds = [Decimal(mm.group(0).replace(",", "")) for r in data if k < len(r) for mm in [_CELL_NUM.search(r[k])] if mm]
+            except Exception:
+                continue
+            if len(adds) >= 2:
+                sums.add(sum(adds, Decimal(0)))
+        if sums:
+            near = [x for x in list(range(max(0, i - 3), i)) + list(range(j, min(len(lines), j + 3))) if not is_tbl[x]]
+            for x in near:
+                p0, ln = lines[x]
+                for m in _PROSE_TOTAL.finditer(ln):
+                    try:
+                        v = Decimal(m.group(1).replace(",", ""))
+                    except Exception:
+                        continue
+                    if v in sums:
+                        spans.append((p0 + m.start(1), p0 + m.end(1)))
+                        vals.add(_fmt(v))
+        i = j
+    return spans, vals
+
+
 _DIFF_NUM = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|(?<![\d.,])\d+(?:\.\d+)?(?![\d,])")
 _DIFF_SIGN = re.compile(r"(?:[+＋△▲▼↑↓]\s*|(?<=[(（|\s])[\-−–])$")      # 빼기표는 「(」「|」·빈칸 바로 뒤에 수와 붙은 것만(목록·범위 「-」 제외)
 _DIFF_AFTER = re.compile(r"^\s*(?:%\s*p|pp|포인트|[가-힣%]{0,3}\s*(?:증가|감소|증감|확대|축소|차이|상승|하락|향상))")
@@ -2363,6 +2411,9 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
     spans += sp_
     vals |= va_
     sp_, va_ = _column_totals(src)
+    spans += sp_
+    vals |= va_
+    sp_, va_ = _prose_table_totals(src)
     spans += sp_
     vals |= va_
     for m in _YEAR_RANGE_N.finditer(src):

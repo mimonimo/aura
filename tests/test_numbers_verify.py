@@ -37,3 +37,14 @@ def test_fix_calculations_skips_shorthand_period_rate():
         assert fix_calculations(t) == (t, [])
     assert fix_calculations("월 50만 원 × 12개월 + 600만 원 = 1,300만 원")[1] == ["1,300만 → 1,200만"]
     assert fix_calculations("500만 원 + 600만 원 = 1,200만 원")[1] == ["1,200만 → 1,100만"]
+
+
+def test_prose_total_of_following_table_column_1230():
+    """표 바로 앞 「총 N」 이 그 표 한 열 자료 행의 합이면 셈한 값(12-30 v4 1231 요청 29) — 다른 값은 그대로 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["② 채용직결 매칭 및 유지취업 관리 | 기업 지원·협력 활동비 | 5 | 개발운영비 | 3 | 성과 활용·확산 지원비 | 20"]
+    body = ("프로그램2의 2차년도 예산은 총 28백만원이다.\n| 비목 | 금액(백만원) |\n|---|---|\n"
+            "| 기업 지원·협력 활동비 | 5 |\n| 개발운영비 | 3 |\n| 성과 활용·확산 지원비 | 20 |")
+    assert "28백만" not in mask_unsupported(body, ev, context=True)[1]
+    assert "29백만" in mask_unsupported(body.replace("28백", "29백"), ev, context=True)[1]
+    assert "28백만" in mask_unsupported("예산은 총 28백만원이다.", ev, context=True)[1]
