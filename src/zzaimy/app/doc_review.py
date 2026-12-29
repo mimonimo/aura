@@ -997,6 +997,28 @@ def item_number_gaps(paras: list[str]) -> list[tuple[str, int, int]]:
     return out
 
 
+_HANGUL_ORDER = "가나다라마바사아자차카타파하"
+
+
+def sub_item_gaps(paras: list[str]) -> list[tuple[str, str, str]]:
+    """「가)」 다음이 「라)」 처럼 하위 항목 글자를 건너뛴 곳 — (앞 항목 글, 앞 글자, 다음 글자). 12-29 v4 1231 요청 13:
+    2.2 의 「2)」 아래가 가) 다음 라) 였다(나)·다) 가 빠짐). 윗 항목(「1)」「(1)」·「가.」·절 번호)·표가 나오면 새로 센다."""
+    out, prev, prev_t = [], -1, ""
+    for p in paras:
+        t = p.strip()
+        if re.match(r"^(?:\d{1,2}\)\s|\(\d{1,2}\)\s|[가-하]\.|\d{1,2}\.\d|\d{1,2}\.\s|[ⅠⅡⅢⅣⅤ]|<표|&lt;표)", t):
+            prev = -1
+            continue
+        m = re.match(r"^([가-하])\)\s", t)
+        if not m or m.group(1) not in _HANGUL_ORDER:
+            continue
+        k = _HANGUL_ORDER.index(m.group(1))
+        if prev >= 0 and k > prev + 1:
+            out.append((prev_t, _HANGUL_ORDER[prev], m.group(1)))
+        prev, prev_t = k, t
+    return out
+
+
 def item_number_repeats(paras: list[str]) -> list[tuple[str, int, int]]:
     """같은 묶음에서 번호가 뒤로 돌아갔고, 돌아간 항목이 앞의 같은 번호 항목과 낱말이 겹치는 곳(「2) 계열별 강점의 구체화」 …
     「5) 종합」 다음 「2) 계열별 교육역량 및 강점 분석」) — (앞 항목 글, 앞 번호, 다음 번호). 12-29 v4 1231 요청 10: 「강점을 살려」
@@ -1204,7 +1226,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     known: 모은 기록의 이름 값·근거 문서 제목(띄어쓰기 뺀 글) — 대부분 칸이 그 이름인 열에서 홀로 모르는 이름(지어낸 활동)을 짚는다.
     ledger(행 이름들, 열 머리들, 첫 열 머리) → 글: 빈·「확인 필요」 칸이 남은 표를 실적 장부로 묶어 본 결과(fact_ledger.for_table) — 후보에 붙인다."""
     only = asked_sections(request)
-    outline, issues, spec_issues, form_issues = [], [], [], []
+    outline, issues, spec_issues, form_issues, num_issues = [], [], [], [], []
     nos, k = tool_numbers(data), 0
     all_tables: list[tuple[str, int, list[list[str]]]] = []
     sec_paras: dict[str, list[str]] = {}
@@ -1369,12 +1391,17 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         gap_ = item_number_gaps(paras)
         if gap_:
             pt_, a_, b_ = gap_[0]
-            form_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 {b_}) 로 건너뛰었다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(gap_)}곳" if len(gap_) > 1 else "")
+            num_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 {b_}) 로 건너뛰었다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(gap_)}곳" if len(gap_) > 1 else "")
                           + ") — 빠진 항목을 자료로 채우거나, 뺀 것이 맞으면 뒤 번호를 당겨 고친다(hwp_replace).")
+        sg_ = sub_item_gaps(paras)
+        if sg_:
+            pt_, a_, b_ = sg_[0]
+            num_issues.append(f"「{label}」 하위 항목이 {a_}) 다음 {b_}) 로 건너뛰었다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(sg_)}곳" if len(sg_) > 1 else "")
+                               + ") — 빠진 항목을 자료로 채우거나, 뺀 것이 맞으면 뒤 글자를 당겨 고친다(hwp_replace).")
         rep_ = item_number_repeats(paras)
         if rep_:
             pt_, a_, b_ = rep_[0]
-            form_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 다시 {b_}) 로 돌아갔다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(rep_)}곳" if len(rep_) > 1 else "")
+            num_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 다시 {b_}) 로 돌아갔다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(rep_)}곳" if len(rep_) > 1 else "")
                                + ") — 고쳐 쓴 글을 기존 글 앞에 덧붙여 같은 번호·같은 내용이 둘이 된 것이면 옛 항목을 지우고(hwp_replace 로 옛 문단 글을 빈 글로 바꿈) "
                                "남길 내용만 하나의 번호 차례로 다시 맞춘다.")
         bad_sub_ = skipped_sub_items(paras)
@@ -1387,6 +1414,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         if only and not (m1 and int(m1.group(1)) in only):
             issues = [x for x in issues if not x.startswith(f"「{label}」")]
             form_issues = [x for x in form_issues if not x.startswith(f"「{label}」")]
+            num_issues = [x for x in num_issues if not x.startswith(f"「{label}」")]
         if name != "머리":
             outline.append(f"- {label}: 문단 {len(paras)}개" + (", " + ", ".join(heads) if heads else ", 표 없음"))
         elif heads:
@@ -1419,6 +1447,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         us_ = us_[:3] + ["그 밖에 " + ", ".join(x.split(" 에 값", 1)[0] for x in us_[3:9]) + " 에도 단위만 든 빈 값 칸이 남았다 — 위와 같이 채운다."]
     body_ = "\n".join([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
     issues = short_source_tables(all_tables, texts) + unused_source_tables(body_, texts, request) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
+    issues = num_issues[:4] + issues                               # 번호 건너뜀·되풀이 — 작성요령 묶음(「그 밖에 … 작성요령 글이 남았다」)에 섞이지 않게 따로
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)

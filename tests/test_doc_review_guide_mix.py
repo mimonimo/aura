@@ -30,3 +30,10 @@ def test_item_number_repeat_after_prepended_rewrite():
 def test_item_number_repeat_skips_level_change():
     paras = ["1) 프로그램 하나", "가) x", "1) 기대효과: 역량", "2) 대내·외 파급효과: 교원 교류 확대", "2) 특성화 전담교원 교수법·신기술 역량 강화"]
     assert dr.item_number_repeats(paras) == []
+
+
+def test_sub_item_gap_hangul():
+    paras = ["2) 선정 절차", "가) 흐름", "라) 일정", "3) 역할", "가) a", "나) b"]
+    g = dr.sub_item_gaps(paras)
+    assert g and g[0][1:] == ("가", "라")
+    assert dr.sub_item_gaps(["1) x", "가) a", "나) b", "2) y", "가) c"]) == []
