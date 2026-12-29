@@ -635,7 +635,9 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
             out_ = _add_review_issue(out_, "자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식·그림이 없거나 계획한 수보다 적은 곳 " + str(len(plan_)) + "곳: "
                                      + "; ".join(f"「{f_.split(':', 1)[-1]}」({_plan_label(t_)})" for f_, t_ in plan_[:12])
                                      + " — 그 자료를 read_found 로 읽어 계획이 이 절에 맞으면 빠진 도식을 hwp_diagram {spec, at: {field: 절}} 으로 그린다"
-                                       "(칸 내용은 근거로). 계획이 맞지 않거나 그릴 단계·구조가 없으면 그대로 둔다.")
+                                       "(칸 내용은 근거로). 계획의 자리는 자료 제목의 장·번호(《메모 Ⅱ 3.1》 이면 Ⅱ장 3.1 아래 절)로 정해진다 — "
+                                       "계획 줄 속 「3장」「첫머리」 같은 말은 그 사업의 영역·과제 번호일 수 있어 다른 장으로 넘길 까닭이 아니다. "
+                                       "계획이 맞지 않거나 그릴 단계·구조가 없으면 그대로 두고 finish 글에 까닭을 적는다.")
     except Exception:
         pass
     told_ = False
