@@ -296,6 +296,37 @@ def locate(texts: list[str], words: str) -> tuple[int, int] | None:
     return None
 
 
+def _head_like(row: str) -> bool:
+    """표 머리 행인가 — 칸에 맨 수(「300,000」「12」)·「●」 가 없다(연도·분기 말은 머리에 흔하다)."""
+    cells = [c.strip() for c in row.split(" | ")]
+    return not any(re.fullmatch(r"[\d,.]+%?|[●○◎△]", c) for c in cells if c)
+
+
+def table_head_before(texts: list[str], start: int, line: int) -> list[str]:
+    """(start 조각, line 줄)부터 이어 읽을 때 첫 줄이 표 행이면 그 표의 머리 행 — 위로 올라가 자료 행을 지나 처음 만나는 머리 행 묶음
+    (붙어 있는 것 셋까지). 「표N」 표시·표 아닌 줄에서 멈추고, 앞 조각까지 본다. 12-30 v4 1231 요청 26: 표 중간(11째 줄)부터 읽어
+    머리의 「소요예산 (천원)」 이 빠지자 「300,000」 이 금액으로 읽히지 않아 수치 관문이 「300,000천원」 을 근거 없는 값으로 막았다."""
+    if not (0 <= start < len(texts)):
+        return []
+    lines = texts[start].split("\n")
+    if line >= len(lines) or " | " not in lines[line] or _head_like(lines[line]):
+        return []
+    above = lines[:line][::-1]
+    if start > 0:
+        above += texts[start - 1].split("\n")[::-1]
+    head: list[str] = []
+    for ln in above:
+        if " | " not in ln:
+            break                                            # 「표N」 표시·제목 줄 — 그 표의 위 끝
+        if _head_like(ln):
+            head.append(ln)
+            if len(head) >= 3:
+                break
+        elif head:
+            break                                            # 머리 묶음 위의 자료 행 — 앞 묶음(다른 소표)까지는 가지 않는다
+    return head[::-1]
+
+
 def read_window(texts: list[str], start: int, line: int = 0, budget: int = READ_CHARS) -> tuple[str, int, tuple[int, int] | None]:
     """문서 조각 글(차례대로)을 (start 조각, line 줄)부터 budget 글자 안에서 잇는다 — 조각 경계에서 끊고, 한 조각이 넘치면
     줄 경계에서 끊는다(표가 줄 중간에서 잘리지 않게). 돌려주는 것: (글, 마지막으로 담은 조각, 다음 위치 또는 None)."""

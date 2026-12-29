@@ -4018,6 +4018,10 @@ def create_app(
                     pos = {cid: k for k, cid in enumerate(ids)}
                     start = min((pos[c] for c in fd["chunks"] if c in pos), default=0)
             text, end, nxt = doc_agent.read_window(texts, start, line)
+            th_ = doc_agent.table_head_before(texts, start, line) if line or start > 0 else []
+            if th_:                                             # 표 중간부터 읽으면 머리(단위·열 이름)를 함께 — 값의 뜻·단위가 근거에 남게
+                # 머리 행은 본문 첫 표 행에 바로 붙인다 — 사이에 다른 줄이 끼면 수치 관문이 다른 표로 읽어 열 단위(천원)를 잇지 못한다
+                text = "(표 중간부터 — 그 표의 머리 행을 앞에 붙임)\n" + "\n".join(th_) + "\n" + text
             fd["next"] = (nxt[0], nxt[1]) if nxt else None
             # 이번에 읽은 범위가 덮은 「남은 자리」 는 지운다(끝 조각은 다음 위치 앞까지만 읽었다)
             fd["left"] = [p_ for p_ in fd.get("left", [])
