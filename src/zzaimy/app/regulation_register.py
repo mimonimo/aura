@@ -58,6 +58,9 @@ _ORDER_NO = re.compile(r"(?:[가-힣]{1,10}부\s{0,3})?(?:훈령|예규|고시)\
 # 라틴 약어만 든 괄호 — '(RISE)' · '(LINC+)' 는 앞 이름의 다른 표기다
 _ABBR_PAREN = re.compile(r"^[A-Za-z0-9+＋.\s]*$")
 _DATE_SEG = re.compile(r"^[\d\s.\-/년월일()]+$")
+# 법령 누리집에서 받은 PDF 의 쪽 머리 — 「법제처 1 국가법령정보센터」(쪽 번호가 끼어 있다). 본문 첫 줄로 제목을 지으면 이름 앞에 붙어
+# 같은 훈령의 판이 다른 규정으로 갈렸다(12-30 규정 QA b5-6313-6: 법제처 사본 제366호가 제381호와 따로 현행이 됨)
+_PORTAL_HEAD = re.compile(r"^\s{0,5}법제처\s{0,3}\d{0,4}\s{0,3}국가법령정보센터\s{0,5}")
 
 
 def issuer(title: str) -> str:
@@ -79,7 +82,7 @@ def rule_key(title: str) -> str:
     segs = [x for x in re.split(r"\s+·\s+", s)]
     while len(segs) > 1 and _DATE_SEG.match(segs[-1]) and re.search(r"\d", segs[-1]):
         segs.pop()                                            # '… 규정 · 2012년 2월 23일'
-    s = " · ".join(segs)
+    s = _PORTAL_HEAD.sub("", " · ".join(segs))
     prev = None
     while prev != s:
         prev = s

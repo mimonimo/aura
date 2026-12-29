@@ -4,15 +4,17 @@
 부칙의 「(2020. 3. 1.)」 같은 날짜를 읽어 가장 늦은 날짜를 그 판의 최종 개정일로 둔다. 규정 이름은 파일 이름·본문 첫 줄에서
 규정 번호(「5-24-1」)·학교 이름·뒤에 붙은 날짜를 뗀 것이고, 같은 이름 열쇠(기준 등록의 rule_key)면 같은 규정의 판이다.
 이름이 조금 다른 판(오타·「운영규정」/「규정」·영문 약칭 괄호)은 이름 글자 겹침·본문 겹침·날짜 차이로 합친다(_merge_renamed).
-판 가운데 최종 개정일이 가장 늦은 것(같으면 나중에 들어온 것)이 현행, 나머지는 구판이다. 다만 「(안)」·빈 통과일자처럼
+판 가운데 최종 개정일이 가장 늦은 것(같으면 나중에 들어온 것)이 현행, 나머지는 구판이다. 두 판 모두 훈령·예규·고시 호수
+(「교육부훈령 제381호」)가 적혀 있으면 호수가 큰 판이 새 판이다(개정마다 커진다, 12-30). 다만 「(안)」·빈 통과일자처럼
 확정 전 판은 확정 판이 하나라도 있으면 현행이 될 수 없다(12-28). 이름의 사업 세대 표시(「LINC」/「LINC+」/「LINC 3.0」·「3단계」)가
-다르면 다른 규정이다. 한 파일에 여러 규정이 든 묶음 문서는 규정마다 조각(part)으로 나눠 이름이 같은 묶음의 판으로 함께 따진다. 판정은 기계적으로 읽은 값뿐이라
+다르면 다른 규정이다. 믿지 못할 판(학교 원본·관리자 등록이 아닌 올림)이 더 늦으면 믿을 판의 개정 이력을 이었을 때(이어받음)만
+장부의 현행이 되지만, 답의 기준 판은 믿을 판으로만 정하고(trusted_ref, fail-closed) 그 판은 「확인 전 판」 으로 함께 보인다(12-30). 한 파일에 여러 규정이 든 묶음 문서는 규정마다 조각(part)으로 나눠 이름이 같은 묶음의 판으로 함께 따진다. 판정은 기계적으로 읽은 값뿐이라
 본문에 날짜가 없으면 들어온 차례로만 가린다(「날짜 없음」 표시).
 """
 from __future__ import annotations
 
 import re
-from functools import lru_cache
+from functools import cmp_to_key, lru_cache
 import threading
 
 _CODE = re.compile(r"^\s*(\d{1,2}(?:-\d{1,3}){1,3})\s+")
@@ -36,6 +38,8 @@ def name_and_code(filename: str, text: str = "") -> tuple[str, str]:
     """(규정 이름, 규정 번호) — 파일 이름에서, 번호가 없으면 본문 첫 줄에서."""
     base = re.sub(r"\.(hwpx?|pdf|docx?)$", "", filename or "", flags=re.I).strip()
     base = _TAIL.sub("", base)
+    from zzaimy.app.regulation_register import _PORTAL_HEAD
+    base = _PORTAL_HEAD.sub("", base)                                  # 법령 누리집 PDF 쪽 머리(rule_key 와 같게)
     code = ""
     m = _CODE.match(base)
     if m:
@@ -81,7 +85,12 @@ def is_rule(name: str, code: str, d: dict) -> bool:
     """학교 규정인가 — 규정 번호가 있거나, 학과장회 통과일자가 있거나, 이름이 「…규정·학칙·세칙·지침」 으로 끝난다.
     기준 문서(doc_type=regulation)에는 공고·기본계획처럼 판을 따질 수 없는 문서도 들어 있어 장부에서는 뺀다(따로 센다)."""
     name = re.sub(r"\s*[(（]\s*안\s*[)）]\s*$", "", name or "")          # 「…규정(안)」 도 규정(확정 전 판으로 따로 가린다)
-    return bool(code or d.get("passed") or _RULE_NAME.search(re.sub(r"[\s)）\]]+$", "", name)))
+    if code or d.get("passed") or _RULE_NAME.search(re.sub(r"[\s)）\]]+$", "", name)):
+        return True
+    # 이름 뒤에 훈령 호수·판 날짜 괄호가 붙은 것(「…관리운영에 관한 규정(교육부 훈령 제381호)」)도 규정 — 판 열쇠(rule_key)로 본다.
+    # 예전에는 장부에서 빠져 같은 훈령의 옛 판(제366호)이 홀로 현행이 됐다(12-30 규정 QA b5-6313-6)
+    from zzaimy.app.regulation_register import rule_key
+    return bool(_RULE_NAME.search(rule_key(name)))
 
 
 # 다른 규정을 폐지하는 문장 — 「이 규정의 시행과 동시에 우리대학교 사이버강좌 운영 규정 및 사이버강좌 운영 지침은 폐지한다」.
@@ -204,6 +213,26 @@ def _overlap(a: set, b: set) -> float:
     return len(a & b) / max(1, min(len(a), len(b)))
 
 
+# 훈령·예규·고시 호수 — 파일 이름이나 본문 머리(600자)의 「교육부훈령 제366호」·「(교육부 훈령 제381호)」. 개정마다 커져 판 순서가 된다
+_ORDER_HEAD = re.compile(r"(?:훈령|예규|고시)\s{0,3}(?:[)\]」』]\s{0,3})?제\s{0,3}(\d{1,6})\s{0,3}호")
+
+
+def order_of(filename: str, text: str = "") -> int:
+    """판의 훈령·예규·고시 호수 — 파일 이름에 있으면 그것, 없으면 본문 머리의 첫 호수. 없으면 0."""
+    m = _ORDER_HEAD.search(filename or "") or _ORDER_HEAD.search((text or "")[:600])
+    return int(m.group(1)) if m else 0
+
+
+def newer(a: dict, b: dict) -> int:
+    """판 a 가 b 보다 새것이면 1, 옛것이면 -1, 가릴 수 없으면 0 — 두 판 모두 호수가 있고 다르면 호수로, 아니면 최종 개정일로
+    (12-30 규정 QA b5-6313-6: 날짜를 못 읽은 훈령 제381호보다 날짜가 적힌 옛 제366호가 현행이 됐다)."""
+    oa, ob = int(a.get("order") or 0), int(b.get("order") or 0)
+    if oa and ob and oa != ob:
+        return 1 if oa > ob else -1
+    la, lb = a.get("latest") or "", b.get("latest") or ""
+    return (la > lb) - (la < lb)
+
+
 def _follows(new: dict, old: dict) -> bool:
     """새 판이 이전 판을 이은 것인가 — 개정 이력(「<개정 …>」·부칙 날짜)은 쌓이므로 이전 판의 개정 날짜를 모두 품고, 더 늦으며, 본문이
     크게 겹친다. 학과장회 통과일자는 판마다 새로 적혀 비교에서 뺀다."""
@@ -318,6 +347,7 @@ def _version(r: dict, filename: str, text: str, d: dict, part: str = "") -> dict
     v = {"id": int(r["id"]), "filename": filename, "latest": d["latest"], "passed": d["passed"],
          "n_rev": len(d["revisions"]), "created_at": str(r.get("created_at") or "")[:10],
          "trusted": bool(r.get("trusted")), "draft": is_draft(filename if not part else part, text, d["passed"]),
+         "order": order_of(filename if not part else part, text),
          "_dates": set(d["revisions"]), "_repeals": repeals_of(text) if not part else [], "_grams": _grams(text)}
     if part:
         v["part"] = part
@@ -360,14 +390,19 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         g["keys"] = sorted(g.pop("_keys", ()))                  # 이 묶음의 이름 열쇠들 — 사업 문서 색인의 규정 사본을 찾을 때(rule_copy)
         # 확정 판이 앞(확정 전 판은 확정 판이 하나라도 있으면 현행이 될 수 없다), 그 안에서 최종 개정일이 늦은 것부터
         # 날짜가 같으면 묶음 문서 조각보다 그 규정만 담은 파일을 현행으로(답에 그 파일 조각이 오면 다른 규정 조각까지 빼지 않게)
-        vs = sorted(g["versions"], key=lambda v: (not v["draft"], v["latest"] or "", not v.get("part"), v["id"]), reverse=True)
+        # 두 판 모두 훈령 호수가 있으면 호수로(newer)
+        def _cmp(a, b):
+            return ((not a["draft"]) - (not b["draft"])) or newer(a, b) or (bool(not a.get("part")) - bool(not b.get("part"))) \
+                or (a["id"] > b["id"]) - (a["id"] < b["id"])
+        vs = sorted(g["versions"], key=cmp_to_key(_cmp), reverse=True)
         cur = _pick_current(vs)
         c = vs[cur]
         for i, v in enumerate(vs):
             v["status"] = ("현행" if i == cur else "확정 전" if v["draft"] and not c["draft"]
                            else "확인 필요" if i < cur
                            # 믿을 판이고 최종 개정일이 현행과 같으면 같은 판의 다른 파일(사본·묶음 문서 조각) — 구판이 아니다
-                           else "같은 판" if v["trusted"] and v["latest"] and v["latest"] == c["latest"] and v["draft"] == c["draft"]
+                           else "같은 판" if (v["trusted"] and v["latest"] and v["latest"] == c["latest"] and v["draft"] == c["draft"]
+                                              and newer(v, c) == 0)
                            else "구판")
         # 폐지 문장은 출처를 믿는 판(학교 원본·관리자)에서만 읽는다 — 아무나 올린 문서가 다른 규정을 「폐지」 로 표시하지 못하게(보안 검토 12-27)
         g["_repeals"] = (vs[cur].get("_repeals") or []) if vs[cur].get("trusted") else []
@@ -446,12 +481,15 @@ def trusted_sql(db) -> tuple[str, list]:
 
 def trusted_ref(g: dict) -> dict | None:
     """판을 가리는 기준 판 — 현행 판이 믿을 판이면 그 판, 아니면 그 묶음의 가장 새 믿을 판(확정 전 판 제외). 없으면 None.
-    믿지 못할 새 판 하나를 올려 옛 믿을 판의 「구판」 표시·바꿔 끼우기를 막지 못하게 한다(보안 검토 12-28)."""
+    믿지 못할 새 판 하나를 올려 옛 믿을 판의 「구판」 표시·바꿔 끼우기를 막지 못하게 한다(보안 검토 12-28). 기준 판은 서버가 정한
+    trusted 로만 정한다(fail-closed) — 믿을 판의 이력을 이은 더 늦은 판(이어받음)도 기준 판이 되지 않고 「확인 전」 판으로 함께
+    보인다(superseded, 12-30 보안 검토). 순서는 날짜·훈령 호수(newer)."""
     cur = g.get("current") or {}
     if cur.get("trusted"):
         return cur
     vs = [v for v in g.get("versions") or [] if v.get("trusted") and not v.get("draft")]
-    return max(vs, key=lambda v: (v.get("latest") or "", not v.get("part"), v.get("id") or 0), default=None)
+    return max(vs, key=cmp_to_key(lambda a, b: newer(a, b) or (bool(not a.get("part")) - bool(not b.get("part")))
+                                  or ((a.get("id") or 0) > (b.get("id") or 0)) - ((a.get("id") or 0) < (b.get("id") or 0))), default=None)
 
 
 def _status_vs(v: dict, ref: dict) -> str:
@@ -461,7 +499,10 @@ def _status_vs(v: dict, ref: dict) -> str:
     if v.get("draft") and not ref.get("draft"):
         return "확정 전"
     late, mine = ref.get("latest") or "", v.get("latest") or ""
-    if v.get("trusted") and mine and mine == late:
+    n = newer(v, ref)
+    if n < 0:
+        return "구판"
+    if v.get("trusted") and mine and mine == late and n == 0:
         return "같은 판"
     return "구판" if mine < late or not mine else "확인 필요"
 
@@ -469,7 +510,7 @@ def _status_vs(v: dict, ref: dict) -> str:
 def superseded(db, doc_id: int) -> dict | None:
     """이 규정 문서가 구판이면 기준 판 {id, filename, latest, …, why, of} — 답의 출처에 「구판」 을 밝히는 데 쓴다. 현행이거나 규정이 아니면 None.
     다른 규정이 이 규정을 폐지했으면 why=「폐지」, by={name, id, date}.
-    기준 판은 trusted_ref — 현행 판이 믿지 못할 판이면 가장 새 믿을 판이다. 그때 믿지 못할 판 자신은 why=「미확인」(기준 판을 함께 돌려준다,
+    기준 판은 trusted_ref — 현행 판이 믿을 판도, 믿을 판의 이력을 이은 판도 아니면 가장 새 믿을 판이다. 그때 믿지 못할 판 자신은 why=「미확인」(기준 판을 함께 돌려준다,
     믿을 판이 없는 묶음이면 예전처럼 None). 관리자가 올린 공통 규정 장부(shared_where) 안에서만 따진다."""
     where, args = shared_where(db)
     for g in registry(db, where, args):
@@ -478,15 +519,21 @@ def superseded(db, doc_id: int) -> dict | None:
                 if g.get("repealed_by"):
                     return {**g["current"], "why": "폐지", "by": g["repealed_by"]}
                 cur = g["current"]
-                if cur.get("trusted"):
-                    return None if v["status"] == "현행" else {**cur, "why": v["status"], "of": v["latest"]}
                 ref = trusted_ref(g)
+                mine = {"of": v["latest"], "of_order": v.get("order") or 0}
+                if ref is cur:                               # 현행 판이 믿을 판 — 장부의 상태 그대로
+                    return None if v["status"] == "현행" else {**cur, "why": v["status"], **mine}
                 if ref is None:
-                    return None if v["status"] == "현행" else {**cur, "why": v["status"], "of": v["latest"]}
+                    return None if v["status"] == "현행" else {**cur, "why": v["status"], **mine}
+                late = cur.get("basis") == "이어받음" and newer(cur, ref) > 0
                 if not v.get("trusted"):
-                    return {**ref, "why": "미확인", "of": v["latest"]}
+                    # 믿을 판의 이력을 이은 더 늦은 판 자신 — 「확인 전」(값은 쓰되 확인 전임을 밝힌다), 그 밖의 믿지 못할 판은 「미확인」
+                    return {**ref, "why": "확인 전" if (late and v is cur) else "미확인", **mine}
                 st = _status_vs(v, ref)
-                return None if st == "현행" else {**ref, "why": st, "of": v["latest"]}
+                if st == "현행":
+                    # 기준 판(믿을 판) 자신 — 더 늦은 확인 전 판이 있으면 그 판을 함께 돌려준다(효력을 깎지 않고 「확인 필요」 만)
+                    return {**cur, "why": "늦은 판 확인 전", **mine} if late else None
+                return {**ref, "why": st, **mine}
     return None
 
 
@@ -514,7 +561,8 @@ def old_parts(db, doc_id: int) -> list[dict]:
                 if st != "현행":
                     # part 는 이 묶음 문서 속 규정 이름, cur_part 는 기준 판이 또 다른 묶음 문서 조각일 때 그 안의 규정 이름
                     # (기준 판 파일의 조각 가운데 그 규정 것만 짝 후보로 쓰게, part_chunks)
-                    out.append({**ref, "why": st, "of": v["latest"], "part": v["part"], "cur_part": ref.get("part") or ""})
+                    out.append({**ref, "why": st, "of": v["latest"], "of_order": v.get("order") or 0, "part": v["part"],
+                                "cur_part": ref.get("part") or ""})
     return out
 
 

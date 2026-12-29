@@ -32,7 +32,11 @@ _SYSTEM = """당신은 〔기관〕 행정 담당자(교직원)를 돕는 AI 에
 - 같은 조항이 출처마다 다르게 적혀 있으면 지금 효력이 있는 글을 따릅니다: 규정명 뒤에 개정일이 붙은
   규정 문서 가운데 개정일이 가장 늦은 것이 기준이고, 사업 보고서·계획서에 실린 조문이나
   [옛 개정판] 표시가 붙은 글은 그 당시 판입니다. 옛 글과 다르면 "예전 판에는 ~였으나 현행은 ~" 처럼
-  차이를 한 줄로 밝힙니다. 질문이 특정 연도의 판을 물으면 그 판을 따릅니다. 근거 글 첫 줄의 〔규정 이름 · 판 날짜 · 안(案)〕은
+  차이를 한 줄로 밝힙니다. 같은 규정의 판이 여럿 걸리면 시행일·개정일이 가장 늦은 판(날짜가 없거나 같으면 훈령·고시 호수가
+  큰 판)이 현행입니다 — 문서를 받은 곳(법제처 사본인지), 「총장이 따로 정한다」 같은 위임 문구, 글이 깔끔한지로 판을
+  가리지 않습니다. 옛 판의 수치는 결론에 쓰지 않고, 쓸 때는 옛 판이라고 밝힙니다. 근거 제목에 「확인 전 판」 이 붙은 더 늦은 판이
+  있으면 확인된 판을 효력이 없다고 하지도, 확인 전 판을 무시하지도 않습니다 — 두 판의 값을 함께 쓰고 늦은 쪽 값에 「확인 전 판 기준」
+  을 붙여 담당 부서 확인을 권합니다. 질문이 특정 연도의 판을 물으면 그 판을 따릅니다. 근거 글 첫 줄의 〔규정 이름 · 판 날짜 · 안(案)〕은
   묶음 문서 안에서 그 조문이 속한 규정과 판입니다 — 안(案)은 확정 전 초안이고, 「더 늦은 판 있음」은 그 글이 옛 판이라는 뜻입니다.
 - 근거마다 값이 다르면 질문의 대상(질문이 이름을 든 규정·사업·과정·직종)에 맞는 근거 하나로 결론을 냅니다: 그 대상을 정한
   규정이 일반 규정보다, 그 사업의 지침이 다른 사업의 지침보다 앞섭니다. 다른 근거의 값은 같은 무게로 나란히 두지 말고
@@ -502,10 +506,23 @@ def pick_evidence(evidence: list[dict]) -> list[dict]:
 
 
 def _swap_ok(cur: dict | None) -> bool:
-    """현행 판으로 바꿔 건네도 되는가 — 믿을 판(학교 원본·관리자 등록, 올린 사람 권한으로 서버가 정한 trusted)일 때만.
-    「이어받음」(본문 글에서 읽은 개정 이력)은 꾸밀 수 있어 믿음 근거가 아니다 — 믿지 못할 새 판이 있으면 구판 조각은 그대로 두고
-    「개정 이력 확인 필요」 표시만 단다(보안 검토 12-27·12-28)."""
+    """현행 판으로 바꿔 건네도 되는가(구판 조각을 빼고 현행 조각만) — 믿을 판(학교 원본·관리자 등록, 올린 사람 권한으로 서버가 정한 trusted)일 때만.
+    「이어받음」(본문 글에서 읽은 개정 이력)은 꾸밀 수 있어 믿음 근거가 아니다(보안 검토 12-27·12-28·12-30). 그런 더 늦은 판은
+    바꿔 끼우지 않고 「확인 전 판」 으로 믿을 판 곁에 함께 건넨다(regulation_registry.superseded 의 「확인 전」·「늦은 판 확인 전」)."""
     return bool(cur) and bool(cur.get("trusted"))
+
+
+def _ver_text(cur: dict) -> str:
+    """판 표시 — 최종 개정일, 날짜가 없으면 훈령 호수."""
+    return cur.get("latest") or (f"제{cur['order']}호" if cur.get("order") else "날짜 미상")
+
+
+def _is_newer(cur: dict) -> bool:
+    """기준 판(cur)이 이 조각의 판(of·of_order)보다 새것인가 — 두 판 모두 호수가 있으면 호수로, 아니면 날짜로."""
+    o, oo = int(cur.get("order") or 0), int(cur.get("of_order") or 0)
+    if o and oo and o != oo:
+        return o > oo
+    return (cur.get("latest") or "") > (cur.get("of") or "")
 
 
 def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[dict]:
@@ -546,11 +563,12 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
                                  f"{'(' + by['date'] + ')' if by.get('date') else ''} 시행으로 폐지됨, 지금 적용하지 않음)")
 
     def swappable(cur):
-        # 바꿀 만한 판 — 구판·확정 전(안) 판이고 현행 판의 날짜가 더 늦다(확정 전 판은 같은 날이어도). 날짜가 같은 두 확정 판은 바꾸지 않는다
+        # 바꿀 만한 판 — 구판·확정 전(안) 판이고 현행 판이 더 새것(날짜, 둘 다 훈령 호수가 있으면 호수)이다(확정 전 판은 같은 날이어도).
+        # 날짜가 같은 두 확정 판은 바꾸지 않는다
         if not (cur and scope_kw is not None and _swap_ok(cur)):
             return False
         late, of = cur.get("latest") or "", cur.get("of") or ""
-        return (cur.get("why") == "구판" and late > of) or (cur.get("why") == "확정 전" and late >= of)
+        return (cur.get("why") == "구판" and _is_newer(cur)) or (cur.get("why") == "확정 전" and late >= of)
 
     def put_twin(twin, cur, was):
         key = (twin.get("doc_id"), twin.get("id"))
@@ -558,7 +576,13 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
             return                                           # 같은 조항이 이미 들어 있다 — 구판 조각만 뺀다
         swapped.add(key)
         out.append(dict(twin, reg_title=f"{twin.get('reg_title') or '규정'} (현행 판 — 최종 개정 "
-                                        f"{cur.get('latest') or '날짜 미상'}, 검색에 잡힌 {was} 조항 대신)"))
+                                        f"{_ver_text(cur)}, 검색에 잡힌 {was} 조항 대신)"))
+
+    def pending_title(h, date, ref_date=""):
+        # 확인 전 판 — 믿을 판의 개정 이력을 이은 더 늦은 판. 값을 쓸 때 확인 전임을 밝히게 한다(효력이 없다고 하지도, 현행이라 단정하지도 않는다)
+        ref_ = f", 확인된 판은 최종 개정 {ref_date}" if ref_date else ""
+        return dict(h, reg_title=f"{h.get('reg_title') or '규정'} (확인 전 판 — 최종 개정 {date or '날짜 미상'}, 확인된 판의 개정 이력을 이은 "
+                                 f"더 늦은 판이나 관리자 확인 전{ref_}, 이 판의 값은 「확인 전 판 기준」 이라 밝혀 쓸 것)")
 
     for h in hits:
         did = h.get("doc_id")
@@ -569,11 +593,29 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
         if cur and cur.get("why") == "폐지":
             out.append(repealed_title(h, cur.get("by")))
             continue
+        if cur and cur.get("why") == "확인 전":
+            # 믿을 판의 이력을 이은 더 늦은 판 자신의 조각 — 빼지 않고 확인 전임과 확인된 판의 날짜를 밝힌다(12-30 보안 검토: 기준 판은 trusted 로만)
+            out.append(pending_title(h, cur.get("of") or "", _ver_text(cur)))
+            continue
+        if cur and cur.get("why") == "늦은 판 확인 전":
+            # 확인된 판(기준 판) 조각 — 효력을 깎지 않고 더 늦은 확인 전 판이 있음을 밝힌 뒤, 그 판의 같은 조항을 곁에 넣는다(두 판을 함께)
+            out.append(dict(h, reg_title=f"{h.get('reg_title') or '규정'} (확인된 판 — 최종 개정 {cur.get('of') or '날짜 미상'}, "
+                                         f"더 늦은 날짜 {_ver_text(cur)} 의 확인 안 된 판이 있음, 확인 필요)"))
+            try:
+                twin = _rr.counterpart(h, chunks_of(cur["id"])) if scope_kw is not None and not cur.get("part") else None
+            except Exception:
+                twin = None
+            key = (twin.get("doc_id"), twin.get("id")) if twin else None
+            if twin is not None and key not in swapped and key not in have:
+                swapped.add(key)
+                out.append(pending_title(twin, cur.get("latest") or ""))
+            continue
         if cur and cur.get("why") == "미확인":
-            # 믿지 못할 판(관리자 등록·학교 원본이 아닌 올림)이 현행을 차지한 묶음의 그 판 조각 — 빼지 않되 확인되지 않은 판임을 밝힌다.
-            # 같은 묶음의 믿을 판 조각은 빼지 않는다(그 판이 기준 판이다, 보안 검토 12-28)
-            h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (확인되지 않은 판 — 관리자 등록 판이 아님, 확인된 최신 판은 최종 개정 "
-                                  f"{cur.get('latest') or '날짜 미상'})")
+            # 믿을 판의 이력을 잇지 못한 믿지 못할 판이 현행을 차지한 묶음의 그 판 조각 — 빼지 않되 판을 확인하지 못했음을 밝힌다.
+            # 같은 묶음의 믿을 판 조각은 빼지 않는다(그 판이 기준 판이다, 보안 검토 12-28). 이력을 이은 판(이어받음)은 위 「확인 전」 으로 간다.
+            # 올린 곳(관리자 등록 여부)은 적지 않는다 — 답이 그것을 「효력 없음」 으로 읽었다(12-30). 판을 잇지 못했다는 사실과 날짜만
+            h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (개정 이력 확인 필요 — 이 글의 개정 이력이 다른 판과 이어지지 않음, "
+                                  f"이어진 판의 최종 개정 {_ver_text(cur)})")
             out.append(h)
             continue
         if cur is None and did is not None:
@@ -622,7 +664,7 @@ def prefer_current(db, hits: list[dict], scope_kw: dict | None = None) -> list[d
         if cur:
             tag = {"확인 필요": "개정 이력 확인 필요", "확정 전": "확정 전 안"}.get(cur.get("why"), "구판")
             if _swap_ok(cur):
-                h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} ({tag} — 현행 판은 최종 개정 {cur['latest'] or '날짜 미상'})")
+                h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} ({tag} — 현행 판은 최종 개정 {_ver_text(cur)})")
             else:
                 # 더 늦은 판이 믿지 못할 판(꾸밀 수 있는 올림)이면 「구판」 「현행 판」 으로 단정하지 않는다(보안 검토 12-28)
                 h = dict(h, reg_title=f"{h.get('reg_title') or '규정'} (개정 이력 확인 필요 — 더 늦은 날짜 {cur['latest'] or '미상'} 의 판이 따로 올라와 있음)")
@@ -696,7 +738,9 @@ _SYSTEM_STUDENT = """당신은 〔기관〕 학생의 학사 질문에 답하는
 - 조항의 단서·예외·시점(「다만 …」「…이 속하는 학기의 말일」 같은 대목)은 빠뜨리지 않고 함께 알려 줍니다.
 - 기한·학점·횟수 같은 수치는 근거에 있는 그대로 씁니다. 근거에 없으면 추측하지 않고 "규정에서 확인되지 않습니다"라고 밝히고
   학과 사무실이나 학사 담당 부서에 확인하라고 안내합니다.
-- 같은 규정이 여러 판이면 개정일이 가장 늦은 판을 따릅니다.
+- 같은 규정이 여러 판이면 시행일·개정일이 가장 늦은 판(날짜가 없거나 같으면 호수가 큰 판)을 따르고, 옛 판의 수치는 쓰지 않거나
+  옛 판이라고 밝힙니다. 문서를 받은 곳이나 위임 문구로 판을 가리지 않습니다. 「확인 전 판」 표시가 붙은 더 늦은 판의 값은
+  「확인 전 판 기준」 이라 밝혀 함께 알려 주고 학사 담당 부서 확인을 권합니다.
 - 개인 성적·학적 상태처럼 본인 기록을 봐야 답할 수 있는 것은 이 도우미가 볼 수 없다고 알리고 확인할 곳을 안내합니다.
 - 규정 해석이 갈리거나 예외 승인이 필요한 일은 최종 판단이 학교(학과·학사 담당 부서)에 있다고 밝힙니다.
 - 자연스러운 존댓말로, 필요한 만큼만 간결하게 답합니다."""

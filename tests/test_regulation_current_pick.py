@@ -4,7 +4,8 @@
 - 「(안)」·빈 통과일자처럼 확정 전 판은 확정 판보다 현행이 될 수 없다.
 - 이름의 사업 세대 표시(LINC / LINC+)가 다르면 이름이 비슷해도 한 규정으로 합치지 않는다.
 - 한 파일에 여러 규정이 든 묶음 문서는 규정마다 조각으로 나눠 이름이 같은 규정의 판으로 따진다.
-- 구판 조각은 믿을 판으로만 바꿔 건넨다. 믿지 못할 더 늦은 판(본문 이력만 이은 기준 등록 포함)이 있으면 「개정 이력 확인 필요」 표시만.
+- 구판 조각은 믿을 판으로만 바꿔 건넨다. 믿을 판의 이력을 이은 더 늦은 판(이어받음)은 기준 판이 되지 않고 「확인 전 판」 으로
+  믿을 판 곁에 함께 보인다(12-30 보안 검토, fail-closed). 이력을 잇지 못한 판은 「개정 이력 확인 필요」 표시만.
 - 사업 문서 색인에 든 옛 규정 사본에는 「구판 사본」 을 밝힌다.
 """
 from __future__ import annotations
@@ -89,7 +90,7 @@ def _db(chunks):
 
 
 def test_prefer_current_swaps_only_trusted(monkeypatch):
-    """믿을 판으로만 바꿔 건넨다 — 본문에서 읽은 이력 「이어받음」 은 꾸밀 수 있어 바꾸지 않고 「구판」 표시만(보안 검토 12-28)."""
+    """믿을 판으로만 바꿔 건넨다 — 본문에서 읽은 이력 「이어받음」 은 꾸밀 수 있어 바꾸지 않는다(보안 검토 12-28·12-30)."""
     from zzaimy.app import responder
     cur = {"id": 2, "latest": "2025-11-27", "why": "구판", "of": "2012-02-23", "trusted": False, "basis": "이어받음"}
     monkeypatch.setattr(rr, "superseded", lambda db, i: cur if i == 1 else None)
@@ -177,7 +178,7 @@ def test_rule_copy_not_labeled_from_untrusted_current(monkeypatch):
     assert rr.rule_copy(None, "사업단 규정 · 2012년 2월 23일", "제1조")["why"] == "구판"
 
 
-# --- 현행 판이 믿지 못할 판일 때: 가장 새 믿을 판이 기준(보안 검토 12-28 2차) ---
+# --- 현행 판이 믿지 못할 판일 때: 믿을 판의 이력을 이은 판(이어받음)이면 그 판이 기준(12-30), 아니면 가장 새 믿을 판(보안 검토 12-28 2차) ---
 
 
 def _untrusted_newest_rows():
@@ -191,14 +192,24 @@ def _untrusted_newest_rows():
 def test_superseded_uses_newest_trusted_when_current_untrusted(monkeypatch):
     regs = rr.build(_untrusted_newest_rows())
     g = regs[0]
-    assert g["current"]["id"] == 3 and rr.trusted_ref(g)["id"] == 2
+    # 믿을 판(2)의 이력을 이은 더 늦은 판(3)은 장부의 현행이지만 기준 판은 믿을 판(2)이다(fail-closed, 12-30 보안 검토)
+    assert g["current"]["id"] == 3 and g["current"]["basis"] == "이어받음" and rr.trusted_ref(g)["id"] == 2
     monkeypatch.setattr(rr, "registry", lambda db, w, a: regs)
     monkeypatch.setattr(rr, "shared_where", lambda db: ("", []))
-    assert rr.superseded(None, 2) is None                                # 가장 새 믿을 판은 그대로
+    s2 = rr.superseded(None, 2)                                          # 기준 판 — 더 늦은 확인 전 판을 함께 돌려준다(효력은 깎지 않음)
+    assert s2["id"] == 3 and s2["why"] == "늦은 판 확인 전" and s2["of"] == "2020-01-22"
     s1 = rr.superseded(None, 1)
     assert s1["id"] == 2 and s1["why"] == "구판" and s1["of"] == "2012-02-23"
     s3 = rr.superseded(None, 3)
-    assert s3["why"] == "미확인" and s3["id"] == 2                         # 믿지 못할 현행 판 자신
+    assert s3["why"] == "확인 전" and s3["id"] == 2                       # 확인 전 판 자신(「확인되지 않은 판」 이 아니다)
+    # 이력을 잇지 못한 믿지 못할 새 판은 현행이 못 되고 「미확인」 이 아니라 「확인 필요」(기준 판은 믿을 판)
+    fake = _untrusted_newest_rows()[:2] + [{"id": 4, "filename": "전공심화과정 운영 규정.pdf", "trusted": 0,
+                                            "text": "통과일자 : 2025년 11월 27일 " + "전혀 다른 글 " * 80}]
+    regs2 = rr.build(fake)
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: regs2)
+    assert regs2[0]["current"]["id"] == 2 and rr.superseded(None, 2) is None
+    s4 = rr.superseded(None, 4)
+    assert s4["id"] == 2 and s4["why"] == "확인 필요"
     alone = rr.build([{"id": 9, "filename": "아무 규정.hwp", "text": "통과일자 : 2020년 1월 1일", "trusted": 0}])
     monkeypatch.setattr(rr, "registry", lambda db, w, a: alone)
     assert rr.superseded(None, 9) is None                                # 믿을 판이 없는 묶음은 예전처럼
@@ -215,8 +226,8 @@ def test_prefer_current_untrusted_newest_does_not_block_trusted_swap(monkeypatch
     out = responder.prefer_current(_db([c2, c3]), [old], scope_kw={"levels": ("public",)})
     assert [h["id"] for h in out] == [21] and "현행 판" in out[0]["reg_title"]       # 옛 믿을 판 → 가장 새 믿을 판 조항
     out = responder.prefer_current(_db([c2, c3]), [c3, c2], scope_kw={"levels": ("public",)})
-    assert [h["id"] for h in out] == [31, 21]                            # 믿지 못할 판 조각도 믿을 판 조각도 빼지 않는다
-    assert "확인되지 않은 판" in out[0]["reg_title"] and "확인되지 않은" not in out[1]["reg_title"]
+    assert [h["id"] for h in out] == [31, 21]                            # 확인 전 판 조각도 믿을 판 조각도 빼지 않는다
+    assert "확인 전 판" in out[0]["reg_title"] and "확인된 판" in out[1]["reg_title"] and "확인 필요" in out[1]["reg_title"]
 
 
 def test_rule_copy_compares_with_newest_trusted(monkeypatch):
@@ -226,3 +237,10 @@ def test_rule_copy_compares_with_newest_trusted(monkeypatch):
     c = rr.rule_copy(None, "전공심화과정 운영 규정 · 2012년 2월 23일", "제1조")
     assert c and c["why"] == "구판" and c["id"] == 2                       # 믿지 못할 새 판(3)으로 표시를 막지 못한다
     assert rr.rule_copy(None, "전공심화과정 운영 규정 · 2020년 1월 22일", "제1조") is None
+    # 이력을 잇지 못한 믿지 못할 새 판은 표시를 막지도 바꾸지도 못한다 — 가장 새 믿을 판과 견준다
+    fake = _untrusted_newest_rows()[:2] + [{"id": 4, "filename": "전공심화과정 운영 규정.pdf", "trusted": 0,
+                                            "text": "통과일자 : 2025년 11월 27일 " + "전혀 다른 글 " * 80}]
+    regs2 = rr.build(fake)
+    monkeypatch.setattr(rr, "registry", lambda db, w, a: regs2)
+    c = rr.rule_copy(None, "전공심화과정 운영 규정 · 2012년 2월 23일", "제1조")
+    assert c and c["why"] == "구판" and c["id"] == 2
