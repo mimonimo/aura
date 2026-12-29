@@ -796,7 +796,22 @@ def _bare_units_map(evidence_texts: list[str]) -> dict:
     return out
 
 
-def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, derived) -> bool:
+_SCALED_EV = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[ \t]?(조|억|천만|백만|십만|만|천)(?=[ \t]?원|[^가-힣]|$)")
+
+
+def _scaled_amounts(evidence_texts: list[str]) -> frozenset:
+    """근거가 배율 낱말로 적은 금액의 값(「총 100억」 → 10000000000) — 배율 없는 맨수(「12,000」)는 넣지 않는다."""
+    out = set()
+    for e in evidence_texts or []:
+        for m in _SCALED_EV.finditer(e or ""):
+            try:
+                out.add(_fmt(Decimal(m.group(1).replace(",", "")) * _UNIT_VALUE.get(m.group(2), 1)))
+            except Exception:
+                continue
+    return frozenset(out)
+
+
+def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, derived, canon=frozenset()) -> bool:
     """금액으로 쓴 수가 표면 숫자로만 근거와 맞고, 근거는 그 수의 금액 단위를 정해 두었는데 원으로 바꾼 값이 다른가 — 「소요예산은 12천원임」
     (근거 사업비 표 칸 12, 단위 백만원 = 12,000천원). 표면 숫자 12 가 맞아 통과했다(12-28 v4 1228 요청 23). 근거 쪽 칸 단위가 정해질 때만
     (_bare_cells 규칙), 애매하면 예전처럼 둔다. 근거의 다른 금액·셈한 값과 같으면 단위가 맞는 것이다."""
@@ -804,7 +819,12 @@ def _unit_mismatch(src: str, m: re.Match, bare_map: dict, money_ok, bare_ok, der
     if not v or v in money_ok or v in bare_ok:
         return False
     s = m.group(1).replace(",", "")
-    keys = {s, _fmt(Decimal(s) * _UNIT_VALUE.get(m.group(2) or "", 1))} - set(derived)
+    scaled_ = _fmt(Decimal(s) * _UNIT_VALUE.get(m.group(2) or "", 1))
+    if m.group(2) and scaled_ != s and scaled_ in canon:
+        # 근거가 배율까지 같은 값(「총 100억」)을 적었다 — 다른 표의 맨수 「100」(금액 아닌 칸) 때문에 단위가 다르다고 보지 않는다
+        # (12-30 v4 1232 요청 4: 메모 「5개년 예산(총 100억)」 이 있는데 「총 100억 원」 이 막혀 「확인 필요」)
+        return False
+    keys = {s, scaled_} - set(derived)
     if v in derived:
         return False
     entries = [bare_map[k] for k in keys if k in bare_map]
@@ -2671,14 +2691,16 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
         calcs.append((src[start:m.end()], expr, m.group(2)))
     # 앞 셈의 맞은 결과도 다음 셈의 근거 — 결과 값(수·단위)을 따로 모아 피연산자와 똑같을 때만(이어 붙인 글에서 찾지 않는다, 보안 검토 12-30)
     derived: set[str] = set()
-    ev_surface, ev_canon, _money = _allowed(list(evidence_texts or []))
+    ev_surface, ev_canon, _money = _ev_index(list(evidence_texts or []))["allowed"]   # 본 관문과 같은 색인(절 번호 머리·긴 숫자 덩이를 뺀 근거)
     for _ in range(4):
         grew = False
         for whole, expr, res in calcs:
             if whole in out:
                 continue
-            ops = list(_CAL_OPERAND.finditer(_unlabel(expr)))
-            if not ops:
+            # 셈 마디를 연산 기호로 나눠 마디마다 「수 + 배율 + 단위」 로 끝까지 읽혀야 한다 — 읽지 못한 마디가 있으면 근거로 삼지 않는다(닫힌 쪽, 보안 검토 12-30)
+            terms_ = [x.strip() for x in re.split(_OP, _unlabel(expr)) if x.strip()]
+            ops = [_CAL_OPERAND.fullmatch(x) for x in terms_]
+            if not ops or not all(ops):
                 continue
             ok = True
             for o in ops:
@@ -2710,7 +2732,7 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
 
 # 달력 상수 — 「50만 원 × 12개월」 의 12 는 근거에서 옮긴 수가 아니라 한 해의 달 수다(그 자리 단위가 바로 그 달력 단위일 때만)
 _CAL_NUMS = {"12": "개월", "52": "주", "365": "일", "24": "시간"}
-_CAL_OPERAND = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?((?:천만|백만|십만|조|억|만|천)?\s?(?:원|개월|주|일|시간|명|건|%)?)(?![가-힣])")
+_CAL_OPERAND = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s?((?:천만|백만|십만|조|억|만|천)?\s?(?:원|개월|개사|개|회|배|년|월|주|일|시간|명|건|곳|팀|학점|점|퍼센트|%)?)")
 
 
 def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[str]]:
@@ -3373,7 +3395,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             return False
         if bmap_ is None:
             bmap_ = _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts))
-        if _unit_mismatch(src, mm, bmap_, allowed_money, bare_, derived):
+        if _unit_mismatch(src, mm, bmap_, allowed_money, bare_, derived,
+                          _ev_get(idx, "scaled", lambda: _scaled_amounts(evidence_texts))):
             return False
         if _kind_mismatch(src, mm, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)), allowed_money, bare_, derived):
             return False
@@ -3523,7 +3546,8 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
                     continue
         elif _supported(src, m, allowed_surface, allowed_canonical, allowed_money, bare_, bare_read_, jo_ok_) \
                 and not _unit_mismatch(src, m, _ev_get(idx, "bare_map", lambda: _bare_units_map(evidence_texts)),
-                                       allowed_money, bare_, derived) \
+                                       allowed_money, bare_, derived,
+                                       _ev_get(idx, "scaled", lambda: _scaled_amounts(evidence_texts))) \
                 and not _kind_mismatch(src, m, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)), allowed_money, bare_, derived):
             ctx_label = _context_fail(src, m, occ(), small=False) if context else None
             if ctx_label is None and context:

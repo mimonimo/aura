@@ -96,3 +96,22 @@ def test_chained_calcs_need_whole_value_match():
     ev = ["예산 6,000만 원, 한도 1,000만 원"]
     assert "600만" in flag_unsupported("600만 원 + 600만 원 = 1,200만 원", ev)[1]
     assert "7백만" in flag_unsupported("7백만 원 + 3백만 원 = 1,000만 원", ["한도 1,000만 원, 3백만 원"])[1]
+
+
+def test_scaled_amount_stated_in_evidence_not_unit_mismatch():
+    """근거가 「총 100억」 을 적었으면 다른 표 금액 아닌 칸의 맨수 100 때문에 「100억 원」 을 막지 않는다(12-30 v4 1232 요청 4)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    A = "5개년 예산(총 100억): 지표·예산 엑셀 숫자"
+    B = "장학금 | - | - | 100 | 5.0 | 200 | 10.0"
+    assert mask_unsupported("5개년 총 100억 원 규모", [A, B], context=True)[1] == []
+    assert mask_unsupported("장학금 예산 100만 원", [B], context=True)[1] == ["100만"]
+    assert mask_unsupported("총 200억 원", [A, B], context=True)[1] == ["200억"]
+
+
+def test_chained_calcs_unknown_count_operand_flagged():
+    """보안 검토 12-30: 근거에 없는 개수(7개·37개)를 곱한 셈 결과는 근거가 되지 않는다."""
+    from zzaimy.verify.numbers import flag_unsupported, supported_calcs
+    ev = ["단가 50만 원"]
+    assert supported_calcs("50만 원 × 7개 = 350만 원", ev) == []      # 7 같은 작은 개수는 관문의 원래 규칙대로(여기서 근거로 올리지 않음)
+    assert supported_calcs("50만 원 × 37개 = 1,850만 원", ev) == []
+    assert "37" in flag_unsupported("50만 원 × 37개 = 1,850만 원", ev)[1]
