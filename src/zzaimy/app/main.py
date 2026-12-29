@@ -637,6 +637,13 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
                                        "자료에 도식으로 그릴 단계·구조가 없으면 그대로 두고 finish 글에 그 절과 까닭을 적는다.")
     except Exception:
         pass
+    try:                                                     # 같은 틀 되풀이 — 수·연도·이름만 바꾼 같은 문장이 여러 절에 3번 이상, 약어 풀이 되풀이(12-29 v4 1230 요청 28)
+        from zzaimy.app import webhwp_agent as _wa_t
+        tpl_ = _wa_t.template_issue(_dr.full_text(raw_, None, cap=None), set(meta_.get("start_texts") or []))
+        if tpl_:
+            out_ = _add_review_issue(out_, tpl_)
+    except Exception:
+        pass
     try:                                                     # 자료·메모의 도식 계획이 있는데 그 절에 도식이 없는 곳(12-24 v4 회차 요청 30)
         plan_ = hw.planned_diagrams(docs() if callable(docs) else (docs or [])) if hasattr(hw, "planned_diagrams") else []
         if plan_:

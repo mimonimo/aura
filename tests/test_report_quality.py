@@ -122,6 +122,38 @@ def test_repeated_lines_detects_overview_copied_between_sections():
     assert wa.repeated_lines("1) 2018 YNC Festival 전시 개요", ["1) 2018 YNC Festival 홍보 개요"]) == []
 
 
+def test_template_repeats_across_sections():
+    """12-29 v4 1230 요청 28 — 수·연도·이름만 다르고 나머지가 같은 문장이 여러 절에 3번 이상이면 한 묶음, 같은 약어 풀이를 3곳 이상 되풀이하면 따로.
+    표 칸·목차·제목 줄·짧은 문장·양식에 있던 글·두 번뿐인 문장·한 절 안에서만 되풀이된 문장은 짚지 않는다."""
+    import re
+    frame = "{y}차년도('{yy})는 성과를 점검하고 학기별 CQI(Continuous Quality Improvement)를 실시하여 누적 {n}건을 달성함."
+    t = "\n".join([
+        "(1) 프로그램 1 연차별 추진계획", frame.format(y=4, yy=29, n=30), "가 | 4 | 30",
+        "(2) 프로그램 2 연차별 추진계획", frame.format(y=4, yy=29, n=360),
+        "(3) 프로그램 3 연차별 추진계획", frame.format(y=5, yy=30, n=18),
+        "Ⅳ. 사업 추진계획 ········· 12",
+    ])
+    r = wa.template_repeats(t)
+    assert len(r["frames"]) == 1 and r["frames"][0][0] == 3
+    assert r["frames"][0][1] == ["(1) 프로그램 1 연차별 추진계획", "(2) 프로그램 2 연차별 추진계획", "(3) 프로그램 3 연차별 추진계획"]
+    assert r["abbr"] and r["abbr"][0][0] == "CQI(Continuous Quality Improvement)" and r["abbr"][0][1] == 3
+    issue = wa.template_issue(t)
+    assert "되풀이된 묶음 1개" in issue and "약어 풀이" in issue
+    # 두 번뿐 · 한 절 안에서만 · 이름 말고 다른 낱말이 다름 · 짧은 문장 · 양식 글
+    two = "\n".join(["(1) 가", frame.format(y=4, yy=29, n=30), "(2) 나", frame.format(y=5, yy=30, n=40)])
+    assert wa.template_repeats(two)["frames"] == []
+    one = "\n".join(["(1) 가"] + [frame.format(y=k, yy=25 + k, n=k * 10) for k in (1, 2, 3)])
+    assert wa.template_repeats(one)["frames"] == []
+    diff = "\n".join(["(1) 가", "1차년도는 거버넌스를 구성하고 협의체를 열어 기반을 마련하는 단계임.",
+                       "(2) 나", "2차년도는 상담 체계를 정착시키고 상담 120건을 달성하는 단계임.",
+                       "(3) 다", "3차년도는 비교과 운영을 넓혀 포트폴리오 16팀을 운영하는 단계임."])
+    assert wa.template_issue(diff) == ""
+    short = "\n".join(["(1) 가", "운영 4건 달성함.", "(2) 나", "운영 5건 달성함.", "(3) 다", "운영 6건 달성함."])
+    assert wa.template_repeats(short)["frames"] == []
+    keys = {re.sub(r"\s+", "", frame.format(y=y, yy=yy, n=n))[:80] for y, yy, n in ((4, 29, 30), (4, 29, 360), (5, 30, 18))}
+    assert wa.template_repeats(t, keys)["frames"] == []
+
+
 def test_main_write_returns_repeat_once_then_accepts(tmp_path, monkeypatch):
     """메인 직접 쓰기 — 다른 절과 같은 문장이 둘 이상이면 한 번 돌려주고, 같은 field 로 다시 쓰면 넣는다."""
     form = _form()

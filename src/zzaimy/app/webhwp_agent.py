@@ -922,6 +922,84 @@ def repeated_lines(text: str, others: list[str]) -> list[str]:
     return hits
 
 
+# 같은 틀 되풀이 — 수·연도·이름만 바꾼 같은 문장이 여러 절에 3번 이상(12-29 v4 1230 요청 28: 5개년 추진계획 연차 문장이 프로그램마다 같은 틀).
+# 문장의 수·연도(「'29」)·영문 약어 풀이 괄호(「(Continuous Quality Improvement)」)·꺾쇠 이름(「…」)을 자리표로 바꾼 뼈대가 같으면 한 묶음.
+# 약어 풀이를 여러 곳에서 되풀이한 것도 따로 짚는다(처음 한 번만 풀어 쓰면 된다). 표 칸·목차·제목 줄·짧은 문장(30자 미만)·양식에 있던 글은 뺀다
+TPL_MIN = 30             # 이보다 짧은 문장은 보지 않는다
+TPL_COUNT = 3            # 같은 뼈대가 이만큼 이상이고
+TPL_SECTIONS = 2         # 이만큼 이상의 절에 걸칠 때 짚는다
+_TPL_ABBR = re.compile(r"([A-Z][A-Za-z0-9]{1,9})[ \t]*[(（]([A-Za-z][A-Za-z ,&\-]{5,80})[)）]")
+_TPL_SLOT = re.compile(r"[(（][^()（）\n]{0,80}[A-Za-z][^()（）\n]{0,80}[)）]|[「『][^」』\n]{1,60}[」』]|['’‘]\d{2}(?!\d)|\d[\d,.]*")
+_TPL_HEAD = re.compile(r"^\s*(?:[ⅠⅡⅢⅣⅤⅥ]+\.?|\d+(?:\.\d+)+\.?|\d+\.|\d+\)|\(\d+\)|[가-하][.)]|\([가-하]\)|[①-⑳])\s*\S")
+_TPL_END = re.compile(r"[다함음임됨요]\s*[.。]?\s*$")
+_TPL_TOC = re.compile(r"(?:[·.…]{3,}|\s{2,})\s*\d{1,3}\s*$")
+
+
+def _tpl_skeleton(s: str) -> str:
+    return _sent_key(_TPL_SLOT.sub("#", s))
+
+
+def template_repeats(text: str, form_keys=None) -> dict:
+    """작업본 글에서 같은 틀 되풀이 — {"frames": [(묶음 수, [절 이름…], 한 예)], "abbr": [(약어 풀이, 횟수, [절 이름…])]}.
+    절 이름은 번호 붙은 짧은 제목 줄(문장 끝 없음). form_keys(양식에 처음부터 있던 글 열쇠, 공백 뺀 앞 80자)에 든 줄은 뺀다."""
+    form_keys = form_keys or set()
+    sec = ""
+    groups: dict = {}
+    abbr: dict = {}
+    for ln in (text or "").splitlines():
+        st = ln.strip()
+        if not st or st.startswith(("|", "<표", "[표", "&lt;표")) or _TPL_TOC.search(st):
+            continue
+        if _TPL_HEAD.match(st) and len(st) <= 60 and not _TPL_END.search(st):
+            sec = st[:40]
+            continue
+        if re.sub(r"\s+", "", st)[:80] in form_keys:
+            continue
+        for x in _sentences(st):
+            if len(x) < TPL_MIN or not _TPL_END.search(x) or _form_head(x):
+                continue
+            for a in _TPL_ABBR.finditer(x):
+                e_ = abbr.setdefault((a.group(1), re.sub(r"\s+", " ", a.group(2).strip().lower())), [a.group(0), []])
+                e_[1].append(sec)
+            k = _tpl_skeleton(x)
+            if len(k) >= 15:
+                groups.setdefault(k, []).append((sec, x.strip()))
+    frames = []
+    for k, occ in groups.items():
+        secs = list(dict.fromkeys(s_ for s_, _x in occ))
+        if len(occ) >= TPL_COUNT and len(secs) >= TPL_SECTIONS:
+            frames.append((len(occ), secs, occ[0][1]))
+    frames.sort(key=lambda z: -z[0])
+    ab = []
+    for shown, secs in abbr.values():
+        if len(secs) >= TPL_COUNT:
+            ab.append((shown, len(secs), list(dict.fromkeys(secs))))
+    ab.sort(key=lambda z: -z[1])
+    return {"frames": frames, "abbr": ab}
+
+
+def template_issue(text: str, form_keys=None) -> str:
+    """다시 읽기 문제 후보 한 줄 — 없으면 빈 글. 고치는 것은 모델(연차 문장은 그 해 산출물·지표로, 약어 풀이는 처음 한 번만)."""
+    r = template_repeats(text, form_keys)
+    parts = []
+    if r["frames"]:
+        ex = "; ".join(f"{n}곳 — " + "·".join(f"「{s_ or '(절 이름 없음)'}」" for s_ in secs[:4]) + f" 예: 「{storage_clip(x, 70)}」"
+                       for n, secs, x in r["frames"][:3])
+        parts.append(f"수·연도·이름만 다르고 나머지가 같은 문장이 여러 절에 되풀이된 묶음 {len(r['frames'])}개({ex})")
+    if r["abbr"]:
+        ex = "; ".join(f"「{a}」 {n}곳(" + "·".join(f"「{s_ or '(절 이름 없음)'}」" for s_ in secs[:3]) + ")" for a, n, secs in r["abbr"][:3])
+        parts.append(f"같은 약어 풀이를 여러 곳에 되풀이 {len(r['abbr'])}개({ex})")
+    if not parts:
+        return ""
+    return (" / ".join(parts) + " — 같은 틀 문장은 그 절에 맞게 다시 쓴다: 연차 문장은 그 해의 산출물·지표·활동으로 바꾸고, 같은 문장은 한 곳에만 둔다. "
+            "약어 풀이는 처음 나온 곳에서 한 번만 하고 뒤로는 약어만 쓴다(hwp_replace·hwp_write). 양식이 요구한 같은 꼴이면 그대로 둔다.")
+
+
+def storage_clip(s: str, n: int) -> str:
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
 def length_hint(guide: str) -> str:
     """양식 안내 글의 분량 안내(「2쪽 이내」「500자 내외」) — 없으면 빈 글."""
     m = re.search(r"(\d+(?:\.\d+)?\s*(?:쪽|페이지|매|자|줄))\s*(?:이내|내외|정도|분량|이하)?", guide or "")
