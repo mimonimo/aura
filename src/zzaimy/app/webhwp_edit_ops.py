@@ -7018,8 +7018,15 @@ def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes,
             raise EditError(str(e))
     before = {d["bin"] for d in dg.find(data, ledger)}
     new, _msg = picture(data, dg.render(spec), {"at": a.get("at"), "align": "가운데"})
-    no = next((d["no"] for d in dg.find(new, ledger) if d["bin"] not in before), "")
-    return new, f"도식{no}을 넣었다({dg.describe(dg.parse(spec))}). 고칠 때는 hwp_diagram {{which: {no}, spec: 고친 글}}."
+    got_ = next((d for d in dg.find(new, ledger) if d["bin"] not in before), None)
+    no = got_["no"] if got_ else ""
+    where_ = ""
+    if got_ and got_.get("under"):
+        # 넣은 자리(바로 앞 소제목·앞 글)를 알린다 — 절 끝(at: {field})에 넣어 1.2 의 「집행 관리 체계」 도식이 1.3 글 뒤에 놓였다
+        # (12-29 v4 1230 요청 39). 맞는 자리인지는 모델이 본다
+        where_ = (f" 넣은 자리: 「{got_['under'][:30]}」 아래, 앞 글 「…{got_['near'][-24:]}」 뒤 — 도식이 다른 소제목의 것이면 "
+                  f"hwp_picture_remove 로 빼고 at: {{after_text: 그 소제목의 마지막 문단 글}} 로 다시 넣는다.")
+    return new, f"도식{no}을 넣었다({dg.describe(dg.parse(spec))}).{where_} 고칠 때는 hwp_diagram {{which: {no}, spec: 고친 글}}."
 
 
 TOOLS: list[dict] = [
@@ -7287,6 +7294,18 @@ class EditTools:
         if grouped:
             # 다른 표에서 같은 이름 행을 묶어 더한 값과 꼭 맞는 칸 — 셈을 코드가 확인했다(행 이름, 값)
             rows = [[("" if (r and (r[0].strip(), c.strip()) in grouped) else c) for c in r] for r in rows]
+        if name == "hwp_table_edit" and grid and rows and r0 > 1:
+            # 표의 합계 행을 셈 맥락으로 함께 — 칸 하나(「현장직무역량 | 2,028 | 20.28」 의 비중)만 보면 분모(합계 10,000)가 없어
+            # 몫(%)이 「근거에 없는 수치」 로 막혔다(12-29 v4 1230 요청 38). 붙인 행의 값은 이번 쓰기 몫이 아니라 탓하지 않는다(mine)
+            w_ = len(rows[0])
+            done_ = set(range(r0 - 1, r0 - 1 + len(rows)))
+            for rr_ in sorted({k[0] for k in grid}):
+                if rr_ == 0 or rr_ in done_:
+                    continue
+                row_ = [grid.get((rr_, j), "") for j in range(w_)]
+                lab_ = next((x.strip() for x in row_[:2] if x.strip()), "")
+                if re.fullmatch(r"(?:총\s*)?(?:합\s*계|총\s*계)", lab_):
+                    rows = rows + [row_]
         md = "\n".join("| " + " | ".join(c.replace("|", "/") for c in r) + " |" for r in [head, ["---"] * len(head)] + rows)
         why = gate(md)
         if why:

@@ -2892,8 +2892,10 @@ def find(data: bytes, ledger: dict | None = None) -> list[dict]:
             t = (sp or {}).get("title") or {}
             title = (t.get("head", "") + (" | " + t["text"] if t.get("text") else "")) if t.get("head") else \
                 next((s["title"] for s in (sp or {}).get("sections", []) if s["title"]), "")
+            wide_ = _plain(xml[max(0, m.start() - 120000):m.start()])[-6000:]
+            subs_ = re.findall(r"(?<![\d.])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?\.\s?[가-힣A-Za-z][^\d]{1,24})", wide_)
             out.append({"no": len(out) + 1, "bin": b.group(1), "href": href, "spec": spec, "title": title[:60],
-                        "near": before[-50:], "sec": n, "start": m.start(), "png": png})
+                        "near": before[-50:], "sec": n, "start": m.start(), "png": png, "under": (re.split(r"(?<=[가-힣)])(?=[가-하]\.\s?[가-힣])", subs_[-1])[0].strip() if subs_ else "")})
     return out
 
 

@@ -22,3 +22,17 @@ def test_twin_diagrams_finds_near_same_specs(monkeypatch):
     monkeypatch.setattr(dg, "find", lambda data, ledger=None: [a, b, c])
     tw = dg.twin_diagrams(b"")
     assert [(x["no"], y["no"]) for x, y, _ in tw] == [(1, 2)]
+
+
+def test_diagram_op_reports_subheading_where_it_landed():
+    """도식을 절 끝에 넣으면 바로 앞 소제목을 알린다 — 1.2 도식이 1.3 글 뒤에 놓였다(12-29 v4 1230 요청 39)."""
+    import re as _re
+    from zzaimy.app import webhwp_edit_ops as eo
+    from zzaimy.app import webhwp_write as ww
+    from pathlib import Path
+    p = Path("/Users/jun/aigen/aura/zzaimy-capstone/data/eval_sets/특성화2026_v4/runs/20261229-005115/turn_39.hwpx")
+    if not p.exists():
+        import pytest
+        pytest.skip("회차 작업본 없음")
+    _new, msg = eo.diagram_op(p.read_bytes(), {"spec": "흐름: 집행 단계\n계획 → 집행 → 점검", "at": {"field": "1. 5개년 재정집행 계획(’26년∼’30년)"}}, {})
+    assert "넣은 자리: 「1.1." in msg

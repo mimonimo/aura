@@ -93,3 +93,32 @@ def test_header_or_row_structural_unit_does_not_exempt_small_ungrounded_cells():
     assert mask_unsupported("| 구분 | 학과 수(개) |\n|---|---|\n| 특성화 | 6 |", ev, context=True)[1] == []
     assert mask_unsupported("| 지표명 | 단위 | 기준값 |\n|---|---|---|\n| 학과 수 | 개 | 8 |", ev, context=True)[1][0].startswith("8")
     assert mask_unsupported("특성화학과는 3단계로 운영한다", ev, context=True)[1] == []
+
+
+def test_cell_share_uses_table_total_row(monkeypatch):
+    """칸 하나의 비중(%)은 그 표의 합계 행을 분모로 셈해 확인한다 — 합계 행이 맥락에 없어 20.28 이 막혔다(12-29 v4 1230 요청 38)."""
+    from types import SimpleNamespace
+    from zzaimy.app import webhwp_edit_ops as eo
+
+    cur = [["영역", "소과제", "5개년 합계(백만원)", "비중(%)"],
+           ["② 교육혁신", "교육·실습 공간", "2,050", "20.50"],
+           ["", "현장직무역량 교육", "2,028", ""],
+           ["", "소계", "4,078", "40.78"],
+           ["합계", "", "10,000", "100.00"]]
+    cells = [{"r": r, "c": c, "text": v} for r, row in enumerate(cur) for c, v in enumerate(row)]
+    monkeypatch.setattr(eo.webhwp, "get", lambda db, fid: {"path": __file__})
+    monkeypatch.setattr(eo, "_Doc", lambda data: None)
+    monkeypatch.setattr(eo, "list_tables", lambda d: [{"no": 158, "head": " | ".join(cur[0])}])
+    monkeypatch.setattr(eo, "_table_xml", lambda d, t: "")
+    monkeypatch.setattr(eo.ws, "_cells", lambda x: cells)
+    ev = ["교육·실습 공간 2,050백만원(20.50%), 현장직무역량 교육 2,028백만원, 합계 10,000백만원"]
+
+    def gate(md):
+        _, bad = mask_unsupported(md, ev, context=True)
+        return ("근거에 없는 수치: " + ", ".join(bad)) if bad else None
+    t = eo.EditTools(SimpleNamespace(numbers_gate=gate, db=None))
+
+    def one(v):
+        return t._numbers_check(1, "hwp_table_edit", {"op": "set_cells", "table": 158, "start": [3, 4], "values": [[v]]})
+    assert one("20.28") is None
+    assert one("20.82")
