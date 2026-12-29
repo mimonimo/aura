@@ -112,3 +112,8 @@ def test_scattered_counts_skips_scores_and_repeated_quotes():
     rows2 = [["활동", "실적"], ["취업 연계", "17"]]
     texts2 = [("가", "취업 연계 17명"), ("나", "취업 연계 14명")]
     assert dr.scattered_counts(rows2, texts2)
+
+
+def test_period_head_nth_round():
+    assert dr._PERIOD_HEAD.search("1차") and dr._PERIOD_HEAD.search("5차")
+    assert not dr._PERIOD_HEAD.search("1차 년 예산 120")

@@ -228,7 +228,7 @@ def full_text(data: bytes, only: set[int] | None = None, cap: int | None = FULL_
 _SEC_ASK = re.compile(r"(?:^|[\s「(])(\d{1,2})\.\s*[가-힣]|(\d{1,2})\s*절")
 
 
-_PERIOD_HEAD = re.compile(r"차년도|년도|\d\s*년|분기|\dQ|Q\d|단계|학년|학기|\d\s*월|[\'’‘]\s?\d{2}\b|^\d{4}(?:\.|\s|$)|기준값|목표")
+_PERIOD_HEAD = re.compile(r"차년도|년도|^\d{1,2}\s*차$|\d\s*년|분기|\dQ|Q\d|단계|학년|학기|\d\s*월|[\'’‘]\s?\d{2}\b|^\d{4}(?:\.|\s|$)|기준값|목표")
 
 
 def _value_cell_head(c: str) -> bool:
