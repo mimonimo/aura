@@ -2671,6 +2671,7 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
         calcs.append((src[start:m.end()], expr, m.group(2)))
     # 앞 셈의 맞은 결과도 다음 셈의 근거 — 결과 값(수·단위)을 따로 모아 피연산자와 똑같을 때만(이어 붙인 글에서 찾지 않는다, 보안 검토 12-30)
     derived: set[str] = set()
+    ev_surface, ev_canon, _money = _allowed(list(evidence_texts or []))
     for _ in range(4):
         grew = False
         for whole, expr, res in calcs:
@@ -2684,13 +2685,23 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
                 n, unit = o.group(1).replace(",", ""), re.sub(r"\s", "", o.group(2) or "")
                 if _CAL_NUMS.get(n) and unit == _CAL_NUMS[n]:
                     continue                                 # 그 자리의 단위가 그 수의 달력 단위일 때만(12개월·52주·365일·24시간)
-                if (n + unit).rstrip("원") in derived or n in joined:
+                scale_ = re.match(r"천만|백만|십만|조|억|만|천|백|십", unit)
+                try:
+                    canon_ = _fmt(Decimal(str(_amount_value(o.group(0).strip()) if scale_ else Decimal(n))))
+                except Exception:
+                    ok = False
+                    break
+                # 값(배율까지 셈한 수)이 근거 값이나 앞 셈 결과와 똑같을 때만 — 글자 일부 겹침은 근거가 아니다(보안 검토 12-30)
+                if canon_ in derived or canon_ in ev_canon or (not scale_ and n in ev_surface):
                     continue
                 ok = False
                 break
             if ok:
                 out.append(whole)
-                derived.add(re.sub(r"[,\s]", "", res).rstrip("원"))
+                try:
+                    derived.add(_fmt(Decimal(str(_amount_value(res)))))
+                except Exception:
+                    pass
                 grew = True
         if not grew:
             break
@@ -2699,7 +2710,7 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
 
 # 달력 상수 — 「50만 원 × 12개월」 의 12 는 근거에서 옮긴 수가 아니라 한 해의 달 수다(그 자리 단위가 바로 그 달력 단위일 때만)
 _CAL_NUMS = {"12": "개월", "52": "주", "365": "일", "24": "시간"}
-_CAL_OPERAND = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?((?:만|억|조|천)?\s?(?:원|개월|주|일|시간|명|건|%)?)")
+_CAL_OPERAND = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?((?:천만|백만|십만|조|억|만|천)?\s?(?:원|개월|주|일|시간|명|건|%)?)(?![가-힣])")
 
 
 def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[str]]:

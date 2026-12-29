@@ -88,3 +88,11 @@ def test_chained_calcs_security_cases():
     # 앞 결과 「1,200만」 이 「200」 을 근거로 만들지 않는다
     got = flag_unsupported("- 셈: 600만 원 + 600만 원 = 1,200만 원 / 200 × 3 = 600", ev)[1]
     assert "200" in got
+
+
+def test_chained_calcs_need_whole_value_match():
+    """보안 검토 12-30: 근거 「6,000만」 의 글자 일부(600)나 단위 잘림(백만→백)으로 피연산자가 근거가 되지 않는다."""
+    from zzaimy.verify.numbers import flag_unsupported
+    ev = ["예산 6,000만 원, 한도 1,000만 원"]
+    assert "600만" in flag_unsupported("600만 원 + 600만 원 = 1,200만 원", ev)[1]
+    assert "7백만" in flag_unsupported("7백만 원 + 3백만 원 = 1,000만 원", ["한도 1,000만 원, 3백만 원"])[1]
