@@ -4623,6 +4623,7 @@ def create_app(
 
         refused_checked: list = []
         replace_claim_checked: list = []
+        unfinished_checked: list = []
 
         def t_finish(a: dict) -> str:
             if a.get("message"):
@@ -4636,6 +4637,13 @@ def create_app(
                                       "못 쓴 것이면 finish 글에 「넣지 못했다」 와 까닭을 적는다(쓴 것처럼 적지 않는다).",
                                       data=" / ".join(f"「{k}」: {v}" for k, v in list(ref_.items())[:4]))
             msg_r = str(a.get("message") or "")
+            if msg_r and not unfinished_checked and doc_agent.self_reported_unfinished(msg_r):
+                # 끝내는 말에 스스로 「미착수·미완」 을 적고 끝냈다 — 한 값이 관문에 거듭 막히자 나머지 지표 둘을 손대지 않고 마쳤다
+                # (12-30 v4 1231 요청 34: 자율성과지표 셋 가운데 하나만). 한 번 돌려보낸다 — 정말 못 쓰면 까닭을 적고 끝낸다
+                unfinished_checked.append(1)
+                raise doc_agent.Retry("끝내기 전에: 끝내는 말에 아직 손대지 않은(미착수·미완) 부분을 적었다 — 걸음이 남았으면 그 부분을 이어 쓴다. "
+                                      "한 칸의 값이 관문에 거듭 막혀 멈췄다면 그 칸은 「확인 필요」 로 두고 다음 항목으로 넘어간다. "
+                                      "자료가 정말 없어 쓸 수 없는 부분만 까닭을 적고 끝낸다.")
             if msg_r and not replace_claim_checked:
                 # 바꾸기가 0곳으로 끝난 글을 「통일 완료(65,000천원→65백만원)」 로 보고했다 — 그 값은 수치 관문이 이미 「확인 필요」 로 바꿔
                 # 찾을 글이 없었다(12-28 v4 1229 요청 24). 끝내는 말에 바꾸지 못한 찾을 글이 나오면 한 번 돌려보낸다

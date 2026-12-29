@@ -302,6 +302,14 @@ def _head_like(row: str) -> bool:
     return not any(re.fullmatch(r"[\d,.]+%?|[●○◎△]", c) for c in cells if c)
 
 
+_UNFINISHED = re.compile(r"미착수|착수\s*전|미작성|작성하지\s*못(?:했|함)|손대지\s*못|(?<![가-힣])미완(?:료)?(?![가-힣])|다음\s*요청에서\s*이어")
+
+
+def self_reported_unfinished(msg: str) -> bool:
+    """끝내는 말이 스스로 아직 하지 않은 부분(미착수·미완·작성하지 못함)을 적었는가."""
+    return bool(_UNFINISHED.search(msg or ""))
+
+
 def table_head_before(texts: list[str], start: int, line: int) -> list[str]:
     """(start 조각, line 줄)부터 이어 읽을 때 첫 줄이 표 행이면 그 표의 머리 행 — 위로 올라가 자료 행을 지나 처음 만나는 머리 행 묶음
     (붙어 있는 것 셋까지). 「표N」 표시·표 아닌 줄에서 멈추고, 앞 조각까지 본다. 12-30 v4 1231 요청 26: 표 중간(11째 줄)부터 읽어

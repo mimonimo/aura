@@ -5025,6 +5025,27 @@ class HwpTools:
         new, bad = mask_numbers(text, ev)
         return (new, bad) if bad else ("", [])
 
+    def _log_gate_block(self, where: str, why: str, ev) -> None:
+        """수치 관문이 막은 값 진단 기록(gate_blocks.jsonl) — 막힌 수가 근거 글에 글자 그대로 있었는지, 근거 조각 수·길이만 적는다
+        (글은 적지 않는다). 12-30 v4 1231 요청 32·34: 읽은 자료에 있는 값(176·88)이 운영에서는 막혔는데, 같은 읽기 결과로 다시 대 보면
+        통과해 원인을 가리지 못했다 — 막힐 때의 근거 모습을 남겨 다음 회차에서 가린다."""
+        try:
+            from zzaimy.app.webhwp_edit_ops import gate_bad
+            got = gate_bad(why if re.search(r" \(| \[| —", why or "") else (why or "") + " —")
+            if not got or not got[0]:
+                return
+            evs = [str(e) for e in (ev or []) if e]
+            rec = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "sid": self.sid, "where": where,
+                   "request": (getattr(self, "request", "") or "")[:60],
+                   "n_ev": len(evs), "ev_chars": sum(len(e) for e in evs),
+                   "bad": [{"v": b, "in_ev": sum(1 for e in evs if re.search(r"(?<![\d.,])" + re.escape(b) + r"(?![\d])", e))}
+                           for b in list(dict.fromkeys(got[0]))[:8]]}
+            path = Path(self.db.path).parent / "gate_blocks.jsonl" if hasattr(self.db, "path") else self.base / "gate_blocks.jsonl"
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
     def numbers_gate(self, text: str) -> str | None:
         """표 도구(표 만들기·표 고치기)로 넣는 값의 수치 관문 — 본문(check_body)과 같은 근거로 대조한다. 통과면 None.
         11-17: 예산 표를 표 도구로 넣을 때는 관문이 없어 「1억 2천만 원」 이 「12,000(천원)」 으로 10배 틀려 들어갔다."""
@@ -5047,6 +5068,7 @@ class HwpTools:
         _, bad = mask_unsupported(text, [e for e in ev if e], context=context_check_on())
         if not bad:
             return None
+        self._log_gate_block("표", "근거에 없는 수치: " + ", ".join(dict.fromkeys(bad[:8])), ev)
         from zzaimy.verify.numbers import scale_slips
         slips = scale_slips(list(dict.fromkeys(bad[:8])), [e for e in ev if e])
         return ("근거에 없는 수치: " + ", ".join(dict.fromkeys(bad[:8]))
@@ -5065,6 +5087,7 @@ class HwpTools:
                 return GATE_UNREAD
         why = check_body(text, ev, limit, numbers=not self.example_ok())
         if why:
+            self._log_gate_block("본문", why, ev)
             return why
         if by == "메인" and self.delegating:
             hr = llm_budget.headroom()

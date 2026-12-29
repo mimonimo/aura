@@ -73,3 +73,23 @@ def test_same_number_ok_when_source_repeats_it():
     """자료 표에도 기준값=1차년도 목표가 나란히 같으면(15.0 | 15.0) 옮겨 적음 후보에서 뺀다(12-30 v4 1231 요청 33)."""
     assert dr._src_repeats("| 성과율 | % | 15.0 | 15.0 | 45.0 |", "15.0")
     assert not dr._src_repeats("| 성과율 | % | 15.0 | 45.0 |", "15.0")
+
+
+def test_gate_block_log_records_counts_not_text(tmp_path):
+    """수치 관문 진단 기록 — 막힌 값·근거에 글자 그대로 있었는지·근거 조각 수만, 근거 글은 적지 않는다(12-30)."""
+    import json as _j
+    from types import SimpleNamespace
+    from zzaimy.app.webhwp_agent import HwpTools
+    fake = SimpleNamespace(sid=7, request="자율성과지표", db=SimpleNamespace(path=str(tmp_path / "platform.db")), base=tmp_path)
+    HwpTools._log_gate_block(fake, "표", "근거에 없는 수치: 88, 314", ["지수 | 40 | 70 | 82 | 88 | 94", "비밀 글"])
+    rec = _j.loads((tmp_path / "gate_blocks.jsonl").read_text().strip())
+    assert rec["n_ev"] == 2 and {b["v"]: b["in_ev"] for b in rec["bad"]} == {"88": 1, "314": 0}
+    assert "비밀" not in (tmp_path / "gate_blocks.jsonl").read_text()
+
+
+def test_self_reported_unfinished():
+    from zzaimy.app import doc_agent
+    assert doc_agent.self_reported_unfinished("| ③ 특성화 직무역량인증 지수 (표164) | 미착수 | - |")
+    assert doc_agent.self_reported_unfinished("8행(목표 근거) 미완")
+    assert not doc_agent.self_reported_unfinished("2.1 핵심성과지표를 작성했습니다. 미완료된 칸은 없습니다".replace("미완료된", "남은"))
+    assert not doc_agent.self_reported_unfinished("미완성 과제를 보완하는 프로그램을 썼다")
