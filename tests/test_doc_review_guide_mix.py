@@ -42,3 +42,11 @@ def test_sub_item_gap_hangul():
 def test_mixed_first_marker():
     assert dr.mixed_first_marker(["(1) 단계별 방향", "가) a", "2) 축별 전략"]) == ["(1) 단계별 방향"]
     assert dr.mixed_first_marker(["1) x", "(1) 세부", "(2) 세부", "2) y"]) == []
+
+
+def test_work_remarks_found_in_body_and_boxes():
+    got = dr.work_remarks(["1~3차년도 추진내용·방법 칸은 원자료에서 비어 있음. 해당 내용을 확인하여 보완이 필요함.",
+                           "산업체 의견수렴 연계는 2027년 3Q~4Q에 ● 미표기임 — 의도적 미실시인지 확인 필요",
+                           "(1) 학과 수는 36개에서 32개로 감축함", "예산은 [확인 필요]", "자료에 따르면 감축 인원은 70명임",
+                           "1) 소요예산 합계는 [확인 필요](세부프로그램별 12,000천원씩 2건이나 합산 근거 미확인)"])
+    assert len(got) == 4 and all("36개" not in g and "70명" not in g for g in got)

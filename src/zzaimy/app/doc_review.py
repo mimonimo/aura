@@ -1037,6 +1037,28 @@ def mixed_first_marker(paras: list[str]) -> list[str]:
     return out
 
 
+_REMARK_SRC = re.compile(r"(원자료|원 자료|자료에서|자료에는|자료에|원문에|양식에서|칸은|칸이|칸에)")
+_REMARK_ACT = re.compile(r"(비어 ?있|없음|없어|누락|미표기|표기되지|확인하여 보완|보완이 필요|확인 필요|인지 확인|확인이 필요|확인 후 보완)")
+_REMARK_SELF = re.compile(r"의도적.{0,12}인지\s*확인|미표기임|근거 미확인|근거를 확인하지 못")
+
+
+def work_remarks(texts: list[str]) -> list[str]:
+    """작성자가 자기에게(또는 검토자에게) 남긴 작업 메모가 본문·상자에 들어간 문장 — 「…칸은 원자료에서 비어 있음. 해당 내용을 확인하여
+    보완이 필요함」「● 미표기임 — 의도적 미실시인지 확인 필요」(12-29 v4 1231 요청 16·19 서브가 한 칸 상자로 넣음). 사업 내용이 아니라
+    자료·칸·양식 자체를 두고 하는 말이다. 「[확인 필요]」 표시 하나만 든 문장은 담당자 확인 자리라 두고, 자료·칸을 말하며 비었다·확인·보완을
+    적은 문장만."""
+    out = []
+    for t in texts:
+        for s in re.split(r"(?<=[.다임음함])\s+|\n", t or ""):
+            s = s.strip()
+            if not (8 < len(s) < 300) or re.fullmatch(r".*\[확인 필요\]\s*\.?", s):
+                continue
+            if (_REMARK_SRC.search(s) and _REMARK_ACT.search(s)) or _REMARK_SELF.search(s):
+                if s not in out:
+                    out.append(s)
+    return out
+
+
 def item_number_repeats(paras: list[str]) -> list[tuple[str, int, int]]:
     """같은 묶음에서 번호가 뒤로 돌아갔고, 돌아간 항목이 앞의 같은 번호 항목과 낱말이 겹치는 곳(「2) 계열별 강점의 구체화」 …
     「5) 종합」 다음 「2) 계열별 교육역량 및 강점 분석」) — (앞 항목 글, 앞 번호, 다음 번호). 12-29 v4 1231 요청 10: 「강점을 살려」
@@ -1469,6 +1491,11 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         us_ = us_[:3] + ["그 밖에 " + ", ".join(x.split(" 에 값", 1)[0] for x in us_[3:9]) + " 에도 단위만 든 빈 값 칸이 남았다 — 위와 같이 채운다."]
     body_ = "\n".join([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
     issues = short_source_tables(all_tables, texts) + unused_source_tables(body_, texts, request) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
+    wr_ = work_remarks([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
+    if wr_:
+        issues = [f"작업 메모가 문서에 들어갔다(「{wr_[0][:60]}」" + (f" 외 {len(wr_) - 1}곳" if len(wr_) > 1 else "")
+                  + ") — 자료·칸을 두고 한 말은 담당자에게 남길 말이지 사업 내용이 아니다. 그 문단·상자를 지우고(hwp_replace 로 빈 글, 상자면 "
+                  "hwp_table_edit op: delete_table 또는 칸을 비움), 비어 있던 값은 칸에 「확인 필요」 로 두고 finish 의 남은 일에 적는다."] + issues
     issues = num_issues[:4] + issues                               # 번호 건너뜀·되풀이 — 작성요령 묶음(「그 밖에 … 작성요령 글이 남았다」)에 섞이지 않게 따로
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]

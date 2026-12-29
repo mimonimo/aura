@@ -2512,6 +2512,13 @@ def _unreadable_calc(src: str, m: re.Match) -> bool:
     피연산자는 단위(만·억)를 뺀 수인데 결과만 단위가 붙었다(「300+300+600=1,200만 원」). 이런 셈은 고치지도, 근거로 삼지도 않는다(12-27)."""
     if _CHAIN_TAIL.search(src[max(0, m.start() - 24):m.start()]):
         return True
+    # 기간당 값(「월 50만」「매월 30만 원」「50만 원/월」「일당 8만」)을 곱하지 않고 다른 금액과 더한 셈은 줄여 쓴 셈이다 — 「월 50만 + 600만 =
+    # 1,200만」 은 월 50만 × 12 + 600만 을 뜻했는데 650만 으로 고쳐 답 전체가 거꾸로 됐다(12-30 규정 QA r5 889-3). 곱셈이 없으면 고치지 않는다
+    lead = src[max(0, m.start() - 4):m.start()]
+    if not re.search(r"[×xX*]", m.group(1)) and (re.search(r"(?:^|[\s(（])(?:월|매월|연|매년|일당|주당|시간당)\s*$", lead)
+                                                or re.search(r"(?:^|[\s(（+])(?:월|매월|연|매년|일당|주당|시간당)\s*\d", m.group(1))
+                                                or re.search(r"/\s*(?:월|년|일|주|시간)", m.group(1))):
+        return True
     return bool(re.search(r"[만억조]", m.group(2)) and not re.search(r"[만억조천]", m.group(1)))
 
 

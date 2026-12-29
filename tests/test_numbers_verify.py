@@ -27,3 +27,13 @@ def test_labelled_operand_chain_is_not_rewritten():
     from zzaimy.verify.numbers import fix_calculations
     s = "배점 50점 × 수행월 8 / 12 = 약 33.3점"
     assert fix_calculations(s) == (s, [])
+
+
+def test_fix_calculations_skips_shorthand_period_rate():
+    """「월 50만 + 600만 = 1,200만」 은 월 단가 × 12 를 줄여 쓴 셈 — 650만 으로 고쳐 결론을 뒤집지 않는다(12-30 규정 QA 889-3)."""
+    from zzaimy.verify.numbers import fix_calculations
+    for t in ("현재 안(월 50만 + 600만 = 1,200만 원)은 한도를 넘는다. 합산 1,200만 원",
+              "매월 30만 원 + 성과급 100만 원 = 460만 원", "일당 8만 원 + 20만 원 = 180만 원"):
+        assert fix_calculations(t) == (t, [])
+    assert fix_calculations("월 50만 원 × 12개월 + 600만 원 = 1,300만 원")[1] == ["1,300만 → 1,200만"]
+    assert fix_calculations("500만 원 + 600만 원 = 1,200만 원")[1] == ["1,200만 → 1,100만"]
