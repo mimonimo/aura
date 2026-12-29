@@ -115,3 +115,11 @@ def test_chained_calcs_unknown_count_operand_flagged():
     assert supported_calcs("50만 원 × 7개 = 350만 원", ev) == []      # 7 같은 작은 개수는 관문의 원래 규칙대로(여기서 근거로 올리지 않음)
     assert supported_calcs("50만 원 × 37개 = 1,850만 원", ev) == []
     assert "37" in flag_unsupported("50만 원 × 37개 = 1,850만 원", ev)[1]
+
+
+def test_scaled_count_not_money_keeps_unit_mismatch():
+    """보안 검토 12-30: 근거 「방문객 100만 명」 은 금액이 아니다 — 맨수 100 칸과 함께 있어도 「100만 원」 을 통과시키지 않는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["방문객 100만 명", "장학금 | - | - | 100 | 5.0 | 200 | 10.0"]
+    assert mask_unsupported("행사 예산 100만 원", ev, context=True)[1] == ["100만"]
+    assert mask_unsupported("행사 예산 100만 원", ["방문객 100만 명 다녀감"], context=True)[1] == ["100만"]

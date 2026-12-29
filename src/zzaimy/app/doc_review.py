@@ -389,12 +389,22 @@ def scattered_counts(rows: list[list[str]], texts: list[tuple[str, str]], where:
         # 과제 문서 셋이 함께 인용, 12-30 v4 1231 요청 33·34·36 에서 「모두 더하면 120」 으로 짚음)
         if any(u == "점" for _, _, u in per) or re.search(r"지수|률|율|도$", core) or len({v for _, v, _ in per}) == 1:
             continue
+        # 문서마다 단위가 다르면(150명·6개) 더할 수 없는 값이다 — 「합계」 같은 흔한 이름이 여러 표의 다른 합을 잡은 것
+        if len({u for _, _, u in per}) > 1:
+            continue
         total = sum(v for _, v, _ in per)
+        tot_row_ = bool(_TOTAL_ROW.match(r[0] or ""))
         for j, c in enumerate(r[1:], 1):
             c = c.strip()
             if j in skip_cols or not re.fullmatch(r"[\d,]+\s*[가-힣]{0,2}", c):
                 continue
             v = int(re.sub(r"\D", "", c) or 0)
+            if tot_row_:
+                # 합계 행은 같은 열 위 칸들의 합과 같으면 표 안에서 맞는 값이다(12-30 v4 1232 요청 5: 정원 합 576·재학생 합 1,616)
+                body_ = [re.sub(r"[,\s]", "", (x[j] if j < len(x) else "")) for x in rows[1:ri - 1] if x and not _TOTAL_ROW.match(x[0] or "")]
+                nums_ = [int(m_.group(1)) for m_ in (re.fullmatch(r"(\d+)[가-힣]{0,2}", b_) for b_ in body_) if m_]
+                if len(nums_) >= 2 and sum(nums_) == v:
+                    continue
             # 한 문서의 수만 옮겼거나(29차 A 짧게: 취업 연계 17), 어느 문서와도 합과도 맞지 않는 수(31차 A 한번에: 참여 인원을 더한 52)
             if v != total:
                 ex = ", ".join(f"《{t[:16]}》 {pv}{u}" for t, pv, u in per[:4])
@@ -859,6 +869,11 @@ def label_value_mismatches(tables: list, texts: list[tuple[str, str]] | None, li
                 key = re.sub(r"\s+", "", val)
                 labs = src.get(key)
                 if not labs or any(near(lab, L) for L in labs):
+                    continue
+                # 값 칸 위 머리줄(위 세 행)이 자료 라벨과 같은 뜻이면 제 열에 든 값이다 — 왼쪽 칸은 라벨이 아니라 다른 열의 값
+                # (12-30 v4 1232 요청 5: 「계열명 | 참여학과명」 표의 「공학계열 | ICT반도체전자계열」 을 라벨 어긋남으로 봤다)
+                heads_ = [(h[j + 1] or "").strip() for h in rows[:3] if h is not r and j + 1 < len(h)]
+                if any(h_ and not re.search(r"\d", h_) and near(h_, L) for h_ in heads_ for L in labs):
                     continue
                 out.append(f"「{label}」 표{tno} 「{lab}」 칸에 「{val[:20]}」 이 들어 있다 — 자료에서는 「{'·'.join(sorted(labs))}」 의 값이다. "
                            f"라벨 뜻에 맞는 값으로 바꾸거나(자료에 없으면 「확인 필요」), 그 값은 맞는 칸에 넣는다.")

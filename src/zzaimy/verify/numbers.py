@@ -796,14 +796,25 @@ def _bare_units_map(evidence_texts: list[str]) -> dict:
     return out
 
 
-_SCALED_EV = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[ \t]?(조|억|천만|백만|십만|만|천)(?=[ \t]?원|[^가-힣]|$)")
+_SCALED_EV = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[ \t]?(조|억|천만|백만|십만|만|천)(?![가-힣])")
+_SCALED_MONEY_LINE = re.compile(r"예산|금액|사업비|비용|재원|투자|소요|단가|경비|매출|원\b")
 
 
 def _scaled_amounts(evidence_texts: list[str]) -> frozenset:
-    """근거가 배율 낱말로 적은 금액의 값(「총 100억」 → 10000000000) — 배율 없는 맨수(「12,000」)는 넣지 않는다."""
+    """근거가 배율 낱말로 적은 금액의 값(「총 100억」 → 10000000000) — 배율 없는 맨수(「12,000」)는 넣지 않는다.
+    금액으로 읽히는 것만: 바로 뒤가 「원」 이거나, 뒤에 셈 단위(명·개·건…)가 붙지 않고 같은 줄에 예산·금액·사업비 같은 돈 낱말이 있을 때
+    (「방문객 100만 명」 은 넣지 않는다, 보안 검토 12-30)."""
     out = set()
     for e in evidence_texts or []:
-        for m in _SCALED_EV.finditer(e or ""):
+        e = e or ""
+        for m in _SCALED_EV.finditer(e):
+            after_ = e[m.end():m.end() + 3].lstrip(" \t")
+            if not after_.startswith("원"):
+                if re.match(r"[가-힣A-Za-z%]", after_):
+                    continue
+                ln_ = e[e.rfind("\n", 0, m.start()) + 1:(e.find("\n", m.end()) + 1 or len(e) + 1) - 1]
+                if not _SCALED_MONEY_LINE.search(ln_):
+                    continue
             try:
                 out.add(_fmt(Decimal(m.group(1).replace(",", "")) * _UNIT_VALUE.get(m.group(2), 1)))
             except Exception:

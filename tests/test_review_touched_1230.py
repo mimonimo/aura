@@ -135,3 +135,23 @@ def test_new_cell_ink_applies_plain_char_only_with_text():
     got = cls.new_cell(None, like, "500", ink=ink)["xml"]
     assert 'charPrIDRef="1"' in got and 'charPrIDRef="9"' not in got
     assert 'charPrIDRef="9"' in cls.new_cell(None, like, "", ink=ink)["xml"]
+
+
+def test_label_value_under_matching_header_not_flagged():
+    """「계열명 | 참여학과명」 표의 「공학계열 | ICT반도체전자계열」 — 값 칸 머리가 자료 라벨(학과)과 같은 뜻이면 짚지 않는다(12-30 1232 요청 5)."""
+    from zzaimy.app.doc_review import label_value_mismatches
+    texts = [("자료", "학과: ICT반도체전자계열\n")]
+    rows = [["계열명", "참여학과명", "정원"], ["공학계열", "ICT반도체전자계열", "104"]]
+    assert label_value_mismatches([("3-1", 9, rows)], texts) == []
+    bad = [["목 적", "ICT반도체전자계열"]]
+    assert label_value_mismatches([("개요", 1, bad)], texts)
+
+
+def test_scattered_counts_total_row_matching_column_sum_and_mixed_units():
+    from zzaimy.app.doc_review import scattered_counts
+    texts = [("가", "합계 150명"), ("나", "합계 70명"), ("다", "합계 576명")]
+    rows = [["구분", "정원"], ["A", "500"], ["B", "76"], ["합계", "576"]]
+    assert scattered_counts(rows, texts) == []
+    rows_bad = [["구분", "정원"], ["A", "500"], ["B", "70"], ["합계", "576"]]
+    assert scattered_counts(rows_bad, texts)
+    assert scattered_counts([["구분", "수"], ["합계", "150"]], [("가", "합계 150명"), ("나", "합계 6개")]) == []
