@@ -514,6 +514,15 @@ def _plan_label(t: str) -> str:
     return f"{head} {body}" if head else body
 
 
+def _in_touched(field: str, touched) -> bool:
+    """문제 후보가 이번 요청에서 바뀐 절 것인가 — touched 가 없으면(처음 읽기·비교 못 함) 모두 보인다.
+    12-30 v4 1232 요청 5: 현황 표 요청 끝에 「2. 특성화 계획…」 도식 계획 후보가 섞여 요청 밖 절로 끌려갈 뻔했다."""
+    if not touched:
+        return True
+    name = re.sub(r"\s+", "", str(field or "").split(":", 1)[-1])
+    return any(name == re.sub(r"\s+", "", str(t)) for t in touched)
+
+
 def _add_review_issue(text: str, issue: str) -> str:
     """다시 읽기 글의 「코드가 본 문제 후보」 목록 맨 앞에 후보 하나를 더한다(목록이 없으면 만든다)."""
     head = "코드가 본 문제 후보(참고 — 실제 문제인지는 직접 읽고 판단한다):\n"
@@ -628,6 +637,7 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         pass
     try:                                                     # 「다음과 같음」 예고 뒤에 예고한 표·목록이 없는 곳(12-29 v4 1230 격차 분석)
         dl_ = hw.dangling_lead_sections() if hasattr(hw, "dangling_lead_sections") else []
+        dl_ = [x_ for x_ in dl_ if _in_touched(x_[0], touched_)]
         if dl_:
             out_ = _add_review_issue(out_, "「다음과 같음」 으로 예고했는데 바로 뒤에 표·목록이 없는 곳 " + str(len(dl_)) + "곳: "
                                      + "; ".join(f"「{n_.split(':', 1)[-1]}」 …{t_}({w_})" for n_, t_, w_ in dl_[:8])
@@ -637,6 +647,7 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         pass
     try:                                                     # 작성방법이 도식을 요구했는데 도식이 없는 절(12-22 v4 요청 30)
         miss_ = hw.missing_diagrams() if hasattr(hw, "missing_diagrams") else []
+        miss_ = [x_ for x_ in miss_ if _in_touched(x_, touched_)]
         if miss_:
             out_ = _add_review_issue(out_, "작성방법이 도식을 요구했는데 도식이 없는 절 " + str(len(miss_)) + "곳: "
                                      + ", ".join(f"「{m_.split(':', 1)[-1]}」" for m_ in miss_[:12])
@@ -664,6 +675,7 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         pass
     try:                                                     # 자료·메모의 도식 계획이 있는데 그 절에 도식이 없는 곳(12-24 v4 회차 요청 30)
         plan_ = hw.planned_diagrams(docs() if callable(docs) else (docs or [])) if hasattr(hw, "planned_diagrams") else []
+        plan_ = [x_ for x_ in plan_ if _in_touched(x_[0], touched_)]
         if plan_:
             # 자료 글(계획 줄 내용)은 지시 자리에 넣지 않는다 — 어느 절·어느 자료인지만 알리고, 내용은 read_found 로 읽는다
             out_ = _add_review_issue(out_, "자료에 도식 계획(「도식:」 줄)이 있는데 그 절에 도식·그림이 없거나 계획한 수보다 적은 곳 " + str(len(plan_)) + "곳: "

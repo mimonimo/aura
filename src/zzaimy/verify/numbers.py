@@ -797,7 +797,8 @@ def _bare_units_map(evidence_texts: list[str]) -> dict:
 
 
 _SCALED_EV = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[ \t]?(조|억|천만|백만|십만|만|천)(?![가-힣])")
-_SCALED_MONEY_LINE = re.compile(r"예산|금액|사업비|비용|재원|투자|소요|단가|경비|매출|원\b")
+_SCALED_MONEY_LINE = re.compile(r"예산|금액|사업비|비용|재원|투자|소요액|단가|경비|매출|(?<=[\d조억만천백십])[ \t]?원(?![가-힣])")
+_SCALED_WON = re.compile(r"[ \t]?원(?:(?![가-힣])|(?=(?:으로|을|이|은|의|에|과|와|씩)(?![가-힣])))")
 
 
 def _scaled_amounts(evidence_texts: list[str]) -> frozenset:
@@ -808,9 +809,9 @@ def _scaled_amounts(evidence_texts: list[str]) -> frozenset:
     for e in evidence_texts or []:
         e = e or ""
         for m in _SCALED_EV.finditer(e):
-            after_ = e[m.end():m.end() + 3].lstrip(" \t")
-            if not after_.startswith("원"):
-                if re.match(r"[가-힣A-Za-z%]", after_):
+            after_ = e[m.end():m.end() + 6].lstrip(" \t")
+            if not _SCALED_WON.match(e, m.end()):
+                if re.match(r"[가-힣A-Za-z%]", after_) or _OTHER_UNIT_AFTER.match(e, m.end()):
                     continue
                 ln_ = e[e.rfind("\n", 0, m.start()) + 1:(e.find("\n", m.end()) + 1 or len(e) + 1) - 1]
                 if not _SCALED_MONEY_LINE.search(ln_):

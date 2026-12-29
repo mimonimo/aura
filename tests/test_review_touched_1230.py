@@ -155,3 +155,12 @@ def test_scattered_counts_total_row_matching_column_sum_and_mixed_units():
     rows_bad = [["구분", "정원"], ["A", "500"], ["B", "70"], ["합계", "576"]]
     assert scattered_counts(rows_bad, texts)
     assert scattered_counts([["구분", "수"], ["합계", "150"]], [("가", "합계 150명"), ("나", "합계 6개")]) == []
+
+
+def test_in_touched_scopes_extra_review_items():
+    from zzaimy.app.main import _in_touched
+    t = {"3-1. 특성화 참여학과 일반 현황", "1. 대학 현황"}
+    assert _in_touched("field:1. 대학 현황", t)
+    assert _in_touched("1.  대학 현황", t)
+    assert not _in_touched("field:2. 특성화 계획 및 사업수행 의지", t)
+    assert _in_touched("field:2. 특성화 계획 및 사업수행 의지", None)

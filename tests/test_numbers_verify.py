@@ -123,3 +123,13 @@ def test_scaled_count_not_money_keeps_unit_mismatch():
     ev = ["방문객 100만 명", "장학금 | - | - | 100 | 5.0 | 200 | 10.0"]
     assert mask_unsupported("행사 예산 100만 원", ev, context=True)[1] == ["100만"]
     assert mask_unsupported("행사 예산 100만 원", ["방문객 100만 명 다녀감"], context=True)[1] == ["100만"]
+
+
+def test_scaled_amount_needs_real_money_context():
+    """보안 검토 12-30: 「인원」 의 원·괄호 셈 단위는 돈 근거가 아니다."""
+    from zzaimy.verify.numbers import mask_unsupported, _scaled_amounts
+    cell = "장학금 | - | - | 100 | 5.0"
+    assert _scaled_amounts(["참여 인원 100만"]) == frozenset()
+    assert _scaled_amounts(["예산 심의 참석 100만(명)"]) == frozenset()
+    assert _scaled_amounts(["총 100만 원"]) and _scaled_amounts(["예산(총 100억)"])
+    assert mask_unsupported("행사 예산 100만 원", ["참여 인원 100만", cell], context=True)[1] == ["100만"]
