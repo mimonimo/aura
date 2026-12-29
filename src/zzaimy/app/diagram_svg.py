@@ -359,10 +359,13 @@ def _todo_split(text: str) -> list[str]:
             parts = re.split(r"\s+·\s+", line)
         else:
             parts, depth, cur = [], 0, ""
-            for ch in line:
+            for k_, ch in enumerate(line):
                 depth += ch in "([{（【" and 1 or 0
                 depth -= ch in ")]}）】" and 1 or 0
-                if ch == "," and depth <= 0:
+                # 천 단위 쉼표(「6,000천원」)는 나누는 자리가 아니다 — 「6」「000천원」 두 글자 조각 때문에 줄 전체를 한 줄로 뒀다
+                # (12-29 v4 1230 요청 27 단계 도식: STEP 1·2 는 한 줄, STEP 3 만 세 줄)
+                thou_ = k_ > 0 and line[k_ - 1].isdigit() and re.match(r"\d{3}(?!\d)", line[k_ + 1:k_ + 5] or "")
+                if ch == "," and depth <= 0 and not thou_:
                     parts.append(cur)
                     cur = ""
                 else:

@@ -654,6 +654,10 @@ def _parse_raw(text: str) -> dict | None:
             for a, b in zip(heads_, heads_[1:] + [len(its_)]):
                 secs_.append({**sec, "title": " · ".join(its_[a]["parts"]), "items": its_[a + 1:b], "points": []})
             continue
+        if not sec["title"] and heads_ == [0] and len(its_) >= 3 and sec["kind"] not in ("matrix", "tree"):
+            # 「단계:」 (제목 없음) 다음 글머리 없는 한 줄 + 「- 항목」 들 — 그 한 줄은 제목이다. 첫 상자로 읽혀 단계가 하나 늘고
+            # 여섯 칸이 다섯+하나로 접혔다(12-29 v4 1230 요청 30: 「1단계 기반 구축·전환('26~'27)」 이 첫 단계 상자)
+            sec = {**sec, "title": " · ".join(its_[0]["parts"]), "items": its_[1:]}
         secs_.append(sec)
     spec["sections"] = secs_
     fp = spec.pop("_footer_pending", None)
@@ -1988,7 +1992,9 @@ def _sec_roadmap(p: _Pen, sec, x, y, w, h, dry) -> int:
     def heads(it):
         name, when, desc = _stage_parts(it, wc)
         hh = p.text_h(name, fh, cw - 2 * 12) + (p.text_h(when, fw, cw - 2 * 12) + 2 if when else 0) + 2 * 12
-        bb = sum(p.text_h(t_, fd, cw - 2 * PAD) for t_ in [desc] + ["· " + q for q in it["points"]] if t_) + 2 * 14
+        body_ = [t_ for t_ in [desc] + ["· " + q for q in it["points"]] if t_]
+        # 설명·세부가 없는 단계는 아래 칸을 두지 않는다 — 빈 회색 띠가 상자마다 붙었다(12-29 v4 1230 요청 30 로드맵)
+        bb = sum(p.text_h(t_, fd, cw - 2 * PAD) for t_ in body_) + 2 * 14 if body_ else 0
         return hh, bb
     meas = [[heads(it) for it in r] for r in rows]
     rh = [(max(a for a, _ in m), max(b for _, b in m)) for m in meas]
@@ -1999,14 +2005,16 @@ def _sec_roadmap(p: _Pen, sec, x, y, w, h, dry) -> int:
     k = 0
     total = len(items)
     for r, (hh, bb) in zip(rows, rh):
-        bb += extra
+        bb += extra if bb else 0                          # 아래 칸이 없는 줄은 늘이지 않는다
         for j, it in enumerate(r):
             name, when, desc = _stage_parts(it, wc)
             cx = x + j * (cw + ag)
             col = _mix(p.t["main"], (255, 255, 255), 0.55 * (1 - k / max(total - 1, 1)))   # 뒤 단계일수록 진하게
-            p.box(cx, y, cw, hh + bb, p.t["box"], r=10)
+            if bb:
+                p.box(cx, y, cw, hh + bb, p.t["box"], r=10)
             p.d.rounded_rectangle([cx, y, cx + cw, y + hh], radius=10, fill=col)
-            p.d.rectangle([cx, y + hh - 10, cx + cw, y + hh], fill=col)
+            if bb:
+                p.d.rectangle([cx, y + hh - 10, cx + cw, y + hh], fill=col)
             yy = y + 12
             yy += p.text(cx + 12, yy, cw - 24, name, fh, (255, 255, 255))
             if when:
@@ -2034,6 +2042,10 @@ def _tree(items: list[dict]) -> list[dict]:
             stack.pop()
         (stack[-1][1]["children"] if stack else roots).append(node)
         stack.append((it["depth"], node))
+    if len(roots) >= 3 and not roots[0]["children"] and any(r["children"] for r in roots[1:]):
+        # 조직도를 들여쓰기 없이 「- 총장」「- 추진위원회」「- 사업단」 + 사업단 아래만 들여 쓴 꼴 — 맨 앞 홀로 선 마디가 꼭대기다.
+        # 나란한 부서라면 맨 앞만 아래가 없고 뒤에만 있는 꼴이 드물다. 모두 한 줄에 나란히 서 위아래가 사라졌다(12-29 v4 1230 요청 31)
+        roots = [{**roots[0], "children": roots[1:]}]
     return roots
 
 
