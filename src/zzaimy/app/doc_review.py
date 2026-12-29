@@ -1586,6 +1586,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
     if only:
         spec_issues = [x for x in spec_issues if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only] or spec_issues[:0]
+    if scope_ is not None:
+        # 이번 요청에서 바뀌지 않은 절의 도식 꼴 글은 뺀 뒤에 줄인다 — 줄인 「그 밖에 N절」 줄만 범위 거르기를 비켜 남았다(12-30 v4 1231 요청 38)
+        spec_issues = [x for x in spec_issues if not x.startswith("「") or any(x.startswith(f"「{lab}」") for lab in scope_)]
     if len(spec_issues) > 4:
         spec_issues = spec_issues[:4] + ["그 밖에 " + str(len(spec_issues) - 4) + "절에도 그림이 되지 않은 도식 꼴 글이 남았다: "
                                          + ", ".join(x.split("」", 1)[0] + "」" for x in spec_issues[4:10]) + " — 위와 같이 고친다."]
