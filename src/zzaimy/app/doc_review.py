@@ -228,6 +228,21 @@ def full_text(data: bytes, only: set[int] | None = None, cap: int | None = FULL_
 _SEC_ASK = re.compile(r"(?:^|[\s「(])(\d{1,2})\.\s*[가-힣]|(\d{1,2})\s*절")
 
 
+def changed_sections(before: bytes, now: bytes) -> set[str]:
+    """이번 요청에서 글이 바뀐 절 이름(라벨) — 요청 시작 때 작업본(before)과 지금(now)의 절별 글(태그 뗀 것)을 견준다.
+    요청 글에 「3. …」 꼴 번호가 없어(「3.1 …」「과제6 …」) 문서 전체를 다시 읽을 때 다른 장의 옛 문제가 후보 앞을 차지하던 것(12-30 v4 1231 요청 28)."""
+    def texts(d):
+        out: dict[str, list[str]] = {}
+        for name, xml in _sections(d):
+            out.setdefault(name.split(":", 1)[-1], []).append(re.sub(r"<[^>]+>", "", xml))
+        return out
+    try:
+        a_, b_ = texts(before), texts(now)
+    except Exception:
+        return set()
+    return {k for k, v in b_.items() if a_.get(k) != v}
+
+
 def asked_sections(request: str) -> set[int]:
     """요청이 짚은 절 번호(「3. 목표…」·「3절」). 없으면 빈 집합 — 문서 전체를 다시 읽는다."""
     return {int(x or y) for x, y in _SEC_ASK.findall(request or "")}
@@ -1260,12 +1275,13 @@ def money_unit_mix(sec_paras: dict[str, list[str]], tables: list, only=None) -> 
 
 
 def review(data: bytes, request: str = "", ledger=None, known: set[str] | None = None, texts: list[tuple[str, str]] | None = None,
-           recs: list[dict] | None = None, start=None, past=None) -> str:
+           recs: list[dict] | None = None, start=None, past=None, touched: set[str] | None = None) -> str:
     """다시 읽기 자료 — 요청한 절(짚지 않았으면 전체)의 글 + 절별 모습 + 코드가 본 문제 후보. 27B 가 읽고 판단한다.
     절 하나를 쓰는 요청에서 문서 전체를 읽히면 걸음이 길어진다 — 그 절만 글까지, 나머지는 절별 모습(표 머리줄)으로.
     known: 모은 기록의 이름 값·근거 문서 제목(띄어쓰기 뺀 글) — 대부분 칸이 그 이름인 열에서 홀로 모르는 이름(지어낸 활동)을 짚는다.
     ledger(행 이름들, 열 머리들, 첫 열 머리) → 글: 빈·「확인 필요」 칸이 남은 표를 실적 장부로 묶어 본 결과(fact_ledger.for_table) — 후보에 붙인다."""
     only = asked_sections(request)
+    scope_ = set(touched or ()) if not only and touched else None   # 번호로 짚지 않은 요청 — 이번 요청에서 바뀐 절만 후보로
     outline, issues, spec_issues, form_issues, num_issues = [], [], [], [], []
     nos, k = tool_numbers(data), 0
     all_tables: list[tuple[str, int, list[list[str]]]] = []
@@ -1459,6 +1475,10 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             issues = [x for x in issues if not x.startswith(f"「{label}」")]
             form_issues = [x for x in form_issues if not x.startswith(f"「{label}」")]
             num_issues = [x for x in num_issues if not x.startswith(f"「{label}」")]
+        elif scope_ is not None and label not in scope_:
+            issues = [x for x in issues if not x.startswith(f"「{label}」")]
+            form_issues = [x for x in form_issues if not x.startswith(f"「{label}」")]
+            num_issues = [x for x in num_issues if not x.startswith(f"「{label}」")]
         if name != "머리":
             outline.append(f"- {label}: 문단 {len(paras)}개" + (", " + ", ".join(heads) if heads else ", 표 없음"))
         elif heads:
@@ -1487,11 +1507,24 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     us_ = unit_slot_tables(all_tables)
     if only:
         us_ = [x for x in us_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
+    others_ = [lab for lab in sec_paras if scope_ is not None and lab not in scope_]
+    def drop_(x: str) -> bool:
+        """이번 요청이 안 바꾼 절 이름을 단 후보 — 첫머리 「절」, 또는 짚은 표(「표N(「절」)」)가 모두 그런 절의 것."""
+        if any(x.startswith(f"「{lab}」") for lab in others_):
+            return True
+        labs = re.findall(r"표\d+\(「([^」]+)」\)", x)
+        return bool(labs) and scope_ is not None and all(lab not in scope_ for lab in labs)
+    us_ = [x for x in us_ if not drop_(x)]
     if len(us_) > 3:                                                 # 다른 후보를 밀어내지 않게 셋만 자세히
         us_ = us_[:3] + ["그 밖에 " + ", ".join(x.split(" 에 값", 1)[0] for x in us_[3:9]) + " 에도 단위만 든 빈 값 칸이 남았다 — 위와 같이 채운다."]
     body_ = "\n".join([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
     issues = short_source_tables(all_tables, texts) + unused_source_tables(body_, texts, request) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
-    wr_ = work_remarks([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
+    if scope_ is not None:                                         # 이번 요청이 안 바꾼 절 이름을 단 후보는 뺀다 — 이름 없는 후보는 둔다
+        issues = [x for x in issues if not drop_(x)]
+        spec_issues = [x for x in spec_issues if not drop_(x)]
+    in_ = (lambda lab: scope_ is None or lab in scope_)              # noqa: E731
+    wr_ = work_remarks([*(p for lab, ps in sec_paras.items() if in_(lab) for p in ps),
+                        *(c for lab, _n, rows_ in all_tables if in_(lab) for r in rows_ for c in r)])
     if wr_:
         issues = [f"작업 메모가 문서에 들어갔다(「{wr_[0][:60]}」" + (f" 외 {len(wr_) - 1}곳" if len(wr_) > 1 else "")
                   + ") — 자료·칸을 두고 한 말은 담당자에게 남길 말이지 사업 내용이 아니다. 그 문단·상자를 지우고(hwp_replace 로 빈 글, 상자면 "
@@ -1500,7 +1533,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)
-    head = ("마치기 전에 이번에 쓴 절을 다시 읽는다(나머지 절은 제목만)." if only else "마치기 전에 작업본을 처음부터 다시 읽는다.")
+    head = ("마치기 전에 이번에 쓴 절을 다시 읽는다(나머지 절은 제목만)." if only
+            else "마치기 전에 작업본을 처음부터 다시 읽는다(문제 후보는 이번 요청에서 바뀐 절 것만)." if scope_ is not None
+            else "마치기 전에 작업본을 처음부터 다시 읽는다.")
     return (head
             + ("\n\n코드가 본 문제 후보(참고 — 실제 문제인지는 직접 읽고 판단한다):\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(issues, 1))
                if issues else "\n\n코드가 본 문제 후보: 없음")

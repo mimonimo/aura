@@ -588,8 +588,15 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
         meta_ = _wh.meta(hw.db, fid) or {}
     except Exception:
         meta_ = {}
+    touched_ = None
+    try:                                                     # 이번 요청에서 바뀐 절 — 요청 글에 절 번호가 없을 때 후보를 그 절로 좁힌다
+        sb_r = getattr(hw, "start_bytes", None)
+        if sb_r and sb_r[0] == fid and sb_r[1]:
+            touched_ = _dr.changed_sections(sb_r[1], raw_) or None
+    except Exception:
+        touched_ = None
     out_ = _dr.review(raw_, request, ledger=led, known=known, texts=texts, recs=recs, start=meta_.get("past_cells") or meta_.get("start_cells"),
-                       past=meta_.get("past_lines"))
+                       past=meta_.get("past_lines"), touched=touched_)
     try:                                                     # 라벨 옆 값 칸·문서 제목이 양식 그대로(예시값일 수 있음) — 판단은 27B(12-04 G 40차)
         # 문제 후보 목록에 넣는다 — 12-05 G 49차: 끝에 덧붙인 안내는 후보로 다뤄지지 않아(되풀이 표시·까닭 적기 없음) 바로 finish 했다
         from zzaimy.app import webhwp_edit_ops as _eo_k
