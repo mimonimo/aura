@@ -957,6 +957,35 @@ def item_number_gaps(paras: list[str]) -> list[tuple[str, int, int]]:
     return out
 
 
+def item_number_repeats(paras: list[str]) -> list[tuple[str, int, int]]:
+    """같은 묶음에서 번호가 뒤로 돌아갔고, 돌아간 항목이 앞의 같은 번호 항목과 낱말이 겹치는 곳(「2) 계열별 강점의 구체화」 …
+    「5) 종합」 다음 「2) 계열별 교육역량 및 강점 분석」) — (앞 항목 글, 앞 번호, 다음 번호). 12-29 v4 1231 요청 10: 「강점을 살려」
+    보강 요청에 새 1)~5) 묶음을 절 앞에 덧붙이고 기존 2)·3) 을 그대로 두어 같은 번호·같은 내용이 둘이 됐다.
+    낱말이 겹치지 않으면 층이 다른 항목(하위 「2) 파급효과」 뒤 윗 층 「2) 교수법 강화」)이라 넘긴다. 다른 묶음·표·그림 사이에서는 새로 센다."""
+    def grams(t: str) -> set:                                       # 항목 이름(「:」 앞)의 글자 두 개 묶음
+        k_ = re.sub(r"[^가-힣A-Za-z0-9]", "", re.split(r"[:：]", re.sub(r"^\d{1,2}\)\s*", "", t), maxsplit=1)[0])
+        return {k_[i:i + 2] for i in range(len(k_) - 1)}
+
+    def near(a: str, b: str) -> bool:
+        x, y = grams(a), grams(b)
+        return bool(x and y) and len(x & y) / len(x | y) >= 0.15
+    out, prev, prev_t, seen = [], 0, "", {}
+    for p in paras:
+        t = p.strip()
+        if re.match(r"^(?:[가-하]\.|\d{1,2}\.\d|\d{1,2}\.\s|[ⅠⅡⅢⅣⅤ]|<표|&lt;표|\(\d{1,2}\)\s)", t):
+            prev, seen = 0, {}
+            continue
+        m = re.match(r"^(\d{1,2})\)\s", t)
+        if not m:
+            continue
+        k = int(m.group(1))
+        if prev and 1 < k <= prev and any(near(t, x) for x in seen.get(k, [])):
+            out.append((prev_t, prev, k))
+        seen.setdefault(k, []).append(t)
+        prev, prev_t = k, t
+    return out
+
+
 def cumulative_mismatches(paras: list[str]) -> list[str]:
     """「누적 627명(1차 150명 → 2차 150명 → … 5차 250명)」 처럼 누적 값 바로 뒤 연차 값의 합도 마지막 값도 누적 값과 다른 문장
     (12-27 v4 1227 요청 34: 합 930 인데 누적 627 이라 적음). 누적 값과 연차 값이 같은 단위일 때만."""
@@ -1302,6 +1331,12 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             pt_, a_, b_ = gap_[0]
             form_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 {b_}) 로 건너뛰었다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(gap_)}곳" if len(gap_) > 1 else "")
                           + ") — 빠진 항목을 자료로 채우거나, 뺀 것이 맞으면 뒤 번호를 당겨 고친다(hwp_replace).")
+        rep_ = item_number_repeats(paras)
+        if rep_:
+            pt_, a_, b_ = rep_[0]
+            form_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 다시 {b_}) 로 돌아갔다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(rep_)}곳" if len(rep_) > 1 else "")
+                               + ") — 고쳐 쓴 글을 기존 글 앞에 덧붙여 같은 번호·같은 내용이 둘이 된 것이면 옛 항목을 지우고(hwp_replace 로 옛 문단 글을 빈 글로 바꿈) "
+                               "남길 내용만 하나의 번호 차례로 다시 맞춘다.")
         bad_sub_ = skipped_sub_items(paras)
         if bad_sub_:
             issues.append(f"「{label}」 의 「{bad_sub_[0][0][:20]}」 아래 하위 항목이 「{bad_sub_[0][1]})」 부터 시작한다(「가)」 가 없다) — 번호를 「가)」 부터 다시 매긴다.")

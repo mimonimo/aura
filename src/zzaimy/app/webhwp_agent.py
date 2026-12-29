@@ -4974,6 +4974,10 @@ class HwpTools:
                     calls_l = " / ".join(f'hwp_replace {{"find": "{w}", "replace": "<한글 낱말>", "scope": "all"}}' for w in lat_[:4])
                     notes.append(f"이번에 쓴 글에 영어 낱말 {', '.join('「' + w + '」' for w in lat_[:6])} 이(가) 섞였다 — 한국어 문서다. "
                                  f"한글 낱말로 바꾼다: {calls_l}. 자료에 그대로 있는 이름이면 그대로 둔다.")
+                # 자료에 풀이가 없는 약어 풀이(「NCSI(대학정보공시)」) — 다시 읽기 후보로만 두니 1228·1231 에 되풀이됐다(12-29 v4 1231 요청 10).
+                # 이번에 새로 쓴 문단에서만 끝맺음 알림으로
+                from zzaimy.app import doc_review as _dr_g
+                notes += _dr_g.unbacked_glosses({"이번 글": fresh}, [], [("자료", ev_l)])
             except Exception:
                 pass
             for t_ in total_mismatches(fresh):

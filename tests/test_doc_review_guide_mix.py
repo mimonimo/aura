@@ -18,3 +18,15 @@ def test_item_number_gaps_within_heading_block():
 def test_euro_sanchul_is_body_not_guide():
     assert dr.form_guide_hit("두 지표의 가중평균(각 50%)으로 산출") == ""
     assert dr.form_guide_hit("표 형식으로 작성")
+
+
+def test_item_number_repeat_after_prepended_rewrite():
+    paras = ["1.2. 대내 여건", "(1) 강점", "가) a", "2) 계열별 강점", "가) b", "5) 종합", "가) c", "2) 계열별 분석", "3) 인프라"]
+    rep = dr.item_number_repeats(paras)
+    assert rep and rep[0][1:] == (5, 2)
+    assert dr.item_number_repeats(["가. x", "1) a", "2) b", "나. y", "1) c", "2) d"]) == []
+
+
+def test_item_number_repeat_skips_level_change():
+    paras = ["1) 프로그램 하나", "가) x", "1) 기대효과: 역량", "2) 대내·외 파급효과: 교원 교류 확대", "2) 특성화 전담교원 교수법·신기술 역량 강화"]
+    assert dr.item_number_repeats(paras) == []
