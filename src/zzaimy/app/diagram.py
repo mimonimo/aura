@@ -98,7 +98,32 @@ def parse(text: str) -> dict | None:
         g = _grid_spec(text)
     except Exception:
         g = None
-    return g or _normalize(_parse_raw(text))
+    return g or _normalize(_parse_raw(text)) or _share_lines(text)
+
+
+_SHARE_LINE = re.compile(r"^\s*[-·•]?\s*(.+?)\s*[:：|]?\s+((?:[\d][\d,.]*\s*[가-힣A-Za-z]{0,4}\s*)?\(?\s*([\d.]+)\s*%\s*\)?)\s*$")
+
+
+def _share_lines(text: str) -> dict | None:
+    """갈래 줄 없는 도식 글이 「이름 금액(몫%)」 줄들뿐이고 몫의 합이 100 이면 구성비(도넛) — 갈래를 적지 않은 예산 비중 도식이
+    읽히지 않아 줄마다 ↓ 로 이은 글 상자가 됐다(12-30 v4 1231 요청 38, 메모 「도식: 영역별 예산 차트」)."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if not 2 <= len(lines) <= 8:
+        return None
+    its, tot = [], 0.0
+    for ln in lines:
+        m = _SHARE_LINE.match(ln)
+        if not m:
+            return None
+        try:
+            tot += float(m.group(3))
+        except ValueError:
+            return None
+        its.append({"parts": [m.group(1).strip(), m.group(2).strip()], "points": [], "depth": 0})
+    if not 97.0 <= tot <= 103.0:
+        return None
+    return {"title": None, "sections": [{"kind": "donut", "title": "", "points": [], "items": its, "note": "", "rows": []}],
+            "footer": "", "color": [], "size": 1.0}
 
 
 def _normalize(spec: dict | None) -> dict | None:
