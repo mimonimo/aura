@@ -166,3 +166,18 @@ def test_untrusted_upload_cannot_change_trusted_order():
         ids = [v["id"] for v in rr.ranked(vs, cmp) if v["trusted"]]
         assert ids == [1, 2]
     assert rr.newer(big, t381) == 0 and rr._order_vs(big, t381) == 0       # 무리가 다르면 호수로 앞서지 못한다(날짜 없음 → 가릴 수 없음)
+
+
+def test_dated_untrusted_cannot_pass_undated_trusted_head():
+    """믿을 판 381호(날짜 없음)가 앞일 때 날짜 적힌 믿지 못할 판이 그 앞에 서지 못한다 — 장부 현행도 381호(보안 검토 12-30)."""
+    from zzaimy.app import regulation_registry as rr
+    def cmp(a, b):
+        return ((not a["draft"]) - (not b["draft"])) or rr.newer(a, b) or (a["id"] > b["id"]) - (a["id"] < b["id"])
+    t381 = {"id": 1, "order": 381, "latest": "", "draft": False, "trusted": True, "_dates": set(), "_grams": set()}
+    t366 = {"id": 2, "order": 366, "latest": "2021-03-01", "draft": False, "trusted": True, "_dates": {"2021-03-01"}, "_grams": set()}
+    for d in ("2019-01-01", "2026-01-01"):
+        u = {"id": 3, "order": 0, "latest": d, "draft": False, "trusted": False, "_dates": {d}, "_grams": set()}
+        vs = rr.ranked(rr.orders_or_dates([dict(t366), dict(t381), u]), cmp)
+        assert vs[0]["id"] == 1
+        assert vs[rr._pick_current(vs)]["id"] == 1
+    assert rr._follows({"latest": "2026-01-01", "_dates": {"2026-01-01"}, "_grams": set()}, {"latest": "", "_dates": set(), "_grams": set()}) is False

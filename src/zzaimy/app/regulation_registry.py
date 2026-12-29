@@ -256,9 +256,12 @@ def ranked(versions: list[dict], cmp) -> list[dict]:
     key = cmp_to_key(cmp)
     t = sorted([v for v in versions if v.get("trusted")], key=key, reverse=True)
     u = sorted([v for v in versions if not v.get("trusted")], key=key, reverse=True)
+    # 믿지 못할 판은 날짜가 있고 믿을 판(확정)의 가장 늦은 날짜보다도 늦을 때만, 그리고 앞에 둘 믿을 판에 날짜가 있을 때만 그 앞에 선다 —
+    # 날짜 없는 믿을 판(「제381호」)을 날짜 적힌 올림이 앞지르지 못하게(보안 검토 12-30)
+    t_late = max((v.get("latest") or "" for v in t if not v.get("draft")), default="")
     out, i, j = [], 0, 0
     while i < len(t) and j < len(u):
-        if cmp(u[j], t[i]) > 0:
+        if (u[j].get("latest") and t[i].get("latest") and u[j]["latest"] > t_late) and cmp(u[j], t[i]) > 0:
             out.append(u[j])
             j += 1
         else:
@@ -270,6 +273,8 @@ def ranked(versions: list[dict], cmp) -> list[dict]:
 def _follows(new: dict, old: dict) -> bool:
     """새 판이 이전 판을 이은 것인가 — 개정 이력(「<개정 …>」·부칙 날짜)은 쌓이므로 이전 판의 개정 날짜를 모두 품고, 더 늦으며, 본문이
     크게 겹친다. 학과장회 통과일자는 판마다 새로 적혀 비교에서 뺀다."""
+    if not (old.get("latest") and old.get("_dates")):
+        return False                                         # 이전 판의 날짜·이력을 못 읽었으면 이었다고 볼 근거가 없다(빈 집합은 늘 품어진다, 보안 검토 12-30)
     if not ((new["latest"] or "") > (old["latest"] or "") and old["_dates"] <= new["_dates"]):
         return False
     return _overlap(new["_grams"], old["_grams"]) >= OVERLAP_MIN
