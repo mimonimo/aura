@@ -3554,7 +3554,15 @@ class HwpTools:
 
         def run(name: str, a: dict, _orig=orig) -> str:
             a_ = a if isinstance(a, dict) else {}
-            tail = self.scope_gate(name, a_, lambda: self._edit_targets(name, a_))
+            p_ = a_.get("params") if isinstance(a_.get("params"), dict) else {}
+            if name == "hwp_live" and a_.get("action") == "insert_text" and p_.get("field"):
+                # 화면 넣기로 절에 쓰면 안쪽 hwp_write 는 도구 안의 도구라 자리 확인(장 번호)을 건너뛴다 — 「2.1 비전」 요청에 Ⅱ장 2.1.1 로
+                # 다섯 번 돌려보낸 뒤 hwp_live insert_text 로 같은 글을 Ⅱ장에 넣었다(12-29 v4 1231 요청 12). 절 쓰기와 같은 알림을 건다
+                f_ = str(p_["field"])
+                f_ = self.resolve(f_) or (f_ if f_.startswith(("절:", "칸:")) else "절:" + f_)
+                tail = self.scope_gate("hwp_write", {"field": f_, "text": p_.get("text")}, lambda: self._field_targets([f_]), fields=[f_])
+            else:
+                tail = self.scope_gate(name, a_, lambda: self._edit_targets(name, a_))
             with self._gated():
                 out = _orig(name, a)
             return out + tail if tail and isinstance(out, str) else out

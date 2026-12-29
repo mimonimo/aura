@@ -846,6 +846,46 @@ def _src_tables(texts) -> dict[tuple, tuple[str, int, list[str]]]:
     return out
 
 
+def unused_source_tables(body: str, texts, request: str, least_rows: int = 4) -> list[str]:
+    """요청이 짚은 절 번호(「1.3」)의 자료에 든 표인데 그 글이 작업본에 거의 안 쓰인 것 — v4 1231 요청 11: 《자료 Ⅰ 1.3》 의
+    학과 평가표(평가영역·평가항목·주요 평가내용·배점 9행)를 옮기지 않고 「경쟁력·성장성·지속가능성 3개 영역」 세 줄로 줄이고
+    「전 학과가 기준 이상」 을 지어 썼다. 칸 글(숫자 아닌 네 글자 넘는 글)의 30% 미만이 작업본에 있으면 후보. 판단은 27B 가 한다."""
+    nums = set(re.findall(r"(?<![\d.])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)(?![\d])", request or ""))
+    if not nums or not texts:
+        return []
+    doc = re.sub(r"\s+", "", body or "")
+    out: list[str] = []
+    for title, x in texts:
+        tn = set(re.findall(r"(?<![\d.])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)(?=\.?\s|\.?$|\.?[^\d])", str(title or "")))
+        if not (tn & nums):
+            continue
+        # 번호만으로는 장이 갈리지 않는다(Ⅰ 1.1·Ⅱ 1.1·Ⅲ 1.1) — 장 기호가 요청에 있으면 같아야 하고, 제목 글(번호 뺀)이 요청 글과 겹쳐야 한다
+        rq_ch = set(re.findall(r"[ⅠⅡⅢⅣⅤ]", request or ""))
+        if rq_ch and not (rq_ch & set(re.findall(r"[ⅠⅡⅢⅣⅤ]", str(title or "")))):
+            continue
+        core = re.sub(r"[^가-힣]", "", re.sub(r"^\s*(?:자료|메모)[_\s]*|[ⅠⅡⅢⅣⅤ]|\d+(?:\.\d+)*\.?|\[[^\]]*\]", "", str(title or "")))
+        rq = re.sub(r"[^가-힣]", "", request or "")
+        tg = {core[i:i + 2] for i in range(len(core) - 1)}
+        if not tg or sum(1 for g in tg if g in rq) < max(3, 0.25 * len(tg)):
+            continue
+        for blk in re.split(r"\n(?=표\d+\n)", str(x or "")):
+            m = re.match(r"표(\d+)\n", blk)
+            lines = [ln for ln in blk.split("\n") if " | " in ln]
+            if not m or len(lines) < least_rows + 1:
+                continue
+            cells = {re.sub(r"\s+|<br\s*/?>|/", "", c) for ln in lines[1:] for c in ln.split(" | ")}
+            cells = {c for c in cells if len(c) >= 5 and not re.fullmatch(r"[\d,.%()~\-]+", c)}
+            if len(cells) < 4:
+                continue
+            used = sum(1 for c in cells if c in doc)
+            if used < 0.3 * len(cells):
+                head = " | ".join(c.strip() for c in lines[0].split(" | ")[:4])
+                out.append(f"자료 「{str(title)[:40]}」 의 표{m.group(1)}(「{head}」, {len(lines) - 1}행)이 작업본에 거의 쓰이지 않았다"
+                           f"(칸 글 {len(cells)}개 가운데 {used}개) — 이번 요청 범위(요청이 「…까지만」 으로 줄였으면 그 안)의 표면 read_found 로 그 표를 읽고 hwp_write 마크다운 표나 "
+                           "hwp_table_edit 로 옮긴다. 자료 표를 요약한 문장은 표의 항목·수치와 맞춘다.")
+    return out[:2]
+
+
 _UNIT_SLOT = re.compile(r"^[개원명%점건회년월일시간학점과팀]{1,2}$")
 
 
@@ -1377,7 +1417,8 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         us_ = [x for x in us_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
     if len(us_) > 3:                                                 # 다른 후보를 밀어내지 않게 셋만 자세히
         us_ = us_[:3] + ["그 밖에 " + ", ".join(x.split(" 에 값", 1)[0] for x in us_[3:9]) + " 에도 단위만 든 빈 값 칸이 남았다 — 위와 같이 채운다."]
-    issues = short_source_tables(all_tables, texts) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
+    body_ = "\n".join([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
+    issues = short_source_tables(all_tables, texts) + unused_source_tables(body_, texts, request) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
     issues = spec_issues[:5] + issues                                # 그림이 안 된 도식 꼴 글은 확실한 결함 — 표 합 후보에 밀려 잘리지 않게 맨 앞에
     issues = list(dict.fromkeys(issues))[:MAX_ISSUES]
     # 후보·안내를 문서 글보다 앞에 — 도구 결과 한도에 긴 문서 글이 먼저 차 후보가 잘리던 일(40차 A 한번에: 「취업 연계 52 → 문서 합 31」 후보를 못 봄)

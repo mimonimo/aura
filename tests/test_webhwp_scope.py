@@ -321,3 +321,16 @@ def test_report_words_keeps_tell_only_clause_of_mixed_request():
     assert any("OOO" in w for w in rw) and not any("목차" in w for w in rw)
     assert wa.report_words("OOO 지워 줘") == []
     assert wa.report_words("OOO 남은 곳 찾아서 지우고 알려 줘") == []
+
+
+def test_live_insert_text_gets_same_place_check_as_write(in_tool):
+    """화면 넣기(hwp_live insert_text)도 절 쓰기와 같은 자리 확인 — 자리 확인에 다섯 번 막힌 글을 화면 넣기로 Ⅱ장에 넣었다(v4 1231 요청 12)."""
+    hw = _Hw(DATA, "2.2 중장기 발전계획 써 줘")
+    hw.last_chapter = lambda data: "Ⅰ"
+    hw.resolve = lambda f: f if f.startswith("절:") else None
+    ran = []
+    hw.edit_tools = SimpleNamespace(run=lambda name, a: ran.append(name) or "넣었다")
+    a = {"action": "insert_text", "params": {"field": II221, "text": "가) 글"}}
+    with pytest.raises(doc_agent.Hold) as e:
+        hw.edit_tools.run("hwp_live", a)
+    assert "자리 확인" in str(e.value) and not ran
