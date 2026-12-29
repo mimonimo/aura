@@ -542,6 +542,32 @@ def test_read_found_does_not_skip_rest_of_cut_chunk(tmp_path, monkeypatch):
     assert all(ln in obs1 + obs2 for ln in _KPI_ROWS)
 
 
+def test_read_found_reminds_cut_chunk_rest_after_jumping_elsewhere(tmp_path, monkeypatch):
+    """조각 중간에서 끊긴 뒤 다른 조각으로 건너뛰면 끊긴 나머지 자리를 알린다 — 다시 와서 읽는 것은 읽기 횟수로 세지 않는다
+    (12-29 v4 1230 요청 32: 23행 표의 입학정원 행을 못 보고 비율로 거꾸로 셈한 값을 넣음)."""
+    from zzaimy.app import doc_agent
+    from zzaimy.generate import client as _gc
+
+    app, client = _answer_app(tmp_path, monkeypatch)
+    db = app.state.db
+    did, cid = _kpi_doc(db, tmp_path)
+    sid = db.create_chat_session("지표 질문", owner="zzaimy")
+    monkeypatch.setattr(drafting.Materials, "search_library", lambda self, query, k=4: [_truncated_hit(db, did, cid)])
+    texts = [c["content"] for c in db.list_doc_chunks(did)]
+    _t, _e, nxt = doc_agent.read_window(texts, 1, 0)
+    assert nxt and nxt[1] > 0
+    fake = _WriterAndAnswer([_step("search", source="library", query="핵심 성과지표 목표값"),
+                             _step("read_found", document=_TITLE),
+                             _step("read_found", document=str(did), **{"from": 1}),             # 끊긴 조각을 두고 앞으로
+                             _step("answer_question", question="핵심 성과지표와 목표값은?")])
+    monkeypatch.setattr(_gc, "VllmClient", lambda *a, **k: fake)
+    client.post("/chat/send", data={"question": f"{_TITLE}의 핵심 성과지표와 목표값 알려 줘", "session_id": str(sid)},
+                follow_redirects=False)
+    ep = _episodes(tmp_path)[-1]
+    obs2 = ep["steps"][2]["observation"]
+    assert "아직 안 읽은 곳" in obs2 and f"from: {nxt[0] + 1}, line: {nxt[1] + 1}" in obs2
+
+
 def test_read_found_refuses_documents_that_were_not_in_the_results(agent_app, tmp_path, monkeypatch):
     app, client = agent_app
     db = app.state.db

@@ -3960,7 +3960,12 @@ def create_app(
             skip_rest = bool(at_ is not None and nx_ and nx_[1] > 0 and at_ == (nx_[0] + 1, 0))
             if skip_rest:
                 at_ = nx_
-            if not (at_ is not None and nx_ == at_):
+            left_ = fd.setdefault("left", [])                    # 끊긴 채 건너뛴 자리 — [(조각, 줄)]
+            if nx_ and nx_[1] > 0 and at_ != nx_ and list(nx_) not in left_:   # 조각 경계(줄 0)는 끊긴 자리가 아니다
+                # 조각 중간에서 끊긴 뒤 멀리 건너뛰었다 — 그 조각의 나머지를 기억해 두고 읽을 때마다 알린다. 3조각(23행 표)을 14째 줄에서
+                # 끊고 5조각으로 건너뛰어 입학정원 행(G)을 끝내 못 보고, 비율로 거꾸로 셈한 값을 표에 넣었다(12-29 v4 1230 요청 32)
+                left_.append(list(nx_))
+            if not (at_ is not None and (nx_ == at_ or list(at_) in left_)):
                 fd["reads"] = fd.get("reads", 0) + 1
             if fd.get("reads", 0) > doc_agent.READ_PER_DOC:
                 raise doc_agent.Retry(f"이 문서는 이번 요청에서 이미 {doc_agent.READ_PER_DOC}번 읽었다 — 찾는 내용이 여기 없으면 다른 걸음을 고른다"
@@ -3997,11 +4002,19 @@ def create_app(
                     start = min((pos[c] for c in fd["chunks"] if c in pos), default=0)
             text, end, nxt = doc_agent.read_window(texts, start, line)
             fd["next"] = (nxt[0], nxt[1]) if nxt else None
+            # 이번에 읽은 범위가 덮은 「남은 자리」 는 지운다(끝 조각은 다음 위치 앞까지만 읽었다)
+            fd["left"] = [p_ for p_ in fd.get("left", [])
+                          if not ((start, line) <= tuple(p_) and (nxt is None or tuple(p_) < tuple(nxt)))]
             if fd["src"] == "project":                          # 그림 자리([그림 image_001.png])에 따로 올린 그 그림의 글을 붙인다
                 text = mats().with_figures(text)
             head = f"《{fd['title']}》 (문서 {did}) — 조각 {start + 1}~{end + 1} / 전체 {len(texts)}" + (f", {line + 1}째 줄부터" if line else "")
             tail = (f"뒤에 더 있음 · 다음 위치: read_found {{document: {did}, from: {nxt[0] + 1}" + (f", line: {nxt[1] + 1}" if nxt[1] else "") + "}"
                     if nxt else "문서 끝")
+            if fd.get("left"):
+                tail += (" · 아직 안 읽은 곳(앞에서 끊고 건너뜀): "
+                         + ", ".join(f"read_found {{document: {did}, from: {c_ + 1}" + (f", line: {l_ + 1}" if l_ else "") + "}"
+                                     for c_, l_ in fd["left"][:3])
+                         + " — 표의 남은 행(합계·전체 값)이 거기 있을 수 있다. 값을 셈으로 만들기 전에 먼저 읽는다")
             # 찾은 근거로 기록 — 질문 답의 근거(먼저 읽은 것부터)·절 쓰기 재료·값 채우기 근거에 search 결과와 같은 길로
             notes.append(f"◇ {a.get('for') or fd['title']} — 이어 읽기 《{fd['title']}》\n{text}")
             piece, pieces = "", []
