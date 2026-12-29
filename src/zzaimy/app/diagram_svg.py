@@ -495,13 +495,20 @@ def _org(spec: dict, th: dict, width: int) -> str | None:
     sw_, sh = 360, 60
     side_w = 340
     pitch = 120
+    def fit(text, sizes, w_):
+        # 한 줄에 드는 가장 큰 글자 — 정해진 높이의 마디에서 둘째 줄이 상자 밖으로 잘려 나갔다(12-29 v4 1230 요청 36 「특성화사업단(산학협력단 아래)」)
+        for z in sizes:
+            if len(wrap(text, z, w_, True)) <= 1:
+                return z
+        return sizes[-1]
     for i, name in enumerate(spine):
         yy = y + i * pitch
         if i:
             s.line(cx, yy - pitch + sh, cx, yy, th["main"], sw=4)
         s.poly([(cx - sw_ / 2 + 22, yy), (cx + sw_ / 2 - 22, yy), (cx + sw_ / 2, yy + sh / 2), (cx + sw_ / 2 - 22, yy + sh),
                 (cx - sw_ / 2 + 22, yy + sh), (cx - sw_ / 2, yy + sh / 2)], th["main"] if i == 0 else th["steps"][1 % len(th["steps"])])
-        s.text(cx - sw_ / 2 + 20, yy + (sh - 31) / 2, sw_ - 40, name, 28, WHITE, True)
+        z_ = fit(name, (28, 25, 22, 19), sw_ - 40)
+        s.text(cx - sw_ / 2 + 20, yy + (sh - _Svg.h(name, z_, sw_ - 40, True)) / 2, sw_ - 40, name, z_, WHITE, True)
         for j, sd in enumerate(sides[i] if i < len(sides) else []):
             left = j % 2 == 0
             row = j // 2
@@ -509,7 +516,8 @@ def _org(spec: dict, th: dict, width: int) -> str | None:
             bx = M + 40 if left else width - M - 40 - side_w
             s.line(cx + (-sw_ / 2 if left else sw_ / 2), yy + sh / 2, bx + (side_w if left else 0), by + (sh - 6) / 2, th["head"], sw=3, dash=True)
             s.rect(bx, by, side_w, sh - 6, th["band"], r=(sh - 6) / 2, stroke=th["head"], sw=2)
-            s.text(bx + 10, by + (sh - 6 - 31) / 2, side_w - 20, sd, 25, th["main"], True)
+            z_ = fit(sd, (25, 22, 19, 17), side_w - 20)
+            s.text(bx + 10, by + (sh - 6 - _Svg.h(sd, z_, side_w - 20, True)) / 2, side_w - 20, sd, z_, th["main"], True)
     y += len(spine) * pitch - pitch + sh
     if bottom:
         n = len(bottom)

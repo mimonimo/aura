@@ -77,6 +77,9 @@ def _parts(s: str) -> list[str]:
     m = re.match(r"^(.{1,24}?)\s*(?:[:：]\s+|\s[-–—]\s)(.+)$", s) or re.match(r"^(.{1,40}?)\s[–—]\s(.+)$", s)
     # 띄운 긴 줄표는 뚜렷한 가름 — 앞이 24자를 넘어도 나눈다(「2013~2025년 NCSI 13년 연속 1위 — 교육역량 신뢰도 입증」 이 한 덩이 머리가 되어
     # 연혁 상자 일곱 가운데 둘만 밑글이 비었다, 12-26 v4 1226 요청 10)
+    if m and len(re.findall(r"[(（]", m.group(1))) > len(re.findall(r"[)）]", m.group(1))):
+        # 괄호 안의 「:」 는 가름이 아니다 — 「추진위원회(위원장: 총장, 9명)」 가 「추진위원회(위원장」 + 「총장, 9명)」 으로 갈렸다(12-29 v4 1230 요청 36)
+        m = None
     if m:
         return [m.group(1).strip(), m.group(2).strip()]
     return [s] if s else []
@@ -2891,6 +2894,27 @@ def find(data: bytes, ledger: dict | None = None) -> list[dict]:
                 next((s["title"] for s in (sp or {}).get("sections", []) if s["title"]), "")
             out.append({"no": len(out) + 1, "bin": b.group(1), "href": href, "spec": spec, "title": title[:60],
                         "near": before[-50:], "sec": n, "start": m.start(), "png": png})
+    return out
+
+
+def _spec_grams(spec: str) -> set:
+    t = re.sub(r"[^가-힣A-Za-z0-9]", "", spec or "")
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def twin_diagrams(data: bytes, ledger: dict | None = None, cut: float = 0.7) -> list[tuple[dict, dict, float]]:
+    """글이 거의 같은 도식 둘(같은 비전 체계를 틀만 바꿔 두 번 그림) — 낱말 두 글자 조각 겹침 비율이 cut 이상인 짝.
+    12-29 v4 1230 t36: 비전 도식 둘이 나란히(0.95), 4트랙 코어기업 도식 둘(0.88). 다른 도식끼리는 0.5 아래였다."""
+    ds = find(data, ledger)
+    gs = [_spec_grams(d["spec"]) for d in ds]
+    out = []
+    for i in range(len(ds)):
+        for j in range(i + 1, len(ds)):
+            if len(gs[i]) < 8 or len(gs[j]) < 8:
+                continue
+            r = len(gs[i] & gs[j]) / max(1, len(gs[i] | gs[j]))
+            if r >= cut:
+                out.append((ds[i], ds[j], r))
     return out
 
 

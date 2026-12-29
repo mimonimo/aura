@@ -819,7 +819,8 @@ def set_fields(data: bytes, values: dict[str, str]) -> tuple[bytes, list[str]]:
         made: set = set()
         pos, buf = 0, []
         for (m, sp, name), (p, r, t) in zip(hits, opens):
-            buf.append(xml[pos:sp[0]])
+            # 값을 넣은 누름틀은 채운 상태(dirty="1")로 — 표 칸 쓰기와 같은 까닭(12-29 v4 1230 요청 34, webhwp_fields.mark_filled)
+            buf.append(xml[pos:m.start()] + wf.mark_filled(m.group(0), want[name]) + xml[m.end():sp[0]])
             pid = (re.match(r'<hp:p\b[^>]*\bid="(\d+)"', p) or [None, None])[1] if p else None
             if pid:
                 made.add(pid)

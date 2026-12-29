@@ -319,6 +319,18 @@ def field_xml(name: str, hint: str, ids: _Ids) -> str:
             f'<hp:t/><hp:ctrl><hp:fieldEnd beginIDRef="{bid}" fieldid="{fid}"/></hp:ctrl>')
 
 
+_DIRTY0 = re.compile(r'(<hp:fieldBegin\b(?=[^>]*\btype="CLICK_HERE")[^>]*?\bdirty=")0(")')
+
+
+def mark_filled(begin: str, text) -> str:
+    """누름틀 여는 조각(들)을 채운 상태(dirty="1")로 — 넣는 값이 빈 글이 아닐 때만. 이미 채운 누름틀·다른 필드는 그대로.
+    한글이 저장한 서식에서 사람이 채운 누름틀은 dirty="1" 이다. 표 칸 쓰기(set_cells)는 값을 누름틀 안에 넣고도 dirty="0" 으로 둬
+    편집기가 아직 안 채운 칸으로 보고 안내문을 앞에 띄워 칸이 「안내문+값」 꼴이 됐다(12-29 v4 1230 요청 34)."""
+    if not str(text if text is not None else "").strip():
+        return begin
+    return _DIRTY0.sub(r"\g<1>1\g<2>", begin)
+
+
 def _inject_into_para(p: str, fxml: str) -> str:
     """빈 문단의 첫 run 안에 필드를 넣는다(run 이 없거나 닫힌 꼴이면 run 을 만든다)."""
     m = re.search(r"<hp:run\b([^>]*?)/>", p)

@@ -1257,6 +1257,14 @@ def _arrow_chain_end(text: str, end: int) -> int | None:
     return pos if n and re.match(r"[가-힣%]", text[pos:pos + 1]) else None
 
 
+def _attached_counter(text: str, end: int) -> bool:
+    """수 바로 뒤에(화살표로 이은 수면 끝 수 뒤에) 셈 단위가 글로 붙었는지 — 표 열 머리 「(개)」·행 단위 칸에서 미루어 읽은 단위가 아닌지.
+    구조 숫자 예외(「3단계」「2차년도」)는 글에 붙은 단위에만 준다: 머리·행 단위로 켜면 「학과 수(개)」 열이나 「개」 행의 근거 없는
+    작은 수(8)가 통과했다(보안 검토 12-29)."""
+    ch = _arrow_chain_end(text, end)
+    return bool(_COUNTER_RUN.match(text, ch if ch is not None else end))
+
+
 def _counter_at(text: str, end: int, memo: dict | None = None) -> str:
     """숫자 바로 뒤에 붙은 셈 단위 — 띄어 쓰지 않은 한글 덩이에서 조사를 뗀 것(「학년을」→학년). 없으면 표 열 머리의 「(명)」 단위."""
     ch = _arrow_chain_end(text, end)
@@ -1330,10 +1338,6 @@ def _head_kind(text: str, end: int, memo: dict | None = None) -> str:
     if any(word_.endswith(w) for w in _RATIO_WORDS):
         return "%"                                        # 괄호 없는 「비율」「취업률」「비중」 머리(보안 검토 27)
     ru = _row_unit(text, end)
-    if ru and ru in _STRUCTURAL:
-        # 「개」「차」 같은 구조 단위는 작은 수를 근거 없이 통과시키는 예외(_STRUCTURAL)에 걸린다 — 행 단위 칸에서 읽은 것으로
-        # 그 예외를 켜면 「특성화학과 수 | 개 | 6 | 8」 의 근거 없는 8 이 통과했다(보안 검토, 12-29). 행 단위로 쓰지 않고 예전 길로
-        ru = ""
     if ru:
         # 머리줄에 「단위」 열이 있는 표(성과지표 표 「지표명 | 단위 | 기준값 | 연차별 목표값」)는 그 행의 단위 칸이 행 수들의 단위 —
         # 「대학 전체 입학정원(G) | 명 | … | 944」 의 944 가 근거의 「944백만원」 으로 통과했다(12-29 v4 1230 요청 32)
@@ -3346,7 +3350,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
         small = not unit and _small_num(src, m)
         ctx_label = None
         if small:
-            if not context or Decimal(surface) <= 1 or _counter_at(src, m.end()) in _STRUCTURAL:
+            if not context or Decimal(surface) <= 1 or (_counter_at(src, m.end()) in _STRUCTURAL and _attached_counter(src, m.end())):
                 continue                                      # 구조 숫자·날짜 단위·「1」 은 예전처럼 보지 않는다
             ctx_label = _context_fail(src, m, occ(), small=True)
             if ctx_label is None and _kind_mismatch(src, m, _ev_get(idx, "kinds", lambda: _value_kinds(evidence_texts)),

@@ -922,6 +922,10 @@ class _Table:
             if end and open_end <= end.start():
                 vx = "<hp:t>" + "<hp:lineBreak/>".join(escape(t) for t in str(text).replace("\r", "").split("\n")) + "</hp:t>"
                 x = x[:open_end] + vx + x[end.start():]
+                # 값을 넣은 누름틀은 채운 상태로 — dirty="0" 그대로면 편집기가 안내문을 값 앞에 띄웠다(12-29 v4 1230 요청 34)
+                bo = re.compile(r"<hp:fieldBegin\b[^>]*>").match(x, fb.start())
+                if bo:
+                    x = x[:bo.start()] + wf.mark_filled(bo.group(0), text) + x[bo.end():]
                 if ink and str(text).strip():
                     ro = x.rfind("<hp:run", 0, fb.start())
                     if ro >= 0:
@@ -2986,6 +2990,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
                 raise EditError(f"쓰지 않았다 — {k}번째 문단은 「{old_t.strip()[:30]}…」 인데 넣을 글은 {best[0]}번째 문단 「{_plain(filled[best[0] - 1].group(0)).strip()[:30]}…」 과 "
                                 "거의 같다 — 앞서 문단을 나누거나 더해 번호가 밀렸는지 hwp_table_view {table, cell} 로 지금 번호를 보고 다시 짚는다"
                                 "(정말 이 문단을 바꾸는 것이면 overwrite: true).")
+        begin = wf.mark_filled(begin, text)               # 값을 넣은 누름틀은 채운 상태로(set_text 와 같은 까닭, 12-29 v4 1230 요청 34)
         newp = f'{po}<hp:run charPrIDRef="{cp_}">{begin}<hp:t>{escape(lines_[0])}</hp:t>{end}</hp:run></hp:p>'
         for ln in lines_[1:]:
             po_k = re.sub(r'\bid="\d+"', f'id="{doc.ids.new()}"', po, count=1)

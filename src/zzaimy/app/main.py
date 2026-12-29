@@ -637,6 +637,17 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
                                        "자료에 도식으로 그릴 단계·구조가 없으면 그대로 두고 finish 글에 그 절과 까닭을 적는다.")
     except Exception:
         pass
+    try:                                                     # 글이 거의 같은 도식 둘(12-29 v4 1230 t36: 비전 도식을 틀만 바꿔 나란히 두 번)
+        from zzaimy.app import diagram as _dg_tw
+        tw_ = _dg_tw.twin_diagrams(raw_)
+        if tw_:
+            out_ = _add_review_issue(out_, "글이 거의 같은 도식이 두 번 들어간 곳 " + str(len(tw_)) + "곳: "
+                                     + "; ".join(f"도식{a_['no']} 「{(a_['title'] or '')[:24]}」·도식{b_['no']} 「{(b_['title'] or '')[:24]}」(앞 글 「…{b_['near'][-20:]}」)"
+                                                 for a_, b_, _r in tw_[:4])
+                                     + " — 같은 내용이면 하나만 둔다: 그 절에 더 맞는 하나를 남기고 다른 하나는 hwp_picture_remove 로 뺀다"
+                                       "(남길 도식에 빠진 내용이 있으면 hwp_diagram {which, spec} 으로 합쳐 고친다). 일부러 다른 관점이면 그대로 둔다.")
+    except Exception:
+        pass
     try:                                                     # 같은 틀 되풀이 — 수·연도·이름만 바꾼 같은 문장이 여러 절에 3번 이상, 약어 풀이 되풀이(12-29 v4 1230 요청 28)
         from zzaimy.app import webhwp_agent as _wa_t
         tpl_ = _wa_t.template_issue(_dr.full_text(raw_, None, cap=None), set(meta_.get("start_texts") or []))

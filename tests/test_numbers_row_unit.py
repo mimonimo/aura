@@ -82,4 +82,14 @@ def test_structural_row_unit_does_not_exempt_small_ungrounded_cells():
     from zzaimy.verify.numbers import mask_unsupported
     ev = ["특성화학과는 6개이며 전체 학과는 36개이다"]
     t = "| 지표명 | 단위 | 기준값 | 1차년도 |\n|---|---|---|---|\n| 특성화학과 수(C) | 개 | 6 | 8 |"
-    assert mask_unsupported(t, ev, context=True)[1] == ["8"]
+    assert [x[:1] for x in mask_unsupported(t, ev, context=True)[1]] == ["8"]
+
+
+def test_header_or_row_structural_unit_does_not_exempt_small_ungrounded_cells():
+    """열 머리 「(개)」 나 행 단위 「개」 로 미루어 읽은 구조 단위는 작은 수 예외를 켜지 않는다 — 단위 비교는 그대로(보안 검토 12-29)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["특성화학과는 6개이며 전체 학과는 36개이다. 교원 8명, 학생 36명"]
+    assert mask_unsupported("| 구분 | 학과 수(개) |\n|---|---|\n| 특성화 | 8 |", ev, context=True)[1][0].startswith("8")
+    assert mask_unsupported("| 구분 | 학과 수(개) |\n|---|---|\n| 특성화 | 6 |", ev, context=True)[1] == []
+    assert mask_unsupported("| 지표명 | 단위 | 기준값 |\n|---|---|---|\n| 학과 수 | 개 | 8 |", ev, context=True)[1][0].startswith("8")
+    assert mask_unsupported("특성화학과는 3단계로 운영한다", ev, context=True)[1] == []
