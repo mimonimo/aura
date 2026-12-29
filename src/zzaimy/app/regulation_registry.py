@@ -224,21 +224,47 @@ def order_of(filename: str, text: str = "") -> int:
 
 
 def orders_or_dates(versions: list[dict]) -> list[dict]:
-    """묶음의 판 순서 잣대를 하나로 — 모든 판에 호수가 있으면 호수, 하나라도 없으면 모든 판의 호수를 지워 날짜로만(newer 가 이행적이게)."""
-    if not all(int(v.get("order") or 0) for v in versions):
-        for v in versions:
-            v["order"] = 0
+    """판 순서 잣대를 하나로 — 믿을 판끼리·믿지 못할 판끼리 따로, 그 무리의 모든 판에 호수가 있으면 호수, 하나라도 없으면 그 무리의
+    호수를 지워 날짜로만(newer 가 무리 안에서 이행적이게). 믿지 못할 올림은 믿을 판들의 잣대를 바꾸지 못한다(12-30 보안 검토)."""
+    for trusted in (True, False):
+        part = [v for v in versions if bool(v.get("trusted")) is trusted]
+        if not all(int(v.get("order") or 0) for v in part):
+            for v in part:
+                v["order"] = 0
     return versions
 
 
 def newer(a: dict, b: dict) -> int:
-    """판 a 가 b 보다 새것이면 1, 옛것이면 -1, 가릴 수 없으면 0 — 두 판 모두 호수가 있고 다르면 호수로, 아니면 최종 개정일로
-    (12-30 규정 QA b5-6313-6: 날짜를 못 읽은 훈령 제381호보다 날짜가 적힌 옛 제366호가 현행이 됐다)."""
+    """판 a 가 b 보다 새것이면 1, 옛것이면 -1, 가릴 수 없으면 0 — 같은 믿음 무리의 두 판 모두 호수가 있고 다르면 호수로, 아니면
+    최종 개정일로(12-30 규정 QA b5-6313-6: 날짜를 못 읽은 훈령 제381호보다 날짜가 적힌 옛 제366호가 현행이 됐다). 믿을 판과 믿지
+    못할 판 사이는 날짜로만 — 꾸민 큰 호수로 믿을 판을 앞서지 못하게(12-30 보안 검토)."""
     oa, ob = int(a.get("order") or 0), int(b.get("order") or 0)
-    if oa and ob and oa != ob:
+    if oa and ob and oa != ob and bool(a.get("trusted")) == bool(b.get("trusted")):
         return 1 if oa > ob else -1
     la, lb = a.get("latest") or "", b.get("latest") or ""
     return (la > lb) - (la < lb)
+
+
+def _order_vs(v: dict, ref: dict) -> int:
+    """기준 판과 견줄 이 판의 호수 — 믿음 무리가 다르면 0(날짜로만 견준다, newer 와 같은 규칙)."""
+    return int(v.get("order") or 0) if bool(v.get("trusted")) == bool((ref or {}).get("trusted")) else 0
+
+
+def ranked(versions: list[dict], cmp) -> list[dict]:
+    """판을 새것부터 — 믿을 판·믿지 못할 판을 각각 cmp 로 줄 세운 뒤, 두 줄을 cmp(무리 사이는 날짜)로 앞에서부터 합친다.
+    믿을 판끼리의 순서는 믿지 못할 판이 끼어도 바뀌지 않는다(12-30 보안 검토)."""
+    key = cmp_to_key(cmp)
+    t = sorted([v for v in versions if v.get("trusted")], key=key, reverse=True)
+    u = sorted([v for v in versions if not v.get("trusted")], key=key, reverse=True)
+    out, i, j = [], 0, 0
+    while i < len(t) and j < len(u):
+        if cmp(u[j], t[i]) > 0:
+            out.append(u[j])
+            j += 1
+        else:
+            out.append(t[i])
+            i += 1
+    return out + t[i:] + u[j:]
 
 
 def _follows(new: dict, old: dict) -> bool:
@@ -405,7 +431,7 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         # 호수는 묶음의 모든 판에 있을 때만 순서로 쓴다 — 호수 있는 판·없는 판이 섞이면 호수·날짜 비교가 엇갈려 순서가 이행적이지 않다
         # (A>B 호수, B>C 날짜, C>A 날짜). 그때는 묶음 전체를 날짜로(12-30 보안 검토: 믿지 못할 올림이 순서를 흔들지 못하게)
         orders_or_dates(g["versions"])
-        vs = sorted(g["versions"], key=cmp_to_key(_cmp), reverse=True)
+        vs = ranked(g["versions"], _cmp)
         cur = _pick_current(vs)
         c = vs[cur]
         for i, v in enumerate(vs):
@@ -531,7 +557,7 @@ def superseded(db, doc_id: int) -> dict | None:
                     return {**g["current"], "why": "폐지", "by": g["repealed_by"]}
                 cur = g["current"]
                 ref = trusted_ref(g)
-                mine = {"of": v["latest"], "of_order": v.get("order") or 0}
+                mine = {"of": v["latest"], "of_order": _order_vs(v, ref or cur)}
                 if ref is cur:                               # 현행 판이 믿을 판 — 장부의 상태 그대로
                     return None if v["status"] == "현행" else {**cur, "why": v["status"], **mine}
                 if ref is None:
@@ -572,7 +598,7 @@ def old_parts(db, doc_id: int) -> list[dict]:
                 if st != "현행":
                     # part 는 이 묶음 문서 속 규정 이름, cur_part 는 기준 판이 또 다른 묶음 문서 조각일 때 그 안의 규정 이름
                     # (기준 판 파일의 조각 가운데 그 규정 것만 짝 후보로 쓰게, part_chunks)
-                    out.append({**ref, "why": st, "of": v["latest"], "of_order": v.get("order") or 0, "part": v["part"],
+                    out.append({**ref, "why": st, "of": v["latest"], "of_order": _order_vs(v, ref), "part": v["part"],
                                 "cur_part": ref.get("part") or ""})
     return out
 

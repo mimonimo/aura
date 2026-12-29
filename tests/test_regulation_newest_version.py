@@ -150,3 +150,19 @@ def test_version_order_is_transitive_when_orders_mixed():
     rr.orders_or_dates(vs)
     outs = {tuple(v["id"] for v in sorted(p, key=cmp_to_key(rr.newer), reverse=True)) for p in itertools.permutations(vs)}
     assert outs == {(2, 3, 1)}
+
+
+def test_untrusted_upload_cannot_change_trusted_order():
+    """믿을 판 381호(날짜 없음)·366호(날짜 있음) 사이 순서는 호수 없는 믿지 못할 판을 올려도 그대로 — 381호가 앞(보안 검토 12-30)."""
+    from zzaimy.app import regulation_registry as rr
+    def cmp(a, b):
+        return rr.newer(a, b) or (a["id"] > b["id"]) - (a["id"] < b["id"])
+    t381 = {"id": 1, "order": 381, "latest": "", "draft": False, "trusted": True}
+    t366 = {"id": 2, "order": 366, "latest": "2021-03-01", "draft": False, "trusted": True}
+    u = {"id": 3, "order": 0, "latest": "2026-01-01", "draft": False, "trusted": False}
+    big = {"id": 4, "order": 99999, "latest": "", "draft": False, "trusted": False}
+    for extra in ([], [u], [big], [u, big]):
+        vs = rr.orders_or_dates([dict(x) for x in (t366, t381, *extra)])
+        ids = [v["id"] for v in rr.ranked(vs, cmp) if v["trusted"]]
+        assert ids == [1, 2]
+    assert rr.newer(big, t381) == 0 and rr._order_vs(big, t381) == 0       # 무리가 다르면 호수로 앞서지 못한다(날짜 없음 → 가릴 수 없음)
