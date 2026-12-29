@@ -54,3 +54,16 @@ def test_unfenced_spec_block_becomes_diagram():
     t2 = "1) 추진 단계: 3단계로 운영함\n- 1단계 기반 구축\n- 2단계 확산\n2) 다음"
     assert [k for k, _v in ww.parse_body(t2)] == ["text"]
     assert dr.raw_spec_lines(["위계: 사업 추진체계", "- 총장", "    - 사업단"]) == ["위계: 사업 추진체계"]
+
+
+def test_sample_item_rows_counts_source_items():
+    """양식 견본 항목 행(「학과1(B1)」「⋮」)이 빈 채 남으면 자료의 같은 꼬리표 항목 수와 함께 짚는다(12-30 v4 1231 요청 32)."""
+    rows = [["지표명", "단위", "기준값", "1차년도"], ["탈락 학생 수(B)", "학과1(B1)", "명", ""], ["", "학과2(B2)", "명", ""],
+            ["", "⋮", "명", ""], ["", "소계", "명", "174"]]
+    src = [("자료", "| 기계자동차계열(B1) | 명 | 78 |\n| AI물류자동화과(B2) | 명 | 4 |\n| 사이버보안과(B3) | 명 | 12 |")]
+    out = dr.sample_item_rows([("2.1.2. 지표", 159, rows)], src)
+    assert out and "(B1)~(B3) 3개" in out[0] and "add_rows" in out[0]
+    filled = [r[:] for r in rows]
+    filled[1][3], filled[2][3] = "78", "4"
+    filled[1][1], filled[2][1] = "기계자동차계열(B1)", "AI물류자동화과(B2)"
+    assert dr.sample_item_rows([("x", 1, filled[:3] + filled[4:])], src) == []

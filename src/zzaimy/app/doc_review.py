@@ -923,12 +923,47 @@ def unused_source_tables(body: str, texts, request: str, least_rows: int = 4) ->
 _UNIT_SLOT = re.compile(r"^[개원명%점건회년월일시간학점과팀]{1,2}$")
 
 
+_SAMPLE_ITEM = re.compile(r"^\s*[가-힣A-Za-z]{1,6}\s?\d{1,2}\s*\(\s*([A-Z])\s*\d{1,2}\s*\)\s*$")   # 「학과1(B1)」 양식 견본 항목 이름
+_ELLIPSIS_CELL = re.compile(r"^\s*(?:⋮|…|\.{3}|ㆍㆍㆍ|·{3})\s*$")
+_CODED_ITEM = re.compile(r"\(\s*([A-Z])\s*(\d{1,2})\s*\)")
+
+
+def sample_item_rows(tables: list, texts) -> list[str]:
+    """양식 견본 항목 행(「학과1(B1)」「학과2(B2)」「⋮」)이 값 없이 남은 표 — 자료에 같은 글자 꼬리표 항목((B1)~(B7))이 더 많으면
+    그 수를 알린다. 12-30 v4 1231 요청 32: 성과지표 세부 표에 학과별 탈락·재적 행 7개씩이 자료에 있는데 견본 행 둘과 「⋮」 이
+    빈 채 남고 소계만 채워졌다. 판단·고침은 27B."""
+    src = "\n".join(str(t or "") for _ti, t in (texts or [])) if texts else ""
+    out: list[str] = []
+    for label, tno, rows in tables:
+        groups: dict[str, list[tuple[int, str]]] = {}
+        dots = 0
+        for i, r in enumerate(rows):
+            for j, c in enumerate(r):
+                m = _SAMPLE_ITEM.match(c or "")
+                if m and not any(re.search(r"\d", x or "") for x in r[j + 1:] if not _UNIT_SLOT.match((x or "").strip())):
+                    groups.setdefault(m.group(1), []).append((i, c.strip()))
+                    break
+                if _ELLIPSIS_CELL.match(c or ""):
+                    dots += 1
+                    break
+        for letter, hits in groups.items():
+            have = {int(n) for lt, n in _CODED_ITEM.findall(src) if lt == letter}
+            more = f" 자료에는 ({letter}1)~({letter}{max(have)}) {len(have)}개 항목이 있다 —" if len(have) > len(hits) else ""
+            names = "·".join(f"「{h}」" for _i, h in hits[:3]) + (" 와 「⋮」" if dots else "")
+            out.append(f"「{label}」 표{tno} 에 양식 견본 항목 행 {names} 이 값 없이 남았다.{more} 견본 이름을 자료의 실제 항목 이름으로 바꾸고 "
+                       f"모자라는 행은 hwp_table_edit {{table: {tno}, op: add_rows, row: 견본 행, count: 더할 수}} 로 늘려 자료 값을 넣는다"
+                       "(소계·합계 행은 그대로, 「⋮」 행은 실제 항목으로 바꾸거나 지운다).")
+    return out
+
+
 def unit_slot_tables(tables: list, least: int = 3) -> list[str]:
     """값 없이 단위 글자(「명」「원」「개」)만 남은 칸이 여럿인 표 — 양식이 값 자리에 단위만 적어 둔 칸이라 비어 있는 것이다
     (v4 1230 요청 5: 대학 현황 표 12칸이 「명」·「원」 뿐인데 「이미 채워짐」 으로 넘어갔다)."""
     out: list[str] = []
     for label, tno, rows in tables:
-        hits = [(i, j, c.strip()) for i, r in enumerate(rows) for j, c in enumerate(r) if _UNIT_SLOT.match((c or "").strip())]
+        # 단위 열 칸(「특성화학과 비율 | % | 16.7 | 18.2」 — 오른쪽에 값이 있다)은 빈칸이 아니다(12-30 v4 1231 요청 32 성과지표 표)
+        hits = [(i, j, c.strip()) for i, r in enumerate(rows) for j, c in enumerate(r) if _UNIT_SLOT.match((c or "").strip())
+                and not any(re.search(r"\d", x or "") for x in r[j + 1:])]
         if len(hits) >= least:
             at = ", ".join(f"{i + 1}행 {j + 1}열 「{u}」" for i, j, u in hits[:4])
             out.append(f"「{label}」 표{tno} 에 값 없이 단위만 든 칸이 {len(hits)}곳 남았다({at}{' 외' if len(hits) > 4 else ''}) — "
@@ -1548,7 +1583,8 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     if len(us_) > 3:                                                 # 다른 후보를 밀어내지 않게 셋만 자세히
         us_ = us_[:3] + ["그 밖에 " + ", ".join(x.split(" 에 값", 1)[0] for x in us_[3:9]) + " 에도 단위만 든 빈 값 칸이 남았다 — 위와 같이 채운다."]
     body_ = "\n".join([*(p for ps in sec_paras.values() for p in ps), *(c for _l, _n, rows_ in all_tables for r in rows_ for c in r)])
-    issues = short_source_tables(all_tables, texts) + unused_source_tables(body_, texts, request) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
+    sir_ = [x for x in sample_item_rows(all_tables, texts) if not drop_(x)]
+    issues = short_source_tables(all_tables, texts) + sir_ + unused_source_tables(body_, texts, request) + us_ + issues          # 자료보다 행이 크게 모자란 표 — 「이미 채워져 있었음」 으로 넘어가지 않게(v4 1230 요청 5)
     if scope_ is not None:                                         # 이번 요청이 안 바꾼 절 이름을 단 후보는 뺀다 — 이름 없는 후보는 둔다
         issues = [x for x in issues if not drop_(x)]
         spec_issues = [x for x in spec_issues if not drop_(x)]
