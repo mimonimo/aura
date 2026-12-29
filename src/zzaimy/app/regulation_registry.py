@@ -223,6 +223,14 @@ def order_of(filename: str, text: str = "") -> int:
     return int(m.group(1)) if m else 0
 
 
+def orders_or_dates(versions: list[dict]) -> list[dict]:
+    """묶음의 판 순서 잣대를 하나로 — 모든 판에 호수가 있으면 호수, 하나라도 없으면 모든 판의 호수를 지워 날짜로만(newer 가 이행적이게)."""
+    if not all(int(v.get("order") or 0) for v in versions):
+        for v in versions:
+            v["order"] = 0
+    return versions
+
+
 def newer(a: dict, b: dict) -> int:
     """판 a 가 b 보다 새것이면 1, 옛것이면 -1, 가릴 수 없으면 0 — 두 판 모두 호수가 있고 다르면 호수로, 아니면 최종 개정일로
     (12-30 규정 QA b5-6313-6: 날짜를 못 읽은 훈령 제381호보다 날짜가 적힌 옛 제366호가 현행이 됐다)."""
@@ -394,6 +402,9 @@ def build(rows: list[dict], others: list | None = None) -> list[dict]:
         def _cmp(a, b):
             return ((not a["draft"]) - (not b["draft"])) or newer(a, b) or (bool(not a.get("part")) - bool(not b.get("part"))) \
                 or (a["id"] > b["id"]) - (a["id"] < b["id"])
+        # 호수는 묶음의 모든 판에 있을 때만 순서로 쓴다 — 호수 있는 판·없는 판이 섞이면 호수·날짜 비교가 엇갈려 순서가 이행적이지 않다
+        # (A>B 호수, B>C 날짜, C>A 날짜). 그때는 묶음 전체를 날짜로(12-30 보안 검토: 믿지 못할 올림이 순서를 흔들지 못하게)
+        orders_or_dates(g["versions"])
         vs = sorted(g["versions"], key=cmp_to_key(_cmp), reverse=True)
         cur = _pick_current(vs)
         c = vs[cur]

@@ -59,10 +59,9 @@ def test_prefer_current_puts_newest_article_and_labels_old(tmp_path):
     db, chunks = _setup(tmp_path)
     old, new = chunks
     out = responder.prefer_current(db, [dict(old)], scope_kw={"levels": ("public",)})
-    assert [h["id"] for h in out] == [11, 21]                            # 확인된 판 조항 곁에 늦은 판의 같은 조항(두 판을 함께)
+    assert [h["id"] for h in out] == [11]                                # 확인 안 된 판의 글은 근거로 끌어오지 않는다(보안 검토 12-30) — 알림만
     assert "확인된 판" in out[0]["reg_title"] and "2025-11-27" in out[0]["reg_title"] and "확인 필요" in out[0]["reg_title"]
     assert "구판" not in out[0]["reg_title"] and "효력" not in out[0]["reg_title"]       # 확인된 판을 깎지 않는다
-    assert "확인 전 판" in out[1]["reg_title"] and "확인 전 판 기준" in out[1]["reg_title"]
     out = responder.prefer_current(db, [dict(new), dict(old)], scope_kw={"levels": ("public",)})
     assert [h["id"] for h in out] == [21, 11]
     assert "확인 전 판" in out[0]["reg_title"] and "관리자 등록 판이 아님" not in out[0]["reg_title"] and "확인되지 않은 판" not in out[0]["reg_title"]
@@ -139,3 +138,15 @@ def test_answer_rules_pick_latest_version_not_source():
     for p in (responder._SYSTEM, responder._SYSTEM_STUDENT):
         assert "시행일" in p and "호수" in p and "옛 판" in p
     assert "법제처" in responder._SYSTEM and "위임 문구" in responder._SYSTEM
+
+
+def test_version_order_is_transitive_when_orders_mixed():
+    """호수 있는 판·없는 판이 섞인 묶음은 날짜로만 — 어떤 차례로 넣어도 같은 순서(보안 검토 12-30: 비교가 엇갈리면 올림 하나로 현행이 흔들린다)."""
+    import itertools
+    from functools import cmp_to_key
+    from zzaimy.app import regulation_registry as rr
+    vs = [{"id": 1, "order": 381, "latest": "2020-01-01", "draft": False}, {"id": 2, "order": 366, "latest": "2023-01-01", "draft": False},
+          {"id": 3, "order": 0, "latest": "2021-06-01", "draft": False}]
+    rr.orders_or_dates(vs)
+    outs = {tuple(v["id"] for v in sorted(p, key=cmp_to_key(rr.newer), reverse=True)) for p in itertools.permutations(vs)}
+    assert outs == {(2, 3, 1)}
