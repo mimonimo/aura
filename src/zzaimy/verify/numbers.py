@@ -888,6 +888,11 @@ def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derive
     seen = set()
     for k in keys:
         seen |= kinds.get(k, set())
+    if d == "count" and "money" in seen and "count" not in seen:
+        # 근거에서 그 값이 금액으로 읽힌 자리가 있고 셈으로 읽힌 자리는 없으면, 단위를 못 읽은 자리가 섞여 있어도 셈 값(명·개)의 근거가
+        # 아니다 — 「진로·취업 944 / … (백만원)」(못 읽음)·「944백만원」(금액) 만 있는데 「입학정원 | 명 | 944」 가 통과했다(12-29 v4 1230 요청 32).
+        # % 는 그대로 둔다(표 「(%)」 머리 아래 못 읽은 칸이 % 근거인 일이 많다 — 넓히면 비목 비중 「25%」 가 잘못 막혔다)
+        return True
     return bool(seen) and "none" not in seen and d not in seen
 
 
@@ -1324,9 +1329,50 @@ def _head_kind(text: str, end: int, memo: dict | None = None) -> str:
     word_ = re.sub(r"\s+", "", head[-_CELL_MAX:])
     if any(word_.endswith(w) for w in _RATIO_WORDS):
         return "%"                                        # 괄호 없는 「비율」「취업률」「비중」 머리(보안 검토 27)
+    ru = _row_unit(text, end)
+    if ru:
+        # 머리줄에 「단위」 열이 있는 표(성과지표 표 「지표명 | 단위 | 기준값 | 연차별 목표값」)는 그 행의 단위 칸이 행 수들의 단위 —
+        # 「대학 전체 입학정원(G) | 명 | … | 944」 의 944 가 근거의 「944백만원」 으로 통과했다(12-29 v4 1230 요청 32)
+        if ru in ("%", "％", "퍼센트"):
+            return "%"
+        return ru if (ru.endswith("원") or ru in _MONEY_UNIT) else _SAME_COUNTER.get(ru, ru)
     if _table_caption_pct(text, end):
         return "%"                                        # 표 캡션 「(단위: %)」 — 그 표 칸 수는 %
     return ""
+
+
+_ROW_UNIT_CELL = re.compile(r"[가-힣]{1,4}|[%％]")
+
+
+def _row_unit(text: str, pos: int) -> str:
+    """pos 표 칸이 든 행의 「단위」 열 칸 글 — 머리줄에 글자가 「단위」 뿐인 칸이 하나 있고, 이 행 그 열 칸이 짧은 단위 말(「명」「개」「%」
+    「백만원」)일 때만. 수가 그 단위 열 자체에 있으면 아니다. 없으면 빈 글. 줄·머리줄 자르기는 표 줄 기억(_text_memo)으로 한 번씩."""
+    import bisect
+    memo = _text_memo(text)
+    ls, le, _first, _lead, _many, bars = _line_shape(text, pos, memo)
+    _table_head_cell(text, pos)                           # 머리줄 자리·칸을 기억에 채운다
+    head = memo.get(("th", ls), ls)
+    if head == ls:
+        return ""
+    hc = memo.get(("thc", head)) or []
+    key = ("ru", head)
+    j = memo.get(key)
+    if j is None:
+        js = [k for k, c in enumerate(hc) if re.sub(r"\s+", "", c) == "단위"]
+        j = memo[key] = js[0] if len(js) == 1 else -1
+    if j < 0:
+        return ""
+    col = bisect.bisect_left(bars, pos) - 1
+    if col == j:
+        return ""
+    rk = ("rc", ls)
+    cells = memo.get(rk)
+    if cells is None:
+        cells = memo[rk] = text[ls:le].strip().strip("|").split("|")
+    if j >= len(cells):
+        return ""
+    u = cells[j].strip()
+    return u if _ROW_UNIT_CELL.fullmatch(u) else ""
 
 
 def _alone_in_cell(text: str, a: int, b: int) -> bool:
