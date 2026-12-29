@@ -385,6 +385,10 @@ def scattered_counts(rows: list[list[str]], texts: list[tuple[str, str]], where:
                 break
         if len(per) < 2:
             continue
+        # 더할 수 없는 값 — 점수(「점」)·지수·비율 이름의 행, 또는 여러 문서가 같은 한 수를 되풀이해 적은 것(지표 기준값 40점을
+        # 과제 문서 셋이 함께 인용, 12-30 v4 1231 요청 33·34·36 에서 「모두 더하면 120」 으로 짚음)
+        if any(u == "점" for _, _, u in per) or re.search(r"지수|률|율|도$", core) or len({v for _, v, _ in per}) == 1:
+            continue
         total = sum(v for _, v, _ in per)
         for j, c in enumerate(r[1:], 1):
             c = c.strip()

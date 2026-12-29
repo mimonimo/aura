@@ -103,3 +103,12 @@ def test_cut_title_not_flagged_when_longer_is_description():
     secs2 = {"절": ["2. 산업체 공동운영형 지산학협력 체계 구축 및 직무역량 교육 프로그램 개발·운영"]}
     tbls2 = [("표", 9, [["과제", "예산"], ["2. 산업체", "10"]])]
     assert dr.cut_titles(secs2, tbls2)
+
+
+def test_scattered_counts_skips_scores_and_repeated_quotes():
+    rows = [["지표", "기준값"], ["② 마이크로디그리 교육운영 지수", "40"]]
+    texts = [("과제1", "마이크로디그리 교육운영 지수 40점"), ("과제3", "마이크로디그리 교육운영 지수 40점")]
+    assert dr.scattered_counts(rows, texts) == []
+    rows2 = [["활동", "실적"], ["취업 연계", "17"]]
+    texts2 = [("가", "취업 연계 17명"), ("나", "취업 연계 14명")]
+    assert dr.scattered_counts(rows2, texts2)
