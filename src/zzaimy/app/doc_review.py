@@ -873,6 +873,25 @@ def skipped_sub_items(paras: list[str]) -> list[tuple[str, str]]:
     return out
 
 
+def item_number_gaps(paras: list[str]) -> list[tuple[str, int, int]]:
+    """같은 묶음(「가.」「나.」 같은 윗 제목 사이)에서 「1)」 다음이 「3)」 처럼 번호를 건너뛴 곳 — (앞 항목 글, 앞 번호, 다음 번호).
+    12-29 v4 1230 요청 37: 2.3.2 「가.」 아래가 1) 다음 3) 이었다(둘째 항목이 빠짐). 다른 묶음·표·그림 사이에서는 새로 센다."""
+    out, prev, prev_t = [], 0, ""
+    for p in paras:
+        t = p.strip()
+        if re.match(r"^(?:[가-하]\.|\d{1,2}\.\d|\d{1,2}\.\s|[ⅠⅡⅢⅣⅤ]|<표|&lt;표)", t):
+            prev = 0
+            continue
+        m = re.match(r"^(\d{1,2})\)\s", t)
+        if not m:
+            continue
+        k = int(m.group(1))
+        if prev and k > prev + 1:
+            out.append((prev_t, prev, k))
+        prev, prev_t = k, t
+    return out
+
+
 def cumulative_mismatches(paras: list[str]) -> list[str]:
     """「누적 627명(1차 150명 → 2차 150명 → … 5차 250명)」 처럼 누적 값 바로 뒤 연차 값의 합도 마지막 값도 누적 값과 다른 문장
     (12-27 v4 1227 요청 34: 합 930 인데 누적 627 이라 적음). 누적 값과 연차 값이 같은 단위일 때만."""
@@ -910,7 +929,9 @@ _GUIDE_VERB = r"(?:작성|기재|기술|서술|명시|기입|입력|산출)"
 _GUIDE_END = r"(?=[ \t]{0,3}(?:$|[•\-※*·▪◦○□■◆▶]|\d{1,2}\)[ \t]|\(\d{1,2}\)[ \t]|[①-⑳]))"
 _FORM_GUIDE = re.compile(
     r"【[ \t]{0,3}작성[ \t]{0,3}(?:방법|요령)[ \t]{0,3}】|(?<![가-힣])(?:작성|기재)[ \t]{0,3}(?:요령|방법)[ \t]{0,3}[:：]"
-    r"|(?:을|를|으로|하여|도록|게|경우|적으로|[’'”\"])[ \t]{0,3}" + _GUIDE_VERB + r"(?:[ \t]{0,3}가능)?[ \t]{0,3}\.?" + _GUIDE_END
+    r"|(?:을|를|하여|도록|게|경우|적으로|[’'”\"])[ \t]{0,3}" + _GUIDE_VERB + r"(?:[ \t]{0,3}가능)?[ \t]{0,3}\.?" + _GUIDE_END
+    # 「…으로 산출」 은 산출식 설명 본문의 흔한 끝말 — 작성요령으로 잘못 짚었다(「두 지표의 가중평균(각 50%)으로 산출」, 12-29 v4 1230 t37)
+    + r"|으로[ \t]{0,3}(?:작성|기재|기술|서술|명시|기입|입력)(?:[ \t]{0,3}가능)?[ \t]{0,3}\.?" + _GUIDE_END
     + r"|(?:을|를)[ \t]{0,3}" + _GUIDE_VERB + r"하고[ \t]{0,3},"
     + r"|" + _GUIDE_VERB + r"[ \t]{0,3}(?:하시오|하십시오|바랍니다|바람|할[ \t]{0,3}것|요망)", re.M)
 
@@ -1211,6 +1232,11 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             form_issues.append(f"「{label}」 표{tno_} {r_}행 {c_}열 칸에 양식 작성요령 글이 남았다(「{h_[:60]}」" + (f" 등 {len(gc_)}칸" if len(gc_) > 1 else "") + ") — "
                                + fix_ + f"내용 칸이면 hwp_table_edit {{table: {tno_}, op: set_cells, start: [{r_}, {c_}], values: [[그 칸에 쓸 내용]]}} 로 "
                                "안내 글을 내용으로 통째로 바꾼다(자료에 없으면 「확인 필요」).")
+        gap_ = item_number_gaps(paras)
+        if gap_:
+            pt_, a_, b_ = gap_[0]
+            form_issues.append(f"「{label}」 번호 항목이 {a_}) 다음 {b_}) 로 건너뛰었다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(gap_)}곳" if len(gap_) > 1 else "")
+                          + ") — 빠진 항목을 자료로 채우거나, 뺀 것이 맞으면 뒤 번호를 당겨 고친다(hwp_replace).")
         bad_sub_ = skipped_sub_items(paras)
         if bad_sub_:
             issues.append(f"「{label}」 의 「{bad_sub_[0][0][:20]}」 아래 하위 항목이 「{bad_sub_[0][1]})」 부터 시작한다(「가)」 가 없다) — 번호를 「가)」 부터 다시 매긴다.")
