@@ -3776,9 +3776,15 @@ def create_app(
                 # 기준 문서(기본계획)만 열여섯 번 찾고 제목이 맞는 프로젝트 자료(「메모 Ⅱ 1.2. [과제2] 구성원 의견수렴…」)는 한 번도 열지 않았다
                 # (12-23 v4 재회차 요청 15·19) — 검색어 낱말 둘 이상이 제목에 든 프로젝트 문서를 함께 알린다(이어 읽을 수 있게 등록)
                 try:
-                    cand_ = doc_agent.titled_docs(query, [(int(d_["id"]), storage.title_of(d_.get("filename") or ""))
-                                                          for d_ in mats().past_docs(forms=True)], extract_nouns,
-                                                  purpose=str(a.get("for") or ""))
+                    tdocs_ = [(int(d_["id"]), storage.title_of(d_.get("filename") or "")) for d_ in mats().past_docs(forms=True)]
+                    cand_ = doc_agent.titled_docs(query, tdocs_, extract_nouns, purpose=str(a.get("for") or ""))
+                    if src == "project" and tdocs_:
+                        # 담당자 요청이 자료를 이름으로 짚었는데(「표지 쪽 자료 엑셀이랑 회의 메모」) 모델의 검색어는 칸 이름(권역·주소)뿐이라
+                        # 《자료 표지 표지·신청서》 를 못 찾고 대학명을 지어 넣었다(12-29 v4 1231 요청 3) — 요청 글의 드문 낱말로도 제목을 맞춘다.
+                        # 제목 셋 중 하나 넘게 든 낱말(「자료」「메모」)은 빼고 본다
+                        seen_ids_ = {c_[1] for c_ in cand_} | set(found_docs)          # 한 번 알린(이어 읽기 등록한) 문서는 다시 알리지 않는다
+                        cand_ += [c_ for c_ in doc_agent.request_titled_docs(q, tdocs_, extract_nouns) if c_[1] not in seen_ids_]
+                        cand_.sort(key=lambda c_: -c_[0])
                     if src == "project":
                         # 프로젝트 찾기도 조각 점수로는 제목이 맞는 자료를 놓친다 — 「위원회 구성」 검색에 《자료 Ⅳ 1.2 사업비 집행》 이 먼저 나오고
                         # 《자료 Ⅲ 1.2. 전담 조직(사업추진위원회…) 구성 및 역할》 은 끝내 안 읽어 1.2 절이 「자료가 모자라」 짧았다(12-23 v4 재회차 요청 31).

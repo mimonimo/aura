@@ -218,6 +218,17 @@ def titled_docs(query: str, docs: list[tuple[int, str]], nouns, purpose: str = "
     return sorted(out, key=lambda x: -x[0])
 
 
+def request_titled_docs(request: str, docs: list[tuple[int, str]], nouns) -> list[tuple[int, int, str]]:
+    """담당자 요청 글의 드문 낱말(제목 셋 중 하나 넘게 든 「자료」「메모」 같은 말은 뺀다) 둘 이상이 제목에 든 문서.
+    요청이 자료를 이름으로 짚었는데(「표지 쪽 자료 엑셀이랑 회의 메모」) 모델의 검색어는 칸 이름(권역·주소)뿐이라
+    《자료 표지 표지·신청서》 를 못 찾고 대학명을 지어 넣었다(12-29 v4 1231 요청 3)."""
+    if not docs:
+        return []
+    keys = [re.sub(r"\s+", "", t_ or "") for _i, t_ in docs]
+    rare = [w for w in (nouns(request) or ()) if len(w) >= 2 and sum(1 for k_ in keys if w in k_) * 3 <= len(keys)]
+    return titled_docs(" ".join(rare), docs, nouns) if rare else []
+
+
 def title_name_mismatch(field: str, titles: list[str]) -> str | None:
     """절 제목 「2.2.2. 자율성과지표-2 : 기업 지정률」 의 이름(콜론 뒤)이 같은 번호 자료 제목의 이름과 다르면 알릴 글.
     12-23 v4 재회차 요청 1: 틀만 잡을 때 지표 이름을 메모의 부분 항목(기업 지정률)으로 지어 넣었고, 요청 34 는 그 절에
