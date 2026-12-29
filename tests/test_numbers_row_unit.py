@@ -75,3 +75,11 @@ def test_cell_path_blocks_inverse_denominator_and_passes_checked_subtotal(monkey
     assert "817" in (one(6, 5, "817") or "")           # 비율로 거꾸로 셈한 분모
     assert one(6, 5, "2,161") is None                  # 자료에 있는 값
     assert one(5, 6, "268") is None                    # 같은 열 셈이 맞는 소계(218+50)
+
+
+def test_structural_row_unit_does_not_exempt_small_ungrounded_cells():
+    """행 단위 칸 「개」 가 구조 단위 예외를 켜 근거 없는 작은 수가 통과하면 안 된다(보안 검토 12-29)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["특성화학과는 6개이며 전체 학과는 36개이다"]
+    t = "| 지표명 | 단위 | 기준값 | 1차년도 |\n|---|---|---|---|\n| 특성화학과 수(C) | 개 | 6 | 8 |"
+    assert mask_unsupported(t, ev, context=True)[1] == ["8"]

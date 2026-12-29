@@ -1330,6 +1330,10 @@ def _head_kind(text: str, end: int, memo: dict | None = None) -> str:
     if any(word_.endswith(w) for w in _RATIO_WORDS):
         return "%"                                        # 괄호 없는 「비율」「취업률」「비중」 머리(보안 검토 27)
     ru = _row_unit(text, end)
+    if ru and ru in _STRUCTURAL:
+        # 「개」「차」 같은 구조 단위는 작은 수를 근거 없이 통과시키는 예외(_STRUCTURAL)에 걸린다 — 행 단위 칸에서 읽은 것으로
+        # 그 예외를 켜면 「특성화학과 수 | 개 | 6 | 8」 의 근거 없는 8 이 통과했다(보안 검토, 12-29). 행 단위로 쓰지 않고 예전 길로
+        ru = ""
     if ru:
         # 머리줄에 「단위」 열이 있는 표(성과지표 표 「지표명 | 단위 | 기준값 | 연차별 목표값」)는 그 행의 단위 칸이 행 수들의 단위 —
         # 「대학 전체 입학정원(G) | 명 | … | 944」 의 944 가 근거의 「944백만원」 으로 통과했다(12-29 v4 1230 요청 32)
