@@ -54,6 +54,9 @@ def test_prose_total_of_following_table_column_1230():
     # 더하는 칸이 근거에 없으면(지어낸 행) 합계도 면제 없음
     bad = body.replace("| 20 |", "| 20 |\n| 지어낸 비목 | 7 |").replace("28백", "35백")
     assert "35백만" in mask_unsupported(bad, ev, context=True)[1]
+    # 단위 앞머리만 같으면(열 「천」, 글 「천만원」) 면제 없음
+    th = body.replace("금액(백만원)", "금액(천)").replace("28백만원", "28천만원")
+    assert "28천만" in mask_unsupported(th, ev, context=True)[1]
     # 열 단위를 알 수 없으면 면제 없음
     nounit = body.replace("금액(백만원)", "금액")
     assert "28백만" in mask_unsupported(nounit, ev, context=True)[1]

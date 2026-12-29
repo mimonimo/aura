@@ -1732,3 +1732,13 @@ def test_security_review_33_compound_spacing_money_rule_and_jo():
     assert mask_unsupported("학생 30명을 2조 편성, 예산 지원", ev, context=True)[1] == ["2조"]      # 같은 문장에 금액 말 — 애매하면 금액
     assert mask_unsupported("명단 2조 편성", ev, context=True)[1] == ["2조"]                     # 맨 「명」 글자는 사람 말이 아니다
     assert mask_unsupported("학생 3조 편성", ev + ["구분 | 1차\n가 | 3"], context=True)[1] == ["3조"]   # 근거 3 은 맨 수
+
+
+def test_prose_total_not_exempt_when_addend_has_opposite_label():
+    """글 총액 면제(12-30) — 더하는 칸이 반대 뜻 라벨의 값이면(칸이 가려지면) 그 칸에 기댄 총액도 면제하지 않는다(보안 검토 12-30)."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["| 구분 | 학과 수 | 정원(명) |", "| 비특성화 분야 | 25개 | 1,443 |", "| 특성화 분야 | 6개 | 627 |"]
+    good = "정원은 모두 2,070명이다.\n| 구분 | 정원(명) |\n|---|---|\n| 비특성화 분야 | 1,443 |\n| 특성화 분야 | 627 |"
+    bad = "정원은 모두 2,070명이다.\n| 구분 | 정원(명) |\n|---|---|\n| 특성화 분야 | 1,443 |\n| 비특성화 분야 | 627 |"
+    assert mask_unsupported(good, ev, context=True)[1] == []
+    assert "2,070" in mask_unsupported(bad, ev, context=True)[1]

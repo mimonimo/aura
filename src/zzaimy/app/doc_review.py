@@ -237,6 +237,16 @@ def _value_cell_head(c: str) -> bool:
     return bool(re.search(r"\d", c)) and not _PERIOD_HEAD.search(c)
 
 
+def _in_scope(label: str, only) -> bool:
+    """절이 좁힌 범위 안인가 — only 는 절 번호(int, 요청의 「3. …」) 또는 절 이름(str, 이번 요청에서 바뀐 절). 비었으면 모두."""
+    if not only:
+        return True
+    if any(isinstance(x, str) for x in only):
+        return label in only
+    m = re.match(r"(\d{1,2})\.", label)
+    return bool(m and int(m.group(1)) in only)
+
+
 def changed_sections(before: bytes, now: bytes) -> set[str]:
     """이번 요청에서 글이 바뀐 절 이름(라벨) — 요청 시작 때 작업본(before)과 지금(now)의 절별 글(태그 뗀 것)을 견준다.
     요청 글에 「3. …」 꼴 번호가 없어(「3.1 …」「과제6 …」) 문서 전체를 다시 읽을 때 다른 장의 옛 문제가 후보 앞을 차지하던 것(12-30 v4 1231 요청 28)."""
@@ -969,10 +979,8 @@ def stale_heading_names(sec_paras: dict, tables: list, only=None) -> list[str]:
         m = _HEAD_NAME.match(label.strip())
         if not m:
             continue
-        if only:
-            m1 = re.match(r"(\d{1,2})\.", label)
-            if not (m1 and int(m1.group(1)) in only):
-                continue
+        if not _in_scope(label, only):
+            continue
         body = " ".join([*paras, *tbl_txt.get(label, [])])
         flat = re.sub(r"\s+", "", body)
         name = m.group("name").strip()
@@ -1221,10 +1229,7 @@ def money_unit_mix(sec_paras: dict[str, list[str]], tables: list, only=None) -> 
     (「합계 52억」 과 「52백만원」: 같은 돈이면 한쪽이 100배 틀렸다). 판단은 27B — 고칠 곳을 보인다(12-27 v4 1227 t20~t40 격차 분석).
     only: 이번에 쓴 절 번호 — 섞인 단위는 그 절 글에서만 센다(표 단위 표시는 문서 전체에서)."""
     def _in(label: str) -> bool:
-        if not only:
-            return True
-        m = re.match(r"(\d{1,2})\.", label)
-        return bool(m and int(m.group(1)) in only)
+        return _in_scope(label, only)
     texts = [(lb, p) for lb, ps in sec_paras.items() for p in ps]
     texts += [(lb, c) for lb, _n, rows in tables for r in rows for c in r]
     declared: dict[str, int] = {}
@@ -1496,7 +1501,9 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                                                          *(" | ".join(r) for _l, _n, rows_ in all_tables for r in rows_)]))
     if only:
         gone_ = [x for x in gone_ if (m_ := re.match(r"「(\d{1,2})\.", x)) and int(m_.group(1)) in only]
-    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only)
+    if scope_ is not None:
+        gone_ = [x for x in gone_ if any(x.startswith(f"「{lab}") for lab in scope_)]
+    issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only or scope_)
     # 학과 수 엇갈림은 앞에 — 다른 절의 빈칸 후보에 밀려 MAX_ISSUES 에서 잘렸다(1227 요청 9~11 작업본에 대 봄)
     issues = whole_count_conflicts(sec_paras, all_tables, only) + issues
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
@@ -1511,7 +1518,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         rest_ = list(dict.fromkeys(x.split("」", 1)[0] + "」" for x in form_issues[2:]))
         form_issues = form_issues[:2] + ["그 밖에 " + ", ".join(rest_[:6]) + (" 외" if len(rest_) > 6 else "")
                                          + " 에도 양식 작성요령 글이 남았다 — 위와 같이 지우거나 내용으로 바꾼다."]
-    issues = form_issues + money_unit_mix(sec_paras, all_tables, only) + issues   # 작성요령 잔재·금액 단위 섞임은 확실한 결함 쪽 — 표 합 후보에 밀려 잘리지 않게
+    issues = form_issues + money_unit_mix(sec_paras, all_tables, only or scope_) + issues   # 작성요령 잔재·금액 단위 섞임은 확실한 결함 쪽 — 표 합 후보에 밀려 잘리지 않게
     issues = cut_titles(sec_paras, all_tables)[:2] + unbacked_glosses(sec_paras, all_tables, texts) + issues          # 잘린 번호 이름도 확실한 결함 — 표 합 후보에 밀려 잘리지 않게(요청 41·42 에 대 보니 12번째 뒤였다)
     us_ = unit_slot_tables(all_tables)
     if only:
