@@ -42,3 +42,15 @@ def test_diagram_where_uses_field_chain_not_inline_reference():
     spec = "제목: 추진전략 | 시험\n열: P1. 가\n- 하나 | 설명\n- 둘 | 설명\n열: P2. 나\n- 셋 | 설명\n- 넷 | 설명"
     msg = eo.diagram_op((R / "turn_29.hwpx").read_bytes(), {"spec": spec, "at": {"field": "(2) 1단계(’26~’27년) 세부 추진계획#2", "where": "end"}})[1]
     assert "2.1.2 프로그램별 추진계획" in msg and "1.1. 정원 감축" not in msg.split("앞 글")[0]
+
+
+def test_unfenced_spec_block_becomes_diagram():
+    """울타리 없이 쓴 도식 글(「위계: 제목」 + 「- 」 항목)은 그림으로, 번호 문단 속 「단계:」 는 글로(12-30 v4 1231 요청 31)."""
+    from zzaimy.app import webhwp_write as ww
+    t = ("다) 위계 체계는 아래 도식과 같음.\n위계: 사업 추진체계\n- 총장\n    - 사업단\n        - 운영팀\n    - 분석센터\n"
+         "2) 발전협의회\n가) 협의회를 구성·운영함.")
+    kinds = [k for k, _v in ww.parse_body(t)]
+    assert kinds == ["text", "diagram", "text"]
+    t2 = "1) 추진 단계: 3단계로 운영함\n- 1단계 기반 구축\n- 2단계 확산\n2) 다음"
+    assert [k for k, _v in ww.parse_body(t2)] == ["text"]
+    assert dr.raw_spec_lines(["위계: 사업 추진체계", "- 총장", "    - 사업단"]) == ["위계: 사업 추진체계"]

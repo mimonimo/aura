@@ -1146,7 +1146,21 @@ def doubled_endings(paras: list[str]) -> list[str]:
 
 def raw_spec_lines(paras: list[str]) -> list[str]:
     """그림이 되지 않고 본문에 남은 도식 꼴 줄(「틀: 단계」「매핑: …」)."""
-    return [p for p in paras if re.match(r"\s*(?:틀|매핑)\s*:\s*\S|\s*```", p)]      # 「```위계:」 같은 울타리 줄이 본문에 남음(12-29 v4 1230 Ⅲ 1.1)
+    try:
+        from zzaimy.app import diagram as _dg
+        kinds = {k for k in _dg._KW if k not in ww._FENCE_STYLE}
+    except Exception:
+        kinds = set()
+    out = []
+    for i, p in enumerate(paras):
+        if re.match(r"\s*(?:틀|매핑)\s*:\s*\S|\s*```", p):      # 「```위계:」 같은 울타리 줄이 본문에 남음(12-29 v4 1230 Ⅲ 1.1)
+            out.append(p)
+            continue
+        # 「위계: 제목」 줄 다음 「- 」 항목 둘 이상 — 울타리 없이 쓴 도식 글(12-30 v4 1231 요청 31)
+        m = ww._BARE_KIND.match(p)
+        if m and m.group(1) in kinds and sum(1 for q in paras[i + 1:i + 4] if q.lstrip().startswith("- ")) >= 2:
+            out.append(p)
+    return out
 
 
 # 양식의 작성요령 글 — 「…등을 작성」「…구체적으로 기술」「…계산하여 기재」 처럼 「을·를·으로·하여·경우」 뒤에 쓰라는 말(작성·기재·기술…)로

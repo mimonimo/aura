@@ -2217,7 +2217,7 @@ def _column_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
 
 
 _PROSE_TOTAL = re.compile(r"(?:총|합계|합산|모두|전체|총액)[^\d\n|]{0,12}?(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(?![\d,.])")
-_PARTICLE_TAIL = re.compile(r"(?:이다|이며|이고|이었다|입니다|이고요|임|으로|로|은|는|이|가|을|를|의|에|과|와|도|만|씩|정도|규모|수준)?")
+_PARTICLE_TAIL = re.compile(r"(?:이다|이며|이고|이었다|입니다|임|으로|로|은|는|이|가|을|를|의|에|과|와|도|정도|규모|수준)?")
 _COL_UNIT = re.compile(r"[(（]\s*(?:단위\s*[:：]?\s*)?([가-힣%]{1,4})\s*[)）]")
 _CELL_WHOLE = re.compile(r"\s*(\d{1,3}(?:,\d{3})+|\d+)\s*([가-힣%]{0,4})\s*")
 
@@ -2285,7 +2285,10 @@ def _prose_table_total_spans(src: str, term_ok) -> list[tuple[int, int]]:
                         v = Decimal(m.group(1).replace(",", ""))
                     except Exception:
                         continue
-                    tok_ = (re.match(r"\s*([가-힣%]+)", ln[m.end(1):]) or [None, ""])[1]
+                    tm_ = re.match(r"\s*([가-힣%]+)", ln[m.end(1):])
+                    tok_ = tm_.group(1) if tm_ else ""
+                    if tm_ and re.match(r"\s*(?:[십백천만억조]|원)", ln[m.end(1) + tm_.end():]):
+                        continue                                 # 「28천 만원」 — 띄어 쓴 뒤에 크기·돈 단위가 이어지면 그 단위로 읽힌다(보안 검토 12-30)
                     for unit, acc, terms in cols:
                         # 단위 낱말 전체가 그 단위(+ 조사·끝말)일 때만 — 「천」 과 「천만원」, 「개」 와 「개월」 처럼 앞머리만 같은 단위는 아니다(보안 검토 12-30)
                         if v == acc and tok_.startswith(unit) and _PARTICLE_TAIL.fullmatch(tok_[len(unit):]) \

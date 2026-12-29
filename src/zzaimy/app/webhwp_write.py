@@ -2170,6 +2170,7 @@ def parse_body(text: str) -> list[tuple[str, object]]:
 
 
 
+_BARE_KIND = re.compile(r"^\s*([가-힣A-Za-z]{1,8})\s*[:：]\s*(\S.*)?$")
 _FENCE_KIND = re.compile(r"^\s*```\s*([가-힣A-Za-z]{1,8})\s*[:：]\s*(.*)$")
 _FENCE_STYLE = {"제목", "색", "색깔", "색상", "글씨", "글자", "글자크기", "크기", "주석", "머리", "꼬리", "바닥", "아래", "칸", "숫자"}
 _FENCE_HEAD = re.compile(r"^\s*(?:[가-하][.)]\s|\(?\d{1,2}[.)]\s|\(\d{1,2}\)\s|[①-⑳]\s|\d{1,2}\.\d+\.?\s|<표|&lt;표)")
@@ -2186,8 +2187,32 @@ def _mend_fences(lines: list[str]) -> list[str]:
         kinds = set()
     out: list[str] = []
     open_: str | bool = False
-    for ln in lines:
+    skip_to = -1
+    for i_, ln in enumerate(lines):
+        if i_ < skip_to:
+            continue
         s = ln.strip()
+        if not open_ and kinds:
+            bare_ = _BARE_KIND.match(ln)
+            if bare_ and bare_.group(1) in kinds:
+                # 울타리 없이 쓴 도식 — 「위계: 제목」 줄 다음 「- 」 항목(들여쓰기 포함)이 이어지고 도식 글로 읽히면 울타리를 씌운다
+                # (12-30 v4 1231 요청 31: 「위계: … 추진체계」 와 조직 항목 10줄이 그림이 되지 않고 본문 글로 들어갔다)
+                j_ = i_ + 1
+                while j_ < len(lines) and (not lines[j_].strip() or lines[j_].lstrip().startswith("- ")
+                                           or ((b2_ := _BARE_KIND.match(lines[j_])) is not None and b2_.group(1) in kinds)):
+                    j_ += 1
+                blk_ = [x for x in lines[i_:j_]]
+                while blk_ and not blk_[-1].strip():
+                    blk_.pop()
+                items_ = sum(1 for x in blk_ if x.lstrip().startswith("- "))
+                try:
+                    ok_ = items_ >= 2 and bool(_dg.parse("\n".join(blk_)))
+                except Exception:
+                    ok_ = False
+                if ok_:
+                    out += ["```도식", *blk_, "```"]
+                    skip_to = i_ + len(blk_)
+                    continue
         if not open_:
             m = _FENCE_KIND.match(ln)
             if m and m.group(1) in kinds:

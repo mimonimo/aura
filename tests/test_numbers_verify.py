@@ -57,6 +57,8 @@ def test_prose_total_of_following_table_column_1230():
     # 단위 앞머리만 같으면(열 「천」, 글 「천만원」) 면제 없음
     th = body.replace("금액(백만원)", "금액(천)").replace("28백만원", "28천만원")
     assert "28천만" in mask_unsupported(th, ev, context=True)[1]
+    for odd in ("28천만 원", "28천 만원", "28천만원"):        # 열은 「천」, 글은 천만 — 면제 없음
+        assert "28" in " ".join(mask_unsupported(body.replace("금액(백만원)", "금액(천)").replace("28백만원", odd), ev, context=True)[1])
     # 열 단위를 알 수 없으면 면제 없음
     nounit = body.replace("금액(백만원)", "금액")
     assert "28백만" in mask_unsupported(nounit, ev, context=True)[1]
