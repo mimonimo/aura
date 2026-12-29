@@ -1227,7 +1227,10 @@ class Delegator:
         self.written[section[2:]] = body
         # 자료에 도식 계획 줄이 있는데 서브 글에 도식이 없으면 메인에 알린다 — 12-23 v4 재회차 요청 36: 메모의 「도식: 조직 운영도,
         # 평가 환류도」 를 서브가 그리지 않았고 메인은 몰라 도식 0개로 끝냈다(hwp_write 쪽 알림은 맡긴 쓰기에 닿지 않았다)
-        plan_ = diagram_asks(job.get("ev") or "", section)
+        # 압축 전 근거(raw_ev: 절 자료 전문·검색 조각)에서 — 근거가 문맥 몫을 넘어 압축되면 메모의 「도식:」 줄이 빠져 알림이 없었다
+        # (12-29 v4 1230 요청 1: 《메모 Ⅰ 1.1》 의 「수급 전망 인포그래픽」 계획을 두고 도식 0개로 끝냄). 소제목만 맡겼으면 그 소제목 번호로 거른다
+        plan_ = diagram_asks("\n".join([str(job.get("ev") or "")] + [t for t in (job.get("raw_ev") or []) if isinstance(t, str)]),
+                             job.get("part") or section)
         no_dia_ = bool(plan_) and "```도식" not in body and "```diagram" not in body
         return (f"「{section[2:]}」 을 맡겨 썼다({len(body)}자" + (f", 요청 분량 약 {want}자" if want else "") + f"{short}).\n"
                 + (f"[도식 계획] 이 절 자료에 도식 계획 줄 {len(plan_)}개가 있는데 쓴 글에 도식이 없다 — 계획이 이 절에 맞으면 "

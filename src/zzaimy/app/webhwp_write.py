@@ -2105,7 +2105,7 @@ def drop_emphasis(text: str) -> str:
 def parse_body(text: str) -> list[tuple[str, object]]:
     """에이전트가 쓴 절 본문(글 + 마크다운 표 | a | b | + ```도식 블록) → items. 표 구분 줄(|---|)은 버린다."""
     items: list[tuple[str, object]] = []
-    lines = drop_emphasis(wf.clean_text(text, breaks=False)).split("\n")   # 「<br>」 은 칸·줄로 나눈 뒤 바꾼다(표 줄이 끊기지 않게)
+    lines = _mend_fences(drop_emphasis(wf.clean_text(text, breaks=False)).split("\n"))   # 「<br>」 은 칸·줄로 나눈 뒤 바꾼다(표 줄이 끊기지 않게)
     buf: list[str] = []
     table: list[list[str]] = []
     fence: list[str] | None = None
@@ -2167,6 +2167,45 @@ def parse_body(text: str) -> list[tuple[str, object]]:
     flush_text()
     return items
 
+
+
+_FENCE_KIND = re.compile(r"^\s*```\s*([가-힣A-Za-z]{1,8})\s*[:：]\s*(.*)$")
+_FENCE_STYLE = {"제목", "색", "색깔", "색상", "글씨", "글자", "글자크기", "크기", "주석", "머리", "꼬리", "바닥", "아래", "칸", "숫자"}
+_FENCE_HEAD = re.compile(r"^\s*(?:[가-하][.)]\s|\(?\d{1,2}[.)]\s|\(\d{1,2}\)\s|[①-⑳]\s|\d{1,2}\.\d+\.?\s|<표|&lt;표)")
+
+
+def _mend_fences(lines: list[str]) -> list[str]:
+    """도식 울타리 고쳐 읽기 — 「```위계: 조직도」 처럼 여는 줄에 갈래를 붙여 쓰면 「```도식」 + 「위계: 조직도」 로, 닫는 「```」 없이
+    본문 소제목(「라. 운영 규정」「2) …」「<표 3>」)이 이어지면 그 앞에서 닫는다. 12-29 v4 1230 요청 31: 「```위계:」 로 연 조직도가
+    울타리로 읽히지 않아 「```위계:」·항목 줄이 본문 글로 들어갔다. 닫는 줄이 없으면 뒤 글 전체가 도식으로 빨려 들 수도 있었다."""
+    try:
+        from zzaimy.app import diagram as _dg
+        kinds = {k for k in _dg._KW if k not in _FENCE_STYLE}
+    except Exception:
+        kinds = set()
+    out: list[str] = []
+    open_: str | bool = False
+    for ln in lines:
+        s = ln.strip()
+        if not open_:
+            m = _FENCE_KIND.match(ln)
+            if m and m.group(1) in kinds:
+                out += ["```도식", f"{m.group(1)}: {m.group(2).strip()}".rstrip()]
+                open_ = "diagram"
+                continue
+            if s.startswith("```"):
+                open_ = "diagram" if re.match(r"^```\s*(도식|diagram|flow)", s) else ("plain" if re.fullmatch(r"```\s*\w*", s) else False)
+            out.append(ln)
+            continue
+        if s.startswith("```"):
+            open_ = False
+            out.append(ln)
+            continue
+        if open_ == "diagram" and _FENCE_HEAD.match(ln):            # 이름표 없는 덩이(글일 수도 있다)는 건드리지 않는다
+            out.append("```")                               # 닫는 줄을 빠뜨린 도식 — 본문 소제목 앞에서 닫는다
+            open_ = False
+        out.append(ln)
+    return out
 
 
 NEXT_HEAD = "[다음 칸 제목 — 여기부터는 다음 칸의 자리다. 이 칸의 주제가 아니다]"

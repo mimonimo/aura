@@ -619,6 +619,15 @@ def _doc_review_text(hw, request: str, docs=None, force: bool = False) -> str:
                                      "그 칸을 다시 쓴다(hwp_table_edit set_cells overwrite: true). 담당자가 개조식을 바랐으면 그대로 둔다.")
     except Exception:
         pass
+    try:                                                     # 「다음과 같음」 예고 뒤에 예고한 표·목록이 없는 곳(12-29 v4 1230 격차 분석)
+        dl_ = hw.dangling_lead_sections() if hasattr(hw, "dangling_lead_sections") else []
+        if dl_:
+            out_ = _add_review_issue(out_, "「다음과 같음」 으로 예고했는데 바로 뒤에 표·목록이 없는 곳 " + str(len(dl_)) + "곳: "
+                                     + "; ".join(f"「{n_.split(':', 1)[-1]}」 …{t_}({w_})" for n_, t_, w_ in dl_[:8])
+                                     + " — 그 자리에 예고한 표를 자료 수치로 넣거나(다른 절의 표로 미뤘으면 이 절에 맞는 표를 두거나), "
+                                       "표가 필요 없으면 예고 문장을 수치를 직접 적는 문장으로 바꾼다(hwp_replace). 표가 다른 절로 밀렸으면 제자리로 옮긴다.")
+    except Exception:
+        pass
     try:                                                     # 작성방법이 도식을 요구했는데 도식이 없는 절(12-22 v4 요청 30)
         miss_ = hw.missing_diagrams() if hasattr(hw, "missing_diagrams") else []
         if miss_:

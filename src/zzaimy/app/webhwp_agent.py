@@ -866,6 +866,40 @@ def _form_head(line: str) -> bool:
     return 0 < len(body) <= 40 and not re.search(r"[다함음임됨요]\s*[.。]?\s*$", body)
 
 
+_LEAD_END = re.compile(r"(?:다음|아래)과\s*같(?:음|다|으며|고)\s*[.:：]?\s*$")
+_NUM_HEAD = re.compile(r"\s*(?:\((\d{1,2})\)|(\d{1,2})\)|(\d{1,2})\.(?!\d)|([①-⑳]))\s*\S")
+_SEE_REF = re.compile(r"\s*\(\s*[「『][^」』]{1,60}[」』]\s*의?\s*(?:표|그림|도식)\s*참조\s*\)\s*$")
+
+
+def dangling_leads(text: str) -> list[tuple[str, str]]:
+    """「…는 다음과 같음」 으로 표·목록을 예고했는데 바로 뒤가 예고한 것이 아닌 곳 — [(예고 문장 끝 40자, 까닭)].
+    뒤가 같은 꼴 번호의 다음 항목(「2)」「(2)」 — 1 이 아닌 번호)이면 표가 빠진 것이고, 「(「…」의 표 참조)」 한 줄이면 다른 절 표로 미룬 것이다.
+    v4 1230 작업본에서 19곳 중 11곳(되돌리기로 표가 밀린 곳 4, 다른 절 표 참조 3, 예고만 한 곳 2 …) — 읽는 사람에겐 빈 예고다.
+    목록 시작(「1)」·글머리표)·표·그림·도식·빈 줄 뒤 표는 바른 예고로 본다."""
+    lines = [ln for ln in (text or "").splitlines()]
+    out: list[tuple[str, str]] = []
+    for i, ln in enumerate(lines):
+        t = ln.strip()
+        if not t or t.startswith("|") or not _LEAD_END.search(t):
+            continue
+        nxt = next((x.strip() for x in lines[i + 1:] if x.strip()), "")
+        why = ""
+        if _SEE_REF.match(nxt):
+            why = "다른 절 표 참조로 미룸"
+        else:
+            m = _NUM_HEAD.match(nxt)
+            if m:
+                g = m.group(1) or m.group(2) or m.group(3)
+                n = int(g) if g else "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳".index(m.group(4)) + 1
+                if n != 1:
+                    why = "바로 뒤가 다음 번호 항목"
+        if why:
+            tail = re.sub(r"\s+", " ", t)[-40:]
+            if (tail, why) not in out:
+                out.append((tail, why))
+    return out
+
+
 def repeated_lines(text: str, others: list[str]) -> list[str]:
     """text 의 문장 가운데 others(다른 절 글)에 거의 같은 문장이 있는 것 — 앞 60자씩."""
     pool = []
@@ -2494,6 +2528,27 @@ class HwpTools:
                 t2 = f"계획 {n_plan}개 중 {got_}개 · " + ", ".join(t for t, _ in ps_[:4])
                 if (h, t2) not in out:
                     out.append((h, t2))
+        return out
+
+    def dangling_lead_sections(self) -> list[tuple[str, str, str]]:
+        """AURA 가 쓴 절 본문 기록(meta body, 마크다운)마다 dangling_leads — [(절 이름, 예고 끝, 까닭)], 문서 차례로.
+        본문은 필드 칸 뒤 문단으로 들어가 칸 글이 빈 절이 많아 기록으로 본다(절마다 작업본을 다시 읽지 않게)."""
+        from zzaimy.app import webhwp_write as ww
+        f = webhwp.get(self.db, self.fid() or 0)
+        if not f:
+            return []
+        body = (webhwp.meta(self.db, f["id"]) or {}).get("body")
+        if not isinstance(body, dict):
+            return []
+        try:
+            order = [x["name"] for x in ww.fields(Path(f["path"]).read_bytes())]
+        except Exception:
+            order = []
+        rank = {n: k for k, n in enumerate(order)}
+        out: list[tuple[str, str, str]] = []
+        for name in sorted(body, key=lambda n: rank.get(n, 10 ** 6)):
+            for tail, why in dangling_leads(str(body.get(name) or "")):
+                out.append((str(name), tail, why))
         return out
 
     def missing_diagrams(self) -> list[str]:
