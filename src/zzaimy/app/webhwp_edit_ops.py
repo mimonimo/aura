@@ -707,8 +707,8 @@ class _Table:
         if not 0 <= r < self.nr or (c is not None and not 0 <= c < self.nc):
             raise EditError(f"표는 {self.nr}행×{self.nc}열이다 — 행·열 번호는 1부터 그 안에서.")
 
-    def new_cell(self, like: dict, text: str = "", ids=None) -> dict:
-        """like 칸의 모양(테두리·문단·글자·세로 정렬)을 따른 빈 칸."""
+    def new_cell(self, like: dict, text: str = "", ids=None, ink=None) -> dict:
+        """like 칸의 모양(테두리·문단·글자·세로 정렬)을 따른 빈 칸. ink 를 주면 글이 든 칸의 글자 모양을 검정·바른 꼴로(set_text 와 같게)."""
         x = like["xml"]
         tc_open = re.match(r"<hp:tc\b[^>]*>", x).group(0)
         sub_open = re.search(r"<hp:subList\b[^>]*>", x).group(0)
@@ -716,6 +716,8 @@ class _Table:
         pp = re.search(r'paraPrIDRef="(\d+)"', p_open.group(0)).group(1) if p_open else "0"
         cp = re.search(r'charPrIDRef="(\d+)"', x)
         cp = cp.group(1) if cp else "0"
+        if ink and str(text or "").strip():
+            cp = ink(cp)
         margin = re.search(r"<hp:cellMargin\b[^>]*/>", x)
         body = "".join(hf.paragraph_xml(ln, pp, cp).replace('<hp:p id="0"', f'<hp:p id="{ids.new() if ids else "0"}"', 1)
                        for ln in (hf.split_lines(text) if text else [""]))
@@ -943,7 +945,7 @@ class _Table:
                        for ln in (hf.split_lines(str(text)) or [""]))
         cell["xml"] = x[:sub.start(2)] + body + x[sub.end(2):]
 
-    def rebuild(self, head_rows: int, values: list, merge_cols, ids) -> int:
+    def rebuild(self, head_rows: int, values: list, merge_cols, ids, ink=None) -> int:
         """머리줄(head_rows 행)과 칸 모양은 두고 본문 행을 values 로 다시 짠다 — 고정된 묶음 틀(과제마다 프로그램 2칸) 양식 표에
         자료의 묶음 수가 달라 행을 끼워 맞추다 걸음이 다 떨어지고 새 표를 붙이던 것(12-11 v4 10회차 요청 41·42).
         merge_cols(0부터): 차례대로 위 열의 묶음 안에서 같은 값이 이어지면 세로로 합친다. 합친 수를 돌려준다."""
@@ -1015,7 +1017,9 @@ class _Table:
         for i, r in enumerate(rows):
             for c in range(nc):
                 like = look.get(c) or next(x for x in self.cells if x["r"] >= H)
-                cell = self.new_cell(like, "" if (i, c) in covered else r[c], ids=ids)
+                # 견본 칸(파랑·기울임 예시 글)의 글자 모양을 값이 물려받지 않게 — 다시 짠 표 값 234곳이 「서식 규격 밖 글자」 로 남아
+                # 에이전트가 문서 전체 글꼴을 바꿨다(12-30 v4 1231 요청 40)
+                cell = self.new_cell(like, "" if (i, c) in covered else r[c], ids=ids, ink=ink)
                 cell.update(r=H + i, c=c, cs=1, rs=1)
                 keep.append(cell)
         self.cells = keep
@@ -3195,7 +3199,7 @@ def table_edit(data: bytes, a: dict) -> tuple[bytes, str]:
             # 준 열에 양식의 묶음 열을 더한다 — merge_cols [1, 3] 로 과제 열(2)을 빼먹어 양식의 묶음이 사라졌다(12-25 v4 1224b 요청 40)
             mc = sorted(set(mc) | set(tb.group_cols(int(hr))))
         n_fields = sum(1 for c in tb.cells if c["r"] >= int(hr) and 'type="CLICK_HERE"' in c["xml"])
-        k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc or auto_, doc.ids)
+        k = tb.rebuild(int(hr), a.get("values") if isinstance(a.get("values"), list) else [], mc or auto_, doc.ids, ink=doc.hdr.char_plain)
         try:
             more_ = [c for c in tb.group_cols(int(hr)) if c not in set(mc or auto_)]
             if more_:                                             # 채운 뒤에야 보이는 아래 단계 묶음 열(학과명 같은)

@@ -125,3 +125,13 @@ def test_nest_numbers_resets_at_subheading():
          "2) 사업비 집행 계획\n1.3. 중복 방지 대책\n1) 연계 재정지원사업 현황\n가) 본 사업과 연계되는 사업은 3개임\n2) 중복 투자 방지 절차")
     out = tidy_lines(t)
     assert "\n1) 연계 재정지원사업 현황" in out and "(1) 집행 흐름" in out
+
+
+def test_new_cell_ink_applies_plain_char_only_with_text():
+    from zzaimy.app import webhwp_edit_ops as eo
+    cls = next(v for k, v in vars(eo).items() if isinstance(v, type) and hasattr(v, "new_cell"))
+    like = {"xml": '<hp:tc name="x"><hp:subList id=""><hp:p id="1" paraPrIDRef="5"><hp:run charPrIDRef="9"><hp:t>예시</hp:t></hp:run></hp:p></hp:subList></hp:tc>'}
+    ink = lambda cp: "1" if cp == "9" else cp
+    got = cls.new_cell(None, like, "500", ink=ink)["xml"]
+    assert 'charPrIDRef="1"' in got and 'charPrIDRef="9"' not in got
+    assert 'charPrIDRef="9"' in cls.new_cell(None, like, "", ink=ink)["xml"]
