@@ -67,3 +67,9 @@ def test_sample_item_rows_counts_source_items():
     filled[1][3], filled[2][3] = "78", "4"
     filled[1][1], filled[2][1] = "기계자동차계열(B1)", "AI물류자동화과(B2)"
     assert dr.sample_item_rows([("x", 1, filled[:3] + filled[4:])], src) == []
+
+
+def test_same_number_ok_when_source_repeats_it():
+    """자료 표에도 기준값=1차년도 목표가 나란히 같으면(15.0 | 15.0) 옮겨 적음 후보에서 뺀다(12-30 v4 1231 요청 33)."""
+    assert dr._src_repeats("| 성과율 | % | 15.0 | 15.0 | 45.0 |", "15.0")
+    assert not dr._src_repeats("| 성과율 | % | 15.0 | 45.0 |", "15.0")

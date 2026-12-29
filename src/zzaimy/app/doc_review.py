@@ -610,7 +610,7 @@ def whole_count_conflicts(sec_paras: dict, all_tables: list, only=None) -> list[
                 if m and v:
                     seen.setdefault(m.group(1), []).append((int(v.group(1)), f"「{label}」 표{tno}", False))
     for label, paras in sec_paras.items():
-        mine = bool(only) and bool((m1 := re.match(r"(\d{1,2})\.", label)) and int(m1.group(1)) in only) or not only
+        mine = _in_scope(label, only)
         for p in paras:
             for m in _WHOLE_BODY.finditer(p):
                 seen.setdefault(m.group(2), []).append((int(m.group(1)), f"「{label}」 본문 「{p[max(0, m.start() - 10):m.end() + 12]}」", mine))
@@ -926,6 +926,14 @@ _UNIT_SLOT = re.compile(r"^[개원명%점건회년월일시간학점과팀]{1,2}
 _SAMPLE_ITEM = re.compile(r"^\s*[가-힣A-Za-z]{1,6}\s?\d{1,2}\s*\(\s*([A-Z])\s*\d{1,2}\s*\)\s*$")   # 「학과1(B1)」 양식 견본 항목 이름
 _ELLIPSIS_CELL = re.compile(r"^\s*(?:⋮|…|\.{3}|ㆍㆍㆍ|·{3})\s*$")
 _CODED_ITEM = re.compile(r"\(\s*([A-Z])\s*(\d{1,2})\s*\)")
+
+
+def _src_repeats(src: str, v: str) -> bool:
+    """자료 글에 같은 수가 표 칸으로 나란히(「15.0 | 15.0」) 든 적이 있는가."""
+    v = (v or "").strip()
+    if not src or not re.fullmatch(r"[\d,]+(?:\.\d+)?\s*[가-힣%]{0,2}", v):
+        return False
+    return re.search(r"(?<![\d.,])" + re.escape(v) + r"\s*\|\s*" + re.escape(v) + r"(?![\d.,])", src) is not None
 
 
 def sample_item_rows(tables: list, texts) -> list[str]:
@@ -1344,6 +1352,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     known: 모은 기록의 이름 값·근거 문서 제목(띄어쓰기 뺀 글) — 대부분 칸이 그 이름인 열에서 홀로 모르는 이름(지어낸 활동)을 짚는다.
     ledger(행 이름들, 열 머리들, 첫 열 머리) → 글: 빈·「확인 필요」 칸이 남은 표를 실적 장부로 묶어 본 결과(fact_ledger.for_table) — 후보에 붙인다."""
     only = asked_sections(request)
+    src_join_ = "\n".join(str(t or "") for _ti, t in (texts or []))[:2000000]
     scope_ = set(touched or ()) if not only and touched else None   # 번호로 짚지 않은 요청 — 이번 요청에서 바뀐 절만 후보로
     outline, issues, spec_issues, form_issues, num_issues = [], [], [], [], []
     nos, k = tool_numbers(data), 0
@@ -1411,6 +1420,8 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                     for b_ in range(a_ + 1, len(nums_)):
                         if re.sub(r"\D", "", nums_[a_][1]) == re.sub(r"\D", "", nums_[b_][1]) and rows[0][nums_[a_][0]:nums_[a_][0] + 1] != rows[0][nums_[b_][0]:nums_[b_][0] + 1]:
                             same.append(f"{r[0][:14]}: {rows[0][nums_[a_][0]] if nums_[a_][0] < len(rows[0]) else ''}={nums_[a_][1]}·{rows[0][nums_[b_][0]] if nums_[b_][0] < len(rows[0]) else ''}={nums_[b_][1]}")
+            # 자료 표에도 같은 수가 나란히 든 값(기준값 15.0 · 1차년도 15.0)은 옮겨 적은 것이 아니다(12-30 v4 1231 요청 33)
+            same = [x for x in same if not _src_repeats(src_join_, x.rsplit("=", 1)[-1])]
             if same and len(same) < len(data_rows):
                 issues.append(f"「{label}」 표{tno} 한 행의 다른 열에 같은 수가 있다({'; '.join(same[:3])}) — 한쪽 값(목표 등)을 다른 열에 옮겨 적었는지 근거와 대 본다.")
             if known and data_rows:
@@ -1434,6 +1445,12 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                 issues.append(f"「{label}」 표{tno} 에 행 이름(첫 칸)이 빈 행이 {len(nl_)}개다(「{nl_[0]}」 등) — 무엇의 값인지 알 수 없다. "
                               "근거의 이름(세목·과제·지표 이름)을 첫 칸에 넣는다(hwp_table_edit set_cells start: [행, 1]).")
             tw_ = twin_columns(rows)
+            if tw_ and src_join_:
+                ci_ = [j for j, h in enumerate(rows[0]) if h in (tw_[0], tw_[1])]
+                pairs_ = [(r[ci_[0]].strip(), r[ci_[1]].strip()) for r in data_rows if len(ci_) == 2 and len(r) > max(ci_)
+                          and r[ci_[0]].strip() and r[ci_[0]].strip() == r[ci_[1]].strip()]
+                if pairs_ and all(_src_repeats(src_join_, v) for v, _w in pairs_):
+                    tw_ = None
             if tw_:
                 issues.append(f"「{label}」 표{tno} 의 「{tw_[0][:12]}」 열과 「{tw_[1][:12]}」 열에 같은 수가 든 행이 {tw_[2]}개다 — "
                               "한 값을 두 열에 넣었는지 본다. 그 열 값이 근거에 없으면 「확인 필요」 로 바꾼다(hwp_table_edit set_cells).")
@@ -1554,7 +1571,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         gone_ = [x for x in gone_ if any(x.startswith(f"「{lab}") for lab in scope_)]
     issues = issues + gone_ + stale_heading_names(sec_paras, all_tables, only or scope_)
     # 학과 수 엇갈림은 앞에 — 다른 절의 빈칸 후보에 밀려 MAX_ISSUES 에서 잘렸다(1227 요청 9~11 작업본에 대 봄)
-    issues = whole_count_conflicts(sec_paras, all_tables, only) + issues
+    issues = whole_count_conflicts(sec_paras, all_tables, only or scope_) + issues
     issues = label_value_mismatches(all_tables, texts) + orphan_rates(all_tables) + issues
     issues = total_mismatches(all_tables, recs, start) + issues      # 표끼리 어긋난 합은 앞에 — 뒤로 밀려 MAX_ISSUES 에 잘리지 않게
     issues = twin_header_tables(all_tables) + issues                 # 같은 표 둘(양식 표가 자리표시째 남음)은 맨 앞에
