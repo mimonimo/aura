@@ -37,3 +37,8 @@ def test_sub_item_gap_hangul():
     g = dr.sub_item_gaps(paras)
     assert g and g[0][1:] == ("가", "라")
     assert dr.sub_item_gaps(["1) x", "가) a", "나) b", "2) y", "가) c"]) == []
+
+
+def test_mixed_first_marker():
+    assert dr.mixed_first_marker(["(1) 단계별 방향", "가) a", "2) 축별 전략"]) == ["(1) 단계별 방향"]
+    assert dr.mixed_first_marker(["1) x", "(1) 세부", "(2) 세부", "2) y"]) == []

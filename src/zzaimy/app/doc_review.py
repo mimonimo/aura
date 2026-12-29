@@ -1019,6 +1019,24 @@ def sub_item_gaps(paras: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
+def mixed_first_marker(paras: list[str]) -> list[str]:
+    """첫 항목만 「(1)」 이고 다음 항목은 「2)」「3)」 인 곳 — 같은 층의 번호 꼴이 섞였다(12-29 v4 1231 요청 10·14: 「(1) 단계별 추진 방향」
+    다음 「2) 축별 단계별 이행 전략」). 「(1)」 뒤 「(2)」 가 나오기 전에 「1)」 없이 「2)」 가 오면 그 「(1)」 글."""
+    out = []
+    for i, p in enumerate(paras):
+        t = p.strip()
+        if not re.match(r"^\(1\)\s", t):
+            continue
+        for q in paras[i + 1:]:
+            u = q.strip()
+            if re.match(r"^(?:\(\d{1,2}\)|1\))\s|^(?:[가-하]\.|\d{1,2}\.\d|\d{1,2}\.\s|[ⅠⅡⅢⅣⅤ])", u):
+                break
+            if re.match(r"^2\)\s", u):
+                out.append(t)
+                break
+    return out
+
+
 def item_number_repeats(paras: list[str]) -> list[tuple[str, int, int]]:
     """같은 묶음에서 번호가 뒤로 돌아갔고, 돌아간 항목이 앞의 같은 번호 항목과 낱말이 겹치는 곳(「2) 계열별 강점의 구체화」 …
     「5) 종합」 다음 「2) 계열별 교육역량 및 강점 분석」) — (앞 항목 글, 앞 번호, 다음 번호). 12-29 v4 1231 요청 10: 「강점을 살려」
@@ -1398,6 +1416,10 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             pt_, a_, b_ = sg_[0]
             num_issues.append(f"「{label}」 하위 항목이 {a_}) 다음 {b_}) 로 건너뛰었다(「{pt_[:30]}」 뒤" + (f", 같은 꼴 {len(sg_)}곳" if len(sg_) > 1 else "")
                                + ") — 빠진 항목을 자료로 채우거나, 뺀 것이 맞으면 뒤 글자를 당겨 고친다(hwp_replace).")
+        mx_ = mixed_first_marker(paras)
+        if mx_:
+            num_issues.append(f"「{label}」 첫 항목만 「(1)」 이고 다음은 「2)」 로 번호 꼴이 섞였다(「{mx_[0][:30]}」" + (f", 같은 꼴 {len(mx_)}곳" if len(mx_) > 1 else "")
+                              + ") — 같은 층이면 「(1)」 을 「1)」 로 고친다(hwp_replace).")
         rep_ = item_number_repeats(paras)
         if rep_:
             pt_, a_, b_ = rep_[0]
