@@ -930,6 +930,20 @@ def form_guide_lines(paras: list[str]) -> list[str]:
     return [h for h in (form_guide_hit(p) for p in paras) if h]
 
 
+def guide_prefix(text: str) -> str:
+    """칸에 작성요령 글과 내용이 함께 있으면 그 작성요령 줄 전체(찾아 지울 글), 작성요령뿐이면 빈 글.
+    12-29 v4 1230 요청 34: 「•…추진내용 등을 작성」 뒤에 내용을 이어 넣은 칸 — 「칸을 통째로 바꾼다」 는 안내로는 내용까지 다시 써야 해
+    모델이 「작성요령」 낱말로 찾다 못 찾고 남겼다. 작성요령 줄만 지우면 된다."""
+    t = (text or "")[:4000]
+    m = _FORM_GUIDE.search(t)
+    if not m:
+        return ""
+    a = t.rfind("\n", 0, m.start()) + 1
+    line = t[a:m.end()].strip()
+    rest = (t[:a] + t[m.end():]).strip()
+    return line if len(re.sub(r"\s", "", rest)) >= 10 and len(line) >= 8 else ""
+
+
 def form_guide_cells(rows: list[list[str]]) -> list[tuple[int, int, str, bool]]:
     """표 칸 가운데 양식 작성요령 글이 남은 것 — (행, 열(1부터), 둘레 글, 그 행이 한 칸뿐인지: 표 아래 작성요령 줄)."""
     out = []
@@ -1045,7 +1059,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         body = _TBL.sub("", xml)
         paras = [t for t in (_txt(p) for p in _PARA.findall(body)) if t]
         sec_paras[label] = paras
-        heads, guide_t_ = [], []
+        heads, guide_t_, tab_cells_ = [], [], {}
         for tb in tables:
             tno, k = nos[k], k + 1
             rows = _rows(tb)
@@ -1145,6 +1159,8 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
             gc_ = form_guide_cells(rows)
             if gc_:
                 guide_t_.append((tno, gc_, len(rows)))
+                for rr_, cc_, _h, _o in gc_:
+                    tab_cells_[(tno, rr_, cc_)] = rows[rr_ - 1][cc_ - 1]
             guide_ = [(ri_ + 1, ci_ + 1, c) for ri_, r in enumerate(rows) for ci_, c in enumerate(r) if _FORM_HINT.search(c)]
             if guide_:
                 # 양식의 예시·기재 안내 문구가 칸에 남음 — 「팀번호 기재 후 팀명 기재 ex) 우리사이팀 코드온」 처럼 안내 뒤에 값만 덧붙였다(12-03 27차 E).
@@ -1182,6 +1198,14 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
                                "그 글을 hwp_replace {items: [{find: 「작성요령 글」}]} 로 지우고(replace 를 빼면 지움), 그 자리에 쓸 내용이 비었으면 자료로 채운다.")
         for tno_, gc_, nr_ in guide_t_:
             r_, c_, h_, one_ = gc_[0]
+            mix_ = [(rr_, cc_, gp_) for rr_, cc_, _h, _o in gc_ for gp_ in [guide_prefix(tab_cells_.get((tno_, rr_, cc_), ""))] if gp_]
+            if mix_:
+                rr_, cc_, gp_ = mix_[0]
+                form_issues.append(f"「{label}」 표{tno_} {rr_}행 {cc_}열 칸에 양식 작성요령 글 뒤에 내용이 이어 붙었다" + (f"(같은 꼴 {len(mix_)}칸)" if len(mix_) > 1 else "")
+                                   + " — 작성요령 줄만 지운다(내용은 둔다): hwp_replace " + json.dumps({"items": [{"find": gp_[:120]}]}, ensure_ascii=False)
+                                   + " (replace 를 빼면 지움, 칸마다 같은 꼴로).")
+                if len(mix_) == len(gc_):
+                    continue
             fix_ = (f"작성요령만 담은 표면 hwp_table_edit {{table: {tno_}, op: delete_table}} 로 표를 지우고, " if nr_ == 1
                     else f"표 아래 작성요령 줄이면 hwp_table_edit {{table: {tno_}, op: delete_rows, row: {r_}}} 로 그 행을 지우고, " if one_ else "")
             form_issues.append(f"「{label}」 표{tno_} {r_}행 {c_}열 칸에 양식 작성요령 글이 남았다(「{h_[:60]}」" + (f" 등 {len(gc_)}칸" if len(gc_) > 1 else "") + ") — "
