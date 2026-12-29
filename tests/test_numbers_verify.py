@@ -62,3 +62,17 @@ def test_prose_total_of_following_table_column_1230():
     # 열 단위를 알 수 없으면 면제 없음
     nounit = body.replace("금액(백만원)", "금액")
     assert "28백만" in mask_unsupported(nounit, ev, context=True)[1]
+
+
+def test_chained_calcs_with_slash_separator_are_supported():
+    """「a × 12개월 = b / b + c = d / d − e = f」 — 맞게 이은 셈의 결과는 근거 있는 값(12-30 규정 QA 889-3)."""
+    from zzaimy.verify.numbers import flag_unsupported, fix_calculations
+    ev = ["합산액은 연간 1인당 최대 1,000만 원", "보직수당 월 50만 원, 성과급 600만 원"]
+    t = "- 셈: 50만 원 × 12개월 = 600만 원 / 600만 원 + 600만 원 = 1,200만 원 / 1,200만 원 − 1,000만 원 = 200만 원 초과"
+    assert flag_unsupported(t, ev)[1] == []
+    assert fix_calculations(t)[1] == []
+    assert "1,500만" in flag_unsupported(t.replace("= 1,200만 원 /", "= 1,500만 원 /"), ev)[1]
+    assert "700만" in flag_unsupported("50만 원 × 12개월 = 600만 원 / 600만 원 + 700만 원 = 1,300만 원", ev)[1]
+    assert "13" in flag_unsupported("50만 원 × 13개월 = 650만 원", ev)[1]
+    # 띄운 「 / 」 를 나눗셈으로 읽어 결과를 바꾸지 않는다
+    assert fix_calculations("= 600만 원 / 600만 원 + 600만 원 = 1,100만 원")[1] == []

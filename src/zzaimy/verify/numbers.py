@@ -2593,6 +2593,10 @@ def _won_text(v, like: str) -> str:
 def _unreadable_calc(src: str, m: re.Match) -> bool:
     """이 셈을 끝까지 읽지 못했는가 — 더 긴 셈의 꼬리만 잡았거나(앞에 같은 줄 연산 기호·닫는 괄호·「9명의」, 「20,000원/일 × 주5일 × 8주」),
     피연산자는 단위(만·억)를 뺀 수인데 결과만 단위가 붙었다(「300+300+600=1,200만 원」). 이런 셈은 고치지도, 근거로 삼지도 않는다(12-27)."""
+    if re.search(r"\s/\s", m.group(1)):
+        # 띄운 「 / 」 가 낀 셈 — 셈 줄 사이 나눔(「= 600만 원 / 600만 원 + 600만 원 = 1,200만 원」)일 수 있어 나눗셈으로 읽지 않는다.
+        # 고치지 않는다(마지막 마디만 근거 셈으로 보는 것은 supported_calcs, 12-30 규정 QA 889-3)
+        return True
     if _CHAIN_TAIL.search(src[max(0, m.start() - 24):m.start()]):
         return True
     # 기간당 값(「월 50만」「매월 30만 원」「50만 원/월」「일당 8만」)을 곱하지 않고 다른 금액과 더한 셈은 줄여 쓴 셈이다 — 「월 50만 + 600만 =
@@ -2632,18 +2636,54 @@ def supported_calcs(text: str, evidence_texts: list[str]) -> list[str]:
     """답 안의 셈(「A × B = C」) 가운데 셈에 들어간 수가 모두 근거에 있는 것 — 그 셈 글 자체를 근거로 더해 결과(C)를 근거 있는 값으로 본다.
     셈이 맞는지는 fix_calculations 가 먼저 바로잡는다. 근거 수치끼리 셈한 값(만 나이·합계)에 「근거 확인 필요」가 붙던 일(11-10)."""
     joined = re.sub(r"[,\s]", "", "\n".join(_defuse_all(evidence_texts)))
-    out = []
+    out: list[str] = []
     src = text or ""
+    calcs = []
     for m in _calc_iter(src):
-        if _unreadable_calc(src, m):
-            continue                                         # 끝까지 읽지 못한 셈의 결과는 근거로 보지 않는다(닫힌 쪽으로, 보안 검토 12-27)
-        got, want = _eval_calc(m.group(1)), _amount_value(m.group(2))
+        expr = m.group(1)
+        if re.search(r"\s/\s", expr):
+            # 「50만 원 × 12개월 = 600만 원 / 600만 원 + 600만 원 = 1,200만 원」 — 띄운 「 / 」 는 셈 줄 사이 나눔이다. 마지막 마디만 셈한다
+            # (12-30 규정 QA 889-3: 맞게 셈한 1,200만·200만 에 「근거 확인 필요」 가 붙음). 마디가 셈이 아니면 버린다
+            expr = re.split(r"\s/\s", expr)[-1]
+            if not re.search(_OP, expr) or _CHAIN_TAIL.search(src[max(0, m.start(1) + m.group(1).rfind(expr) - 24):m.start(1) + m.group(1).rfind(expr)]
+                                                            .replace(" / ", " ")):
+                continue
+        else:
+            src_ = src
+            sep_ = re.search(r"[=＝] ?(?:약 ?)?\d[\d,.]*(?: ?[가-힣%]{1,4}){0,2} (/) $", src[max(0, m.start() - 40):m.start()])
+            if sep_:
+                # 앞 셈 결과 뒤 띄운 「 / 」 는 셈 줄 사이 나눔 — 같은 길이 줄바꿈으로 보고 이어진 셈의 꼬리인지 따진다(12-30 규정 QA 889-3)
+                k_ = max(0, m.start() - 40) + sep_.start(1)
+                src_ = src[:k_] + "\n" + src[k_ + 1:]
+            if _unreadable_calc(src_, m):
+                continue                                     # 끝까지 읽지 못한 셈의 결과는 근거로 보지 않는다(닫힌 쪽으로, 보안 검토 12-27)
+        if re.search(r"[만억조]", m.group(2)) and not re.search(r"[만억조천]", expr):
+            continue
+        got, want = _eval_calc(expr), _amount_value(m.group(2))
         if got is None or want is None or abs(want - got) > max(abs(got) / 200, 0.5):
             continue                                         # 셈이 맞을 때만 그 결과를 근거 있는 값으로
-        nums = [n.replace(",", "") for n in _NUMBER.findall(_unlabel(m.group(1)))]
-        if nums and all(n in joined for n in nums):
-            out.append(m.group(0))
+        nums = [n.replace(",", "") for n in _NUMBER.findall(_unlabel(expr))]
+        calcs.append((m.group(0), expr, nums, m.group(2)))
+    # 앞 셈의 맞은 결과도 다음 셈의 근거 — 「600만 + 600만 = 1,200만 / 1,200만 − 1,000만 = 200만」 (셈이 맞을 때만이라 닫힌 쪽 그대로)
+    for _ in range(4):
+        grew = False
+        for whole, expr, nums, res in calcs:
+            if whole in out or not nums:
+                continue
+            if all(n in joined or _CAL_CONST.search(expr + " ") and n in _CAL_NUMS and re.search(re.escape(n) + _CAL_UNIT_AFTER, expr)
+                   for n in nums):
+                out.append(whole)
+                joined += re.sub(r"[,\s]", "", res)
+                grew = True
+        if not grew:
+            break
     return out
+
+
+# 달력 상수 — 「50만 원 × 12개월」 의 12 는 근거에서 옮긴 수가 아니라 한 해의 달 수다(셈 마디 안에서 그 단위가 붙을 때만)
+_CAL_NUMS = {"12": "개월", "52": "주", "365": "일", "24": "시간"}
+_CAL_UNIT_AFTER = r"\s?(?:개월|주|일|시간)"
+_CAL_CONST = re.compile(r"(?<![\d.,])(?:12\s?개월|52\s?주|365\s?일|24\s?시간)")
 
 
 def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[str]]:
