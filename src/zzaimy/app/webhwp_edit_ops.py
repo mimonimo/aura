@@ -5922,12 +5922,8 @@ def _apply_locked(db, base, fid, f, fn, user, sid, _stage) -> str:
     if probs:
         return "바꾸지 않았다 — 고친 파일이 점검을 통과하지 못했다: " + "; ".join(probs[:3])
     with _stage("편집 · 저장"):
-        snap = _snapshot(db, base, fid)
+        push_undo(db, base, fid)
         webhwp.save(db, base, fid, new, user=user)
-    m = webhwp.meta(db, fid)
-    undo = [x for x in (m.get("aura_undo") or []) if Path(x).exists()]
-    m["aura_undo"] = (undo + [snap])[-UNDO_KEEP:]
-    db.set_setting(f"webhwp_meta:{int(fid)}", json.dumps(m, ensure_ascii=False))
     return summary
 
 
@@ -5935,11 +5931,26 @@ def remember(db, base: Path, fid: int) -> None:
     """열린 기안기에 명령을 넘기기 전 — 지금 파일을 판으로 남기고 되돌리기 목록에 올린다(hwp_undo 가 이 판으로 돌아간다)."""
     if not webhwp.get(db, fid):
         return
+    push_undo(db, base, fid)
+
+
+# 되돌리기 판과 함께 남기는 절 기록 — 절마다 AURA 가 쓴 문단 번호(written)·쓴 본문(body)·요지·모양. 파일만 앞 판으로 돌리고 이 기록을
+# 그대로 두면 다음 고쳐 쓰기가 절의 표·문단을 제 것으로 못 알아봐(「표 0 → 6」) 표가 한 벌 더 생기고, 모델이 제자리 표를 중복으로 보고 지웠다
+# (12-29 v4 1230 요청 10: 1.2 의 표 넷이 1.1 쪽으로 밀리고 「다음과 같음」 만 남음)
+_UNDO_META = ("written", "body", "gist", "shape")
+
+
+def push_undo(db, base: Path, fid: int) -> str:
+    """고치기 직전 — 지금 파일을 판으로 남기고 되돌리기 목록에 올린다. 그때의 절 기록도 그 판에 묶어 둔다(hwp_undo 가 함께 되돌린다)."""
     snap = _snapshot(db, base, fid)
     m = webhwp.meta(db, fid)
     undo_ = [x for x in (m.get("aura_undo") or []) if Path(x).exists() and x != snap]
     m["aura_undo"] = (undo_ + [snap])[-UNDO_KEEP:]
+    keep = m.get("aura_undo_meta") if isinstance(m.get("aura_undo_meta"), dict) else {}
+    keep[snap] = {k: m.get(k) for k in _UNDO_META}
+    m["aura_undo_meta"] = {k: v for k, v in keep.items() if k in m["aura_undo"]}
     db.set_setting(f"webhwp_meta:{int(fid)}", json.dumps(m, ensure_ascii=False))
+    return snap
 
 
 def undo(db, base: Path, fid: int, *, user: str = "AURA") -> str:
@@ -5953,6 +5964,25 @@ def undo(db, base: Path, fid: int, *, user: str = "AURA") -> str:
     webhwp.save(db, base, fid, prev.read_bytes(), user=user)
     m = webhwp.meta(db, fid)
     m["aura_undo"] = stack
+    keep = m.get("aura_undo_meta") if isinstance(m.get("aura_undo_meta"), dict) else {}
+    rec = keep.get(str(prev))
+    if isinstance(rec, dict):                       # 그 판을 남길 때의 절 기록으로 — 파일과 기록이 같은 때를 가리키게
+        for k in _UNDO_META:
+            if rec.get(k) is None:
+                m.pop(k, None)
+            else:
+                m[k] = rec[k]
+    else:                                           # 기록 없이 남긴 옛 판 — 지금 기록은 되돌린 파일과 맞지 않는다. 쓴 문단 번호는 파일에
+        # 없는 것만 빼서(남은 번호는 그대로 맞다), 본문 기록은 지워 고쳐 쓰기가 작업본 글을 읽게 한다
+        try:
+            z_ = zipfile.ZipFile(io.BytesIO(prev.read_bytes()))
+            have = {i_ for n_ in z_.namelist() if _SEC.search(n_) for i_ in re.findall(r'<hp:p id="(\d+)"', z_.read(n_).decode("utf-8"))}
+            if isinstance(m.get("written"), dict):
+                m["written"] = {f_: [x for x in (v or []) if str(x) in have] for f_, v in m["written"].items()}
+        except Exception:
+            m.pop("written", None)
+        m.pop("body", None)
+    m["aura_undo_meta"] = {k: v for k, v in keep.items() if k in stack}
     db.set_setting(f"webhwp_meta:{int(fid)}", json.dumps(m, ensure_ascii=False))
     return f"AURA 가 고치기 전({prev.stem.rsplit(' ', 1)[-1]})으로 되돌렸다."
 

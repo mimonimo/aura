@@ -359,7 +359,7 @@ def test_continue_adds_one_section_when_none_empty(tmp_path, monkeypatch):
     assert steps[0].startswith("새 절 고르는 중") and "3. 성과 지표, 새 절을 만들고 쓰는 중" in steps
     assert run["step"] == "새 절 「3. 성과 지표」를 만들고 썼습니다."
     assert "같은 절이 이미 있다" in client.sent[-2][-1]["content"]          # 겹친 제안의 까닭을 붙여 다시 물었다
-    assert len(webhwp.meta(db, fid)["aura_undo"]) == before + 1              # 절을 넣기 전 판
+    assert len(webhwp.meta(db, fid)["aura_undo"]) == before + 2              # 절을 넣기 전 판 + 절을 쓰기 전 판(절 쓰기도 되돌리기 판을 올림)
     assert webhwp.meta(db, fid)["form_design"]["sections"][-1]["heading"] == "3. 성과 지표"
     from zzaimy.app import webhwp_edit_ops as eo
     assert not eo.check_bytes(data)

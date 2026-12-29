@@ -144,6 +144,20 @@ def _fence_diagrams(lines: list[str]) -> list[str]:
                     out += ["```도식", *lines[i:j], "```"]
                 i = j
                 continue
+        if not inside and re.match(r"^\s*(?:[-·•]\s*)?제목\s*[:：]\s*\S", ln) and not _DIAG_KW.match(ln):
+            # 「제목: …」 + 「- 현재: 가 | 나」「- 바뀐 모습: 다 | 라」 — 「틀: 전후」 줄과 울타리를 빼고 쓴 전후 도식. 갈래 말이 없어 아래 길에
+            # 걸리지 않고 세 줄이 본문 글로 남았다(12-29 v4 1230 요청 20·26). 「제목:」 줄은 본문 문장이 아니다 — 「|」 항목 둘 이상이 이으면 도식
+            j = i + 1
+            while j < len(lines) and _DIAG_ITEM.match(lines[j]) and not _DIAG_KW.match(lines[j]):
+                j += 1
+            items_ = lines[i + 1:j]
+            if len(items_) >= 2 and sum("|" in x for x in items_) >= 2:
+                heads_ = [re.sub(r"^\s*[-·•]\s*", "", x).split(":")[0].split("：")[0].strip().lower() for x in items_]
+                ba_ = (any(h.startswith(("현재", "as-is", "as is")) for h in heads_)
+                       and any(h.startswith(("바뀐", "미래", "to-be", "to be")) for h in heads_))
+                out += ["```도식", *(["틀: 전후"] if ba_ else []), re.sub(r"^\s*[-·•]\s*", "", ln.strip()), *items_, "```"]
+                i = j
+                continue
         if inside or not _DIAG_KW.match(ln):
             out.append(ln)
             i += 1
@@ -4356,6 +4370,10 @@ class HwpTools:
             names = [x["name"] for x in self._fields() if x["kind"] == "절"]
             return missing_section_note(field, names, self.number_hint(field))
         with _stage("쓰기 · 저장"):
+            # 절 쓰기도 되돌리기 목록에 — 없으면 hwp_undo 가 이 쓰기가 아니라 그 앞 표 고침 판까지 돌아가 앞서 고쳐 쓴 글도 날아갔다
+            # (12-29 v4 1230 요청 10: 덧붙이기 뒤 「통째로 되돌리려면 hwp_undo」 를 따랐더니 요청 9 끝 판으로)
+            from zzaimy.app import webhwp_edit_ops as _eo_u
+            _eo_u.push_undo(self.db, self.base, fid)
             webhwp.save(self.db, self.base, fid, data, user="AURA")
         self._keep_guides(fid, guides)
         # 절 필드와 이어 쓰기 필드의 글을 칸 글 표에 — 써 넣기(overlay)가 AURA 글을 옛 글로 되돌리지 않고, 다시 불러온 편집 화면의
