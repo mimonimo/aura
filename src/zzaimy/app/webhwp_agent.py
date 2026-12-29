@@ -308,8 +308,10 @@ def _nest_numbers(lines: list[str]) -> list[str]:
             want += 1
         elif m:
             under_han, outer = False, int(m.group(2))         # 바깥 항목 1) 2) — 그대로, 가) 묶음이 끝남
-        elif lv is not None and lv <= 1:
-            under_han, outer = False, 0                       # 「다.」「2.」 같은 위 단계 항목 — 바깥 번호도 새로
+        elif (lv is not None and lv <= 1) or _ww._ORDER_RESET.match(ln.strip()):
+            # 「다.」「2.」 같은 위 단계 항목, 「1.3.」「Ⅱ.」 같은 위 제목 줄 — 바깥 번호도 새로. 소제목 줄이 끊지 않아 「1.3.」 아래 첫 「1)」 이
+            # 앞 소제목의 가) 묶음 안 항목으로 보여 「(1)」 로 바뀌었다(12-30 v4 1231 요청 31·37·39: 「(1) … 2) …」)
+            under_han, outer = False, 0
         out.append(ln)
     return out
 

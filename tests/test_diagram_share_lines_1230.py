@@ -11,3 +11,10 @@ def test_kindless_share_lines_become_donut():
 
 def test_share_lines_not_summing_to_100_stay_unparsed():
     assert diagram.parse("가 학과 취업률 70%\n나 학과 취업률 80%") is None
+
+
+def test_share_lines_long_whitespace_is_fast():
+    import time
+    t0 = time.time()
+    diagram._share_lines(("가" + " " * 5000 + "1") + "\n" + ("나" + " \t" * 3000 + "2.3.4.5"))
+    assert time.time() - t0 < 1.0

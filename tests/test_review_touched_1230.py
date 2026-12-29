@@ -117,3 +117,11 @@ def test_scattered_counts_skips_scores_and_repeated_quotes():
 def test_period_head_nth_round():
     assert dr._PERIOD_HEAD.search("1차") and dr._PERIOD_HEAD.search("5차")
     assert not dr._PERIOD_HEAD.search("1차 년 예산 120")
+
+
+def test_nest_numbers_resets_at_subheading():
+    from zzaimy.app.webhwp_agent import tidy_lines
+    t = ("1.2. 사업비 집행\n1) 사업비 집행 가이드라인\n가) 집행 관리 체계\n1) 집행 흐름은 내부결재를 따름\n나) 위원회 역할\n"
+         "2) 사업비 집행 계획\n1.3. 중복 방지 대책\n1) 연계 재정지원사업 현황\n가) 본 사업과 연계되는 사업은 3개임\n2) 중복 투자 방지 절차")
+    out = tidy_lines(t)
+    assert "\n1) 연계 재정지원사업 현황" in out and "(1) 집행 흐름" in out

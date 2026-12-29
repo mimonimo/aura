@@ -101,13 +101,14 @@ def parse(text: str) -> dict | None:
     return g or _normalize(_parse_raw(text)) or _share_lines(text)
 
 
-_SHARE_LINE = re.compile(r"^\s*[-·•]?\s*(.+?)\s*[:：|]?\s+((?:[\d][\d,.]*\s*[가-힣A-Za-z]{0,4}\s*)?\(?\s*([\d.]+)\s*%\s*\)?)\s*$")
+# 줄은 공백을 하나로 접은 뒤 맞춘다 — 겹치는 공백 반복이 없게(긴 공백 줄에서 되짚기가 커지지 않게, 보안 검토 12-30)
+_SHARE_LINE = re.compile(r"^(?:[-·•] ?)?(\S.*?) ?[:：|]? ((?:\d[\d,]*(?:\.\d+)? ?[가-힣A-Za-z]{0,4} ?)?\(? ?(\d+(?:\.\d+)?) ?% ?\)?)$")
 
 
 def _share_lines(text: str) -> dict | None:
     """갈래 줄 없는 도식 글이 「이름 금액(몫%)」 줄들뿐이고 몫의 합이 100 이면 구성비(도넛) — 갈래를 적지 않은 예산 비중 도식이
     읽히지 않아 줄마다 ↓ 로 이은 글 상자가 됐다(12-30 v4 1231 요청 38, 메모 「도식: 영역별 예산 차트」)."""
-    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    lines = [re.sub(r"\s+", " ", ln).strip()[:200] for ln in str(text or "")[:4000].splitlines() if ln.strip()]
     if not 2 <= len(lines) <= 8:
         return None
     its, tot = [], 0.0
