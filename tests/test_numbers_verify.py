@@ -42,9 +42,18 @@ def test_fix_calculations_skips_shorthand_period_rate():
 def test_prose_total_of_following_table_column_1230():
     """표 바로 앞 「총 N」 이 그 표 한 열 자료 행의 합이면 셈한 값(12-30 v4 1231 요청 29) — 다른 값은 그대로 막는다."""
     from zzaimy.verify.numbers import mask_unsupported
-    ev = ["② 채용직결 매칭 및 유지취업 관리 | 기업 지원·협력 활동비 | 5 | 개발운영비 | 3 | 성과 활용·확산 지원비 | 20"]
+    ev = ["비목명 | 예산(백만원) | 산출내역", "기업 지원·협력 활동비 | 5 | 매칭 프로그램 : 1회×5백만원 = 5백만원",
+          "개발운영비 | 3 | 추수지도 출장비 : 30회×0.1백만원 = 3백만원", "성과 활용·확산 지원비 | 20 | 성과 공유 : 5식×4백만원 = 20백만원"]
     body = ("프로그램2의 2차년도 예산은 총 28백만원이다.\n| 비목 | 금액(백만원) |\n|---|---|\n"
             "| 기업 지원·협력 활동비 | 5 |\n| 개발운영비 | 3 |\n| 성과 활용·확산 지원비 | 20 |")
     assert "28백만" not in mask_unsupported(body, ev, context=True)[1]
     assert "29백만" in mask_unsupported(body.replace("28백", "29백"), ev, context=True)[1]
     assert "28백만" in mask_unsupported("예산은 총 28백만원이다.", ev, context=True)[1]
+    # 단위가 다르면(열은 백만원, 글은 천원) 면제 없음 — 보안 검토 12-30
+    assert "28천" in mask_unsupported(body.replace("28백만원", "28천원"), ev, context=True)[1]
+    # 더하는 칸이 근거에 없으면(지어낸 행) 합계도 면제 없음
+    bad = body.replace("| 20 |", "| 20 |\n| 지어낸 비목 | 7 |").replace("28백", "35백")
+    assert "35백만" in mask_unsupported(bad, ev, context=True)[1]
+    # 열 단위를 알 수 없으면 면제 없음
+    nounit = body.replace("금액(백만원)", "금액")
+    assert "28백만" in mask_unsupported(nounit, ev, context=True)[1]

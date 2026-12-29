@@ -35,4 +35,4 @@ def test_diagram_op_reports_subheading_where_it_landed():
         import pytest
         pytest.skip("회차 작업본 없음")
     _new, msg = eo.diagram_op(p.read_bytes(), {"spec": "흐름: 집행 단계\n계획 → 집행 → 점검", "at": {"field": "1. 5개년 재정집행 계획(’26년∼’30년)"}}, {})
-    assert "넣은 자리: 「1.1." in msg
+    assert "› 1.1." in msg and "넣은 자리: 「" in msg

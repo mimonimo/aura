@@ -243,7 +243,7 @@ def changed_sections(before: bytes, now: bytes) -> set[str]:
     def texts(d):
         out: dict[str, list[str]] = {}
         for name, xml in _sections(d):
-            out.setdefault(name.split(":", 1)[-1], []).append(re.sub(r"<[^>]+>", "", xml))
+            out.setdefault(name.split(":", 1)[-1], []).append(re.sub(r"<[^>]+>", "", xml) + f"\x00그림{xml.count('<hp:pic')}")   # 도식만 넣은 요청도 바뀐 절로
         return out
     try:
         a_, b_ = texts(before), texts(now)

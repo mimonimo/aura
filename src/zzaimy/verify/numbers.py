@@ -2216,15 +2216,17 @@ def _column_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
     return spans, vals
 
 
-_PROSE_TOTAL = re.compile(r"(?:총|합계|합산|모두|전체|총액|총\s*예산)[^\d\n|]{0,12}?(\d{1,3}(?:,\d{3})+|\d+)(?![\d,.])")
+_PROSE_TOTAL = re.compile(r"(?:총|합계|합산|모두|전체|총액)[^\d\n|]{0,12}?(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(?![\d,.])")
+_COL_UNIT = re.compile(r"[(（]\s*(?:단위\s*[:：]?\s*)?([가-힣%]{1,4})\s*[)）]")
+_CELL_WHOLE = re.compile(r"\s*(\d{1,3}(?:,\d{3})+|\d+)\s*([가-힣%]{0,4})\s*")
 
 
-def _prose_table_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
-    """표 바로 앞뒤 글줄(셋 안)의 「총·합계 N」 이 그 표 한 열 자료 행(합계 행 빼고, 둘 이상)의 합과 꼭 같으면 셈한 값으로 본다 —
-    _column_totals 의 글 꼴. 12-30 v4 1231 요청 29: 「프로그램2의 2차년도 예산은 총 28백만원」 뒤 표의 5·3·20 행을 더한 값이
-    근거에 없는 수치로 가려졌다. 더하는 값들은 따로 대조되고, 그 자리 하나만 셈으로 본다(값을 전역으로 허용하지 않는다)."""
-    spans: list[tuple[int, int]] = []
-    vals: set[str] = set()
+def _prose_table_total_spans(src: str, term_ok) -> list[tuple[int, int]]:
+    """표 바로 앞뒤 글줄(셋 안)의 「총·합계 N단위」 가 그 표 한 열 자료 행(합계 행 빼고, 둘 이상) 합과 꼭 같은 자리 — _column_totals 의 글 꼴
+    (12-30 v4 1231 요청 29: 「2차년도 예산은 총 28백만원」 뒤 표의 5·3·20 이 가려져 「총 [확인 필요]」 가 남았다).
+    닫힌 쪽으로만(보안 검토 12-30): 그 열의 자료 행이 모두 수 하나뿐인 칸이고 단위(칸 단위, 없으면 머리 「(백만원)」)가 모두 같으며,
+    글의 수 바로 뒤 단위가 그 단위로 시작하고, 더하는 칸이 모두 본 관문(term_ok)을 지날 때만. 값을 전역으로 허용하지 않고 그 자리 하나만."""
+    out: list[tuple[int, int]] = []
     lines, pos = [], 0
     for line in src.split("\n"):
         lines.append((pos, line))
@@ -2238,17 +2240,42 @@ def _prose_table_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
         j = i
         while j < len(lines) and is_tbl[j]:
             j += 1
-        rows = [[c for c in ln.strip().strip("|").split("|")] for _p, ln in lines[i:j] if not _SEP_ROW.fullmatch(ln.strip())]
-        data = [r for r in rows[1:] if r and not _TOTAL_ROW.match(r[0])]
-        sums = set()
-        for k in range(1, max((len(r) for r in data), default=0)):
-            try:
-                adds = [Decimal(mm.group(0).replace(",", "")) for r in data if k < len(r) for mm in [_CELL_NUM.search(r[k])] if mm]
-            except Exception:
+        rows = []                                            # [[(칸 시작, 칸 글)]]
+        for p0, ln in lines[i:j]:
+            if _SEP_ROW.fullmatch(ln.strip()):
                 continue
-            if len(adds) >= 2:
-                sums.add(sum(adds, Decimal(0)))
-        if sums:
+            cells, at = [], p0
+            for part in ln.split("|")[1:-1] if ln.rstrip().endswith("|") else ln.split("|")[1:]:
+                at += 1
+                cells.append((at, part))
+                at += len(part)
+            rows.append(cells)
+        cols: list[tuple[str, Decimal, list]] = []           # (단위, 합, 칸 수 자리들)
+        if len(rows) >= 3:
+            head, data = rows[0], [r for r in rows[1:] if r and not _TOTAL_ROW.match(r[0][1])]
+            for k in range(1, len(head)):
+                hu = _COL_UNIT.search(head[k][1])
+                unit, acc, terms, ok_ = None, Decimal(0), [], len(data) >= 2
+                for r in data:
+                    if k >= len(r) or not ok_:
+                        ok_ = False
+                        break
+                    st_, txt_ = r[k]
+                    cm = _CELL_WHOLE.fullmatch(txt_)
+                    u_ = (cm.group(2) if cm else "") or (hu.group(1) if hu else "")
+                    if not cm or not u_ or (unit is not None and u_ != unit):
+                        ok_ = False
+                        break
+                    unit = u_
+                    nm_ = next((x for x in _NUM_UNIT.finditer(src, st_, st_ + len(txt_))), None)
+                    if nm_ is None:
+                        ok_ = False
+                        break
+                    acc += Decimal(cm.group(1).replace(",", ""))
+                    terms.append(nm_)
+                if ok_ and unit:
+                    cols.append((unit, acc, terms))
+        if cols:
             near = [x for x in list(range(max(0, i - 3), i)) + list(range(j, min(len(lines), j + 3))) if not is_tbl[x]]
             for x in near:
                 p0, ln = lines[x]
@@ -2257,11 +2284,13 @@ def _prose_table_totals(src: str) -> tuple[list[tuple[int, int]], set[str]]:
                         v = Decimal(m.group(1).replace(",", ""))
                     except Exception:
                         continue
-                    if v in sums:
-                        spans.append((p0 + m.start(1), p0 + m.end(1)))
-                        vals.add(_fmt(v))
+                    after_ = ln[m.end(1):].lstrip()
+                    for unit, acc, terms in cols:
+                        if v == acc and after_.startswith(unit) and all(term_ok(t) for t in terms):
+                            out.append((p0 + m.start(1), p0 + m.end(1)))
+                            break
         i = j
-    return spans, vals
+    return out
 
 
 _DIFF_NUM = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|(?<![\d.,])\d+(?:\.\d+)?(?![\d,])")
@@ -2411,9 +2440,6 @@ def derived_spans(text: str, ev_years=None, ev_units=None, ev_nums=None) -> tupl
     spans += sp_
     vals |= va_
     sp_, va_ = _column_totals(src)
-    spans += sp_
-    vals |= va_
-    sp_, va_ = _prose_table_totals(src)
     spans += sp_
     vals |= va_
     for m in _YEAR_RANGE_N.finditer(src):
@@ -3282,6 +3308,7 @@ def _rewrite_unsupported(text: str, evidence_texts: list[str], mark: bool, conte
             return not small_
         return _context_fail(src, mm, occ(), small=small_) is None
     spans = spans + _total_spans(src, _term_ok)
+    spans = spans + _prose_table_total_spans(src, _term_ok)
     # 합계 뒤 괄호 식(「24백만원(9백만원 + 10백만원 + 비예산)」) — 합이 맞고 항이 모두 본 관문을 지나면 그 합계 자리는 근거 있는 값,
     # 합이 틀리면 그 합계는 근거가 있어도 가린다(12-28 v4 1229 요청 18). 「합계 24」 처럼 앞 항을 더하는 꼴은 위 _total_spans
     sum_good, wrong_sums = _sum_checks(src)

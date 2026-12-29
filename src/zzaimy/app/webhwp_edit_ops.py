@@ -7022,10 +7022,33 @@ def diagram_op(data: bytes, a: dict, ledger: dict | None = None) -> tuple[bytes,
     got_ = next((d for d in dg.find(new, ledger) if d["bin"] not in before), None)
     no = got_["no"] if got_ else ""
     where_ = ""
+    try:                                                   # 도식이 든 절 필드의 위 제목 사슬 — 앞 글의 「N.N.」 꼴만 보면 표 속 다른 절 언급
+        from zzaimy.app import webhwp_blocks as _wb_p        # (「1.1. 정원 감축…(과제」)을 소제목으로 알렸다(12-30 v4 1231 요청 30)
+        from zzaimy.app.doc_review import _sections as _secs_p
+        if got_:
+            for nm_, x_ in _secs_p(new):
+                if f'binaryItemIDRef="{got_["bin"]}"' in x_ and nm_.startswith("절:"):
+                    chain_ = [str(t) for t in (_wb_p.field_paths(new).get(nm_) or [])][-2:]
+                    # 절 필드 안 소제목(「1.1.」 문단 — 한 필드가 1.1~1.3 을 담는 꼴)은 그 필드 글 안 그림 앞에 있을 때만 덧붙인다
+                    pre_ = x_[:x_.find(f'binaryItemIDRef="{got_["bin"]}"')]
+                    for _k in range(6):                     # 표 속 글(다른 절 언급 「1.1. 정원 감축…(과제」)은 소제목이 아니다 — 안쪽 표부터 걷는다
+                        pre2_ = re.sub(r"<hp:tbl\b(?:(?!<hp:tbl\b).)*?</hp:tbl>", " ", pre_, flags=re.S)
+                        if pre2_ == pre_:
+                            break
+                        pre_ = pre2_
+                    # 소제목은 문단 첫머리 — 글 가운데의 참조(「…(Ⅱ장 1.1. 정원 감축 … 참조)」)는 아니다
+                    heads_ = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", re.sub(r"<hp:ctrl>.*?</hp:ctrl>", "", p_, flags=re.S))).strip()
+                              for p_ in re.split(r"</hp:p>", pre_)]
+                    sub_ = str(got_.get("under") or "")
+                    tail_ = [sub_] if sub_ and re.match(r"\d", sub_) and any(h_.startswith(sub_[:12]) for h_ in heads_) else []
+                    got_["under"] = " › ".join([*chain_, re.sub(r"#\d+$", "", nm_[2:]), *tail_])
+                    break
+    except Exception:
+        pass
     if got_ and got_.get("under"):
         # 넣은 자리(바로 앞 소제목·앞 글)를 알린다 — 절 끝(at: {field})에 넣어 1.2 의 「집행 관리 체계」 도식이 1.3 글 뒤에 놓였다
         # (12-29 v4 1230 요청 39). 맞는 자리인지는 모델이 본다
-        where_ = (f" 넣은 자리: 「{got_['under'][:30]}」 아래, 앞 글 「…{got_['near'][-24:]}」 뒤 — 도식이 다른 소제목의 것이면 "
+        where_ = (f" 넣은 자리: 「{got_['under'][-90:]}」 아래, 앞 글 「…{got_['near'][-24:]}」 뒤 — 도식이 다른 소제목의 것이면 "
                   f"hwp_picture_remove 로 빼고 at: {{after_text: 그 소제목의 마지막 문단 글}} 로 다시 넣는다.")
     return new, f"도식{no}을 넣었다({dg.describe(dg.parse(spec))}).{where_} 고칠 때는 hwp_diagram {{which: {no}, spec: 고친 글}}."
 
