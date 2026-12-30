@@ -1588,8 +1588,10 @@ def revise_problems(plan: dict, before: str, after: str, unknown: list[str] | No
         return ["지금 글과 같다 — 지시대로 고치지 않았다"]
     b, a = _plain_chars(before), _plain_chars(after)
     ln = str(plan.get("길이") or _KEEP)
-    if "늘" in ln and a < (b if short_noted(unknown) else b * 1.15):   # 자료가 모자라 덜 늘렸다고 알렸으면 지어 늘리라고 되돌리지 않는다(줄이는 것은 여전히 걸림)
-        out.append(f"길이를 늘려야 하는데 {b}자 → {a}자(1.15배 넘게)")
+    # 늘림은 1.05배부터 — 절 필드가 여러 소제목(1.1~1.3)을 품으면 한 소제목만 보강해도 전체 비율은 작다. 1.15배를 요구해 「강점을 더 살려 줘」
+    # 보강(3,835 → 4,310자)을 두 번 물렸다(12-30 v4 1232 요청 10). 자료가 모자라 덜 늘렸다고 알렸으면 지어 늘리라고 되돌리지 않는다
+    if "늘" in ln and a < (b if short_noted(unknown) else b * 1.05):
+        out.append(f"길이를 늘려야 하는데 거의 그대로다({b}자 → {a}자, 1.05배 아래) — 더할 내용을 근거에서 찾아 넣는다")
     if "줄" in ln and a > b * 0.9:
         out.append(f"길이를 줄여야 하는데 {b}자 → {a}자(0.9배 아래로)")
     sb, sa = _wa.body_shape(before), _wa.body_shape(after)
@@ -1602,7 +1604,8 @@ def revise_problems(plan: dict, before: str, after: str, unknown: list[str] | No
                 out.append(f"{key}를 빼야 하는데 {key}가 남았다")
     unk = " ".join(unknown or [])
     for item in (plan.get("더할 항목") or [])[:6]:            # 근거가 없어 「확인 필요」 로 돌린 항목은 지킨 것으로 본다
-        words = [w for w in gist_words(str(item)) if w not in before]
+        # 점검표 쪽 한자 낱말(「全校」)은 본문 한국어에 나올 수 없다 — 셈에서 뺀다(12-30 v4 1232 요청 10)
+        words = [w for w in gist_words(str(item)) if w not in before and not re.search(r"[一-龥]", w)]
         if words and not any(w in after or w in unk for w in words):
             out.append(f"더할 항목 「{str(item)[:30]}」 의 낱말이 본문에 없다")
     return out

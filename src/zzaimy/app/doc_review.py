@@ -398,6 +398,10 @@ def scattered_counts(rows: list[list[str]], texts: list[tuple[str, str]], where:
             c = c.strip()
             if j in skip_cols or not re.fullmatch(r"[\d,]+\s*[가-힣]{0,2}", c):
                 continue
+            # 열 머리가 단위를 밝혔는데(「대학 공급('27년, 명)」) 문서 수의 단위가 다르면(1회·2회) 같은 값이 아니다(12-30 v4 1232 요청 10)
+            hu_ = re.search(r"[(,（]\s*(명|건|곳|회|개사|개|과목|점)\s*[)）]", str(head[j]) if j < len(head) else "")
+            if hu_ and hu_.group(1) not in {u for _, _, u in per}:
+                continue
             v = int(re.sub(r"\D", "", c) or 0)
             if tot_row_:
                 # 합계 행은 같은 열 위 칸들의 합과 같으면 표 안에서 맞는 값이다(12-30 v4 1232 요청 5: 정원 합 576·재학생 합 1,616)
@@ -1378,6 +1382,14 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
     only = asked_sections(request)
     src_join_ = "\n".join(str(t or "") for _ti, t in (texts or []))[:2000000]
     scope_ = set(touched or ()) if not only and touched else None   # 번호로 짚지 않은 요청 — 이번 요청에서 바뀐 절만 후보로
+    # 절 이름을 그대로 짚은 다시 읽기(hwp_review {section: 「1. 대내·외 여건 분석 …」}) — 번호만으로 고르면 다른 장의 같은 번호 절(Ⅱ장 「1. 정원
+    # 감축」)과 다른 절 후보가 앞을 채워 짚은 절 글이 도구 결과 한도(6,000자) 뒤로 밀렸다. 에이전트가 제 글을 못 보고 자료만 여섯 번 찾았다
+    # (12-30 v4 1232 요청 10). 이름이 맞는 절이 있으면 그 절로 후보·글을 좁힌다
+    req_key_ = re.sub(r"\s+", "", request or "")
+    named_ = {nm.split(":", 1)[-1] for nm, _x in _sections(data)
+              if len(re.sub(r"\s+", "", nm.split(":", 1)[-1])) >= 6 and re.sub(r"\s+", "", nm.split(":", 1)[-1]) in req_key_}
+    if named_:
+        scope_ = set(named_)
     outline, issues, spec_issues, form_issues, num_issues = [], [], [], [], []
     nos, k = tool_numbers(data), 0
     all_tables: list[tuple[str, int, list[list[str]]]] = []
@@ -1575,11 +1587,7 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
         if nums and nums[0] != 1:
             issues.append(f"「{label}」 의 번호 항목이 {nums[0]}) 부터 시작한다(1) 이 없다).")
         m1 = re.match(r"절:(\d{1,2})\.", name)
-        if only and not (m1 and int(m1.group(1)) in only):
-            issues = [x for x in issues if not x.startswith(f"「{label}」")]
-            form_issues = [x for x in form_issues if not x.startswith(f"「{label}」")]
-            num_issues = [x for x in num_issues if not x.startswith(f"「{label}」")]
-        elif scope_ is not None and label not in scope_:
+        if (only and not (m1 and int(m1.group(1)) in only)) or (scope_ is not None and label not in scope_):
             issues = [x for x in issues if not x.startswith(f"「{label}」")]
             form_issues = [x for x in form_issues if not x.startswith(f"「{label}」")]
             num_issues = [x for x in num_issues if not x.startswith(f"「{label}」")]
@@ -1654,5 +1662,21 @@ def review(data: bytes, request: str = "", ledger=None, known: set[str] | None =
               "자료에 없는 장면·원인·생각·다짐을 지어낸 문장과 「뜻깊은 시간」 같은 교훈·상투 마무리(자료 사실로 바꾸거나 뺀다). 고칠 것은 도구로 고친 뒤 finish 하고, "
               "담당자에게 값을 받아야 하는 것만 finish 글에 적는다. 문제가 없으면 그대로 finish 한다. "
               "아래 문서 글이 중간에 끊겼으면 hwp_review {section: 절 이름} 으로 그 절을 읽는다."
-            + "\n\n절별 모습:\n" + "\n".join(outline)
-            + ("\n\n이번에 쓴 절의 글:\n\n" if only else "\n\n지금 문서 전체:\n\n") + full_text(data, only))
+            + "\n\n절별 모습:\n" + "\n".join([o_ for o_ in outline if any(o_.startswith(f"- {lab}:") for lab in named_)] if named_ else outline)
+            + ("\n\n짚은 절의 글:\n\n" + _named_text(sec_paras, all_tables, named_) if named_
+               else ("\n\n이번에 쓴 절의 글:\n\n" if only else "\n\n지금 문서 전체:\n\n") + full_text(data, only)))
+
+
+def _named_text(sec_paras: dict, all_tables: list, labels: set) -> str:
+    """짚은 절들의 글 — 문단과 그 절 표(「| 칸 | 칸 |」)를 절 차례대로."""
+    out = []
+    for lab, ps in sec_paras.items():
+        if lab not in labels:
+            continue
+        out.append(f"## {lab}")
+        out.extend(ps)
+        for l_, no_, rows_ in all_tables:
+            if l_ == lab:
+                out.append(f"[표{no_}]")
+                out.extend("| " + " | ".join(r) + " |" for r in rows_)
+    return "\n".join(out)

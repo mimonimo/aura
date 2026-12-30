@@ -173,3 +173,26 @@ def test_lint_prose_calc():
     assert wl._PROSE_CALC.search(t)
     assert not wl._PROSE_CALC.search("다) 중도탈락률 A = 174/2,139×100 = 8.1%")
     assert not wl._PROSE_CALC.search("집중도(23.7%)를 높인다")
+
+
+def test_review_named_section_scopes_issues_and_text():
+    """hwp_review {section: 절 이름} — 다른 장 같은 번호 절 후보를 빼고, 짚은 절 글을 앞쪽에(12-30 1232 요청 10)."""
+    from zzaimy.app import doc_review as dr
+    import zzaimy.app.doc_review as m
+    secs = [("절:1. 대내·외 여건 분석", "<hp:p><hp:t>강점은 충원율이다</hp:t></hp:p>"),
+            ("절:1. 정원 감축 계획", "<hp:p><hp:t>OOO 남음</hp:t></hp:p>")]
+    orig = m._sections
+    m._sections = lambda data: secs
+    try:
+        out = dr.review(b"", "1. 대내·외 여건 분석")
+    finally:
+        m._sections = orig
+    assert "짚은 절의 글" in out and "강점은 충원율이다" in out
+    assert "정원 감축" not in out.split("짚은 절의 글")[0], out[:800]
+
+
+def test_scattered_counts_skips_column_with_other_unit():
+    from zzaimy.app.doc_review import scattered_counts
+    rows = [["구분", "대학 공급('27년, 명)"], ["피지컬AI", "189"]]
+    assert scattered_counts(rows, [("가", "피지컬AI 1회"), ("나", "피지컬AI 2회")]) == []
+    assert scattered_counts(rows, [("가", "피지컬AI 100명"), ("나", "피지컬AI 50명")])

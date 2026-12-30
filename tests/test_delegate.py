@@ -291,7 +291,12 @@ def test_revise_checklist_gate_retries_then_writes(tmp_path, monkeypatch):
 
 
 def test_revise_problems_and_invented_numbers_block(tmp_path, monkeypatch):
-    p = delegate.revise_problems({"길이": "늘림", "표": "그대로", "더할 항목": ["운영 시기"]}, "1) 교육 운영함", "1) 교육 운영함 더")
+    base_ = "1) 교육 운영함 " + "가" * 90
+    p = delegate.revise_problems({"길이": "늘림", "표": "그대로", "더할 항목": ["운영 시기"]}, base_, base_ + "더")
+    # 1.05배 넘게 늘면 길이 조건은 통과(12-30 v4 1232 요청 10: 절 전체 1.15배 요구로 두 번 거절)
+    assert not any("길이를 늘려야" in x for x in delegate.revise_problems({"길이": "늘림"}, base_, base_ + "나" * 10))
+    # 한자 낱말은 더할 항목 점검에서 뺀다
+    assert not any("技術" in x for x in delegate.revise_problems({"길이": "그대로", "더할 항목": ["技術"]}, base_, base_))
     assert any("길이를 늘려야" in x for x in p) and any("운영 시기" in x or "시기" in x for x in p)
     assert delegate.revise_problems({"길이": "줄임"}, "1) " + "가" * 100, "1) " + "가" * 50) == []
     app, db, hw, secs = _work(tmp_path, monkeypatch, sid=100)

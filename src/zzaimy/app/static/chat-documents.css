@@ -109,6 +109,10 @@ body .chat-location-button::before{content:'↗';color:#497bfb}
 .chat-file-library>header strong{min-width:0;font-size:14px}
 .chat-file-library>header :is(button,a){display:inline-flex;align-items:center;justify-content:center;flex:none;min-height:32px;height:32px;box-sizing:border-box;padding:0 10px;border:1px solid #dfe5ed;border-radius:8px;background:#fff;color:#526176;text-decoration:none;box-shadow:none;white-space:nowrap}
 .chat-file-library>header :is(.doc-icon-button,[data-close]){width:32px;padding:0;font-size:18px}
+/* 아이콘 단추(새로고침·닫기)는 테두리 없이 오른쪽 끝에 — 제목 바로 옆에 붙어 있었다(12-30 사용자) */
+.chat-file-library>header strong{flex:1}
+.chat-file-library>header :is(.doc-icon-button,[data-close]){border-color:transparent;background:transparent}
+.chat-file-library>header :is(.doc-icon-button,[data-close]):hover{background:#f1f5fa;border-color:transparent}
 .chat-file-library>header :is(button,a):hover{background:#f1f5fa;border-color:#b6c7dc}
 .chat-file-library :is(button,a):focus-visible{outline:2px solid #497bfb;outline-offset:2px}
 .chat-file-library .chat-doc-files{flex:1;padding:20px 16px;gap:10px}

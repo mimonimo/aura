@@ -6854,6 +6854,8 @@ def create_app(
         _SHORT_CELL = 16                                   # 이만큼 짧은 표 칸은 한 줄(학번·이름·학과)
 
         def rich(t: str) -> str:
+            from zzaimy.app.plain_math import plain_math as _pm
+            t = _pm(t) if "$" in t else t                  # LaTeX 수식은 보통 글로(12-30)
             # 줄 안 코드(`range(1, 101)`)는 먼저 떼어 그대로 두고 나머지만 꾸민다 — 백틱이 글자 그대로 보였다(11-28)
             parts = _mre.split(r"(`[^`\n]+`)", t)
             if len(parts) > 1:
