@@ -10,13 +10,13 @@ def test_honorary_retirement_chain():
     assert not errs
     assert lines[0].endswith("60개월(5년 0개월)")
     assert "2031년 3월 15일" in lines[1]
-    assert lines[2].endswith("315,000,000(3억 1,500만)")
+    assert lines[2].endswith("315,000,000원(3억 1,500만 원)")
 
 
 def test_korean_units_and_fraction():
     lines, _ = ct.run([{"name": "a", "expr": "525만 × 60"}, {"name": "b", "expr": "1억 5,000만 + 3,000만"},
                        {"name": "c", "expr": "1 / 3"}])
-    assert lines[0].endswith("315,000,000(3억 1,500만)")   # 모델이 3,150만으로 틀린 셈
+    assert lines[0].endswith("315,000,000(3억 1,500만)")   # 단위 없는 이름 — 모델이 3,150만으로 틀린 셈
     assert lines[1].endswith("180,000,000(1억 8,000만)")
     assert lines[2].endswith("0.3333")
 
@@ -37,3 +37,31 @@ def test_agent_prompt_and_tool_registered():
     assert 'doc_agent.Tool("calc"' in src and "[코드가 셈한 값" in src
     from zzaimy.app import doc_agent
     assert "calc 로 셈하고 answer_question" in Path(doc_agent.__file__).read_text()
+
+
+def test_caps_growth_and_length():
+    items = [{"name": "a", "expr": "999999999999999"}] + [{"name": f"b{i}", "expr": "{a} × {a} × {a}"} for i in range(1)]
+    items += [{"name": "c", "expr": "{b0} × {b0} × {b0} × {b0}"}, {"name": "d", "expr": "{c} × {c} × {c}"}]
+    lines, errs = ct.run(items)
+    assert errs and "너무" in " ".join(errs)
+    _, errs = ct.run([{"name": "x", "expr": "1+" * 1500 + "1"}])
+    assert errs
+
+
+def test_numbers_must_come_from_evidence():
+    ev = "월 보수 700만 원, 잔여 기간에 75%를 곱한다"
+    lines, errs = ct.run([{"name": "수당", "expr": "7,000,000 × 75% × 60"}], evidence=ev)
+    assert errs and "60" in errs[0] and not lines                     # 60 은 근거에 없다
+    lines, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2031-08-31)"},
+                          {"name": "수당", "expr": "7,000,000 × 75% × {m}"}], evidence=ev + " 2026-08-31 2031-08-31")
+    assert not errs and lines[1].endswith("315,000,000원(3억 1,500만 원)")
+    _, errs = ct.run([{"name": "x", "expr": "123456 × 2"}], evidence=ev)
+    assert errs
+
+
+def test_money_result_passes_numbers_gate():
+    from zzaimy.verify.numbers import flag_unsupported
+    lines, _ = ct.run([{"name": "명예퇴직수당", "expr": "7000000 * 0.75 * 60"}, {"name": "인원", "expr": "12 × 3", "unit": "명"}])
+    assert lines[0].endswith("315,000,000원(3억 1,500만 원)") and lines[1].endswith("36명")
+    ev = "질문\n[코드가 셈한 값]\n" + "\n".join(lines)
+    assert flag_unsupported("수당은 **3억 1,500만 원**(315,000,000원), 36명", [ev])[1] == []

@@ -4401,14 +4401,19 @@ def create_app(
                 items = [items]
             if not isinstance(items, list) or not items:
                 raise doc_agent.Retry("calc 는 args {items: [{name, expr}]} — 예: {name: 잔여월수, expr: months(2026-08-31, 2031-08-31)}")
-            lines, errs = _ct.run(items)
-            calc_lines.extend(x for x in lines if x not in calc_lines)
+            ev_ = "\n".join([q or "", attachment_text or "", *[e.get("text", "") for e in found], *notes, *calc_lines])
+            lines, errs = _ct.run(items, evidence=ev_)
             if lines:
+                # 마지막 셈만 답 작성기에 — 에이전트가 54개월로 셈했다 60개월로 고쳐 다시 셈하면 앞의 틀린 값까지
+                # 「코드가 셈한 값」으로 넘어갔다(12-31 재현 4224). 필요한 값은 한 번의 calc 에 모두 넣게 한다
+                calc_lines[:] = lines
+            if lines:
+                notes[:] = [n_ for n_ in notes if not str(n_).startswith("셈 결과: ")]   # 앞 셈은 버리고 마지막 셈만 근거로
                 notes.append("셈 결과: " + "; ".join(lines))     # 수치 관문의 근거 — 코드가 셈한 값
             out = "\n".join(lines) or "셈한 값 없음"
             if errs:
                 out += "\n못 셈한 것(식을 고쳐 다시): " + "; ".join(errs)
-            return out + "\n— 이 값은 answer_question 에 자동으로 넘어간다. 답에는 이 수를 그대로 쓴다."
+            return out + "\n— 마지막 calc 결과만 answer_question 에 넘어간다(앞 셈은 버림). 고쳐 셈하면 답에 쓸 값을 모두 한 번에 다시 넣는다."
 
         def t_answer(a: dict) -> str:
             # 이번 요청에서 작업본에 보고서를 써 놓고 끝맺음을 answer_question 으로 하면 문서와 따로 지어낸 채팅 초안이 답이 된다
@@ -5015,7 +5020,7 @@ def create_app(
             doc_agent.Tool("new_work_copy", "작업본을 지금 변환기로 새로 만들기(담당자가 말했을 때만). args {}",
                            lambda a: run_doc(lambda: _new_work_copy(session_id, owner, data_dir, request=q)),
                            final=True, consent=_COPY_CONSENT),
-            doc_agent.Tool("calc", "금액·기간·날짜 셈을 코드로(머릿속 셈 금지, 결과는 answer_question 에 넘어감). args {items: [{name, expr}]} — "
+            doc_agent.Tool("calc", "금액·기간·날짜 셈을 코드로(머릿속 셈 금지, 결과는 answer_question 에 넘어감). args {items: [{name, expr, unit?: 원·명 같은 결과 단위}]} — "
                            "expr: 「7,000,000 × 75% × 60」 「{앞 이름} × 0.75」 「months(2026-08-31, 2031-08-31)」 「add_years(1966-03-15, 65)」", t_calc),
             doc_agent.Tool("answer_question", "문서를 고치지 않고 질문에 답하기(이번 요청에서 search 로 찾은 근거로). "
                            "args {question, think: 답을 쓰기 전에 깊이 따질지 — 여러 규정·조건을 엮거나 자격·예외를 가려야 하면 true, "

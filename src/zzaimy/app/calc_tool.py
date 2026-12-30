@@ -24,8 +24,52 @@ _FUNC = re.compile(r"^\s*(months|days|add_years|add_months|add_days)\s*\((.*)\)\
 _UNIT = {"조": 10 ** 12, "억": 10 ** 8, "천만": 10 ** 7, "백만": 10 ** 6, "십만": 10 ** 5, "만": 10 ** 4, "천": 10 ** 3}
 
 
+MAX_SRC = 2000           # 이름을 채운 뒤 식 길이 상한
+MAX_BITS = 256           # 분자·분모 크기 상한 — 앞 결과를 거듭 곱해 수가 끝없이 커지는 것을 막는다
+_LIT = re.compile(r"(?<![\d.])(\d{1,15}(?:,\d{3})*(?:\.\d{1,10})?)\s*(조|억|천만|백만|십만|만|천)?")
+SMALL = 12               # 근거 없이 써도 되는 작은 수(달 수·배수 같은 짜임 상수)
+
+
 class CalcError(ValueError):
     pass
+
+
+def _lit_value(num: str, unit: str | None) -> Fraction:
+    return Fraction(num.replace(",", "")) * (_UNIT[unit] if unit else 1)
+
+
+def numbers_in(text: str) -> set[Fraction]:
+    """글에 나온 수 값(만·억 풀고, 퍼센트는 그 수와 100분의 그 수 둘 다)."""
+    out: set[Fraction] = set()
+    for m in _LIT.finditer(text or ""):
+        try:
+            v = _lit_value(m.group(1), m.group(2))
+        except (ValueError, ZeroDivisionError):
+            continue
+        out.add(v)
+        out.add(v / 100)
+    return out
+
+
+def ungrounded(expr: str, evidence: str) -> list[str]:
+    """식에 쓴 수 가운데 근거 글(요청·첨부·찾은 근거·앞 셈 결과)에 없는 것 — 작은 짜임 상수는 뺀다."""
+    have = numbers_in(evidence)
+    bad = []
+    for m in _LIT.finditer(re.sub(r"\{[^{}]*\}", " ", expr or "")):
+        try:
+            v = _lit_value(m.group(1), m.group(2))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if v <= SMALL or v == 100 or v in have:
+            continue
+        bad.append(m.group(0).strip())
+    return bad
+
+
+def _cap(v: Fraction) -> Fraction:
+    if v.numerator.bit_length() > MAX_BITS or v.denominator.bit_length() > MAX_BITS:
+        raise CalcError("수가 너무 크다")
+    return v
 
 
 def _date(s: str) -> date:
@@ -70,6 +114,8 @@ def _func(name: str, args: list[str]) -> tuple[Fraction | None, str]:
         k = int(Fraction(_num(args[1])))
     except (ValueError, ZeroDivisionError) as e:
         raise CalcError(f"수를 읽지 못했다: 「{args[1]}」") from e
+    if abs(k) > 100000:
+        raise CalcError("더하는 수가 너무 크다")
     out = {"add_years": lambda: _add_months(d, 12 * k), "add_months": lambda: _add_months(d, k),
            "add_days": lambda: d + timedelta(days=k)}[name]()
     return None, _fmt_date(out)
@@ -78,6 +124,8 @@ def _func(name: str, args: list[str]) -> tuple[Fraction | None, str]:
 def _num(expr: str) -> Fraction:
     """사칙연산 식 → 분수(정확한 값). 단위 글자(원·개월·명…)는 무시하고 만·억은 곱한다."""
     s = str(expr or "").strip()
+    if len(s) > MAX_SRC:
+        raise CalcError("식이 너무 길다")
     s = s.replace("×", "*").replace("x", "*").replace("X", "*").replace("÷", "/").replace("−", "-").replace("–", "-")
     s = re.sub(r"(?<=\d),(?=\d{3})", "", s)
     s = re.sub(r"(\d+(?:\.\d+)?)\s*(?:％|%|퍼센트)", r"(\1/100)", s)
@@ -94,59 +142,79 @@ def _num(expr: str) -> Fraction:
         if isinstance(n, ast.Expression):
             return ev(n.body)
         if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
-            return Fraction(str(n.value))
+            return _cap(Fraction(str(n.value)))
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
             v = ev(n.operand)
             return v if isinstance(n.op, ast.UAdd) else -v
         if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
             a, b = ev(n.left), ev(n.right)
             if isinstance(n.op, ast.Add):
-                return a + b
+                return _cap(a + b)
             if isinstance(n.op, ast.Sub):
-                return a - b
+                return _cap(a - b)
             if isinstance(n.op, ast.Mult):
-                return a * b
+                return _cap(a * b)
             if b == 0:
                 raise CalcError("0으로 나눌 수 없다")
-            return a / b
+            return _cap(a / b)
         raise CalcError(f"셈할 수 없는 꼴: 「{expr}」 — 수·사칙연산·괄호만")
     return ev(tree)
 
 
-def fmt_num(v: Fraction) -> str:
+_MONEY = re.compile(r"원|금액|수당|급여|보수|봉급|연봉|월급|비용|예산|사업비|지원금|장학금|상금|수수료|퇴직금")
+
+
+def unit_of(item: dict) -> str:
+    """결과 단위 — 준 것(unit) 그대로, 없으면 이름·식이 돈이면 「원」. 수치 관문이 「3억 1,500만 원」 을 「…원」 근거와만 맞대 보기 때문(12-31)."""
+    u = str((item or {}).get("unit") or "").strip()[:6]
+    if u:
+        return u
+    return "원" if _MONEY.search(f"{(item or {}).get('name') or ''} {(item or {}).get('expr') or ''}") else ""
+
+
+def fmt_num(v: Fraction, unit: str = "") -> str:
     """정수는 천 단위 쉼표, 아니면 소수 넷째 자리까지. 1만 이상 정수는 「3억 1,500만」 읽기를 덧붙인다."""
     if v.denominator == 1:
         n = v.numerator
-        txt = f"{n:,}"
+        txt = f"{n:,}{unit}"
         if abs(n) >= 10 ** 4:
             parts, rest = [], abs(n)
-            for unit, size in (("조", 10 ** 12), ("억", 10 ** 8), ("만", 10 ** 4)):
+            for big, size in (("조", 10 ** 12), ("억", 10 ** 8), ("만", 10 ** 4)):
                 q, rest = divmod(rest, size)
                 if q:
-                    parts.append(f"{q:,}{unit}")
+                    parts.append(f"{q:,}{big}")
             if rest:
                 parts.append(f"{rest:,}")
-            txt += f"({'-' if n < 0 else ''}{' '.join(parts)})"
+            txt += f"({'-' if n < 0 else ''}{' '.join(parts)}{' ' + unit if unit else ''})"
         return txt
-    return f"{float(v):,.4f}".rstrip("0").rstrip(".")
+    return f"{float(v):,.4f}".rstrip("0").rstrip(".") + unit
 
 
-def run(items: list[dict]) -> tuple[list[str], list[str]]:
-    """항목마다 셈 — (결과 줄, 오류 줄). 앞 항목 결과는 {이름} 으로 다음 식에 쓸 수 있다."""
+def run(items: list[dict], evidence: str | None = None) -> tuple[list[str], list[str]]:
+    """항목마다 셈 — (결과 줄, 오류 줄). 앞 항목 결과는 {이름} 으로 다음 식에 쓸 수 있다.
+
+    evidence 를 주면 식에 쓴 수가 근거(요청·첨부·찾은 글·앞 셈 결과)에 있어야 한다 — 없는 수로 셈한 값이
+    「코드가 셈한 값」 으로 수치 관문을 지나가지 않게 한다(12-31 보안 점검)."""
     vals: dict[str, Fraction] = {}
     lines, errs = [], []
     for it in (items or [])[:MAX_ITEMS]:
         name = str((it or {}).get("name") or "").strip()[:40] or f"값{len(lines) + 1}"
         expr = str((it or {}).get("expr") or "").strip()[:300]
         try:
+            if evidence is not None:
+                bad = ungrounded(expr, evidence + "\n" + "\n".join(lines))
+                if bad:
+                    raise CalcError(f"근거에 없는 수 {', '.join(bad[:4])} — 먼저 search 로 찾은 값만 쓴다")
             src = re.sub(r"\{([^{}]{1,40})\}", lambda m: f"({vals[m.group(1).strip()]})" if m.group(1).strip() in vals
                          else (_ for _ in ()).throw(CalcError(f"앞에 없는 이름: {{{m.group(1)}}}")), expr)
+            if len(src) > MAX_SRC:
+                raise CalcError("식이 너무 길다")
             fm = _FUNC.match(src)
             if fm:
                 v, shown = _func(fm.group(1), [x.strip() for x in fm.group(2).split(",")])
             else:
                 v = _num(src)
-                shown = fmt_num(v)
+                shown = fmt_num(v, unit_of(it))
             if v is not None:
                 vals[name] = v
             lines.append(f"{name}: {expr} = {shown}")
