@@ -21,6 +21,12 @@ CRITERIA_KINDS = frozenset({"announcement", "guideline", "criteria", "regulation
 GROUP_LABELS = dict(GROUPS)
 AGENT_NOTE = "에이전트 참고"                # 에이전트가 답·초안의 근거로 불러온 문서(어떻게 찾았는지는 화면에 보이지 않는다)
 REFERENCE_LIMIT = 40
+AGENT_RULE_NOTE = "에이전트 근거 기준"
+
+
+def _is_criteria(d: dict) -> bool:
+    """공고·기본계획·지침·심사 기준·규정 — 반입 분류 갈래(kind)나 규정 문서(doc_type)로."""
+    return d.get("doc_type") == "regulation" or (d.get("kind") or "") in CRITERIA_KINDS
 
 
 def session_ids(db, project_id: int | None, session_id: int | None = None) -> list[int]:
@@ -105,7 +111,7 @@ def collect(db, project: dict | None = None, session_id: int | None = None, *,
     attached_ids = _session_files(db, sids, "attachment")
     for did in attached_ids:
         d = _doc(did)
-        if d and d.get("doc_type") == "regulation":
+        if d and _is_criteria(d):
             _add(d, "rules", "대화 첨부")
         else:
             _add(d, "attached", "대화 첨부")
@@ -118,9 +124,14 @@ def collect(db, project: dict | None = None, session_id: int | None = None, *,
             break
         _add(_doc(did), "reference", "작업 원본으로 불러옴")
     for did, _origin in agent_doc_ids(db, sids):
+        d = _doc(did)
+        if d and _is_criteria(d):
+            # 에이전트가 판단 근거로 읽은 공고·지침·규정은 기준 문서 — 규정 질의의 근거 규정이 참고 문서에 섞였다(12-30 점검)
+            _add(d, "rules", AGENT_RULE_NOTE)
+            continue
         if len(groups["reference"]) >= REFERENCE_LIMIT:
-            break
-        _add(_doc(did), "reference", AGENT_NOTE)
+            continue
+        _add(d, "reference", AGENT_NOTE)
     return groups
 
 
