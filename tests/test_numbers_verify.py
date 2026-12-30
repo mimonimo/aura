@@ -133,3 +133,17 @@ def test_scaled_amount_needs_real_money_context():
     assert _scaled_amounts(["예산 심의 참석 100만(명)"]) == frozenset()
     assert _scaled_amounts(["총 100만 원"]) and _scaled_amounts(["예산(총 100억)"])
     assert mask_unsupported("행사 예산 100만 원", ["참여 인원 100만", cell], context=True)[1] == ["100만"]
+
+
+def test_compound_amount_rounded_to_last_unit_and_full_won():
+    """이어 적은 원 금액 — 끝 자리(만)까지 반올림한 값, 원 자리 끝 토큰까지 적은 값은 근거 금액과 같게 본다(12-30 v4 1232 요청 9).
+    반 단위 밖·사람 수 단위·홀로 쓴 끝 토큰은 그대로 막는다."""
+    from zzaimy.verify.numbers import mask_unsupported
+    ev = ["전문대학 혁신지원사업 | 13,394,942,513원 | 7,247,986,600원 / 앵커 사업 | 4,126,000,000원"]
+    assert mask_unsupported("혁신지원 133억 9,494만 원+앵커 41억 2,600만 원", ev, context=True)[1] == []
+    assert mask_unsupported("혁신지원 72억 4,799만 원", ev, context=True)[1] == []
+    assert mask_unsupported("혁신지원 133억 9,494만 2,513원", ev, context=True)[1] == []
+    assert mask_unsupported("혁신지원 133억 9,496만 원", ev, context=True)[1]
+    assert mask_unsupported("혁신지원 133억 9,494만 2,514원", ev, context=True)[1]
+    assert mask_unsupported("혁신지원 2,513원", ev, context=True)[1] == ["2,513"]
+    assert mask_unsupported("참여 72억 4,799만 명", ev, context=True)[1]

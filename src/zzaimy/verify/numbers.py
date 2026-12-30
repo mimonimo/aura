@@ -932,7 +932,9 @@ def _kind_mismatch(src: str, m: re.Match, kinds: dict, money_ok, bare_ok, derive
 # 이어진 덩이를 한 값으로 읽는다. 작은 단위는 덩이 안에서 줄어드는 차례, 큰 단위도 줄어드는 차례여야 읽힌다(보안 검토 31·32)
 _K_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 # 공백은 _NUM_UNIT 과 같게(\s*), 앞 경계는 진짜 수 이어짐만 막는다(「1,2억」 의 2·「3.5억」 의 5 는 앞 수의 일부)(보안 검토 33)
-_K_AMOUNT = re.compile(r"(?<!\d)(?<!\d[.,])" + _K_NUM + r"\s*[천백십조억만](?:\s*(?:" + _K_NUM + r")?\s*[천백십조억만])*")
+# 끝의 맨수(원 자리)까지 — 「133억 9,494만 2,513원」 을 「133억 9,494만」 덩이로만 읽어 원 값과 맞지 않았다(12-30 v4 1232 요청 9)
+_K_AMOUNT = re.compile(r"(?<!\d)(?<!\d[.,])" + _K_NUM + r"\s*[천백십조억만](?:\s*(?:" + _K_NUM + r")?\s*[천백십조억만])*"
+                       r"(?:[ \t]?(?:\d{1,3},\d{3}|\d{1,4})(?![\d,.])(?=[ \t]?원))?")
 _K_TOK = re.compile(r"(" + _K_NUM + r")|([천백십])|([조억만])|(원)")
 _K_SMALL = {"천": 1000, "백": 100, "십": 10}
 _K_BIG = {"조": 10**12, "억": 10**8, "만": 10**4}
@@ -984,9 +986,11 @@ def _compound_at(src: str, pos: int):
         r = _read_k_amount(t)
         if r is None:
             return _CLOSED
-        # 금액인가는 _money_value 와 같은 규칙 — 덩이 바로 뒤 「원」, 또는 괄호 금액 단위(배수를 합계에 곱한다)(보안 검토 33)
+        # 덩이 끝 자리 단위(「…9,494만」 이면 만) — 그 자리까지 반올림해 적은 금액을 받는 폭(_supported)
+        tail_u = 1 if re.search(r"\d\s*$", t) else (_K_BIG.get(units[-1]) or _K_SMALL.get(units[-1]) or 1)
         if _WON_AFTER.match(src, b):
-            return _fmt(r[0]), True, b
+            return _fmt(r[0]), True, b, tail_u if r[1] >= 2 else 1
+        # 금액인가는 _money_value 와 같은 규칙 — 덩이 바로 뒤 「원」, 또는 괄호 금액 단위(배수를 합계에 곱한다)(보안 검토 33)
         pm = _PAREN_UNIT.match(src, b)
         if pm:
             return _fmt(r[0] * _MONEY_UNIT[re.sub(r"\s", "", pm.group(1))]), True, b
@@ -1052,7 +1056,8 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
     # 큰 단위 금액은 근거에 단위가 붙은 같은 값(환산 포함)·원 값·금액 표 칸(_bare_money)으로만 받는다 — 단위 없는 칸의 맨 수(작업본 표
     # 「8 | 11 | … | 52」)로 「8억원」「11억원」 을 받지 않는다(12-29 v4 1230 요청 16: 실제는 8·11 백만원). 이어 적은 금액(「1억 2천만원」
     # 「8조 5,000억원」)은 전체 값으로만, 이어진 토큰도 같은 판정(보안 검토 30·31)
-    comp_ = _compound_at(src, m.start(1)) if unit else None
+    # 단위 없는 수도 바로 뒤가 「원」 이면 이어 적은 금액의 끝 토큰(「133억 9,494만 2,513원」 의 2,513)일 수 있다
+    comp_ = _compound_at(src, m.start(1)) if unit or re.match(r"[ \t]?원", src[m.end(1):m.end(1) + 2]) else None
     if comp_ is None and unit and re.match(r"\s*[천백십조억만]", src[m.end():m.end() + 8]):
         return False                                   # 단위 글자 뒤에 또 단위 글자 — 덩이로 못 읽었으면 겉모양 맞춤으로 빠지지 않게(보안 검토 33)
     if comp_ == _CLOSED:
@@ -1060,7 +1065,16 @@ def _supported(src: str, m: re.Match, surface_ok: set[str], canon_ok: set[str], 
     if comp_ is not None:
         # 금액이면 근거 금액 값(원 값·금액 표 칸)과만 — 「참여 12,000명」 의 12,000 으로 「1만 2천원」 을 받지 않는다(보안 검토 32)
         if comp_[1]:
-            return comp_[0] in money_ok or comp_[0] in bare_ok
+            if comp_[0] in money_ok or comp_[0] in bare_ok:
+                return True
+            # 두 토큰 넘게 이어 적은 원 금액을 끝 자리(만·천)까지 반올림한 것 — 「72억 4,799만 원」 ← 근거 7,247,986,600원.
+            # 끝 자리 반 단위 안에 근거 원 금액이 꼭 하나 있을 때만(12-30 v4 1232 요청 9)
+            tail_u = comp_[3] if len(comp_) > 3 else 1
+            if tail_u >= 10**3:
+                cv_, half_ = Decimal(comp_[0]), Decimal(tail_u) / 2
+                near_ = [x for x in money_ok if re.fullmatch(r"\d+", str(x)) and abs(Decimal(x) - cv_) <= half_]
+                return len(near_) == 1
+            return False
         # 금액 아닌 덩이는 합계 값으로 — 근거에 같은 값이 있고, 뒤에 셈 단위가 붙었는데 근거에서는 금액으로만 나온 값이면 아니다(갈래)
         if comp_[0] not in canon_ok:
             return False
