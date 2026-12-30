@@ -125,8 +125,9 @@ def collect(db, project: dict | None = None, session_id: int | None = None, *,
         _add(_doc(did), "reference", "작업 원본으로 불러옴")
     for did, _origin in agent_doc_ids(db, sids):
         d = _doc(did)
-        if d and _is_criteria(d):
-            # 에이전트가 판단 근거로 읽은 공고·지침·규정은 기준 문서 — 규정 질의의 근거 규정이 참고 문서에 섞였다(12-30 점검)
+        if d and d.get("doc_type") == "regulation":
+            # 에이전트가 근거로 쓴 교내 규정은 기준 문서 — 규정 질의의 근거 규정이 참고 문서에 섞였다(12-30 점검).
+            # 검색으로 만난 다른 사업의 공고·지침(교수학습지침서 등)은 이 일의 기준이 아니라 참고 문서로 둔다
             _add(d, "rules", AGENT_RULE_NOTE)
             continue
         if len(groups["reference"]) >= REFERENCE_LIMIT:

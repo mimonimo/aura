@@ -240,7 +240,8 @@ class Materials:
         for h in hits:
             if h.get("doc_id") is not None and all(x.get("doc_id") != h["doc_id"] for x in self.sink):
                 self.sink.append({"title": h["title"], "heading": "", "snippet": h["text"][:160], "doc_id": h["doc_id"],
-                                  "origin": origin, "weak": False})
+                                  # 문서함 검색에 스친 문서는 약한 근거 — 답 안 이름 링크에는 쓰되 문서 패널 「참고 문서」에는 올리지 않는다(12-30 점검)
+                                  "origin": origin, "weak": origin == "문서함 검색"})
 
     def search_project(self, query: str, k: int = 4) -> list[dict]:
         sc = self.scope or {}

@@ -210,6 +210,9 @@ def test_replay_criteria_notice_in_grant_index_resolves_with_a_suggested_span(tm
     from zzaimy.generate import client as _gc
 
     monkeypatch.setenv("ZZAIMY_DOC_AGENT", "1")
+    # 가짜 모델은 문맥 길이를 알리지 않아 안전 기본값(16,384)이 잡힌다 — 지침이 그 한도에 붙어 있어 도구 하나(calc)만 늘어도
+    # 「문맥 한도」로 끊겼다(12-31). 이 시험은 단계·값 찾기를 보는 것이라 운영처럼 넉넉히 둔다
+    monkeypatch.setenv("ZZAIMY_WRITER_CONTEXT", "65536")
     app = create_app(db_path=tmp_path / "t.db", inbox_dir=tmp_path / "inbox", processor=FakeProcessor(),
                      drafter=FakeDrafter(), responder=FakeResponder())
     client = TestClient(app)

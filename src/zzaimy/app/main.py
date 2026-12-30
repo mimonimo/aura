@@ -3365,7 +3365,7 @@ def create_app(
     QA_LOOK_MAX = int(os.environ.get("ZZAIMY_AGENT_QA_LOOK", "4"))       # 작업본 없는 질문의 찾기·이어 읽기 몫(넘으면 답하라고 돌려보냄)
     SEARCH_RUN_MAX = int(os.environ.get("ZZAIMY_AGENT_SEARCH_RUN", "6"))   # 쓰기 없이 이어 찾기 상한(넘으면 쓰기로 돌려보냄)
     _TOOL_LABELS = {"search": "근거 찾기", "read_found": "문서 읽기", "write_section": "절 쓰기", "hwp_write": "절 쓰기", "hwp_fill": "칸 채우기",
-                    "hwp_forms": "양식 찾기", "hwp_start": "작업본 만들기", "hwp_switch": "작업 문서 바꾸기", "hwp_form_create": "양식 만들기", "hwp_fields": "칸·절 보기", "answer_question": "답하기",
+                    "hwp_forms": "양식 찾기", "hwp_start": "작업본 만들기", "hwp_switch": "작업 문서 바꾸기", "hwp_form_create": "양식 만들기", "hwp_fields": "칸·절 보기", "answer_question": "답하기", "calc": "셈하기",
                     "ask_user": "묻기", "finish": "마무리", "create_document": "문서 만들기", "hwp_style": "표 서식", "hwp_tables": "표 보기",
                     "delegate_section": "절 나눠 쓰기", "hwp_revise": "고쳐 쓰기",
                     "collect_facts": "실적 모으기", "aggregate_facts": "실적 집계"}
@@ -3662,6 +3662,7 @@ def create_app(
         ask_gate: list[bool] = []                               # 묻기 전 지난 자료 찾기 안내 — 한 요청에 한 번
         ask_rule_q: list[bool] = []                             # 작업 문서 없는 묻는 말 — 되묻기 전에 답하기 안내, 한 요청에 한 번
         ask_empty: list[bool] = []                              # 빈 절을 남긴 채 사실 값을 묻기 — 먼저 쓰라고 한 번 돌려보낸다
+        calc_lines: list[str] = []                              # 셈 도구(calc) 결과 — 답 작성기에 「코드가 셈한 값」으로 넘긴다(12-31)
         answer_bounced: list[bool] = []                         # 작업본에 쓴 요청을 answer_question 으로 끝내기 — 한 번 돌려보낸다
         ask_done: list[bool] = []                               # 쓴 것을 알리지 않고 묻기만 하는 글 — 한 번 돌려보낸다
 
@@ -4065,6 +4066,10 @@ def create_app(
                 piece += ("\n" if piece else "") + ln
             pieces.append(piece)
             found.extend({"title": fd["title"], "text": p_, "doc_id": did, "note": "", "read": True} for p_ in pieces if p_.strip())
+            if did is not None:
+                # 실제로 열어 읽은 문서만 문서 패널 「참고 문서」에 — 검색에 한 번 스친 문서까지 다 올라 40건이 찼다(12-30 점검)
+                _chat_sources.setdefault(session_id, []).append({"title": fd["title"], "heading": "", "snippet": "", "doc_id": did,
+                                                                "origin": "에이전트가 읽음", "weak": False})
             if fd["src"] in ("project", "criteria"):
                 seen_hits.append({"title": fd["title"], "text": text, "doc_id": did, "chunk_id": ids[start]})
             return note_ + head + "\n" + text + "\n" + tail
@@ -4389,6 +4394,22 @@ def create_app(
         run_cards: list[tuple[int, dict]] = []                   # 이번 요청에서 낸 선택 카드 (그 카드를 단 답 id, 카드)
         alt_box: list[dict] = []                                 # finish 의 「바꾸기」 후보 카드(한 개)
 
+        def t_calc(a: dict) -> str:
+            from zzaimy.app import calc_tool as _ct
+            items = a.get("items")
+            if isinstance(items, dict):
+                items = [items]
+            if not isinstance(items, list) or not items:
+                raise doc_agent.Retry("calc 는 args {items: [{name, expr}]} — 예: {name: 잔여월수, expr: months(2026-08-31, 2031-08-31)}")
+            lines, errs = _ct.run(items)
+            calc_lines.extend(x for x in lines if x not in calc_lines)
+            if lines:
+                notes.append("셈 결과: " + "; ".join(lines))     # 수치 관문의 근거 — 코드가 셈한 값
+            out = "\n".join(lines) or "셈한 값 없음"
+            if errs:
+                out += "\n못 셈한 것(식을 고쳐 다시): " + "; ".join(errs)
+            return out + "\n— 이 값은 answer_question 에 자동으로 넘어간다. 답에는 이 수를 그대로 쓴다."
+
         def t_answer(a: dict) -> str:
             # 이번 요청에서 작업본에 보고서를 써 놓고 끝맺음을 answer_question 으로 하면 문서와 따로 지어낸 채팅 초안이 답이 된다
             # (12-06 70차 F: finish 가 되짚기로 돌아오자 answer_question 으로 「초안을 작성해 드립니다」 + 마크다운 표를 답함) — 한 번 돌려보낸다
@@ -4430,6 +4451,10 @@ def create_app(
             if q.strip() and q.strip() not in ask_q:
                 # 에이전트가 고쳐 쓴 질문만 넘기면 담당자가 준 값(월급·생년월)이 빠져 계산·수치 점검의 근거가 사라진다(11-08)
                 ask_q = f"{ask_q}\n\n{_resp_mark}\n{q.strip()}"
+            if calc_lines:
+                # 셈은 코드가 했다 — 답 작성기가 날짜 차이·곱셈을 다시 하다 틀렸다(12-30 명예퇴직: 58개월·60→6·30억)
+                ask_q += ("\n\n[코드가 셈한 값 — 이 값을 그대로 쓰고 다시 셈하지 않는다. 식을 보일 때도 이 수를 옮긴다]\n"
+                          + "\n".join(f"- {x}" for x in calc_lines))
             text = r.answer(db, ask_q, **kw)
             answer_timing.update(getattr(r, "last_timing", None) or {})    # 걸음 기록용 — 근거 찾기·생성 시간
             src = getattr(r, "last_sources", None)
@@ -4990,9 +5015,11 @@ def create_app(
             doc_agent.Tool("new_work_copy", "작업본을 지금 변환기로 새로 만들기(담당자가 말했을 때만). args {}",
                            lambda a: run_doc(lambda: _new_work_copy(session_id, owner, data_dir, request=q)),
                            final=True, consent=_COPY_CONSENT),
+            doc_agent.Tool("calc", "금액·기간·날짜 셈을 코드로(머릿속 셈 금지, 결과는 answer_question 에 넘어감). args {items: [{name, expr}]} — "
+                           "expr: 「7,000,000 × 75% × 60」 「{앞 이름} × 0.75」 「months(2026-08-31, 2031-08-31)」 「add_years(1966-03-15, 65)」", t_calc),
             doc_agent.Tool("answer_question", "문서를 고치지 않고 질문에 답하기(이번 요청에서 search 로 찾은 근거로). "
                            "args {question, think: 답을 쓰기 전에 깊이 따질지 — 여러 규정·조건을 엮거나 자격·예외를 가려야 하면 true, "
-                           "근거에서 한 가지를 짚어 안내하면 되는 질문·인사·일반 지식이면 false(날짜·기간 셈은 코드가 따로 한다)}", t_answer,
+                           "근거에서 한 가지를 짚어 안내하면 되는 질문·인사·일반 지식이면 false}", t_answer,
                            final=True, needs_evidence=True),
             doc_agent.Tool("ask_user", "이번 요청에 꼭 필요한데 요청 글·이 사업 문서·지난 자료(library)에서 찾지 못한 값만 묻기(정해진 목록을 묻지 않는다). "
                            "args {items: [{name, why, kind: 사실(자료에 있을 수 있는 값) 또는 결정(담당자가 정할 목표·계획), "
