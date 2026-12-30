@@ -65,3 +65,23 @@ def test_money_result_passes_numbers_gate():
     assert lines[0].endswith("315,000,000원(3억 1,500만 원)") and lines[1].endswith("36명")
     ev = "질문\n[코드가 셈한 값]\n" + "\n".join(lines)
     assert flag_unsupported("수당은 **3억 1,500만 원**(315,000,000원), 36명", [ev])[1] == []
+
+
+def test_self_supplied_evidence_and_odd_forms_rejected():
+    ev = "월 보수 700만 원"
+    # 이름에 수를 적어 근거를 만들 수 없다
+    _, errs = ct.run([{"name": "가짜 999999", "expr": "7,000,000 × 1"}, {"name": "y", "expr": "999999 × 2"}], evidence=ev)
+    assert errs and "999999" in errs[0]
+    # 지수·밑줄·16진 꼴은 셈하지 않는다
+    for e in ("1e9", "1_000_000", "0o17"):   # 0x10 은 x 를 곱하기로 읽어 0×10 — 대조와 셈이 같다
+        assert ct.run([{"name": "z", "expr": e}])[1]
+    # 단위는 정해 둔 것만 — 수 크기 글자로 값을 꾸밀 수 없다
+    lines, _ = ct.run([{"name": "n", "expr": "3", "unit": "억 원"}, {"name": "m", "expr": "3", "unit": "명"}])
+    assert lines[0].endswith("= 3") and lines[1].endswith("= 3명")
+
+
+def test_computed_values_carry_to_next_call():
+    made = set()
+    ct.run([{"name": "정년일", "expr": "add_years(1966-03-15, 65)"}], evidence="1966년 3월 15일생, 정년 65세", out_vals=made)
+    _, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence="2026년 8월 31일", allowed=made)
+    assert not errs

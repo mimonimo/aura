@@ -51,11 +51,17 @@ def numbers_in(text: str) -> set[Fraction]:
     return out
 
 
-def ungrounded(expr: str, evidence: str) -> list[str]:
-    """식에 쓴 수 가운데 근거 글(요청·첨부·찾은 근거·앞 셈 결과)에 없는 것 — 작은 짜임 상수는 뺀다."""
-    have = numbers_in(evidence)
+def ungrounded(expr: str, evidence: str, allowed: set | None = None) -> list[str]:
+    """식에 쓴 수 가운데 근거 글(요청·첨부·찾은 근거)과 코드가 셈한 값(allowed)에 없는 것 — 작은 짜임 상수는 뺀다.
+    모델이 쓴 글(항목 이름·셈 결과 줄·메모)은 근거로 치지 않는다 — 이름에 수를 적어 스스로 근거를 만들 수 있다(12-31 보안 점검)."""
+    have = numbers_in(evidence) | set(allowed or ())
     bad = []
-    for m in _LIT.finditer(re.sub(r"\{[^{}]*\}", " ", expr or "")):
+    body = re.sub(r"\{[^{}]*\}", " ", expr or "")
+    for m in _DATE.finditer(body):                      # 날짜는 연도만 근거와 맞댄다 — 월·일은 달력의 짜임
+        if Fraction(int(m.group(1))) not in have:
+            bad.append(m.group(1))
+    body = _DATE.sub(" ", body)
+    for m in _LIT.finditer(body):
         try:
             v = _lit_value(m.group(1), m.group(2))
         except (ValueError, ZeroDivisionError):
@@ -133,6 +139,9 @@ def _num(expr: str) -> Fraction:
     # 만·억 뒤에 바로 이어진 수(1억 5,000만) — 더하기로 잇는다
     s = re.sub(r"\)\s*(?=\(?\d)", ")+", s)
     s = re.sub(r"[가-힣]+", " ", s)
+    if not re.fullmatch(r"[\d.+\-*/()\s]*", s):
+        # 지수(1e9)·밑줄(1_000)·0x 같은 꼴은 근거 대조(_LIT)와 셈이 달리 읽는다 — 수·사칙연산·괄호만 받는다(12-31 보안 점검)
+        raise CalcError(f"셈할 수 없는 꼴: 「{expr}」 — 수·사칙연산·괄호만")
     try:
         tree = ast.parse(s, mode="eval")
     except SyntaxError as e:
@@ -161,13 +170,14 @@ def _num(expr: str) -> Fraction:
     return ev(tree)
 
 
+UNITS = ("원", "명", "개월", "개", "일", "년", "건", "회", "시간", "분", "곳", "과목", "학점", "점", "%", "배")   # 수 크기 글자(만·억) 없는 단위만
 _MONEY = re.compile(r"원|금액|수당|급여|보수|봉급|연봉|월급|비용|예산|사업비|지원금|장학금|상금|수수료|퇴직금")
 
 
 def unit_of(item: dict) -> str:
     """결과 단위 — 준 것(unit) 그대로, 없으면 이름·식이 돈이면 「원」. 수치 관문이 「3억 1,500만 원」 을 「…원」 근거와만 맞대 보기 때문(12-31)."""
-    u = str((item or {}).get("unit") or "").strip()[:6]
-    if u:
+    u = str((item or {}).get("unit") or "").strip()
+    if u in UNITS:
         return u
     return "원" if _MONEY.search(f"{(item or {}).get('name') or ''} {(item or {}).get('expr') or ''}") else ""
 
@@ -190,19 +200,21 @@ def fmt_num(v: Fraction, unit: str = "") -> str:
     return f"{float(v):,.4f}".rstrip("0").rstrip(".") + unit
 
 
-def run(items: list[dict], evidence: str | None = None) -> tuple[list[str], list[str]]:
+def run(items: list[dict], evidence: str | None = None, allowed: set | None = None,
+        out_vals: set | None = None) -> tuple[list[str], list[str]]:
     """항목마다 셈 — (결과 줄, 오류 줄). 앞 항목 결과는 {이름} 으로 다음 식에 쓸 수 있다.
 
     evidence 를 주면 식에 쓴 수가 근거(요청·첨부·찾은 글·앞 셈 결과)에 있어야 한다 — 없는 수로 셈한 값이
     「코드가 셈한 값」 으로 수치 관문을 지나가지 않게 한다(12-31 보안 점검)."""
     vals: dict[str, Fraction] = {}
+    made: set = set()                    # 이번에 코드가 셈한 값(날짜는 연·월·일) — 다음 식의 근거로
     lines, errs = [], []
     for it in (items or [])[:MAX_ITEMS]:
         name = str((it or {}).get("name") or "").strip()[:40] or f"값{len(lines) + 1}"
         expr = str((it or {}).get("expr") or "").strip()[:300]
         try:
             if evidence is not None:
-                bad = ungrounded(expr, evidence + "\n" + "\n".join(lines))
+                bad = ungrounded(expr, evidence, set(allowed or ()) | made)
                 if bad:
                     raise CalcError(f"근거에 없는 수 {', '.join(bad[:4])} — 먼저 search 로 찾은 값만 쓴다")
             src = re.sub(r"\{([^{}]{1,40})\}", lambda m: f"({vals[m.group(1).strip()]})" if m.group(1).strip() in vals
@@ -210,14 +222,21 @@ def run(items: list[dict], evidence: str | None = None) -> tuple[list[str], list
             if len(src) > MAX_SRC:
                 raise CalcError("식이 너무 길다")
             fm = _FUNC.match(src)
-            if fm:
+            if _DATE.fullmatch(src.strip()):
+                v, shown = None, _fmt_date(_date(src))          # 날짜 하나(정년퇴직일 같은 기준일)
+            elif fm:
                 v, shown = _func(fm.group(1), [x.strip() for x in fm.group(2).split(",")])
             else:
                 v = _num(src)
                 shown = fmt_num(v, unit_of(it))
             if v is not None:
                 vals[name] = v
+                made.add(v)
+            else:
+                made.update(Fraction(int(x)) for x in re.findall(r"\d+", shown))   # 날짜 결과(2031년 3월 15일)
             lines.append(f"{name}: {expr} = {shown}")
         except CalcError as e:
             errs.append(f"{name}: {e}")
+    if out_vals is not None:
+        out_vals.update(made)
     return lines, errs

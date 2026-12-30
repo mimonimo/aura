@@ -3662,6 +3662,7 @@ def create_app(
         ask_gate: list[bool] = []                               # 묻기 전 지난 자료 찾기 안내 — 한 요청에 한 번
         ask_rule_q: list[bool] = []                             # 작업 문서 없는 묻는 말 — 되묻기 전에 답하기 안내, 한 요청에 한 번
         ask_empty: list[bool] = []                              # 빈 절을 남긴 채 사실 값을 묻기 — 먼저 쓰라고 한 번 돌려보낸다
+        calc_vals: set = set()                                  # 코드가 셈한 값 — 다음 calc 식의 근거
         calc_lines: list[str] = []                              # 셈 도구(calc) 결과 — 답 작성기에 「코드가 셈한 값」으로 넘긴다(12-31)
         answer_bounced: list[bool] = []                         # 작업본에 쓴 요청을 answer_question 으로 끝내기 — 한 번 돌려보낸다
         ask_done: list[bool] = []                               # 쓴 것을 알리지 않고 묻기만 하는 글 — 한 번 돌려보낸다
@@ -4401,8 +4402,13 @@ def create_app(
                 items = [items]
             if not isinstance(items, list) or not items:
                 raise doc_agent.Retry("calc 는 args {items: [{name, expr}]} — 예: {name: 잔여월수, expr: months(2026-08-31, 2031-08-31)}")
-            ev_ = "\n".join([q or "", attachment_text or "", *[e.get("text", "") for e in found], *notes, *calc_lines])
-            lines, errs = _ct.run(items, evidence=ev_)
+            # 근거는 담당자 요청·첨부·찾아 읽은 문서 본문과 앞서 코드가 셈한 값만 — 모델이 쓴 메모·이름은 넣지 않는다(12-31 보안 점검)
+            import datetime as _dt_c
+            ev_ = "\n".join([q or "", attachment_text or "", *[str(e.get("text") or "") for e in found],
+                             _dt_c.date.today().isoformat()])          # 「올해」 같은 말은 오늘 날짜가 근거
+            made_: set = set()
+            lines, errs = _ct.run(items, evidence=ev_, allowed=calc_vals, out_vals=made_)
+            calc_vals.update(made_)
             if lines:
                 # 마지막 셈만 답 작성기에 — 에이전트가 54개월로 셈했다 60개월로 고쳐 다시 셈하면 앞의 틀린 값까지
                 # 「코드가 셈한 값」으로 넘어갔다(12-31 재현 4224). 필요한 값은 한 번의 calc 에 모두 넣게 한다
