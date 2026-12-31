@@ -29,12 +29,15 @@ UNITS = ("원", "명", "개월", "개", "일", "년", "건", "회", "시간", "�
 _DATE = re.compile(r"(\d{4})\s*(?:[-./]|년)\s*(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})\s*일?")
 _FUNC = re.compile(r"^\s*(months|days|add_years|add_months|add_days)\s*\((.*)\)\s*$", re.S)
 _BIG = {"조": 10 ** 12, "억": 10 ** 8, "천만": 10 ** 7, "백만": 10 ** 6, "십만": 10 ** 5, "만": 10 ** 4, "천": 10 ** 3}
-_NUM = r"\d{1,15}(?:,\d{3})*(?:\.\d{1,10})?(?![\d.,]*\d)"
+_NUM_RE = re.compile(r"\d{1,15}(?:,\d{3})*(?:\.\d{1,10})?")   # 수 한 덩이의 꼴 — 덩이를 먼저 떼고 fullmatch 로만 쓴다
+_RUN = r"[\d.,]+"                                                  # 수 덩이(선형으로 뗀다 — 되돌아보기 없는 꼴)
+MAX_RUN = 30
 _TOK = re.compile(
     r"\s+|(?P<ref>\{[^{}]{1,40}\})"
-    r"|(?P<num>" + _NUM + r")\s*(?P<pct>%|％|퍼센트)?\s*(?P<big>조|억|천만|백만|십만|만|천)?"
+    r"|(?P<num>" + _RUN + r")\s*(?P<pct>%|％|퍼센트)?\s*(?P<big>조|억|천만|백만|십만|만|천)?"
     r"|(?P<op>[+\-*/×÷−–xX])|(?P<par>[()])|(?P<word>[가-힣]+)")
-_EV_NUM = re.compile(r"(?<![\d.])(" + _NUM + r")\s*(%|％|퍼센트)?\s*(조|억|천만|백만|십만|만|천)?")
+_EV_NUM = re.compile(r"(" + _RUN + r")\s*(%|％|퍼센트)?\s*(조|억|천만|백만|십만|만|천)?")
+_BIG_CH = re.compile(r"[조억만천백십]")
 _MONEY = re.compile(r"원|금액|수당|급여|보수|봉급|연봉|월급|비용|예산|사업비|지원금|장학금|상금|수수료|퇴직금")
 _OPS = {"×": "*", "x": "*", "X": "*", "÷": "/", "−": "-", "–": "-"}
 
@@ -50,6 +53,8 @@ def _cap(v: Fraction) -> Fraction:
 
 
 def _value(num: str, pct: str | None, big: str | None) -> Fraction:
+    if len(num) > MAX_RUN or not _NUM_RE.fullmatch(num):
+        raise CalcError(f"수를 읽지 못했다: 「{num[:20]}」")
     v = Fraction(num.replace(",", ""))
     if pct:
         v /= 100
@@ -63,10 +68,14 @@ def numbers_in(text: str) -> set[Fraction]:
     out: set[Fraction] = set()
     for m in _EV_NUM.finditer(text or ""):
         try:
-            v = _value(m.group(1), m.group(2), m.group(3))
+            v = _value(m.group(1).rstrip(".,"), m.group(2), m.group(3))   # 문장 끝 마침표·쉼표는 뗀다
         except (ValueError, ZeroDivisionError, CalcError):
             continue
-        out.update((v, v / 100, v * 100))
+        out.add(v)
+        if m.group(2):                                   # 75% → 75 와 0.75 둘 다 같은 값
+            out.add(v * 100)
+        elif 0 < v < 1:                                  # 0.75 → 75(퍼센트로 쓴 것)
+            out.add(v * 100)
     return out
 
 
@@ -74,15 +83,27 @@ class _Ground:
     """식에 쓴 수를 근거와 맞대 본다. have 가 None 이면 대조하지 않는다."""
 
     def __init__(self, have: set | None):
-        self.have, self.bad = have, []
+        self.have, self.bad, self.grounded = have, [], 0
 
     def num(self, v: Fraction, surface: str) -> None:
-        if self.have is None or abs(v) <= SMALL or v == 100 or v in self.have:
+        if self.have is None:
+            return
+        if v in self.have:
+            self.grounded += 1
+            return
+        if abs(v) <= SMALL or v == 100:
             return
         self.bad.append(surface.strip())
 
+    def ref(self) -> None:
+        self.grounded += 1
+
     def year(self, y: int) -> None:
-        if self.have is not None and Fraction(y) not in self.have:
+        if self.have is None:
+            return
+        if Fraction(y) in self.have:
+            self.grounded += 1
+        else:
             self.bad.append(str(y))
 
 
@@ -128,6 +149,8 @@ def _num(expr: str, vals: dict | None = None, g: _Ground | None = None) -> Fract
             if vals is None or key not in vals:
                 raise CalcError(f"앞에 없는 이름: {{{key}}}")
             toks.append(("n", vals[key], False))          # 코드가 셈한 값 — 대조하지 않는다
+            if g:
+                g.ref()
         elif m.group("num"):
             v = _value(m.group("num"), m.group("pct"), m.group("big"))
             if g:
@@ -139,7 +162,10 @@ def _num(expr: str, vals: dict | None = None, g: _Ground | None = None) -> Fract
             toks.append(("op", _OPS.get(m.group("op"), m.group("op")), False))
         elif m.group("par"):
             toks.append(("par", m.group("par"), False))
-        # 빈칸·한글 낱말(원·개월 같은 단위 글)은 건너뛴다
+        elif m.group("word") and _BIG_CH.search(m.group("word")):
+            # 수에 붙지 않은 수 크기 글자(「억」「만 원」 따로 쓰기)를 건너뛰면 셈과 대조가 다른 값을 본다(12-31 보안 점검)
+            raise CalcError(f"수 크기 글자는 수에 붙여 쓴다(525만): 「{m.group('word')}」")
+        # 그 밖의 빈칸·한글 낱말(원·개월 같은 단위 글)은 건너뛴다
     if not toks:
         raise CalcError(f"셈할 것이 없다: 「{expr}」")
 
@@ -282,6 +308,9 @@ def run(items: list[dict], evidence: str | None = None, allowed: set | None = No
             else:
                 v = _num(expr, vals, g)
                 shown = fmt_num(v, unit_of(it))
+            if have is not None and not g.grounded and not g.bad and (v is None or abs(v) > SMALL):
+                # 작은 짜임 상수끼리만 곱해 큰 수를 만들 수 없다 — 근거에 있는 수나 앞 셈 값이 하나는 있어야 한다
+                raise CalcError("근거에 있는 수가 하나도 없다 — search 로 찾은 값이나 {앞 이름} 을 넣는다")
             if g.bad:
                 raise CalcError(f"근거에 없는 수 {', '.join(dict.fromkeys(g.bad[:4]))} — 먼저 search 로 찾은 값만 쓴다")
             if v is not None:
@@ -295,3 +324,41 @@ def run(items: list[dict], evidence: str | None = None, allowed: set | None = No
     if out_vals is not None:
         out_vals.update(made)
     return lines, errs
+
+
+_TIMING = re.compile(r"[^.\n]{0,60}(?:속하는|해당하는|이 되는)\s*(?:학기|달|월|연도|해|분기|학년도)의?\s*(?:말일|마지막 날|첫날|다음 날|초일)[^.\n]{0,40}")
+
+
+def timing_hint(items: list[dict], evidence: str) -> str:
+    """셈한 날짜(add_years 등)를 그대로 기간 끝으로 썼는데 근거에 시점 단서(「…이 속하는 학기의 말일」)가 있으면 짚어 준다.
+
+    12-31 재현 4234: 근거에 「퇴직의 시기는 정년이 되는 날이 속하는 학기의 말일」 이 있었는데 만 65세 생일(2031-03-31)까지
+    55개월로 셈했다(맞는 값은 학기 말일까지 60개월). 막지 않고 알리기만 한다 — 어느 단서를 쓸지는 에이전트가 정한다."""
+    made_dates, used_raw = [], False
+    for it in items or []:
+        expr = str((it or {}).get("expr") or "")
+        fm = _FUNC.match(expr)
+        if not fm:
+            continue
+        args = [x.strip() for x in fm.group(2).split(",")]
+        if fm.group(1).startswith("add_"):
+            try:
+                d = _date(args[0])
+                k = int(_num(args[1]))
+                made_dates.append({"add_years": _add_months(d, 12 * k), "add_months": _add_months(d, k),
+                                   "add_days": d + timedelta(days=k)}[fm.group(1)])
+            except (CalcError, ValueError, OverflowError):
+                continue
+        elif fm.group(1) in ("months", "days") and len(args) == 2:
+            for a in args:
+                try:
+                    if _date(a) in made_dates:
+                        used_raw = True
+                except CalcError:
+                    pass
+    if not used_raw:
+        return ""
+    m = _TIMING.search(evidence or "")
+    return (f"근거에 시점 단서가 있다: 「{m.group(0).strip()[:120]}」 — 셈한 날짜를 그대로 기간 끝으로 썼다. "
+            "그 단서대로 기준일을 맞춘 뒤 다시 셈해야 하는지 확인한다.") if m else ""
+

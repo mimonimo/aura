@@ -4417,6 +4417,9 @@ def create_app(
                 notes[:] = [n_ for n_ in notes if not str(n_).startswith("셈 결과: ")]   # 앞 셈은 버리고 마지막 셈만 근거로
                 notes.append("셈 결과: " + "; ".join(lines))     # 수치 관문의 근거 — 코드가 셈한 값
             out = "\n".join(lines) or "셈한 값 없음"
+            hint_ = _ct.timing_hint(items, ev_)
+            if hint_:
+                out += "\n" + hint_
             if errs:
                 out += "\n못 셈한 것(식을 고쳐 다시): " + "; ".join(errs)
             return out + "\n— 마지막 calc 결과만 answer_question 에 넘어간다(앞 셈은 버림). 고쳐 셈하면 답에 쓸 값을 모두 한 번에 다시 넣는다."

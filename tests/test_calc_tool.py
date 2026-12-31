@@ -1,3 +1,4 @@
+from fractions import Fraction
 from zzaimy.app import calc_tool as ct
 
 
@@ -98,3 +99,29 @@ def test_one_tokenizer_for_check_and_eval():
     lines, _ = ct.run([{"name": "수당 999,999원", "expr": "7,000,000 × 1"}], evidence=ev)
     assert "999" not in lines[0] and lines[0].startswith("수당 원 =") or lines[0].startswith("수당")
     assert ct.run([{"name": "a", "expr": "(1 + 2"}])[1] and ct.run([{"name": "a", "expr": "1 +"}])[1]
+
+
+def test_fourth_review_round():
+    import time
+    t = time.time()
+    ct.numbers_in("1," * 20000 + "1")                    # 긴 수 덩이도 빠르게
+    assert time.time() - t < 1
+    ev = "월 보수 700만 원, 지급률 75퍼센트, 정원 75"
+    assert ct.numbers_in("정원 75") == {75}              # 그냥 수는 100배·100분의 1을 근거로 치지 않는다
+    assert {Fraction(3, 4), 75} <= ct.numbers_in("75퍼센트")
+    # 작은 상수끼리만 곱해 큰 수 만들기 금지
+    assert ct.run([{"name": "x", "expr": "12 × 12 × 12 × 12"}], evidence=ev)[1]
+    # 수에 붙지 않은 수 크기 글자는 거절(셈과 대조가 다른 값을 보지 않게)
+    assert ct.run([{"name": "x", "expr": "700 × 억 × 2"}], evidence=ev)[1]
+    assert ct.run([{"name": "x", "expr": "700 만원 × 2"}], evidence=ev)[0][0].endswith("14,000,000원(1,400만 원)")   # 빈칸 둔 만도 같은 값
+    lines, errs = ct.run([{"name": "x", "expr": "700만원 × 75%"}], evidence=ev)
+    assert not errs and lines[0].endswith("5,250,000원(525만 원)")
+
+
+def test_timing_hint_when_raw_computed_date_is_used():
+    ev = "제5조(교원정년) 교원의 정년은 만 65세로 하고, 정년으로 인한 퇴직의 시기는 정년이 되는 날이 속하는 학기의 말일로 한다."
+    raw = [{"name": "정년일", "expr": "add_years(1966-03-31, 65)"}, {"name": "m", "expr": "months(2026-08-31, 2031-03-31)"}]
+    assert "학기의 말일" in ct.timing_hint(raw, ev)
+    fixed = [{"name": "정년일", "expr": "add_years(1966-03-31, 65)"}, {"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}]
+    assert ct.timing_hint(fixed, ev) == ""
+    assert ct.timing_hint(raw, "정년은 만 65세로 한다.") == ""
