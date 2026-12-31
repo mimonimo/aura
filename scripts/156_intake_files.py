@@ -92,7 +92,10 @@ def main() -> int:
     if args.program:
         project_id = None      # 과거 사업 자료 — 연도별 보관 묶음은 같은 동기화의 맞춤 단계(archive.align_archived_projects)가 장부 연도로 정한다
     else:
-        proj = next((p for p in db.list_projects(args.sector) if p["name"] == args.project), None)
+        # 보관된 같은 이름 묶음도 찾는다 — 못 찾으면 같은 이름 묶음이 하나 더 생긴다(12-31 「기관 일반 업무」 #429 옆 #940)
+        with db._conn() as conn:
+            proj = conn.execute("SELECT id FROM projects WHERE sector = ? AND name = ? ORDER BY archived, id LIMIT 1",
+                                (args.sector, args.project)).fetchone()
         project_id = int(proj["id"]) if proj else db.create_project(args.sector, args.project, owner=args.owner,
                                                                     archived=args.archived)
     print(f"프로젝트 #{project_id} 「{args.project}」")

@@ -168,3 +168,14 @@ def test_fix_calculations_whole_amount_only_and_keeps_power():
     assert "12억 2억 6,775만" in out
     out, _ = fix_calculations("2**3 = 8")
     assert out == "2**3 = 8"
+
+
+def test_chain_intermediate_value_is_supported():
+    from zzaimy.verify.numbers import flag_unsupported
+    ev = "월 봉급 700만 원\n별표: 월보수액 × 75％ × 잔여월수\n[코드가 셈한 값]\n- 정년잔여월수 = 60개월(5년 0개월)\n- 명예퇴직수당 = 315,000,000원(3억 1,500만 원)"
+    ans = "- 수당 = 700만 원 × 75% × 60개월\n- = 525만 원 × 60개월\n- = **315,000,000원 (3억 1,500만 원)**"
+    out, bad = flag_unsupported(ans, [ev])
+    assert bad == [] and "근거 확인 필요" not in out
+    # 근거 없는 수가 둘이면 그대로 표시한다
+    out, bad = flag_unsupported("- 수당 = 999만 원 × 77개월 = 315,000,000원(3억 1,500만 원)", [ev])
+    assert bad

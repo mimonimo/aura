@@ -2795,8 +2795,42 @@ def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[st
     long_ = [m.group(0) for m in _HUGE_NUM.finditer(text or "")]   # 아주 긴 숫자 덩이는 셈·대조 전에 떼어 표시만(관문 멈춤 막기)
     if long_:
         text = _HUGE_NUM.sub(lambda m: m.group(0)[:12] + "…", text)
-    out, bad = _rewrite_unsupported(text, ev + supported_calcs(text, ev), mark=True)
+    ev2 = ev + supported_calcs(text, ev)
+    out, bad = _rewrite_unsupported(text, ev2 + implied_operands(text, ev2), mark=True)
     return out, long_ + bad
+
+
+def implied_operands(text: str, evidence_texts: list[str]) -> list[str]:
+    """곱셈 사슬(「수당 = 700만 원 × 75% × 60개월 / = 525만 원 × 60개월 / = 3억 1,500만 원」)의 중간 마디 수.
+    사슬의 마지막 값이 근거 있고, 곱셈 마디마다 셈이 그 값과 맞고, 그 마디에서 근거 없는 수가 하나뿐이면 그 수는
+    근거 수로부터 나오는 값(525만 = 3억 1,500만 ÷ 60)이라 근거 있는 값으로 본다. 12-31 4247: 맞는 중간 값 525만에 「근거 확인 필요」.
+    더하기·빼기·나누기가 섞인 마디, 근거 없는 수가 둘 이상인 마디, 0 은 다루지 않는다(닫힌 쪽)."""
+    view = re.sub(r"\*\*|__", "", text or "")
+    view = re.sub(r"\n[ \t]*(?:[-*•>]\s*)?(?=[=＝])", " ", view)          # 「- = …」 로 이어 쓴 줄은 앞 줄의 이음
+    ok = lambda sf: bool(sf.strip()) and not _rewrite_unsupported(sf, evidence_texts, mark=True)[1]
+    out: list[str] = []
+    for line in view.split("\n"):
+        if len(line) > 600 or not re.search(r"[=＝]", line):
+            continue
+        segs = [x.strip() for x in re.split(r"[=＝]", line)]
+        last = re.match(r"(?:약\s*)?(\d[\d,.]*\s*(?:조|억|천만|백만|만|천)?(?:\s*\d[\d,]*\s*(?:만|천))?\s*(?:원|명|개월|%)?)", segs[-1])
+        if not last:
+            continue
+        final_s = last.group(1)
+        final = _amount_value(final_s)
+        if not final or not ok(final_s):
+            continue
+        for seg in segs[1:-1] + [re.sub(r"^[^\d]*", "", segs[0])]:
+            if not re.search(r"[×xX*]", seg) or re.search(r"[+÷/]|\s[\-−]\s", seg):
+                continue
+            got = _eval_calc(seg)
+            if got is None or abs(got - final) > max(abs(final) / 200, 0.5):
+                continue
+            ops = [o.strip() for o in re.split(r"\s*[×xX*]\s*", seg) if o.strip()]
+            bad_ops = [o for o in ops if not ok(o)]
+            if len(bad_ops) == 1 and (_amount_value(bad_ops[0]) or 0) != 0:
+                out.append(bad_ops[0])
+    return out
 
 
 _MD = re.compile(r"(0?[1-9]|1[0-2])\.(0?[1-9]|[12]\d|3[01])")
