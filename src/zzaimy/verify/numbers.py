@@ -2869,7 +2869,8 @@ def implied_operands(text: str, evidence_texts: list[str]) -> list[str]:
                     rest *= q[0]
             if rest == 0 or parsed[k][0] == 0:
                 continue
-            if abs(fin[0] / rest - parsed[k][0]) <= parsed[k][1]:
+            # 반 칸 폭과 0.5% 폭을 함께 — 거친 배율(「1천만」)의 반 칸은 너무 넓다(보안 검토 12-31)
+            if abs(fin[0] / rest - parsed[k][0]) <= min(parsed[k][1], abs(parsed[k][0]) / 200):
                 out.append(terms[k])
     return out
 

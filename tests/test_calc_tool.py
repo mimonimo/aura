@@ -191,3 +191,5 @@ def test_chain_intermediate_needs_exact_value_and_positive_grounding():
     assert implied_operands("= 999만 원 × 60개월 = 599,400,000원", ev) == []
     # 다른 마디 수가 근거에 없으면(표시만 없을 뿐인 작은 수 포함) 인정하지 않는다
     assert implied_operands("= 5,250만 원 × 6 = 315,000,000원", ev) == []
+    # 거친 배율의 반 칸(500만) 안이라도 값이 다르면 인정하지 않는다
+    assert implied_operands("= 1천만 원 × 60개월 = 315,000,000원", ev) == []
