@@ -4,72 +4,43 @@
 틀린 답은 답 작성기가 날짜 차이(58개월)·곱셈(60→6)을 머릿속으로 다시 하다 틀렸다. 어느 규정의 어느 식을 쓸지는 27B 가 정하고,
 셈은 여기서 한다. 결과는 답 작성기에 「코드가 셈한 값」으로 그대로 넘긴다.
 
-식 문법(한 항목 = {name, expr}):
-- 사칙연산·괄호: 7,000,000 × 75% × 60 · (60 - 12) / 2 · 525만 × 60 · 1.5억 + 3,000만
+식 문법(한 항목 = {name, expr, unit?}):
+- 사칙연산·괄호: 7,000,000 × 75% × 60 · (60 - 12) / 2 · 525만 × 60 · 1억 5,000만 + 3,000만
 - 앞 항목 이름 쓰기: {잔여월수} × 7000000 × 0.75
 - 날짜: months(2026-08-31, 2031-08-31) → 꽉 찬 달 수(남은 날은 따로 알림) · days(a, b) · add_years(1966-03-15, 65) ·
-  add_months(a, n) · add_days(a, n). 날짜는 2026-08-31 · 2026.8.31 · 2026년 8월 31일 꼴
+  add_months(a, n) · add_days(a, n) · 날짜 하나(기준일). 날짜는 2026-08-31 · 2026.8.31 · 2026년 8월 31일 꼴
+
+근거 대조(evidence 를 줄 때): 식의 수는 담당자 요청·첨부·읽은 문서 본문·코드가 셈한 값에 있어야 한다. 셈과 대조는 같은
+낱말 나누기(_num)를 거친다 — 따로 읽으면 대조를 빠져나가는 꼴(1e9·.5·날짜 모양 끼워 넣기)이 생긴다(12-31 보안 점검).
 """
 from __future__ import annotations
 
-import ast
 import calendar
 import re
 from datetime import date, timedelta
 from fractions import Fraction
 
 MAX_ITEMS = 12
+MAX_SRC = 300            # 식 길이 상한
+MAX_BITS = 256           # 분자·분모 크기 상한 — 앞 결과를 거듭 곱해 수가 끝없이 커지는 것을 막는다
+SMALL = 12               # 근거 없이 써도 되는 작은 수(달 수·배수 같은 짜임 상수)
+UNITS = ("원", "명", "개월", "개", "일", "년", "건", "회", "시간", "분", "곳", "과목", "학점", "점", "%", "배")   # 수 크기 글자 없는 단위만
+
 _DATE = re.compile(r"(\d{4})\s*(?:[-./]|년)\s*(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})\s*일?")
 _FUNC = re.compile(r"^\s*(months|days|add_years|add_months|add_days)\s*\((.*)\)\s*$", re.S)
-_UNIT = {"조": 10 ** 12, "억": 10 ** 8, "천만": 10 ** 7, "백만": 10 ** 6, "십만": 10 ** 5, "만": 10 ** 4, "천": 10 ** 3}
-
-
-MAX_SRC = 2000           # 이름을 채운 뒤 식 길이 상한
-MAX_BITS = 256           # 분자·분모 크기 상한 — 앞 결과를 거듭 곱해 수가 끝없이 커지는 것을 막는다
-_LIT = re.compile(r"(?<![\d.])(\d{1,15}(?:,\d{3})*(?:\.\d{1,10})?)\s*(조|억|천만|백만|십만|만|천)?")
-SMALL = 12               # 근거 없이 써도 되는 작은 수(달 수·배수 같은 짜임 상수)
+_BIG = {"조": 10 ** 12, "억": 10 ** 8, "천만": 10 ** 7, "백만": 10 ** 6, "십만": 10 ** 5, "만": 10 ** 4, "천": 10 ** 3}
+_NUM = r"\d{1,15}(?:,\d{3})*(?:\.\d{1,10})?(?![\d.,]*\d)"
+_TOK = re.compile(
+    r"\s+|(?P<ref>\{[^{}]{1,40}\})"
+    r"|(?P<num>" + _NUM + r")\s*(?P<pct>%|％|퍼센트)?\s*(?P<big>조|억|천만|백만|십만|만|천)?"
+    r"|(?P<op>[+\-*/×÷−–xX])|(?P<par>[()])|(?P<word>[가-힣]+)")
+_EV_NUM = re.compile(r"(?<![\d.])(" + _NUM + r")\s*(%|％|퍼센트)?\s*(조|억|천만|백만|십만|만|천)?")
+_MONEY = re.compile(r"원|금액|수당|급여|보수|봉급|연봉|월급|비용|예산|사업비|지원금|장학금|상금|수수료|퇴직금")
+_OPS = {"×": "*", "x": "*", "X": "*", "÷": "/", "−": "-", "–": "-"}
 
 
 class CalcError(ValueError):
     pass
-
-
-def _lit_value(num: str, unit: str | None) -> Fraction:
-    return Fraction(num.replace(",", "")) * (_UNIT[unit] if unit else 1)
-
-
-def numbers_in(text: str) -> set[Fraction]:
-    """글에 나온 수 값(만·억 풀고, 퍼센트는 그 수와 100분의 그 수 둘 다)."""
-    out: set[Fraction] = set()
-    for m in _LIT.finditer(text or ""):
-        try:
-            v = _lit_value(m.group(1), m.group(2))
-        except (ValueError, ZeroDivisionError):
-            continue
-        out.add(v)
-        out.add(v / 100)
-    return out
-
-
-def ungrounded(expr: str, evidence: str, allowed: set | None = None) -> list[str]:
-    """식에 쓴 수 가운데 근거 글(요청·첨부·찾은 근거)과 코드가 셈한 값(allowed)에 없는 것 — 작은 짜임 상수는 뺀다.
-    모델이 쓴 글(항목 이름·셈 결과 줄·메모)은 근거로 치지 않는다 — 이름에 수를 적어 스스로 근거를 만들 수 있다(12-31 보안 점검)."""
-    have = numbers_in(evidence) | set(allowed or ())
-    bad = []
-    body = re.sub(r"\{[^{}]*\}", " ", expr or "")
-    for m in _DATE.finditer(body):                      # 날짜는 연도만 근거와 맞댄다 — 월·일은 달력의 짜임
-        if Fraction(int(m.group(1))) not in have:
-            bad.append(m.group(1))
-    body = _DATE.sub(" ", body)
-    for m in _LIT.finditer(body):
-        try:
-            v = _lit_value(m.group(1), m.group(2))
-        except (ValueError, ZeroDivisionError):
-            continue
-        if v <= SMALL or v == 100 or v in have:
-            continue
-        bad.append(m.group(0).strip())
-    return bad
 
 
 def _cap(v: Fraction) -> Fraction:
@@ -78,19 +49,61 @@ def _cap(v: Fraction) -> Fraction:
     return v
 
 
-def _date(s: str) -> date:
-    m = _DATE.search(str(s or ""))
+def _value(num: str, pct: str | None, big: str | None) -> Fraction:
+    v = Fraction(num.replace(",", ""))
+    if pct:
+        v /= 100
+    if big:
+        v *= _BIG[big]
+    return _cap(v)
+
+
+def numbers_in(text: str) -> set[Fraction]:
+    """근거 글에 나온 수 값 — 만·억은 풀고, 수마다 100분의 그 수·100배(퍼센트와 소수)도 함께."""
+    out: set[Fraction] = set()
+    for m in _EV_NUM.finditer(text or ""):
+        try:
+            v = _value(m.group(1), m.group(2), m.group(3))
+        except (ValueError, ZeroDivisionError, CalcError):
+            continue
+        out.update((v, v / 100, v * 100))
+    return out
+
+
+class _Ground:
+    """식에 쓴 수를 근거와 맞대 본다. have 가 None 이면 대조하지 않는다."""
+
+    def __init__(self, have: set | None):
+        self.have, self.bad = have, []
+
+    def num(self, v: Fraction, surface: str) -> None:
+        if self.have is None or abs(v) <= SMALL or v == 100 or v in self.have:
+            return
+        self.bad.append(surface.strip())
+
+    def year(self, y: int) -> None:
+        if self.have is not None and Fraction(y) not in self.have:
+            self.bad.append(str(y))
+
+
+def _date(s: str, g: _Ground | None = None) -> date:
+    m = _DATE.fullmatch(str(s or "").strip())
     if not m:
         raise CalcError(f"날짜를 읽지 못했다: 「{s}」 — 2026-08-31 꼴로")
     try:
-        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     except ValueError as e:
         raise CalcError(f"없는 날짜: 「{s}」") from e
+    if g:
+        g.year(d.year)                                   # 날짜는 연도만 근거와 맞댄다 — 월·일은 달력이 막는다
+    return d
 
 
 def _add_months(d: date, n: int) -> date:
     y, m = divmod(d.month - 1 + n, 12)
     y, m = d.year + y, m + 1
+    if not 1 <= y <= 9999:
+        raise CalcError("날짜 범위를 벗어났다")
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
@@ -98,11 +111,95 @@ def _fmt_date(d: date) -> str:
     return f"{d.year}년 {d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
 
 
-def _func(name: str, args: list[str]) -> tuple[Fraction | None, str]:
+def _num(expr: str, vals: dict | None = None, g: _Ground | None = None) -> Fraction:
+    """사칙연산 식 → 분수. 낱말 나누기 한 번으로 셈과 근거 대조를 함께 한다(따로 읽으면 어긋난다)."""
+    s = str(expr or "")
+    if len(s) > MAX_SRC:
+        raise CalcError("식이 너무 길다")
+    toks: list[tuple] = []
+    pos = 0
+    while pos < len(s):
+        m = _TOK.match(s, pos)
+        if not m or m.end() == pos:
+            raise CalcError(f"셈할 수 없는 꼴: 「{expr}」 — 수·사칙연산·괄호·{{앞 이름}}만")
+        pos = m.end()
+        if m.group("ref"):
+            key = m.group("ref")[1:-1].strip()
+            if vals is None or key not in vals:
+                raise CalcError(f"앞에 없는 이름: {{{key}}}")
+            toks.append(("n", vals[key], False))          # 코드가 셈한 값 — 대조하지 않는다
+        elif m.group("num"):
+            v = _value(m.group("num"), m.group("pct"), m.group("big"))
+            if g:
+                g.num(v, m.group(0))
+            if toks and toks[-1][0] == "n" and toks[-1][2]:
+                toks.append(("op", "+", False))           # 1억 5,000만 — 큰 단위 뒤에 바로 이은 수는 더한다
+            toks.append(("n", v, bool(m.group("big"))))
+        elif m.group("op"):
+            toks.append(("op", _OPS.get(m.group("op"), m.group("op")), False))
+        elif m.group("par"):
+            toks.append(("par", m.group("par"), False))
+        # 빈칸·한글 낱말(원·개월 같은 단위 글)은 건너뛴다
+    if not toks:
+        raise CalcError(f"셈할 것이 없다: 「{expr}」")
+
+    i = 0
+
+    def peek(kind: str, chars: str) -> bool:
+        return i < len(toks) and toks[i][0] == kind and toks[i][1] in chars
+
+    def atom() -> Fraction:
+        nonlocal i
+        if i >= len(toks):
+            raise CalcError(f"식이 끝나지 않았다: 「{expr}」")
+        kind, val, _ = toks[i]
+        i += 1
+        if kind == "op" and val in "+-":
+            v = atom()
+            return v if val == "+" else -v
+        if kind == "n":
+            return val
+        if kind == "par" and val == "(":
+            v = add()
+            if not peek("par", ")"):
+                raise CalcError(f"괄호가 맞지 않는다: 「{expr}」")
+            i += 1
+            return v
+        raise CalcError(f"셈할 수 없는 꼴: 「{expr}」")
+
+    def mul() -> Fraction:
+        nonlocal i
+        v = atom()
+        while peek("op", "*/"):
+            o = toks[i][1]
+            i += 1
+            b = atom()
+            if o == "/" and b == 0:
+                raise CalcError("0으로 나눌 수 없다")
+            v = _cap(v * b if o == "*" else v / b)
+        return v
+
+    def add() -> Fraction:
+        nonlocal i
+        v = mul()
+        while peek("op", "+-"):
+            o = toks[i][1]
+            i += 1
+            b = mul()
+            v = _cap(v + b if o == "+" else v - b)
+        return v
+
+    v = add()
+    if i != len(toks):
+        raise CalcError(f"셈할 수 없는 꼴: 「{expr}」")
+    return v
+
+
+def _func(name: str, args: list[str], vals: dict, g: _Ground | None) -> tuple[Fraction | None, str]:
     if name in ("months", "days"):
         if len(args) != 2:
             raise CalcError(f"{name}(시작, 끝) — 날짜 둘")
-        a, b = _date(args[0]), _date(args[1])
+        a, b = _date(args[0], g), _date(args[1], g)
         if name == "days":
             n = (b - a).days
             return Fraction(n), f"{n}일"
@@ -115,67 +212,21 @@ def _func(name: str, args: list[str]) -> tuple[Fraction | None, str]:
         return Fraction(sign * n), f"{sign * n}개월" + (f" {rest}일" if rest else "") + f"({n // 12}년 {n % 12}개월)"
     if len(args) != 2:
         raise CalcError(f"{name}(날짜, 수)")
-    d = _date(args[0])
+    d = _date(args[0], g)
+    k = _num(args[1], vals, g)
+    if k.denominator != 1 or abs(k) > 100000:
+        raise CalcError("더하는 수는 100,000 이하 정수")
+    k = int(k)
     try:
-        k = int(Fraction(_num(args[1])))
-    except (ValueError, ZeroDivisionError) as e:
-        raise CalcError(f"수를 읽지 못했다: 「{args[1]}」") from e
-    if abs(k) > 100000:
-        raise CalcError("더하는 수가 너무 크다")
-    out = {"add_years": lambda: _add_months(d, 12 * k), "add_months": lambda: _add_months(d, k),
-           "add_days": lambda: d + timedelta(days=k)}[name]()
+        out = {"add_years": lambda: _add_months(d, 12 * k), "add_months": lambda: _add_months(d, k),
+               "add_days": lambda: d + timedelta(days=k)}[name]()
+    except OverflowError as e:
+        raise CalcError("날짜 범위를 벗어났다") from e
     return None, _fmt_date(out)
 
 
-def _num(expr: str) -> Fraction:
-    """사칙연산 식 → 분수(정확한 값). 단위 글자(원·개월·명…)는 무시하고 만·억은 곱한다."""
-    s = str(expr or "").strip()
-    if len(s) > MAX_SRC:
-        raise CalcError("식이 너무 길다")
-    s = s.replace("×", "*").replace("x", "*").replace("X", "*").replace("÷", "/").replace("−", "-").replace("–", "-")
-    s = re.sub(r"(?<=\d),(?=\d{3})", "", s)
-    s = re.sub(r"(\d+(?:\.\d+)?)\s*(?:％|%|퍼센트)", r"(\1/100)", s)
-    s = re.sub(r"(\d+(?:\.\d+)?)\s*(조|억|천만|백만|십만|만|천)", lambda m: f"({m.group(1)}*{_UNIT[m.group(2)]})", s)
-    # 만·억 뒤에 바로 이어진 수(1억 5,000만) — 더하기로 잇는다
-    s = re.sub(r"\)\s*(?=\(?\d)", ")+", s)
-    s = re.sub(r"[가-힣]+", " ", s)
-    if not re.fullmatch(r"[\d.+\-*/()\s]*", s):
-        # 지수(1e9)·밑줄(1_000)·0x 같은 꼴은 근거 대조(_LIT)와 셈이 달리 읽는다 — 수·사칙연산·괄호만 받는다(12-31 보안 점검)
-        raise CalcError(f"셈할 수 없는 꼴: 「{expr}」 — 수·사칙연산·괄호만")
-    try:
-        tree = ast.parse(s, mode="eval")
-    except SyntaxError as e:
-        raise CalcError(f"식을 읽지 못했다: 「{expr}」") from e
-
-    def ev(n):
-        if isinstance(n, ast.Expression):
-            return ev(n.body)
-        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
-            return _cap(Fraction(str(n.value)))
-        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
-            v = ev(n.operand)
-            return v if isinstance(n.op, ast.UAdd) else -v
-        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-            a, b = ev(n.left), ev(n.right)
-            if isinstance(n.op, ast.Add):
-                return _cap(a + b)
-            if isinstance(n.op, ast.Sub):
-                return _cap(a - b)
-            if isinstance(n.op, ast.Mult):
-                return _cap(a * b)
-            if b == 0:
-                raise CalcError("0으로 나눌 수 없다")
-            return _cap(a / b)
-        raise CalcError(f"셈할 수 없는 꼴: 「{expr}」 — 수·사칙연산·괄호만")
-    return ev(tree)
-
-
-UNITS = ("원", "명", "개월", "개", "일", "년", "건", "회", "시간", "분", "곳", "과목", "학점", "점", "%", "배")   # 수 크기 글자(만·억) 없는 단위만
-_MONEY = re.compile(r"원|금액|수당|급여|보수|봉급|연봉|월급|비용|예산|사업비|지원금|장학금|상금|수수료|퇴직금")
-
-
 def unit_of(item: dict) -> str:
-    """결과 단위 — 준 것(unit) 그대로, 없으면 이름·식이 돈이면 「원」. 수치 관문이 「3억 1,500만 원」 을 「…원」 근거와만 맞대 보기 때문(12-31)."""
+    """결과 단위 — 정해 둔 단위(unit)만, 없으면 이름·식이 돈이면 「원」. 수치 관문이 「3억 1,500만 원」 을 「…원」 근거와만 맞대기 때문(12-31)."""
     u = str((item or {}).get("unit") or "").strip()
     if u in UNITS:
         return u
@@ -200,41 +251,45 @@ def fmt_num(v: Fraction, unit: str = "") -> str:
     return f"{float(v):,.4f}".rstrip("0").rstrip(".") + unit
 
 
+def clean_name(name: str) -> str:
+    """항목 이름은 보이기용 — 수·수 크기 글자를 지워 이름으로 근거를 꾸미지 못하게 한다(12-31 보안 점검)."""
+    n = re.sub(r"\d[\d,.]*\s*(?:%|％|퍼센트)?\s*(?:조|억|천만|백만|십만|만|천)?", "", str(name or ""))
+    n = re.sub(r"[{}]", "", n)
+    return re.sub(r"\s+", " ", n).strip(" _-·")[:40]
+
+
 def run(items: list[dict], evidence: str | None = None, allowed: set | None = None,
         out_vals: set | None = None) -> tuple[list[str], list[str]]:
     """항목마다 셈 — (결과 줄, 오류 줄). 앞 항목 결과는 {이름} 으로 다음 식에 쓸 수 있다.
 
-    evidence 를 주면 식에 쓴 수가 근거(요청·첨부·찾은 글·앞 셈 결과)에 있어야 한다 — 없는 수로 셈한 값이
-    「코드가 셈한 값」 으로 수치 관문을 지나가지 않게 한다(12-31 보안 점검)."""
+    evidence 를 주면 식의 수는 근거(요청·첨부·읽은 문서)와 allowed(앞서 코드가 셈한 값)에 있어야 한다 — 없는 수로 셈한 값이
+    「코드가 셈한 값」 으로 수치 관문을 지나가지 않게 한다. 결과 줄에는 식을 싣지 않고 이름(수 지움)과 값만 쓴다."""
     vals: dict[str, Fraction] = {}
     made: set = set()                    # 이번에 코드가 셈한 값(날짜는 연·월·일) — 다음 식의 근거로
+    have = None if evidence is None else numbers_in(evidence) | set(allowed or ())
     lines, errs = [], []
-    for it in (items or [])[:MAX_ITEMS]:
-        name = str((it or {}).get("name") or "").strip()[:40] or f"값{len(lines) + 1}"
-        expr = str((it or {}).get("expr") or "").strip()[:300]
+    for k, it in enumerate((items or [])[:MAX_ITEMS]):
+        raw = str((it or {}).get("name") or "").strip()[:40]
+        name = clean_name(raw) or f"값{k + 1}"
+        expr = str((it or {}).get("expr") or "").strip()
         try:
-            if evidence is not None:
-                bad = ungrounded(expr, evidence, set(allowed or ()) | made)
-                if bad:
-                    raise CalcError(f"근거에 없는 수 {', '.join(bad[:4])} — 먼저 search 로 찾은 값만 쓴다")
-            src = re.sub(r"\{([^{}]{1,40})\}", lambda m: f"({vals[m.group(1).strip()]})" if m.group(1).strip() in vals
-                         else (_ for _ in ()).throw(CalcError(f"앞에 없는 이름: {{{m.group(1)}}}")), expr)
-            if len(src) > MAX_SRC:
-                raise CalcError("식이 너무 길다")
-            fm = _FUNC.match(src)
-            if _DATE.fullmatch(src.strip()):
-                v, shown = None, _fmt_date(_date(src))          # 날짜 하나(정년퇴직일 같은 기준일)
+            g = _Ground(None if have is None else have | made)
+            fm = _FUNC.match(expr)
+            if _DATE.fullmatch(expr):
+                v, shown = None, _fmt_date(_date(expr, g))          # 날짜 하나(정년퇴직일 같은 기준일)
             elif fm:
-                v, shown = _func(fm.group(1), [x.strip() for x in fm.group(2).split(",")])
+                v, shown = _func(fm.group(1), [x.strip() for x in fm.group(2).split(",")], vals, g)
             else:
-                v = _num(src)
+                v = _num(expr, vals, g)
                 shown = fmt_num(v, unit_of(it))
+            if g.bad:
+                raise CalcError(f"근거에 없는 수 {', '.join(dict.fromkeys(g.bad[:4]))} — 먼저 search 로 찾은 값만 쓴다")
             if v is not None:
-                vals[name] = v
+                vals[raw] = vals[name] = v
                 made.add(v)
             else:
                 made.update(Fraction(int(x)) for x in re.findall(r"\d+", shown))   # 날짜 결과(2031년 3월 15일)
-            lines.append(f"{name}: {expr} = {shown}")
+            lines.append(f"{name} = {shown}")
         except CalcError as e:
             errs.append(f"{name}: {e}")
     if out_vals is not None:

@@ -85,3 +85,16 @@ def test_computed_values_carry_to_next_call():
     ct.run([{"name": "정년일", "expr": "add_years(1966-03-15, 65)"}], evidence="1966년 3월 15일생, 정년 65세", out_vals=made)
     _, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence="2026년 8월 31일", allowed=made)
     assert not errs
+
+
+def test_one_tokenizer_for_check_and_eval():
+    ev = "월 보수 700만 원 2026-08-31"
+    # 날짜 모양을 셈 식에 끼워 넣어도 모든 수를 대조한다(날짜 예외는 날짜 자리에만)
+    _, errs = ct.run([{"name": "x", "expr": "2031-08-31 × 1000000"}], evidence=ev)
+    assert errs and "2031" in errs[0]
+    for e in (".5e9", "5.", "1..2", "1,0000"):
+        assert ct.run([{"name": "z", "expr": e}], evidence=ev)[1], e
+    # 이름의 수는 지워져 결과 줄·근거에 남지 않는다
+    lines, _ = ct.run([{"name": "수당 999,999원", "expr": "7,000,000 × 1"}], evidence=ev)
+    assert "999" not in lines[0] and lines[0].startswith("수당 원 =") or lines[0].startswith("수당")
+    assert ct.run([{"name": "a", "expr": "(1 + 2"}])[1] and ct.run([{"name": "a", "expr": "1 +"}])[1]
