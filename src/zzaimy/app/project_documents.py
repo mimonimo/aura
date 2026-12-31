@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import re
+
 from zzaimy.app.access_policy import visible
 
 GROUPS = (("attached", "첨부 문서"), ("reference", "참고 문서"), ("rules", "기준 문서"))
@@ -22,6 +24,23 @@ GROUP_LABELS = dict(GROUPS)
 AGENT_NOTE = "에이전트 참고"                # 에이전트가 답·초안의 근거로 불러온 문서(어떻게 찾았는지는 화면에 보이지 않는다)
 REFERENCE_LIMIT = 40
 AGENT_RULE_NOTE = "에이전트 근거 기준"
+CITED_ORIGINS = ("답에 인용", "교내 규정")      # 답이 이름을 짚은 근거 — 규정이면 기준 문서로
+
+
+def title_core(title: str) -> str:
+    """문서 제목의 알맹이 — 번호 머리(4-19)·판 날짜 꼬리(· 2019년 12월 12일)·학교 이름·빈칸을 뗀다.
+    같은 규정이 사업 문서 사본·옛 판으로 여러 번 올라 있어 패널에 거듭 떴다(12-31 점검 4236~4238)."""
+    t = re.sub(r"\.(pdf|hwpx?|docx?|txt)$", "", str(title or ""), flags=re.I)
+    t = re.sub(r"^\s*\d+(?:-\d+)*\s+", "", t)
+    t = re.split(r"\s+·\s+", t)[0]
+    t = re.sub(r"^(?:영남이공대학교|영남이공대학)\s*", "", t)
+    return re.sub(r"[\s·.,()\[\]「」《》]", "", t)
+
+
+def cited(title: str, text: str) -> bool:
+    """답 글이 그 문서 이름을 짚었나 — 제목 알맹이(여섯 자 이상)가 빈칸 뗀 답 글에 있으면."""
+    core = title_core(title)
+    return len(core) >= 6 and core in re.sub(r"\s+", "", str(text or ""))
 
 
 def _is_criteria(d: dict) -> bool:
@@ -61,7 +80,9 @@ def agent_doc_ids(db, sids: list[int]) -> list[tuple[int, str]]:
             did = int(r[0])
         except (TypeError, ValueError):
             continue
-        out.setdefault(did, r[1] or "")
+        prev = out.get(did)
+        o = r[1] or ""
+        out[did] = o if prev is None else (prev if o in prev.split("|") else prev + "|" + o)   # 문서마다 모든 출처
     return list(out.items())
 
 
@@ -123,13 +144,24 @@ def collect(db, project: dict | None = None, session_id: int | None = None, *,
         if len(groups["reference"]) >= REFERENCE_LIMIT:
             break
         _add(_doc(did), "reference", "작업 원본으로 불러옴")
-    for did, _origin in agent_doc_ids(db, sids):
+    agent = agent_doc_ids(db, sids)
+    rule_cores = {c for c in (title_core(d.get("filename") or "") for d in groups["rules"]) if len(c) >= 6}
+    for did, origin in agent:
         d = _doc(did)
-        if d and d.get("doc_type") == "regulation":
-            # 에이전트가 근거로 쓴 교내 규정은 기준 문서 — 규정 질의의 근거 규정이 참고 문서에 섞였다(12-30 점검).
-            # 검색으로 만난 다른 사업의 공고·지침(교수학습지침서 등)은 이 일의 기준이 아니라 참고 문서로 둔다
+        if d and d.get("doc_type") == "regulation" and any(o in CITED_ORIGINS for o in origin.split("|")):
+            # 답이 짚은 교내 규정은 기준 문서(12-30 점검). 읽기만 하고 답에 안 쓴 규정(명예교수 임용 규정 등)은 참고로
+            core = title_core(d.get("filename") or "")
+            if len(core) >= 6:
+                if core in rule_cores:
+                    continue                              # 같은 규정의 다른 판·사본은 한 번만
+                rule_cores.add(core)
             _add(d, "rules", AGENT_RULE_NOTE)
+    for did, origin in agent:
+        d = _doc(did)
+        if not d or int(d["id"]) in seen:
             continue
+        if d.get("kind") == "regulation" and title_core(d.get("filename") or "") in rule_cores:
+            continue                                      # 기준에 오른 규정의 사업 문서 사본·옛 판(4-19 …, 2009 정관)
         if len(groups["reference"]) >= REFERENCE_LIMIT:
             continue
         _add(d, "reference", AGENT_NOTE)

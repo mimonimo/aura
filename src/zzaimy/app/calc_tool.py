@@ -96,13 +96,6 @@ class _Ground:
         if not small:
             self.bad.append(surface.strip())
 
-    def _derived_year(self, y: int) -> bool:
-        """근거 연도 + 근거 수(1966년생 + 정년 65세 = 2031)로 나오는 연도 — 날짜 자리에서만 쓴다(12-31 재현 4238:
-        맞게 2031-08-31 로 셈하려다 2031 이 근거에 글자로 없어 막히고, 답 작성기가 53개월을 지어냈다)."""
-        ys = [int(v) for v in self.have if v.denominator == 1 and 1900 <= v <= 2100]
-        ns = {int(v) for v in self.have if v.denominator == 1 and 0 < v <= 100}
-        return any((y - x) in ns for x in ys)
-
     def ref(self, grounded: bool) -> None:
         if grounded:
             self.grounded += 1
@@ -111,8 +104,6 @@ class _Ground:
         if self.have is None:
             return
         if Fraction(y) in self.have:
-            self.grounded += 1
-        elif self._derived_year(y):
             self.grounded += 1
         elif y not in self.years:                 # 오늘 연도(「올해」)는 날짜 자리에만 — 셈 식의 근거로는 안 친다
             self.bad.append(str(y))
@@ -333,7 +324,10 @@ def run(items: list[dict], evidence: str | None = None, allowed: set | None = No
                     made.add(v)
                     sure.update((raw, name))
             elif ok:
-                made.update(Fraction(int(x)) for x in re.findall(r"\d+", shown))   # 날짜 결과(2031년 3월 15일)
+                # 날짜 결과는 연도만 다음 셈의 근거로 — 월·일은 대조하지 않은 값이다(12-31 보안 점검)
+                y_ = re.match(r"(\d{4})년", shown)
+                if y_:
+                    made.add(Fraction(int(y_.group(1))))
             lines.append(f"{name} = {shown}")
         except CalcError as e:
             errs.append(f"{name}: {e}")

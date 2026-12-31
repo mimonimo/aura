@@ -24,11 +24,28 @@ def test_collect_routes_criteria_to_rules(monkeypatch):
             3: {"id": 3, "kind": "plan"}, 4: {"id": 4, "kind": "report"}, 5: {"id": 5, "kind": "guideline"}}
     db = FakeDB(docs, [{"kind": "attachment", "session_id": 9, "doc_id": 1}, {"kind": "attachment", "session_id": 9, "doc_id": 4}], [])
     monkeypatch.setattr(pd, "visible", lambda d, **k: True)
-    monkeypatch.setattr(pd, "agent_doc_ids", lambda db_, sids: [(2, ""), (3, ""), (5, "")])
+    monkeypatch.setattr(pd, "agent_doc_ids", lambda db_, sids: [(2, "에이전트가 읽음|답에 인용"), (3, ""), (5, "")])
     g = pd.collect(db, None, 9)
-    assert [d["id"] for d in g["rules"]] == [1, 2]
+    assert [d["id"] for d in g["rules"]] == [1, 2]       # 답이 짚은 규정은 기준
     assert [d["id"] for d in g["attached"]] == [4]
     assert [d["id"] for d in g["reference"]] == [3, 5]   # 검색으로 만난 다른 사업 지침은 참고
+
+
+def test_read_but_uncited_regulation_is_reference_and_copies_hidden(monkeypatch):
+    docs = {10: {"id": 10, "doc_type": "regulation", "kind": "regulation", "filename": "영남이공대학교 교직원 명예퇴직수당 지급 규정 · 2019년 12월 12일"},
+            11: {"id": 11, "doc_type": "grant", "kind": "regulation", "filename": "4-19 교직원 명예퇴직수당 지급 규정"},
+            12: {"id": 12, "doc_type": "regulation", "kind": "regulation", "filename": "영남이공대학 명예교수 임용 규정 · 2010년 11월 25일"}}
+    db = FakeDB(docs, [], [])
+    monkeypatch.setattr(pd, "visible", lambda d, **k: True)
+    monkeypatch.setattr(pd, "agent_doc_ids", lambda db_, sids: [(10, "답에 인용"), (11, "사업 문서"), (12, "에이전트가 읽음")])
+    g = pd.collect(db, None, 9)
+    assert [d["id"] for d in g["rules"]] == [10]
+    assert [d["id"] for d in g["reference"]] == [12]     # 사본(4-19 …)은 숨기고, 읽기만 한 규정은 참고
+
+
+def test_cited_matches_title_core():
+    assert pd.cited("4-19 교직원 명예퇴직수당 지급 규정", "《영남이공대학교 교직원 명예퇴직수당 지급 규정》 제3조")
+    assert not pd.cited("2019년도 사회맞춤형 인재양성 유공자 표창 계획", "명예퇴직수당은 3억 1,500만 원")
 
 
 def test_library_search_hits_are_weak():

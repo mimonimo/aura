@@ -4473,7 +4473,22 @@ def create_app(
             answer_timing.update(getattr(r, "last_timing", None) or {})    # 걸음 기록용 — 근거 찾기·생성 시간
             src = getattr(r, "last_sources", None)
             if src is not None:
+                from zzaimy.app.project_documents import cited as _cited
+                # 답 작성기의 검색에 걸렸을 뿐 답이 짚지 않은 문서는 약한 근거 — 표창 계획·RISE 퇴직금 적립 같은 것이
+                # 문서 패널 참고 문서에 올랐다(12-31 점검 4237). 답 안 이름 링크에는 그대로 쓴다
+                for s_ in src:
+                    if not s_.get("weak") and s_.get("doc_id") and not _cited(s_.get("title") or "", text):
+                        s_["weak"] = True
                 _chat_sources.setdefault(session_id, []).extend(src)
+            # 에이전트가 찾은 근거 가운데 답이 이름을 짚은 문서 — 패널 기준·참고에(4238: 인용한 연봉계약제 규정이 빠졌다)
+            from zzaimy.app.project_documents import cited as _cited2
+            _seen_c = set()
+            for e in found:
+                did_ = e.get("doc_id")
+                if did_ is not None and did_ not in _seen_c and _cited2(e.get("title") or "", text):
+                    _seen_c.add(did_)
+                    _chat_sources.setdefault(session_id, []).append({"title": e.get("title") or "", "heading": "", "snippet": "",
+                                                                    "doc_id": did_, "origin": "답에 인용", "weak": False})
             mid_ = db.add_chat(session_id, "assistant", _scrub_internal((scope_msg + "\n\n" if scope_msg else "") + text))
             if getattr(r, "last_reasoning", ""):
                 db.set_setting(f"chat_cot:{int(mid_)}", r.last_reasoning[:6000])

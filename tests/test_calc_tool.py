@@ -92,7 +92,7 @@ def test_one_tokenizer_for_check_and_eval():
     ev = "월 보수 700만 원 2026-08-31"
     # 날짜 모양을 셈 식에 끼워 넣어도 모든 수를 대조한다(날짜 예외는 날짜 자리에만)
     _, errs = ct.run([{"name": "x", "expr": "2031-08-31 × 1000000"}], evidence=ev)
-    assert errs and "2040" in errs[0]
+    assert errs and "2031" in errs[0]
     for e in (".5e9", "5.", "1..2", "1,0000"):
         assert ct.run([{"name": "z", "expr": e}], evidence=ev)[1], e
     # 이름의 수는 지워져 결과 줄·근거에 남지 않는다
@@ -140,7 +140,8 @@ def test_small_constants_and_today_do_not_ground():
 
 def test_year_from_evidence_year_plus_age():
     ev = "1966년 3월생, 교원의 정년은 만 65세로 하고 학기의 말일로 한다. 2026년 8월 31일 퇴직"
-    lines, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence=ev)
-    assert not errs and lines[0].endswith("60개월(5년 0개월)")
-    _, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2045-08-31)"}], evidence=ev)
-    assert errs and "add_years" in errs[0]
+    _, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence=ev)
+    assert errs and "add_years" in errs[0]                          # 셈하지 않은 연도는 근거가 아니다 — 먼저 add_years
+    lines, errs = ct.run([{"name": "정년일", "expr": "add_years(1966-03-01, 65)"},
+                          {"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence=ev)
+    assert not errs and lines[1].endswith("60개월(5년 0개월)")
