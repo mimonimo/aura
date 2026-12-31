@@ -179,3 +179,15 @@ def test_chain_intermediate_value_is_supported():
     # 근거 없는 수가 둘이면 그대로 표시한다
     out, bad = flag_unsupported("- 수당 = 999만 원 × 77개월 = 315,000,000원(3억 1,500만 원)", [ev])
     assert bad
+
+
+def test_chain_intermediate_needs_exact_value_and_positive_grounding():
+    from zzaimy.verify.numbers import implied_operands
+    ev = ["월 봉급 700만 원, 지급률 75％\n명예퇴직수당 = 315,000,000원(3억 1,500만 원)\n정년잔여월수 = 60개월"]
+    assert implied_operands("수당 = 700만 원 × 75% × 60개월\n= 525만 원 × 60개월\n= 3억 1,500만 원", ev) == ["525만 원"]
+    # 0.5% 안이지만 정확한 값(525만)이 아닌 수는 근거로 보지 않는다
+    assert implied_operands("= 526만 원 × 60개월 = 315,000,000원", ev) == []
+    # 끝 값이 근거에 없으면 아무것도 인정하지 않는다
+    assert implied_operands("= 999만 원 × 60개월 = 599,400,000원", ev) == []
+    # 다른 마디 수가 근거에 없으면(표시만 없을 뿐인 작은 수 포함) 인정하지 않는다
+    assert implied_operands("= 5,250만 원 × 6 = 315,000,000원", ev) == []

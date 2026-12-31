@@ -2802,34 +2802,75 @@ def flag_unsupported(text: str, evidence_texts: list[str]) -> tuple[str, list[st
 
 def implied_operands(text: str, evidence_texts: list[str]) -> list[str]:
     """곱셈 사슬(「수당 = 700만 원 × 75% × 60개월 / = 525만 원 × 60개월 / = 3억 1,500만 원」)의 중간 마디 수.
-    사슬의 마지막 값이 근거 있고, 곱셈 마디마다 셈이 그 값과 맞고, 그 마디에서 근거 없는 수가 하나뿐이면 그 수는
-    근거 수로부터 나오는 값(525만 = 3억 1,500만 ÷ 60)이라 근거 있는 값으로 본다. 12-31 4247: 맞는 중간 값 525만에 「근거 확인 필요」.
+    사슬 끝 값과 곱셈 마디의 다른 수가 모두 근거 색인에 있고(supported_calcs 와 같은 양의 확인 — 표시가 없다는 것은 근거가 아니다),
+    남은 수 하나가 끝 값 ÷ 나머지 곱과 그 수의 마지막 표시 자리 반 칸 안에서 같을 때만 그 수를 근거 있는 값으로 본다
+    (525만 = 3억 1,500만 ÷ 60). 12-31 4247: 맞는 중간 값 525만에 「근거 확인 필요」. 보안 검토 12-31: 양의 확인·정확한 값.
     더하기·빼기·나누기가 섞인 마디, 근거 없는 수가 둘 이상인 마디, 0 은 다루지 않는다(닫힌 쪽)."""
+    from fractions import Fraction
+    ev_surface, ev_canon, _money = _ev_index(list(evidence_texts or []))["allowed"]
+    mults = {"천만": 10**7, "백만": 10**6, "십만": 10**5, "조": 10**12, "억": 10**8, "만": 10**4, "천": 10**3}
+
+    def parse(term: str):
+        """(값 Fraction, 반 칸 허용폭 Fraction, 근거 있음) — 읽지 못하면 None."""
+        m = _CAL_OPERAND.fullmatch(term.strip())
+        if not m:
+            return None
+        n, unit = m.group(1).replace(",", ""), re.sub(r"\s", "", m.group(2) or "")
+        sc = re.match(r"천만|백만|십만|조|억|만|천", unit)
+        mult = Fraction(mults[sc.group(0)]) if sc else Fraction(1)
+        if unit.endswith("%") or unit.endswith("퍼센트"):
+            mult /= 100
+        try:
+            val = Fraction(n) * mult
+        except (ValueError, ZeroDivisionError):
+            return None
+        dec = len(n.split(".")[1]) if "." in n else 0
+        half = mult / (2 * 10 ** dec)
+        try:
+            canon = _fmt(Decimal(str(_amount_value(m.group(0).strip()) if sc else Decimal(n))))
+        except Exception:
+            return None
+        grounded = (_CAL_NUMS.get(n) == unit and unit != "") or canon in ev_canon or (not sc and n in ev_surface)
+        return val, half, grounded
+
     view = re.sub(r"\*\*|__", "", text or "")
     view = re.sub(r"\n[ \t]*(?:[-*•>]\s*)?(?=[=＝])", " ", view)          # 「- = …」 로 이어 쓴 줄은 앞 줄의 이음
-    ok = lambda sf: bool(sf.strip()) and not _rewrite_unsupported(sf, evidence_texts, mark=True)[1]
     out: list[str] = []
     for line in view.split("\n"):
         if len(line) > 600 or not re.search(r"[=＝]", line):
             continue
         segs = [x.strip() for x in re.split(r"[=＝]", line)]
-        last = re.match(r"(?:약\s*)?(\d[\d,.]*\s*(?:조|억|천만|백만|만|천)?(?:\s*\d[\d,]*\s*(?:만|천))?\s*(?:원|명|개월|%)?)", segs[-1])
-        if not last:
-            continue
-        final_s = last.group(1)
-        final = _amount_value(final_s)
-        if not final or not ok(final_s):
-            continue
+        last = re.match(r"(?:약\s*)?(\d[\d,]*\s?(?:조|억)\s?\d[\d,]*\s?만\s?원?|\d[\d,]*(?:\.\d+)?\s?(?:천만|백만|십만|조|억|만|천)?\s?(?:원|명|개월|%)?)(?![\d,.])", segs[-1])
+        fin = None
+        if last and re.search(r"(?:조|억)\s?\d", last.group(1)):
+            try:                                             # 「3억 1,500만 원」 같은 겹 단위 금액 — 값 전체가 근거 값과 같아야 한다
+                v_ = _amount_value(last.group(1))
+                fin = (Fraction(str(v_)), 0, _fmt(Decimal(str(v_))) in ev_canon) if v_ else None
+            except Exception:
+                fin = None
+        elif last:
+            fin = parse(last.group(1))
+        if not fin or not fin[2] or fin[0] == 0:
+            continue                                         # 끝 값부터 근거 색인에 있어야 한다
         for seg in segs[1:-1] + [re.sub(r"^[^\d]*", "", segs[0])]:
             if not re.search(r"[×xX*]", seg) or re.search(r"[+÷/]|\s[\-−]\s", seg):
                 continue
-            got = _eval_calc(seg)
-            if got is None or abs(got - final) > max(abs(final) / 200, 0.5):
+            terms = [o.strip() for o in re.split(r"\s*[×xX*]\s*", seg) if o.strip()]
+            parsed = [parse(o) for o in terms]
+            if len(terms) < 2 or not all(parsed):
                 continue
-            ops = [o.strip() for o in re.split(r"\s*[×xX*]\s*", seg) if o.strip()]
-            bad_ops = [o for o in ops if not ok(o)]
-            if len(bad_ops) == 1 and (_amount_value(bad_ops[0]) or 0) != 0:
-                out.append(bad_ops[0])
+            bad = [k for k, q in enumerate(parsed) if not q[2]]
+            if len(bad) != 1:
+                continue
+            k = bad[0]
+            rest = Fraction(1)
+            for idx, q in enumerate(parsed):
+                if idx != k:
+                    rest *= q[0]
+            if rest == 0 or parsed[k][0] == 0:
+                continue
+            if abs(fin[0] / rest - parsed[k][0]) <= parsed[k][1]:
+                out.append(terms[k])
     return out
 
 
