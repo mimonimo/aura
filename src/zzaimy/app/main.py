@@ -4404,10 +4404,10 @@ def create_app(
                 raise doc_agent.Retry("calc 는 args {items: [{name, expr}]} — 예: {name: 잔여월수, expr: months(2026-08-31, 2031-08-31)}")
             # 근거는 담당자 요청·첨부·찾아 읽은 문서 본문과 앞서 코드가 셈한 값만 — 모델이 쓴 메모·이름은 넣지 않는다(12-31 보안 점검)
             import datetime as _dt_c
-            ev_ = "\n".join([q or "", attachment_text or "", *[str(e.get("text") or "") for e in found],
-                             _dt_c.date.today().isoformat()])          # 「올해」 같은 말은 오늘 날짜가 근거
+            ev_ = "\n".join([q or "", attachment_text or "", *[str(e.get("text") or "") for e in found]])
             made_: set = set()
-            lines, errs = _ct.run(items, evidence=ev_, allowed=calc_vals, out_vals=made_)
+            lines, errs = _ct.run(items, evidence=ev_, allowed=calc_vals, out_vals=made_,
+                                 years={_dt_c.date.today().year})       # 「올해」 는 날짜의 연도 자리에만
             calc_vals.update(made_)
             if lines:
                 # 마지막 셈만 답 작성기에 — 에이전트가 54개월로 셈했다 60개월로 고쳐 다시 셈하면 앞의 틀린 값까지

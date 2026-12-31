@@ -92,7 +92,7 @@ def test_one_tokenizer_for_check_and_eval():
     ev = "월 보수 700만 원 2026-08-31"
     # 날짜 모양을 셈 식에 끼워 넣어도 모든 수를 대조한다(날짜 예외는 날짜 자리에만)
     _, errs = ct.run([{"name": "x", "expr": "2031-08-31 × 1000000"}], evidence=ev)
-    assert errs and "2031" in errs[0]
+    assert errs and "2040" in errs[0]
     for e in (".5e9", "5.", "1..2", "1,0000"):
         assert ct.run([{"name": "z", "expr": e}], evidence=ev)[1], e
     # 이름의 수는 지워져 결과 줄·근거에 남지 않는다
@@ -125,3 +125,22 @@ def test_timing_hint_when_raw_computed_date_is_used():
     fixed = [{"name": "정년일", "expr": "add_years(1966-03-31, 65)"}, {"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}]
     assert ct.timing_hint(fixed, ev) == ""
     assert ct.timing_hint(raw, "정년은 만 65세로 한다.") == ""
+
+
+def test_small_constants_and_today_do_not_ground():
+    ev = "기준일 2026-12-31, 월 보수 700만 원"
+    assert ct.run([{"name": "x", "expr": "12 × 12 × 12"}], evidence=ev)[1]            # 12 는 근거에 있어도 작은 상수
+    lines, errs = ct.run([{"name": "a", "expr": "3 × 4"}, {"name": "b", "expr": "{a} × {a} × {a} × 1000"}], evidence=ev)
+    assert errs and "b" in errs[-1]                                                     # 근거 없는 결과를 불러도 근거가 아니다
+    # 「올해」 연도는 날짜 자리에만
+    lines, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2040-08-31)"}], evidence="1966년생 65세", years={2026})
+    assert errs and "2040" in errs[0]
+    assert ct.run([{"name": "x", "expr": "2026 × 1000"}], evidence="월 보수 700만 원", years={2026})[1]
+
+
+def test_year_from_evidence_year_plus_age():
+    ev = "1966년 3월생, 교원의 정년은 만 65세로 하고 학기의 말일로 한다. 2026년 8월 31일 퇴직"
+    lines, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence=ev)
+    assert not errs and lines[0].endswith("60개월(5년 0개월)")
+    _, errs = ct.run([{"name": "m", "expr": "months(2026-08-31, 2045-08-31)"}], evidence=ev)
+    assert errs and "add_years" in errs[0]

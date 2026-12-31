@@ -82,28 +82,39 @@ def numbers_in(text: str) -> set[Fraction]:
 class _Ground:
     """식에 쓴 수를 근거와 맞대 본다. have 가 None 이면 대조하지 않는다."""
 
-    def __init__(self, have: set | None):
-        self.have, self.bad, self.grounded = have, [], 0
+    def __init__(self, have: set | None, years: set | None = None):
+        self.have, self.years, self.bad, self.grounded = have, set(years or ()), [], 0
 
     def num(self, v: Fraction, surface: str) -> None:
         if self.have is None:
             return
+        small = abs(v) <= SMALL or v == 100
         if v in self.have:
-            self.grounded += 1
+            if not small:
+                self.grounded += 1                # 작은 짜임 상수는 근거에 있어도 「근거 있는 수」로 치지 않는다
             return
-        if abs(v) <= SMALL or v == 100:
-            return
-        self.bad.append(surface.strip())
+        if not small:
+            self.bad.append(surface.strip())
 
-    def ref(self) -> None:
-        self.grounded += 1
+    def _derived_year(self, y: int) -> bool:
+        """근거 연도 + 근거 수(1966년생 + 정년 65세 = 2031)로 나오는 연도 — 날짜 자리에서만 쓴다(12-31 재현 4238:
+        맞게 2031-08-31 로 셈하려다 2031 이 근거에 글자로 없어 막히고, 답 작성기가 53개월을 지어냈다)."""
+        ys = [int(v) for v in self.have if v.denominator == 1 and 1900 <= v <= 2100]
+        ns = {int(v) for v in self.have if v.denominator == 1 and 0 < v <= 100}
+        return any((y - x) in ns for x in ys)
+
+    def ref(self, grounded: bool) -> None:
+        if grounded:
+            self.grounded += 1
 
     def year(self, y: int) -> None:
         if self.have is None:
             return
         if Fraction(y) in self.have:
             self.grounded += 1
-        else:
+        elif self._derived_year(y):
+            self.grounded += 1
+        elif y not in self.years:                 # 오늘 연도(「올해」)는 날짜 자리에만 — 셈 식의 근거로는 안 친다
             self.bad.append(str(y))
 
 
@@ -132,7 +143,7 @@ def _fmt_date(d: date) -> str:
     return f"{d.year}년 {d.month}월 {d.day}일({'월화수목금토일'[d.weekday()]})"
 
 
-def _num(expr: str, vals: dict | None = None, g: _Ground | None = None) -> Fraction:
+def _num(expr: str, vals: dict | None = None, g: _Ground | None = None, sure: set | None = None) -> Fraction:
     """사칙연산 식 → 분수. 낱말 나누기 한 번으로 셈과 근거 대조를 함께 한다(따로 읽으면 어긋난다)."""
     s = str(expr or "")
     if len(s) > MAX_SRC:
@@ -150,7 +161,7 @@ def _num(expr: str, vals: dict | None = None, g: _Ground | None = None) -> Fract
                 raise CalcError(f"앞에 없는 이름: {{{key}}}")
             toks.append(("n", vals[key], False))          # 코드가 셈한 값 — 대조하지 않는다
             if g:
-                g.ref()
+                g.ref(sure is None or key in sure)
         elif m.group("num"):
             v = _value(m.group("num"), m.group("pct"), m.group("big"))
             if g:
@@ -221,7 +232,7 @@ def _num(expr: str, vals: dict | None = None, g: _Ground | None = None) -> Fract
     return v
 
 
-def _func(name: str, args: list[str], vals: dict, g: _Ground | None) -> tuple[Fraction | None, str]:
+def _func(name: str, args: list[str], vals: dict, g: _Ground | None, sure: set | None = None) -> tuple[Fraction | None, str]:
     if name in ("months", "days"):
         if len(args) != 2:
             raise CalcError(f"{name}(시작, 끝) — 날짜 둘")
@@ -239,7 +250,7 @@ def _func(name: str, args: list[str], vals: dict, g: _Ground | None) -> tuple[Fr
     if len(args) != 2:
         raise CalcError(f"{name}(날짜, 수)")
     d = _date(args[0], g)
-    k = _num(args[1], vals, g)
+    k = _num(args[1], vals, g, sure)
     if k.denominator != 1 or abs(k) > 100000:
         raise CalcError("더하는 수는 100,000 이하 정수")
     k = int(k)
@@ -285,13 +296,14 @@ def clean_name(name: str) -> str:
 
 
 def run(items: list[dict], evidence: str | None = None, allowed: set | None = None,
-        out_vals: set | None = None) -> tuple[list[str], list[str]]:
+        out_vals: set | None = None, years: set | None = None) -> tuple[list[str], list[str]]:
     """항목마다 셈 — (결과 줄, 오류 줄). 앞 항목 결과는 {이름} 으로 다음 식에 쓸 수 있다.
 
     evidence 를 주면 식의 수는 근거(요청·첨부·읽은 문서)와 allowed(앞서 코드가 셈한 값)에 있어야 한다 — 없는 수로 셈한 값이
     「코드가 셈한 값」 으로 수치 관문을 지나가지 않게 한다. 결과 줄에는 식을 싣지 않고 이름(수 지움)과 값만 쓴다."""
     vals: dict[str, Fraction] = {}
     made: set = set()                    # 이번에 코드가 셈한 값(날짜는 연·월·일) — 다음 식의 근거로
+    sure: set = set()                    # 근거 있는 수에서 나온 항목 이름 — {이름} 으로 불러도 근거로 친다
     have = None if evidence is None else numbers_in(evidence) | set(allowed or ())
     lines, errs = [], []
     for k, it in enumerate((items or [])[:MAX_ITEMS]):
@@ -299,24 +311,28 @@ def run(items: list[dict], evidence: str | None = None, allowed: set | None = No
         name = clean_name(raw) or f"값{k + 1}"
         expr = str((it or {}).get("expr") or "").strip()
         try:
-            g = _Ground(None if have is None else have | made)
+            g = _Ground(None if have is None else have | made, years)
             fm = _FUNC.match(expr)
             if _DATE.fullmatch(expr):
                 v, shown = None, _fmt_date(_date(expr, g))          # 날짜 하나(정년퇴직일 같은 기준일)
             elif fm:
-                v, shown = _func(fm.group(1), [x.strip() for x in fm.group(2).split(",")], vals, g)
+                v, shown = _func(fm.group(1), [x.strip() for x in fm.group(2).split(",")], vals, g, sure)
             else:
-                v = _num(expr, vals, g)
+                v = _num(expr, vals, g, sure)
                 shown = fmt_num(v, unit_of(it))
-            if have is not None and not g.grounded and not g.bad and (v is None or abs(v) > SMALL):
+            if have is not None and not g.grounded and not g.bad and v is not None and abs(v) > SMALL:
                 # 작은 짜임 상수끼리만 곱해 큰 수를 만들 수 없다 — 근거에 있는 수나 앞 셈 값이 하나는 있어야 한다
                 raise CalcError("근거에 있는 수가 하나도 없다 — search 로 찾은 값이나 {앞 이름} 을 넣는다")
             if g.bad:
-                raise CalcError(f"근거에 없는 수 {', '.join(dict.fromkeys(g.bad[:4]))} — 먼저 search 로 찾은 값만 쓴다")
+                raise CalcError(f"근거에 없는 수 {', '.join(dict.fromkeys(g.bad[:4]))} — 근거에서 찾은 값만 쓴다. "
+                                "근거 날짜에서 나오는 날짜는 add_years·add_months 로 먼저 셈해 그 결과를 쓴다")
+            ok = have is None or g.grounded > 0           # 근거 있는 수에서 나온 결과만 다음 셈의 근거로
             if v is not None:
                 vals[raw] = vals[name] = v
-                made.add(v)
-            else:
+                if ok:
+                    made.add(v)
+                    sure.update((raw, name))
+            elif ok:
                 made.update(Fraction(int(x)) for x in re.findall(r"\d+", shown))   # 날짜 결과(2031년 3월 15일)
             lines.append(f"{name} = {shown}")
         except CalcError as e:
