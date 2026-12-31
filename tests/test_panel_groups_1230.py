@@ -55,3 +55,9 @@ def test_library_search_hits_are_weak():
     m._sink([{"doc_id": 7, "title": "t", "text": "x"}], "문서함 검색")
     m._sink([{"doc_id": 8, "title": "t", "text": "x"}], "프로젝트 문서")
     assert [s["weak"] for s in m.sink] == [True, False]
+
+
+def test_cited_accepts_shortened_names():
+    assert pd.cited("영남이공대학교 교직원 명예퇴직수당 지급 규정 · 2019년 12월 12일", "같은 규정 별표에 따라 명예퇴직수당 규정 제3조를 보면")
+    assert not pd.cited("영남이공대학교 직원인사 규정 · 2022년 03월 24일", "영남이공대학교 교원인사 규정 제5조")
+    assert not pd.cited("영남이공대학 명예교수 임용 규정", "명예퇴직수당 규정")

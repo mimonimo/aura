@@ -154,3 +154,9 @@ def test_timing_hint_asks_for_term_definition():
     assert "학기" in h and "시작·끝" in h
     ev2 = ev + " 제8조(학기) 제1학기 : 3월 1일부터 8월 31일 까지 제2학기 : 9월 1일부터 다음해 2월말일 까지"
     assert ct.timing_hint(items, ev2) == ""
+
+
+def test_fix_calculations_reads_bold_results():
+    from zzaimy.verify.numbers import fix_calculations
+    out, fixed = fix_calculations("> 700만 원 × 75% × 54개월 = **267,750,000원 (약 2억 6,775만 원)**\n| A | **2억 6,775만 원** |")
+    assert "283,500,000원" in out and "2억 8,350만" in out and "2억 6,775만" not in out and fixed

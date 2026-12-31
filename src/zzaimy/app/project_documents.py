@@ -37,10 +37,33 @@ def title_core(title: str) -> str:
     return re.sub(r"[\s·.,()\[\]「」《》]", "", t)
 
 
+_MENTION = re.compile(r"((?:[가-힣]{1,12}\s*){1,5}?)(규정|지침|정관|학칙|세칙|규칙|시행세칙|요령|계획서|보고서|공고문?)")
+
+
+def _subseq(short: str, long: str) -> bool:
+    it = iter(long)
+    return all(ch in it for ch in short)
+
+
 def cited(title: str, text: str) -> bool:
-    """답 글이 그 문서 이름을 짚었나 — 제목 알맹이(여섯 자 이상)가 빈칸 뗀 답 글에 있으면."""
+    """답 글이 그 문서 이름을 짚었나 — 제목 알맹이(여섯 자 이상)가 빈칸 뗀 답 글에 있거나,
+    답이 줄여 쓴 이름(「명예퇴직수당 규정」)이 제목 알맹이에 글자 차례대로 들어 있고 끝말(규정·지침…)이 같으면.
+    12-31 점검 4241: 답이 「명예퇴직수당 규정」 으로 줄여 써 「교직원 명예퇴직수당 지급 규정」 이 인용으로 잡히지 않았다."""
     core = title_core(title)
-    return len(core) >= 6 and core in re.sub(r"\s+", "", str(text or ""))
+    if len(core) < 6:
+        return False
+    body = re.sub(r"\s+", "", str(text or ""))
+    if core in body:
+        return True
+    for m in _MENTION.finditer(str(text or "")):
+        if not core.endswith(m.group(2)):
+            continue
+        words = m.group(1).split()
+        for k in range(1, min(len(words), 4) + 1):          # 끝에서 한 낱말·두 낱말… — 앞 말(「별표에 따라」)이 이름에 섞이지 않게
+            ment = "".join(words[-k:]) + m.group(2)
+            if len(ment) >= 6 and _subseq(ment, core):
+                return True
+    return False
 
 
 def _is_criteria(d: dict) -> bool:

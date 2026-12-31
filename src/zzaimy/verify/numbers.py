@@ -2655,10 +2655,24 @@ def _unreadable_calc(src: str, m: re.Match) -> bool:
     return bool(re.search(r"[만억조]", m.group(2)) and not re.search(r"[만억조천]", m.group(1)))
 
 
+def _eok_man(n: int) -> str:
+    """정수 → 「2억 6,775만」 꼴 읽기(만 아래는 붙인다)."""
+    parts, rest = [], abs(n)
+    for unit, size in (("조", 10 ** 12), ("억", 10 ** 8), ("만", 10 ** 4)):
+        q, rest = divmod(rest, size)
+        if q:
+            parts.append(f"{q:,}{unit}")
+    if rest:
+        parts.append(f"{rest:,}")
+    return ("-" if n < 0 else "") + " ".join(parts)
+
+
 def fix_calculations(text: str) -> tuple[str, list[str]]:
     """틀린 셈(「500만 원 × 75% × 12개월 = 6,750만 원」)의 결과를 다시 셈한 값으로 바꾼다 — 같은 틀린 값을 글의 다른 곳(결론)에 쓴 것도.
     돌려주는 것은 (새 글, 「틀린 값 → 바른 값」 목록). 날짜·기간은 손대지 않는다(점검 표시만)."""
-    src = text or ""
+    # 굵게(**…**)로 감싼 결과는 셈 꼴로 읽히지 않아 틀린 곱셈이 그대로 나갔다(12-31 재현 4242:
+    # 「700만 원 × 75% × 54개월 = **267,750,000원**」) — 읽기는 굵게 표시를 뗀 글로, 바꾸기는 원래 글에서 한다
+    src = re.sub(r"\*\*|__", "", text or "")
     fixes: dict[str, str] = {}
     for m in _calc_iter(src):
         if _unreadable_calc(src, m):
@@ -2672,7 +2686,11 @@ def fix_calculations(text: str) -> tuple[str, list[str]]:
         num = re.match(r"[\d,.\s조억천백십만]+?(?=\s*(?:원|개월|월|년|명|일|배)?\s*$)", m.group(2).strip())
         wrong = (num.group(0) if num else m.group(2)).strip()
         fixes[wrong] = _won_text(got, wrong)
-    out = src
+        w_val = _amount_value(wrong)
+        if w_val is not None and float(w_val).is_integer() and float(got).is_integer() and abs(w_val) >= 10 ** 4:
+            # 같은 틀린 값의 억·만 읽기(「(약 2억 6,775만 원)」)도 함께
+            fixes.setdefault(_eok_man(int(w_val)), _eok_man(int(got)))
+    out = text or ""
     for wrong, right in fixes.items():
         out = re.sub(r"(?<![\d,])" + re.escape(wrong) + r"(?![\d,])", right, out)
     return out, [f"{w} → {r}" for w, r in fixes.items()]
