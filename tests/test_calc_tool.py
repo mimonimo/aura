@@ -123,7 +123,7 @@ def test_timing_hint_when_raw_computed_date_is_used():
     raw = [{"name": "정년일", "expr": "add_years(1966-03-31, 65)"}, {"name": "m", "expr": "months(2026-08-31, 2031-03-31)"}]
     assert "학기의 말일" in ct.timing_hint(raw, ev)
     fixed = [{"name": "정년일", "expr": "add_years(1966-03-31, 65)"}, {"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}]
-    assert ct.timing_hint(fixed, ev) == ""
+    assert ct.timing_hint(fixed, ev + " 제1학기 : 3월 1일부터 8월 31일 까지") == ""   # 학기 정의도 찾은 뒤면 알림 없음
     assert ct.timing_hint(raw, "정년은 만 65세로 한다.") == ""
 
 
@@ -145,3 +145,12 @@ def test_year_from_evidence_year_plus_age():
     lines, errs = ct.run([{"name": "정년일", "expr": "add_years(1966-03-01, 65)"},
                           {"name": "m", "expr": "months(2026-08-31, 2031-08-31)"}], evidence=ev)
     assert not errs and lines[1].endswith("60개월(5년 0개월)")
+
+
+def test_timing_hint_asks_for_term_definition():
+    ev = "교원의 정년은 만 65세로 하고, 정년으로 인한 퇴직의 시기는 정년이 되는 날이 속하는 학기의 말일로 한다."
+    items = [{"name": "기준일", "expr": "2031-02-28"}, {"name": "m", "expr": "months(2026-08-31, 2031-02-28)"}]
+    h = ct.timing_hint(items, ev)
+    assert "학기" in h and "시작·끝" in h
+    ev2 = ev + " 제8조(학기) 제1학기 : 3월 1일부터 8월 31일 까지 제2학기 : 9월 1일부터 다음해 2월말일 까지"
+    assert ct.timing_hint(items, ev2) == ""

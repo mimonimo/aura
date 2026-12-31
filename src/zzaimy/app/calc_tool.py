@@ -366,9 +366,20 @@ def timing_hint(items: list[dict], evidence: str) -> str:
                         used_raw = True
                 except CalcError:
                     pass
-    if not used_raw:
-        return ""
     m = _TIMING.search(evidence or "")
-    return (f"근거에 시점 단서가 있다: 「{m.group(0).strip()[:120]}」 — 셈한 날짜를 그대로 기간 끝으로 썼다. "
-            "그 단서대로 기준일을 맞춘 뒤 다시 셈해야 하는지 확인한다.") if m else ""
+    if not m:
+        return ""
+    out = []
+    if used_raw:
+        out.append(f"근거에 시점 단서가 있다: 「{m.group(0).strip()[:120]}」 — 셈한 날짜를 그대로 기간 끝으로 썼다. "
+                   "그 단서대로 기준일을 맞춘 뒤 다시 셈해야 하는지 확인한다.")
+    # 단서가 가리키는 기간(학기·학년도·분기)이 언제 시작·끝나는지 근거에 없으면 짐작하지 말고 찾게 한다
+    # (12-31 재현 4239: 3월 16일 생일을 「2월 말에 끝나는 학기」로 짐작해 54개월 — 학칙 제8조는 제1학기 3월 1일~8월 31일)
+    unit = re.search(r"(학기|학년도|연도|분기)", m.group(0))
+    has_dates = bool(made_dates) or any(_FUNC.match(str((it or {}).get("expr") or "")) or _DATE.fullmatch(str((it or {}).get("expr") or "").strip())
+                                        for it in items or [])
+    if unit and has_dates and not re.search(unit.group(1) + r"[^.\n]{0,20}\d{1,2}\s*월\s*\d{1,2}\s*일\s*부터", evidence or ""):
+        out.append(f"근거의 「{unit.group(1)}」 이 언제 시작·끝나는지(몇 월 며칠부터 며칠까지) 찾은 근거에 없다 — 짐작하지 말고 "
+                   f"search 로 「{unit.group(1)} 시작 종료」 를 정한 규정(학칙 등)을 찾아 확인한 뒤 기준일을 정한다.")
+    return "\n".join(out)
 
