@@ -160,3 +160,11 @@ def test_fix_calculations_reads_bold_results():
     from zzaimy.verify.numbers import fix_calculations
     out, fixed = fix_calculations("> 700만 원 × 75% × 54개월 = **267,750,000원 (약 2억 6,775만 원)**\n| A | **2억 6,775만 원** |")
     assert "283,500,000원" in out and "2억 8,350만" in out and "2억 6,775만" not in out and fixed
+
+
+def test_fix_calculations_whole_amount_only_and_keeps_power():
+    from zzaimy.verify.numbers import fix_calculations
+    out, _ = fix_calculations("700만 원 × 75% × 54개월 = 267,750,000원(2억 6,775만 원). 다른 값 12억 2억 6,775만 원은 그대로")
+    assert "12억 2억 6,775만" in out
+    out, _ = fix_calculations("2**3 = 8")
+    assert out == "2**3 = 8"

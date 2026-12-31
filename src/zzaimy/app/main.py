@@ -3663,6 +3663,8 @@ def create_app(
         ask_rule_q: list[bool] = []                             # 작업 문서 없는 묻는 말 — 되묻기 전에 답하기 안내, 한 요청에 한 번
         ask_empty: list[bool] = []                              # 빈 절을 남긴 채 사실 값을 묻기 — 먼저 쓰라고 한 번 돌려보낸다
         calc_vals: set = set()                                  # 코드가 셈한 값 — 다음 calc 식의 근거
+        calc_hint: list[bool] = []                              # 마지막 calc 가 시점·기간 정의 알림을 냈다 — 다음 찾기는 찾기 한도에서 뺀다
+        calc_hint_followed: list[bool] = []                     # 알림 뒤 찾기를 했다 — 다시 셈하지 않고 답하면 한 번 돌려보낸다
         calc_lines: list[str] = []                              # 셈 도구(calc) 결과 — 답 작성기에 「코드가 셈한 값」으로 넘긴다(12-31)
         answer_bounced: list[bool] = []                         # 작업본에 쓴 요청을 answer_question 으로 끝내기 — 한 번 돌려보낸다
         ask_done: list[bool] = []                               # 쓴 것을 알리지 않고 묻기만 하는 글 — 한 번 돌려보낸다
@@ -3709,6 +3711,12 @@ def create_app(
             """작업본이 없고 쓰기 요청도 아닌 질문 — 찾기·이어 읽기가 QA_LOOK_MAX 를 넘으면 찾은 근거로 답하라고 한 번(더 넘으면 한 번 더) 돌려보낸다.
             11-25 운영 잼: 「출장비 정산 절차」 질문에서 찾기·읽기 11번(85초) 뒤에야 답을 쓰기 시작했다. 찾은 근거가 없으면 막지 않는다."""
             if (hw is not None and hw.fid()) or _looks_like_drafting(q) or not found:
+                return
+            if calc_hint:
+                # 셈 도구가 「기간 정의를 찾아 확인하라」 고 한 뒤의 찾기는 세지 않는다 — 찾기 한도에 막혀
+                # 학기 정의를 못 찾고 짐작한 54개월로 답했다(12-31 재현 4244)
+                calc_hint.clear()
+                calc_hint_followed.append(True)
                 return
             qa_look["n"] += 1
             if qa_look["n"] in (QA_LOOK_MAX + 1, QA_LOOK_MAX + 4):
@@ -4418,13 +4426,22 @@ def create_app(
                 notes.append("셈 결과: " + "; ".join(lines))     # 수치 관문의 근거 — 코드가 셈한 값
             out = "\n".join(lines) or "셈한 값 없음"
             hint_ = _ct.timing_hint(items, ev_)
+            calc_hint.clear()
+            calc_hint_followed.clear()                         # 다시 셈했다 — 앞 알림은 처리됨
             if hint_:
                 out += "\n" + hint_
+                calc_hint.append(True)
             if errs:
                 out += "\n못 셈한 것(식을 고쳐 다시): " + "; ".join(errs)
             return out + "\n— 마지막 calc 결과만 answer_question 에 넘어간다(앞 셈은 버림). 고쳐 셈하면 답에 쓸 값을 모두 한 번에 다시 넣는다."
 
         def t_answer(a: dict) -> str:
+            if calc_hint_followed and not answer_bounced:
+                answer_bounced.append(True)
+                calc_hint_followed.clear()
+                raise doc_agent.Retry("셈 도구의 알림대로 기간 정의를 찾았는데 다시 셈하지 않았다 — 마지막 calc 결과는 알림 전의 짐작으로 셈한 값이다. "
+                                      "찾은 정의로 기준일을 정해 calc 를 다시 부른 뒤 answer_question 으로 답한다"
+                                      "(정의를 찾지 못했으면 그렇다고 답에 밝힌다).")
             # 이번 요청에서 작업본에 보고서를 써 놓고 끝맺음을 answer_question 으로 하면 문서와 따로 지어낸 채팅 초안이 답이 된다
             # (12-06 70차 F: finish 가 되짚기로 돌아오자 answer_question 으로 「초안을 작성해 드립니다」 + 마크다운 표를 답함) — 한 번 돌려보낸다
             if (hw is not None and hw.fid() and not answer_bounced
@@ -4472,20 +4489,22 @@ def create_app(
             text = r.answer(db, ask_q, **kw)
             answer_timing.update(getattr(r, "last_timing", None) or {})    # 걸음 기록용 — 근거 찾기·생성 시간
             src = getattr(r, "last_sources", None)
+            from zzaimy.app.project_documents import cited_titles as _cited_titles
+            # 답이 이름을 짚은 문서 — 후보(답 작성기 근거 + 에이전트가 찾은 근거) 가운데 가장 가까운 이름만(12-31 점검 4244)
+            _cands = [str(x.get("title") or "") for x in (src or [])] + [str(e.get("title") or "") for e in found]
+            _cited_set = _cited_titles(_cands, text)
             if src is not None:
-                from zzaimy.app.project_documents import cited as _cited
                 # 답 작성기의 검색에 걸렸을 뿐 답이 짚지 않은 문서는 약한 근거 — 표창 계획·RISE 퇴직금 적립 같은 것이
                 # 문서 패널 참고 문서에 올랐다(12-31 점검 4237). 답 안 이름 링크에는 그대로 쓴다
                 for s_ in src:
-                    if not s_.get("weak") and s_.get("doc_id") and not _cited(s_.get("title") or "", text):
+                    if not s_.get("weak") and s_.get("doc_id") and str(s_.get("title") or "") not in _cited_set:
                         s_["weak"] = True
                 _chat_sources.setdefault(session_id, []).extend(src)
             # 에이전트가 찾은 근거 가운데 답이 이름을 짚은 문서 — 패널 기준·참고에(4238: 인용한 연봉계약제 규정이 빠졌다)
-            from zzaimy.app.project_documents import cited as _cited2
             _seen_c = set()
             for e in found:
                 did_ = e.get("doc_id")
-                if did_ is not None and did_ not in _seen_c and _cited2(e.get("title") or "", text):
+                if did_ is not None and did_ not in _seen_c and str(e.get("title") or "") in _cited_set:
                     _seen_c.add(did_)
                     _chat_sources.setdefault(session_id, []).append({"title": e.get("title") or "", "heading": "", "snippet": "",
                                                                     "doc_id": did_, "origin": "답에 인용", "weak": False})

@@ -61,3 +61,14 @@ def test_cited_accepts_shortened_names():
     assert pd.cited("영남이공대학교 교직원 명예퇴직수당 지급 규정 · 2019년 12월 12일", "같은 규정 별표에 따라 명예퇴직수당 규정 제3조를 보면")
     assert not pd.cited("영남이공대학교 직원인사 규정 · 2022년 03월 24일", "영남이공대학교 교원인사 규정 제5조")
     assert not pd.cited("영남이공대학 명예교수 임용 규정", "명예퇴직수당 규정")
+
+
+def test_cited_titles_prefers_closest_name():
+    ts = ["영남이공대학교 교원인사 규정 · 2023년05월25일", "영남이공대학교 외국인교원 인사 규정 · 2015년 09월 24일",
+          "영남이공대학교 교직원 명예퇴직수당 지급 규정 · 2019년 12월 12일"]
+    got = pd.cited_titles(ts, "교원인사 규정 제5조와 명예퇴직수당 규정 별표에 따라")
+    assert got == {ts[0], ts[2]}
+    import time
+    t = time.time()
+    pd.cited_titles(ts, "가" * 30000 + " 규정")
+    assert time.time() - t < 1

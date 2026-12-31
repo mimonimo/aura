@@ -37,7 +37,29 @@ def title_core(title: str) -> str:
     return re.sub(r"[\s·.,()\[\]「」《》]", "", t)
 
 
-_MENTION = re.compile(r"((?:[가-힣]{1,12}\s*){1,5}?)(규정|지침|정관|학칙|세칙|규칙|시행세칙|요령|계획서|보고서|공고문?)")
+_SUFFIX = re.compile(r"(시행세칙|규정|지침|정관|학칙|세칙|규칙|요령|계획서|보고서|공고문|공고)")
+_TEXT_CAP = 40000
+
+
+def _mentions(text: str) -> list[tuple[str, list[str]]]:
+    """답 글의 문서 이름 언급 — 끝말(규정·지침…)마다 앞 60자 창에서 끝 낱말 1~4개로 만든 후보.
+    한 번에 선형으로 훑는다(겹치는 반복 정규식은 긴 글에서 느려진다 — 12-31 보안 점검)."""
+    t = str(text or "")[:_TEXT_CAP]
+    out = []
+    for m in _SUFFIX.finditer(t):
+        window = t[max(0, m.start() - 60):m.start()]
+        words = re.findall(r"[가-힣]{1,12}", window.split("\n")[-1])
+        cands = ["".join(words[-k:]) + m.group(1) for k in range(1, min(len(words), 4) + 1)]
+        out.append((m.group(1), [c for c in cands if len(c) >= 6]))
+    return out
+
+
+def _score(core: str, suffix: str, ment: str) -> float:
+    if not core.endswith(suffix):
+        return 0.0
+    if ment == core:
+        return 1.0
+    return len(ment) / len(core) if _subseq(ment, core) else 0.0
 
 
 def _subseq(short: str, long: str) -> bool:
@@ -45,13 +67,29 @@ def _subseq(short: str, long: str) -> bool:
     return all(ch in it for ch in short)
 
 
+def cited_titles(titles: list[str], text: str) -> set[str]:
+    """답 글이 이름을 짚은 문서 제목들. 제목 알맹이가 답 글에 그대로 있으면 인용이고, 줄여 쓴 이름(「명예퇴직수당 규정」)은
+    글자 차례대로 들어 있는 제목 가운데 가장 가까운 것만 인용으로 본다 — 「교원인사 규정」 이 「외국인교원 인사 규정」 에도
+    차례대로 들어 있어 둘 다 잡혔다(12-31 점검 4244)."""
+    body = re.sub(r"\s+", "", str(text or "")[:_TEXT_CAP])
+    cores = {t: title_core(t) for t in titles if len(title_core(t)) >= 6}
+    out = {t for t, c in cores.items() if c in body}
+    for suffix, cands in _mentions(text):
+        best, who = 0.0, set()
+        for t, c in cores.items():
+            sc = max((_score(c, suffix, m) for m in cands), default=0.0)
+            if sc > best:
+                best, who = sc, {t}
+            elif sc == best and sc > 0:
+                who.add(t)
+        if best >= 0.5:
+            out |= who
+    return out
+
+
 def cited(title: str, text: str) -> bool:
-    """답 글이 그 문서 이름을 짚었나 — 제목 알맹이(여섯 자 이상)가 빈칸 뗀 답 글에 있거나,
-    답이 줄여 쓴 이름(「명예퇴직수당 규정」)이 제목 알맹이에 글자 차례대로 들어 있고 끝말(규정·지침…)이 같으면.
-    12-31 점검 4241: 답이 「명예퇴직수당 규정」 으로 줄여 써 「교직원 명예퇴직수당 지급 규정」 이 인용으로 잡히지 않았다."""
-    core = title_core(title)
-    if len(core) < 6:
-        return False
+    """한 문서만 볼 때의 인용 판정(cited_titles 를 한 제목으로)."""
+    return title in cited_titles([title], text)
     body = re.sub(r"\s+", "", str(text or ""))
     if core in body:
         return True

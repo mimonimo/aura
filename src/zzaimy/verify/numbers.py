@@ -2672,7 +2672,10 @@ def fix_calculations(text: str) -> tuple[str, list[str]]:
     돌려주는 것은 (새 글, 「틀린 값 → 바른 값」 목록). 날짜·기간은 손대지 않는다(점검 표시만)."""
     # 굵게(**…**)로 감싼 결과는 셈 꼴로 읽히지 않아 틀린 곱셈이 그대로 나갔다(12-31 재현 4242:
     # 「700만 원 × 75% × 54개월 = **267,750,000원**」) — 읽기는 굵게 표시를 뗀 글로, 바꾸기는 원래 글에서 한다
-    src = re.sub(r"\*\*|__", "", text or "")
+    # 굵게 표시만 뗀다 — 수 사이의 「**」(거듭제곱 꼴)는 남긴다(12-31 보안 점검)
+    src = re.sub(r"\*\*|__", lambda m_: m_.group(0) if (m_.start() > 0 and (text or "")[m_.start() - 1] in "0123456789)"
+                                                       and (text or "")[m_.end():m_.end() + 1] in tuple("0123456789(")) else "",
+                 text or "")
     fixes: dict[str, str] = {}
     for m in _calc_iter(src):
         if _unreadable_calc(src, m):
@@ -2692,7 +2695,12 @@ def fix_calculations(text: str) -> tuple[str, list[str]]:
             fixes.setdefault(_eok_man(int(w_val)), _eok_man(int(got)))
     out = text or ""
     for wrong, right in fixes.items():
-        out = re.sub(r"(?<![\d,])" + re.escape(wrong) + r"(?![\d,])", right, out)
+        if re.search(r"[조억만]", wrong):
+            # 억·만 읽기는 금액 한 덩이 전체일 때만 — 「12억 2억 6,775만」 의 일부나 뒤에 수가 더 붙은 것은 건드리지 않는다
+            pat = r"(?<![\d,])(?<![조억만])(?<![조억만]\s)" + re.escape(wrong) + r"(?![\d,])(?!\s*\d)"
+        else:
+            pat = r"(?<![\d,])" + re.escape(wrong) + r"(?![\d,])"
+        out = re.sub(pat, right, out)
     return out, [f"{w} → {r}" for w, r in fixes.items()]
 
 
